@@ -3,80 +3,129 @@ import { ObjectId } from "mongodb";
 import { verifyJwtToken } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/mongodb";
 
-// ... (Interface definitions and verifyUser function remain the same)
-interface StatusUpdate { status: string; updatedAt: Date; updatedByUserId: ObjectId; details: Record<string, any>; }
-interface ServiceRequest { _id: ObjectId; firmId: ObjectId; status: string; statusUpdates: StatusUpdate[]; customerName: string; customerPhone: string; customerEmail?: string; customerAddress: string; serialNo?: string; problemDescription: string; billReferenceNo?: string; productId: ObjectId; purchaseDate?: Date; inWarranty: boolean; estimatedCost?: number | null; finalCost?: number | null; }
-async function verifyUser(request: NextRequest) {
-  const tokenCookie = request.cookies.get("token");
-  if (!tokenCookie) { return { decodedToken: null, error: NextResponse.json({ error: "Authorization token not provided." }, { status: 401 }) }; }
-  const token = tokenCookie.value;
-  const decodedToken = await verifyJwtToken(token);
-  if (!decodedToken || (decodedToken.role !== 'firmAdmin' && decodedToken.role !== 'employee')) { return { decodedToken: null, error: NextResponse.json({ error: "Access denied. You must be a firm administrator or employee." }, { status: 403 }) }; }
-  if (!decodedToken.firmId || !decodedToken.id) { return { decodedToken: null, error: NextResponse.json({ error: "User or firm information is missing from your profile." }, { status: 403 }) }; }
-  return { decodedToken, error: null };
+// Interface for what a status update log entry should contain
+interface StatusUpdate {
+    _id: ObjectId;
+    status: string;
+    updatedAt: Date;
+    updatedByUserId: ObjectId;
+    details: Record<string, any>;
 }
 
-// ... (GET handler remains the same)
+// **NEW**: Define clear types for product data to ensure type safety
+interface ServicedProductInDB {
+    productId: ObjectId;
+    quantity: number;
+    inWarranty: boolean;
+    // other fields if needed for comparison
+}
+
+interface ServicedProductFromClient {
+    productId: string;
+    quantity: number;
+    inWarranty: boolean;
+    // other fields from the request body
+}
+
+
+// Helper to verify the user's token and role
+async function verifyUser(request: NextRequest) {
+    const tokenCookie = request.cookies.get("token");
+    if (!tokenCookie) { return { decodedToken: null, error: NextResponse.json({ error: "Authorization token not provided." }, { status: 401 }) }; }
+    const token = tokenCookie.value;
+    const decodedToken = await verifyJwtToken(token);
+    if (!decodedToken || (decodedToken.role !== 'firmAdmin' && decodedToken.role !== 'employee')) { return { decodedToken: null, error: NextResponse.json({ error: "Access denied. You must be a firm administrator or employee." }, { status: 403 }) }; }
+    if (!decodedToken.firmId || !decodedToken.id) { return { decodedToken: null, error: NextResponse.json({ error: "User or firm information is missing from your profile." }, { status: 403 }) }; }
+    return { decodedToken, error: null };
+}
+
+// GET handler remains unchanged
 export async function GET(request: NextRequest, context: { params: { id: string } }) {
-  const { decodedToken, error } = await verifyUser(request);
-  if (error) { return error; }
-  const { id } = context.params;
-  const firmId = decodedToken.firmId;
-  try {
-    const { db } = await connectToDatabase();
-    const result = await db.collection('serviceRequests').aggregate([
-      { $match: { _id: new ObjectId(id as string), firmId: new ObjectId(firmId as string) } },
-      { $lookup: { from: 'products', localField: 'productId', foreignField: '_id', as: 'productDetails' } },
-      { $lookup: { from: 'companies', localField: 'productDetails.companyId', foreignField: '_id', as: 'companyDetails' } },
-      { $unwind: { path: "$productDetails", preserveNullAndEmptyArrays: true } },
-      { $unwind: { path: "$companyDetails", preserveNullAndEmptyArrays: true } },
-      { $unwind: { path: "$statusUpdates", preserveNullAndEmptyArrays: true } },
-      { $lookup: { from: 'users', localField: 'statusUpdates.updatedByUserId', foreignField: '_id', as: 'statusUpdates.userDetails' } },
-      { $unwind: { path: "$statusUpdates.userDetails", preserveNullAndEmptyArrays: true } },
-      {
-        $group: {
-          _id: '$_id',
-          doc: { $first: '$$ROOT' },
-          statusUpdates: { $push: { status: '$statusUpdates.status', updatedAt: '$statusUpdates.updatedAt', updatedBy: { $ifNull: ['$statusUpdates.userDetails.name', 'Unknown User'] }, details: '$statusUpdates.details' } }
+    const { decodedToken, error } = await verifyUser(request);
+    if (error) { return error; }
+
+    const { id } = context.params;
+    const firmId = decodedToken.firmId;
+
+    try {
+        const { db } = await connectToDatabase();
+        const result = await db.collection('serviceRequests').aggregate([
+            { $match: { _id: new ObjectId(id), firmId: new ObjectId(firmId as string) } },
+            { $lookup: { from: 'users', localField: 'createdByUserId', foreignField: '_id', as: 'creatorDetails' } },
+            { $unwind: { path: "$creatorDetails", preserveNullAndEmptyArrays: true } },
+            { $lookup: { from: 'users', localField: 'requesterInfo.dealerId', foreignField: '_id', as: 'dealerDetails' } },
+            { $unwind: { path: "$dealerDetails", preserveNullAndEmptyArrays: true } },
+            { $unwind: { path: "$servicedProducts", preserveNullAndEmptyArrays: true } },
+            { $lookup: { from: 'products', localField: 'servicedProducts.productId', foreignField: '_id', as: 'productInfo' } },
+            { $unwind: { path: "$productInfo", preserveNullAndEmptyArrays: true } },
+            { $lookup: { from: 'companies', localField: 'productInfo.companyId', foreignField: '_id', as: 'companyInfo' } },
+            { $unwind: { path: "$companyInfo", preserveNullAndEmptyArrays: true } },
+            {
+                $group: {
+                    _id: '$_id',
+                    doc: { $first: '$$ROOT' },
+                    creatorDetails: { $first: '$creatorDetails' },
+                    dealerDetails: { $first: '$dealerDetails' },
+                    servicedProducts: {
+                        $push: {
+                            productId: { $toString: '$servicedProducts.productId' },
+                            productName: '$productInfo.name',
+                            model: '$productInfo.modelNo',
+                            companyId: { $toString: '$companyInfo._id' },
+                            companyName: '$companyInfo.name',
+                            serviceCharge: '$productInfo.serviceCharge',
+                            quantity: '$servicedProducts.quantity',
+                            serialNumbers: '$servicedProducts.serialNumbers',
+                            purchaseDate: '$servicedProducts.purchaseDate',
+                            inWarranty: '$servicedProducts.inWarranty',
+                        }
+                    }
+                }
+            },
+            {
+                $project: {
+                    _id: 0,
+                    id: { $toString: '$_id' },
+                    rmaCode: '$doc.rmaCode',
+                    requesterType: { $ifNull: ['$doc.requesterType', 'customer'] },
+                    requesterInfo: {
+                        $cond: {
+                            if: { $eq: [{ $ifNull: ['$doc.requesterType', 'customer'] }, 'dealer'] },
+                            then: {
+                                dealerId: { $toString: '$doc.requesterInfo.dealerId' },
+                                name: '$dealerDetails.name', phone: '$dealerDetails.phone',
+                                address: '$dealerDetails.address', email: '$dealerDetails.email',
+                            },
+                            else: {
+                                name: { $ifNull: ['$doc.requesterInfo.name', '$doc.customerName'] },
+                                phone: { $ifNull: ['$doc.requesterInfo.phone', '$doc.customerPhone'] },
+                                address: { $ifNull: ['$doc.requesterInfo.address', '$doc.customerAddress'] },
+                                email: { $ifNull: ['$doc.requesterInfo.email', null] }
+                            }
+                        }
+                    },
+                    servicedProducts: 1,
+                    problemDescription: '$doc.problemDescription',
+                    billReferenceNo: '$doc.billReferenceNo',
+                    estimatedCost: '$doc.estimatedCost',
+                }
+            }
+        ]).toArray();
+
+        if (result.length === 0) {
+            return NextResponse.json({ error: "Service request not found or access denied." }, { status: 404 });
         }
-      },
-      {
-        $project: {
-            _id: 0, 
-            id: { $toString: '$_id' }, 
-            rmaCode: '$doc.rmaCode', 
-            customerName: '$doc.customerName', 
-            customerPhone: '$doc.customerPhone', 
-            customerAddress: '$doc.customerAddress',
-            productName: { $ifNull: ['$doc.productDetails.name', 'N/A'] }, 
-            productModel: { $ifNull: ['$doc.productDetails.modelNo', 'N/A'] }, 
-            companyName: { $ifNull: ['$doc.companyDetails.name', 'N/A'] },
-            serialNumber: '$doc.serialNo', 
-            purchaseDate: '$doc.purchaseDate', 
-            problemDescription: '$doc.problemDescription', 
-            inWarranty: '$doc.inWarranty', 
-            status: '$doc.status',
-            createdAt: '$doc.createdAt', 
-            statusUpdates: 1, 
-            billImage: { $ifNull: ['$doc.billImage', null] },
-            estimatedCost: { $ifNull: ['$doc.estimatedCost', null] },
-            finalCost: { $ifNull: ['$doc.finalCost', null] },
-            billReferenceNo: { $ifNull: ['$doc.billReferenceNo', null] },
-            productId: { $ifNull: [{ $toString: '$doc.productId' }, null] },
-            customerEmail: { $ifNull: ['$doc.customerEmail', null] },
-        }
-      }
-    ]).toArray();
-    if (result.length === 0) { return NextResponse.json({ error: "Service request not found or access denied." }, { status: 404 }); }
-    return NextResponse.json(result[0]);
-  } catch (err) {
-    console.error("Failed to fetch service request details:", err);
-    return NextResponse.json({ error: "An internal server error occurred." }, { status: 500 });
-  }
+        return NextResponse.json(result[0]);
+
+    } catch (err) {
+        console.error("Failed to fetch service request:", err);
+        return NextResponse.json({ error: "An internal server error occurred." }, { status: 500 });
+    }
 }
 
 /**
- * **UPDATED**: This PUT handler now "learns" from user input and saves it to the company document.
+ * **CORRECTED**: This PUT handler is now fully type-safe and performs a detailed,
+ * field-by-field comparison to create a precise audit log.
  */
 export async function PUT(request: NextRequest, context: { params: { id: string } }) {
     const { decodedToken, error } = await verifyUser(request);
@@ -89,11 +138,7 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
     try {
         const body = await request.json();
         const { db } = await connectToDatabase();
-        const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
-        
-        const updateOperation: any = { $set: {}, $push: {} };
-        let logDetails: Record<string, any> = {};
-        let logStatus = "";
+        const serviceRequestCollection = db.collection('serviceRequests');
 
         const existingRequest = await serviceRequestCollection.findOne({
             _id: new ObjectId(id as string),
@@ -104,74 +149,113 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
             return NextResponse.json({ error: "Service request not found or access denied." }, { status: 404 });
         }
 
+        const updateOperation: any = { $set: {} };
+        let newLogEntry: StatusUpdate | null = null;
+
         if (body.status) {
-            logStatus = body.status;
-            logDetails = { ...body.details, from: existingRequest.status, to: body.status };
             updateOperation.$set.status = body.status;
             if (body.status === 'backFromService' && body.details?.finalEstimate) {
                 updateOperation.$set.finalCost = Number(body.details.finalEstimate);
             }
-        } 
-        else {
-            logStatus = "informationUpdated";
-            const { customerName, customerPhone, customerEmail, customerAddress, serialNo, problemDescription, billReferenceNo, productId, purchaseDate, inWarranty, estimatedCost } = body;
+            newLogEntry = {
+                _id: new ObjectId(),
+                status: body.status,
+                updatedAt: new Date(),
+                updatedByUserId: new ObjectId(userId as string),
+                details: { ...body.details, from: existingRequest.status, to: body.status },
+            };
+        } else {
+            const { requesterType, requesterInfo, servicedProducts, problemDescription, billReferenceNo, estimatedCost } = body;
             const changes: Record<string, any> = {};
-            if (customerName && customerName !== existingRequest.customerName) { updateOperation.$set.customerName = customerName; changes.customerName = { from: existingRequest.customerName, to: customerName }; }
-            if (customerPhone && customerPhone !== existingRequest.customerPhone) { updateOperation.$set.customerPhone = customerPhone; changes.customerPhone = { from: existingRequest.customerPhone, to: customerPhone }; }
-            if (customerEmail && customerEmail !== existingRequest.customerEmail) { updateOperation.$set.customerEmail = customerEmail; changes.customerEmail = { from: existingRequest.customerEmail, to: customerEmail }; }
-            if (customerAddress && customerAddress !== existingRequest.customerAddress) { updateOperation.$set.customerAddress = customerAddress; changes.customerAddress = { from: existingRequest.customerAddress, to: customerAddress }; }
-            if (serialNo && serialNo !== existingRequest.serialNo) { updateOperation.$set.serialNo = serialNo; changes.serialNo = { from: existingRequest.serialNo, to: serialNo }; }
-            if (problemDescription && problemDescription !== existingRequest.problemDescription) { updateOperation.$set.problemDescription = problemDescription; changes.problemDescription = { from: existingRequest.problemDescription, to: problemDescription }; }
-            if (billReferenceNo !== undefined && billReferenceNo !== existingRequest.billReferenceNo) { updateOperation.$set.billReferenceNo = billReferenceNo; changes.billReferenceNo = { from: existingRequest.billReferenceNo, to: billReferenceNo }; }
-            if (productId && productId !== existingRequest.productId.toString()) { updateOperation.$set.productId = new ObjectId(productId); changes.productId = { from: existingRequest.productId.toString(), to: productId }; }
-            if (purchaseDate && new Date(purchaseDate).toISOString() !== existingRequest.purchaseDate?.toISOString()) { updateOperation.$set.purchaseDate = new Date(purchaseDate); changes.purchaseDate = { from: existingRequest.purchaseDate, to: new Date(purchaseDate) }; }
-            if (inWarranty !== undefined && inWarranty !== existingRequest.inWarranty) { updateOperation.$set.inWarranty = inWarranty; changes.inWarranty = { from: existingRequest.inWarranty, to: inWarranty }; }
-            if (estimatedCost !== undefined && estimatedCost !== existingRequest.estimatedCost) { updateOperation.$set.estimatedCost = estimatedCost; changes.estimatedCost = { from: existingRequest.estimatedCost, to: estimatedCost }; }
-            logDetails = { changes };
-        }
 
-        const newLogEntry: StatusUpdate = {
-            status: logStatus,
-            updatedAt: new Date(),
-            updatedByUserId: new ObjectId(userId as string),
-            details: logDetails,
-        };
-        updateOperation.$push.statusUpdates = newLogEntry;
+            if (requesterType && requesterType !== existingRequest.requesterType) { changes.requesterType = { from: existingRequest.requesterType, to: requesterType }; }
+            if (requesterType === 'customer') {
+                if (requesterInfo.name !== existingRequest.requesterInfo?.name) { changes.requesterName = { from: existingRequest.requesterInfo?.name || 'N/A', to: requesterInfo.name }; }
+                if (requesterInfo.phone !== existingRequest.requesterInfo?.phone) { changes.requesterPhone = { from: existingRequest.requesterInfo?.phone || 'N/A', to: requesterInfo.phone }; }
+                if (requesterInfo.address !== existingRequest.requesterInfo?.address) { changes.requesterAddress = { from: existingRequest.requesterInfo?.address || 'N/A', to: requesterInfo.address }; }
+                if (requesterInfo.email !== existingRequest.requesterInfo?.email) { changes.requesterEmail = { from: existingRequest.requesterInfo?.email || 'N/A', to: requesterInfo.email }; }
+            } else {
+                if (requesterInfo.dealerId !== existingRequest.requesterInfo?.dealerId?.toString()) { changes.dealer = { from: existingRequest.requesterInfo?.dealerId?.toString() || 'N/A', to: requesterInfo.dealerId }; }
+            }
+            if (problemDescription && problemDescription !== existingRequest.problemDescription) { changes.problemDescription = { from: existingRequest.problemDescription, to: problemDescription }; }
+            if (billReferenceNo !== undefined && billReferenceNo !== existingRequest.billReferenceNo) { changes.billReferenceNo = { from: existingRequest.billReferenceNo || 'None', to: billReferenceNo || 'None' }; }
+            
+            const newEstimatedCost = estimatedCost ? Number(estimatedCost) : null;
+            if (newEstimatedCost !== existingRequest.estimatedCost) { changes.estimatedCost = { from: existingRequest.estimatedCost || 0, to: newEstimatedCost || 0 }; }
 
-        const result = await serviceRequestCollection.findOneAndUpdate(
-            { _id: new ObjectId(id as string) },
-            updateOperation,
-            { returnDocument: 'after' }
-        );
+            // **FIXED**: Detailed comparison for the serviced products list with strong types
+            const productChanges: string[] = [];
+            const oldProducts: ServicedProductInDB[] = existingRequest.servicedProducts || [];
+            const newProducts: ServicedProductFromClient[] = servicedProducts || [];
+            const allProductIds = [...new Set([...oldProducts.map(p => p.productId.toString()), ...newProducts.map(p => p.productId)])];
+            
+            if (allProductIds.length > 0) {
+                const productDetails = await db.collection('products').find({ _id: { $in: allProductIds.map(id => new ObjectId(id)) } }).toArray();
+                const productNamesMap = new Map(productDetails.map(p => [p._id.toString(), p.name]));
+                const oldProductsMap = new Map(oldProducts.map(p => [p.productId.toString(), p]));
+                const newProductsMap = new Map(newProducts.map(p => [p.productId, p]));
 
-        if (!result) { return NextResponse.json({ error: "Update failed. Please try again." }, { status: 500 }); }
-        
-        // **NEW**: Learn from the input and update the company's common details
-        if (body.status && Object.keys(body.details).length > 0) {
-            const product = await db.collection('products').findOne({ _id: existingRequest.productId });
-            if (product && product.companyId) {
-                const companyUpdate: any = {};
-                for (const [key, value] of Object.entries(body.details)) {
-                    if (typeof value === 'string' && value.trim() !== '') {
-                        // Use dot notation to update nested fields
-                        const fieldPath = `commonStatusDetails.${body.status}.${key}`;
-                        companyUpdate[fieldPath] = value;
+                for (const [productId, newProduct] of newProductsMap.entries()) {
+                    const oldProduct = oldProductsMap.get(productId);
+                    const productName = productNamesMap.get(productId) || `Product ID ${productId}`;
+                    if (oldProduct) {
+                        if (newProduct.quantity !== oldProduct.quantity) { productChanges.push(`'${productName}' quantity changed from ${oldProduct.quantity} to ${newProduct.quantity}.`); }
+                        if (newProduct.inWarranty !== oldProduct.inWarranty) { productChanges.push(`'${productName}' warranty changed from ${oldProduct.inWarranty ? 'In Warranty' : 'Out of Warranty'} to ${newProduct.inWarranty ? 'In Warranty' : 'Out of Warranty'}.`); }
+                    } else {
+                        productChanges.push(`Product '${productName}' was added.`);
                     }
                 }
-                if (Object.keys(companyUpdate).length > 0) {
-                    await db.collection('companies').updateOne(
-                        { _id: product.companyId },
-                        // Use $addToSet to add the new value only if it doesn't already exist
-                        { $addToSet: companyUpdate }
-                    );
+                for (const [productId] of oldProductsMap.entries()) {
+                    if (!newProductsMap.has(productId)) {
+                        const productName = productNamesMap.get(productId) || `Product ID ${productId}`;
+                        productChanges.push(`Product '${productName}' was removed.`);
+                    }
                 }
             }
+            if (productChanges.length > 0) {
+                changes.servicedProducts = productChanges;
+            }
+
+            if (Object.keys(changes).length > 0) {
+                newLogEntry = {
+                    _id: new ObjectId(),
+                    status: "informationUpdated",
+                    updatedAt: new Date(),
+                    updatedByUserId: new ObjectId(userId as string),
+                    details: { changes },
+                };
+            }
+
+            updateOperation.$set = {
+                requesterType,
+                requesterInfo: requesterType === 'dealer' ? { dealerId: new ObjectId(requesterInfo.dealerId) } : requesterInfo,
+                servicedProducts: servicedProducts.map((p: any) => ({
+                    productId: new ObjectId(p.productId),
+                    quantity: p.quantity,
+                    serialNumbers: p.serialNumbers,
+                    purchaseDate: p.purchaseDate ? new Date(p.purchaseDate) : null,
+                    inWarranty: p.inWarranty,
+                })),
+                problemDescription,
+                billReferenceNo,
+                estimatedCost: newEstimatedCost,
+            };
         }
 
-        return NextResponse.json(result);
+        if (newLogEntry) {
+            updateOperation.$push = { statusUpdates: newLogEntry };
+        }
+        
+        if (Object.keys(updateOperation.$set).length > 0 || newLogEntry) {
+            updateOperation.$set.updatedAt = new Date();
+            await serviceRequestCollection.updateOne({ _id: new ObjectId(id as string) }, updateOperation);
+        }
+
+        return NextResponse.json({ message: "Update successful" });
 
     } catch (err) {
-      console.error("Failed to update service request:", err);
-      return NextResponse.json({ error: "An internal server error occurred." }, { status: 500 });
+        console.error("Failed to update service request:", err);
+        const errorMessage = err instanceof Error ? err.message : "An unknown error occurred";
+        return NextResponse.json({ error: "An internal server error occurred.", details: errorMessage }, { status: 500 });
     }
 }

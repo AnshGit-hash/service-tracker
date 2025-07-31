@@ -3,166 +3,225 @@ import { ObjectId } from "mongodb";
 import { verifyJwtToken } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/mongodb";
 
-// ... (verifyUser function remains the same)
 async function verifyUser(request: NextRequest) {
-  const tokenCookie = request.cookies.get("token");
-  if (!tokenCookie) {
-    return { decodedToken: null, error: NextResponse.json({ error: "Authorization token not provided." }, { status: 401 }) };
-  }
-  const token = tokenCookie.value;
-  const decodedToken = await verifyJwtToken(token);
-  if (!decodedToken || (decodedToken.role !== 'firmAdmin' && decodedToken.role !== 'employee')) {
-    return { decodedToken: null, error: NextResponse.json({ error: "Access denied. You must be a firm administrator or employee." }, { status: 403 }) };
-  }
-  if (!decodedToken.firmId || !decodedToken.id) {
-      return { decodedToken: null, error: NextResponse.json({ error: "User or firm information is missing from your profile." }, { status: 403 }) };
-  }
-  return { decodedToken, error: null };
+    const tokenCookie = request.cookies.get("token");
+    if (!tokenCookie) {
+        return { decodedToken: null, error: NextResponse.json({ error: "Authorization token not provided." }, { status: 401 }) };
+    }
+    const token = tokenCookie.value;
+    const decodedToken = await verifyJwtToken(token);
+    if (!decodedToken || (decodedToken.role !== 'firmAdmin' && decodedToken.role !== 'employee')) {
+        return { decodedToken: null, error: NextResponse.json({ error: "Access denied. You must be a firm administrator or employee." }, { status: 403 }) };
+    }
+    if (!decodedToken.firmId || !decodedToken.id) {
+        return { decodedToken: null, error: NextResponse.json({ error: "User or firm information is missing from your profile." }, { status: 403 }) };
+    }
+    return { decodedToken, error: null };
 }
 
-// GET handler to fetch all service requests for the logged-in user's firm.
 export async function GET(request: NextRequest) {
-  const { decodedToken, error } = await verifyUser(request);
-  if (error) {
-    return error;
-  }
-  
-  const firmId = decodedToken.firmId;
+    const { decodedToken, error } = await verifyUser(request);
+    if (error) { return error; }
 
-  try {
-    const { db } = await connectToDatabase();
+    const firmId = decodedToken.firmId;
 
-    const requests = await db.collection('serviceRequests').aggregate([
-      { $match: { firmId: new ObjectId(firmId as string) } },
-      { $sort: { createdAt: -1 } },
-      { $lookup: { from: 'users', localField: 'createdByUserId', foreignField: '_id', as: 'creatorDetails' } },
-      { $unwind: { path: "$creatorDetails", preserveNullAndEmptyArrays: true } },
-      { $lookup: { from: 'products', localField: 'productId', foreignField: '_id', as: 'productDetails' } },
-      { $unwind: { path: "$productDetails", preserveNullAndEmptyArrays: true } },
-      { $lookup: { from: 'companies', localField: 'productDetails.companyId', foreignField: '_id', as: 'companyDetails' } },
-      { $unwind: { path: "$companyDetails", preserveNullAndEmptyArrays: true } },
-      { $unwind: { path: "$statusUpdates", preserveNullAndEmptyArrays: true } },
-      { $lookup: { from: 'users', localField: 'statusUpdates.updatedByUserId', foreignField: '_id', as: 'statusUpdates.userDetails' } },
-      { $unwind: { path: "$statusUpdates.userDetails", preserveNullAndEmptyArrays: true } },
-      {
-        $group: {
-          _id: '$_id',
-          doc: { $first: '$$ROOT' },
-          creatorDetails: { $first: '$creatorDetails' },
-          productDetails: { $first: '$productDetails' },
-          companyDetails: { $first: '$companyDetails' },
-          statusUpdates: { 
-            $push: {
-              status: '$statusUpdates.status',
-              updatedAt: '$statusUpdates.updatedAt',
-              updatedBy: { $ifNull: ['$statusUpdates.userDetails.name', 'Unknown User'] },
-              details: '$statusUpdates.details'
+    try {
+        const { db } = await connectToDatabase();
+
+        const requests = await db.collection('serviceRequests').aggregate([
+            { $match: { firmId: new ObjectId(firmId as string) } },
+            { $sort: { createdAt: -1 } },
+            { $lookup: { from: 'users', localField: 'createdByUserId', foreignField: '_id', as: 'creatorDetails' } },
+            { $unwind: { path: "$creatorDetails", preserveNullAndEmptyArrays: true } },
+            { $unwind: { path: "$statusUpdates", preserveNullAndEmptyArrays: true } },
+            { $lookup: { from: 'users', localField: 'statusUpdates.updatedByUserId', foreignField: '_id', as: 'updaterDetails' } },
+            { $unwind: { path: "$updaterDetails", preserveNullAndEmptyArrays: true } },
+            { $lookup: { from: 'users', localField: 'statusUpdates.editedByUserId', foreignField: '_id', as: 'editorDetails' } },
+            { $unwind: { path: "$editorDetails", preserveNullAndEmptyArrays: true } },
+            // **MODIFIED**: This now correctly joins with the 'dealers' collection
+            { $lookup: { from: 'dealers', localField: 'requesterInfo.dealerId', foreignField: '_id', as: 'dealerDetails' } },
+            { $unwind: { path: "$dealerDetails", preserveNullAndEmptyArrays: true } },
+            { $unwind: { path: "$servicedProducts", preserveNullAndEmptyArrays: true } },
+            { $lookup: { from: 'products', localField: 'servicedProducts.productId', foreignField: '_id', as: 'productInfo' } },
+            { $unwind: { path: "$productInfo", preserveNullAndEmptyArrays: true } },
+            { $lookup: { from: 'companies', localField: 'productInfo.companyId', foreignField: '_id', as: 'companyInfo' } },
+            { $unwind: { path: "$companyInfo", preserveNullAndEmptyArrays: true } },
+            {
+                $group: {
+                    _id: '$_id',
+                    doc: { $first: '$$ROOT' },
+                    creatorDetails: { $first: '$creatorDetails' },
+                    dealerDetails: { $first: '$dealerDetails' },
+                    statusUpdates: {
+                        $addToSet: {
+                            _id: '$statusUpdates._id', status: '$statusUpdates.status', updatedAt: '$statusUpdates.updatedAt',
+                            updatedBy: { $ifNull: ['$updaterDetails.name', 'Unknown'] }, details: '$statusUpdates.details',
+                            editedAt: '$statusUpdates.editedAt', editedBy: { $ifNull: ['$editorDetails.name', null] }
+                        }
+                    },
+                    servicedProducts: {
+                        $addToSet: {
+                            $cond: {
+                                if: { $eq: [{ $type: "$servicedProducts" }, "missing"] },
+                                then: null,
+                                else: {
+                                    productId: { $toString: '$servicedProducts.productId' },
+                                    productName: '$productInfo.name',
+                                    model: '$productInfo.modelNo',
+                                    companyId: { $toString: '$companyInfo._id' },
+                                    companyName: '$companyInfo.name',
+                                    serviceCharge: '$productInfo.serviceCharge',
+                                    quantity: '$servicedProducts.quantity',
+                                    serialNumbers: '$servicedProducts.serialNumbers',
+                                    purchaseDate: '$servicedProducts.purchaseDate',
+                                    inWarranty: '$servicedProducts.inWarranty',
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            {
+                $project: {
+                    _id: 0,
+                    id: { $toString: '$_id' },
+                    rmaCode: '$doc.rmaCode',
+                    requesterType: { $ifNull: ['$doc.requesterType', 'customer'] },
+                    requesterInfo: {
+                        $cond: {
+                            if: { $eq: [{ $ifNull: ['$doc.requesterType', 'customer'] }, 'dealer'] },
+                            // **MODIFIED**: Now reads the full dealer info directly from the request document
+                            then: {
+                                dealerId: { $toString: '$doc.requesterInfo.dealerId' },
+                                name: '$doc.requesterInfo.name',
+                                phone: '$doc.requesterInfo.phone',
+                                address: '$doc.requesterInfo.address',
+                                email: '$doc.requesterInfo.email',
+                            },
+                            else: {
+                                name: { $ifNull: ['$doc.requesterInfo.name', null] },
+                                phone: { $ifNull: ['$doc.requesterInfo.phone', null] },
+                                address: { $ifNull: ['$doc.requesterInfo.address', null] },
+                                email: { $ifNull: ['$doc.requesterInfo.email', null] }
+                            }
+                        }
+                    },
+                    servicedProducts: {
+                        $filter: {
+                            input: "$servicedProducts",
+                            as: "item",
+                            cond: { $ne: ["$$item", null] }
+                        }
+                    },
+                    problemDescription: '$doc.problemDescription',
+                    billReferenceNo: '$doc.billReferenceNo',
+                    billImage: '$doc.billImage',
+                    status: {
+                       $switch: {
+                          branches: [
+                                      { case: { $eq: ['$doc.status', 'inForService'] }, then: 'in_for_service' },
+                                      { case: { $eq: ['$doc.status', 'goneForService'] }, then: 'gone_for_service' },
+                                      { case: { $eq: ['$doc.status', 'inHouseRepair'] }, then: 'in_house_repair' },
+                                      { case: { $eq: ['$doc.status', 'sameDayReplacement'] }, then: 'same_day_replacement' },
+                                      { case: { $eq: ['$doc.status', 'backFromService'] }, then: 'back_from_service' },
+                                      { case: { $eq: ['$doc.status', 'rejectedForService'] }, then: 'rejected_for_service' }
+                                  ],
+                                  default: '$doc.status'
+                              }
+                          },
+                    statusUpdates: {
+                        $map: {
+                            input: '$statusUpdates', as: 'update', in: {
+                                id: { $toString: '$$update._id' }, status: '$$update.status', updatedAt: '$$update.updatedAt',
+                                updatedBy: '$$update.updatedBy', details: '$$update.details',
+                                editedAt: '$$update.editedAt', editedBy: '$$update.editedBy'
+                            }
+                        }
+                    },
+                    estimatedCost: '$doc.estimatedCost',
+                    finalCost: '$doc.finalCost',
+                    createdBy: { $ifNull: ['$creatorDetails.name', 'Unknown'] },
+                    createdAt: '$doc.createdAt',
+                    updatedAt: '$doc.updatedAt',
+                }
             }
-          }
-        }
-      },
-      {
-        $project: {
-          _id: 0,
-          id: { $toString: '$_id' },
-          rmaCode: '$doc.rmaCode',
-          customerName: '$doc.customerName',
-          phone: '$doc.customerPhone',
-          address: '$doc.customerAddress',
-          customerEmail: { $ifNull: ['$doc.customerEmail', null] },
-          productName: { $ifNull: ['$productDetails.name', 'N/A'] },
-          productModel: { $ifNull: ['$productDetails.modelNo', 'N/A'] },
-          companyName: { $ifNull: ['$companyDetails.name', 'N/A'] },
-          serialNumber: '$doc.serialNo',
-          purchaseDate: '$doc.purchaseDate',
-          problem: { $ifNull: ['$doc.problemDescription', 'No description provided.'] }, 
-          warrantyStatus: { $cond: { if: '$doc.inWarranty', then: 'in_warranty', else: 'out_of_warranty' } },
-          status: {
-            $switch: {
-              branches: [
-                { case: { $eq: ['$doc.status', 'inForService'] }, then: 'in_for_service' },
-                { case: { $eq: ['$doc.status', 'goneForService'] }, then: 'gone_for_service' },
-                { case: { $eq: ['$doc.status', 'inHouseRepair'] }, then: 'in_house_repair' },
-                { case: { $eq: ['$doc.status', 'sameDayReplacement'] }, then: 'same_day_replacement' },
-                { case: { $eq: ['$doc.status', 'backFromService'] }, then: 'back_from_service' },
-                { case: { $eq: ['$doc.status', 'rejectedForService'] }, then: 'rejected_for_service' }
-              ],
-              default: '$doc.status'
-            }
-          },
-          createdAt: '$doc.createdAt',
-          updatedAt: { $arrayElemAt: ['$statusUpdates.updatedAt', -1] }, 
-          createdBy: { $ifNull: ['$creatorDetails.name', 'Unknown'] },
-          firmId: { $toString: '$doc.firmId' },
-          billImage: { $ifNull: ['$doc.billImage', null] },
-          statusUpdates: '$statusUpdates',
-          estimatedCost: { $ifNull: ['$doc.estimatedCost', null] },
-          finalCost: { $ifNull: ['$doc.finalCost', null] },
-          billReferenceNo: { $ifNull: ['$doc.billReferenceNo', null] },
-          // **FIXED HERE**: Added the missing fields required by the Edit Modal
-          productId: { $ifNull: [{ $toString: '$doc.productId' }, null] },
-          companyId: { $ifNull: [{ $toString: '$productDetails.companyId' }, null] },
-          inWarranty: '$doc.inWarranty',
-        }
-      }
-    ]).toArray();
+        ]).toArray();
 
-    return NextResponse.json(requests);
+        return NextResponse.json(requests);
 
-  } catch (err) {
-    console.error("Failed to fetch service requests:", err);
-    return NextResponse.json({ error: "An internal server error occurred while fetching requests." }, { status: 500 });
-  }
+    } catch (err) {
+        console.error("Failed to fetch service requests:", err);
+        return NextResponse.json({ error: "An internal server error occurred while fetching requests." }, { status: 500 });
+    }
 }
 
-/**
- * POST handler to create new service requests.
- */
 export async function POST(request: NextRequest) {
     const { decodedToken, error } = await verifyUser(request);
     if (error) { return error; }
     const firmId = decodedToken.firmId;
     const userId = decodedToken.id;
+
     try {
         const body = await request.json();
-        // **UPDATED**: Destructure the new billImageUrl field
-        const { customerName, customerPhone, customerAddress, productId, serialNo, purchaseDate, problemDescription, inWarranty, billImageUrl, customerEmail, estimatedCost } = body;
-        if (!customerName || !customerPhone || !productId || !problemDescription) {
-            return NextResponse.json({ error: "Customer details, product, and problem description are required." }, { status: 400 });
+        const {
+            requesterType,
+            requesterInfo,
+            servicedProducts,
+            problemDescription,
+            billReferenceNo,
+            billImageUrl,
+            estimatedCost
+        } = body;
+
+        if (!requesterType || !requesterInfo || !servicedProducts || servicedProducts.length === 0 || !problemDescription) {
+            return NextResponse.json({ error: "Missing required fields for service request." }, { status: 400 });
         }
+
         const { db } = await connectToDatabase();
         const rmaCode = `RMA-${new Date().getFullYear()}-${new ObjectId().toString().slice(-6).toUpperCase()}`;
+
+        // **MODIFIED**: Prepare the requesterInfo object before insertion
+        const finalRequesterInfo = { ...requesterInfo };
+        if (requesterType === 'dealer' && requesterInfo.dealerId) {
+            finalRequesterInfo.dealerId = new ObjectId(requesterInfo.dealerId);
+        }
+
         const newServiceRequest = {
-            customerName, 
-            customerPhone, 
-            customerEmail: customerEmail || '', 
-            customerAddress,
+            requesterType,
+            requesterInfo: finalRequesterInfo,
             firmId: new ObjectId(firmId as string),
-            productId: new ObjectId(productId as string),
-            serialNo: serialNo || '',
-            purchaseDate: purchaseDate ? new Date(purchaseDate) : null,
-            problemDescription, 
-            inWarranty: !!inWarranty, 
-            rmaCode, 
+            rmaCode,
             status: 'inForService',
-            // **UPDATED**: Save the image URL to the 'billImage' field
+            problemDescription,
+            billReferenceNo: billReferenceNo || null,
             billImage: billImageUrl || null,
-            createdByUserId: new ObjectId(userId as string),
             estimatedCost: estimatedCost || null,
             finalCost: null,
+            createdByUserId: new ObjectId(userId as string),
+            createdAt: new Date(),
+            updatedAt: new Date(),
+            servicedProducts: servicedProducts.map((p: any) => ({
+                ...p,
+                productId: new ObjectId(p.productId),
+                purchaseDate: p.purchaseDate ? new Date(p.purchaseDate) : null,
+            })),
             statusUpdates: [{
-                    status: 'inForService',
-                    updatedAt: new Date(),
-                    updatedByUserId: new ObjectId(userId as string),
-                    details: { notes: 'Service request created.' }
+                _id: new ObjectId(),
+                status: 'inForService',
+                updatedAt: new Date(),
+                updatedByUserId: new ObjectId(userId as string),
+                details: { notes: 'Service request created.' }
             }],
-            createdAt: new Date()
         };
+
         const result = await db.collection('serviceRequests').insertOne(newServiceRequest);
         const createdRequest = { id: result.insertedId.toString(), rmaCode: newServiceRequest.rmaCode };
+
         return NextResponse.json(createdRequest, { status: 201 });
+
     } catch (err) {
-      console.error("Failed to create service request:", err);
-      return NextResponse.json({ error: "An internal server error occurred while creating the request." }, { status: 500 });
+        console.error("Failed to create service request:", err);
+        const errorMessage = err instanceof Error ? err.message : "An unknown error occurred";
+        return NextResponse.json({ error: "An internal server error occurred.", details: errorMessage }, { status: 500 });
     }
 }

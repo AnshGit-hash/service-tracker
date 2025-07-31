@@ -13,47 +13,57 @@ import { Badge } from "@/components/ui/badge"
 import { StatusGroupModal } from "@/components/modals/status-group-modal"
 import { EditServiceRequestModal } from "@/components/modals/edit-service-request-modal"
 
+// **MODIFIED**: Added 'closed' status
+type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
+
 interface StatusUpdate {
+  id: string;
   status: string;
   updatedAt: string;
   updatedBy: string;
   details: Record<string, any>;
+  editedAt?: string;
+  editedBy?: string;
+}
+
+interface ServicedProduct {
+  productId: string;
+  productName: string;
+  model: string;
+  companyId: string;
+  companyName: string;
+  serviceCharge: number;
+  quantity: number;
+  serialNumbers: string[];
+  purchaseDate: string;
+  inWarranty: boolean;
 }
 
 interface ServiceRequest {
-  id: string
-  rmaCode: string
-  customerName: string
-  phone: string
-  address: string
-  firmBilledWith: string
-  productName: string
-  productModel: string
-  productId: string;
-  companyName: string
-  companyId: string | null;
-  serialNumber: string
-  purchaseDate: string
-  problem: string
-  inWarranty: boolean;
-  warrantyStatus: "in_warranty" | "out_of_warranty"
-  estimatedCost?: number | null
-  finalCost?: number | null
-  status:
-  | "in_for_service"
-  | "gone_for_service"
-  | "in_house_repair"
-  | "same_day_replacement"
-  | "back_from_service"
-  | "rejected_for_service"
-  createdAt: string
-  updatedAt: string
-  createdBy: string
-  statusUpdates: StatusUpdate[]
+  id: string;
+  rmaCode: string;
+  requesterType: 'customer' | 'dealer';
+  requesterInfo: {
+    name?: string;
+    phone?: string;
+    address?: string;
+    dealerId?: string;
+  };
+  servicedProducts: ServicedProduct[];
+  problemDescription: string;
+  firmBilledWith: string;
+  status: ServiceStatus;
+  statusUpdates: StatusUpdate[];
+  estimatedCost?: number | null;
+  finalCost?: number | null;
+  billImage?: string | null;
   billReferenceNo?: string | null;
-  customerEmail?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  createdBy: string;
 }
 
+// **MODIFIED**: Added 'closed' status color
 const statusColors = {
   in_for_service: "bg-blue-600",
   gone_for_service: "bg-yellow-600",
@@ -61,8 +71,10 @@ const statusColors = {
   same_day_replacement: "bg-green-600",
   back_from_service: "bg-emerald-600",
   rejected_for_service: "bg-red-600",
-}
+  closed: "bg-gray-500",
+};
 
+// **MODIFIED**: Added 'closed' status label
 const statusLabels = {
   in_for_service: "In for Service",
   gone_for_service: "Gone for Service",
@@ -70,7 +82,11 @@ const statusLabels = {
   same_day_replacement: "Same Day Replacement",
   back_from_service: "Back from Service",
   rejected_for_service: "Rejected for Service",
-}
+  closed: "Closed",
+};
+
+// **NEW**: Define terminal statuses that lock the request for employees
+const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
 
 export function EmployeeDashboard() {
   const { user, logout } = useAuth()
@@ -79,11 +95,10 @@ export function EmployeeDashboard() {
   const [searchTerm, setSearchTerm] = useState("")
   const [statusFilter, setStatusFilter] = useState<string>("all")
   const [showCreateRequest, setShowCreateRequest] = useState(false)
-  const [showServiceDetails, setShowServiceDetails] = useState(false)
-  const [selectedService, setSelectedService] = useState<ServiceRequest | null>(null)
+  const [showServiceDetails, setShowServiceDetails] = useState<ServiceRequest | null>(null)
+  const [editingService, setEditingService] = useState<ServiceRequest | null>(null);
   const [showStatusGroup, setShowStatusGroup] = useState(false)
   const [selectedStatusGroup, setSelectedStatusGroup] = useState<{ label: string, requests: ServiceRequest[] } | null>(null)
-  const [editingService, setEditingService] = useState<ServiceRequest | null>(null);
 
   useEffect(() => {
     if (user?.firmId) {
@@ -100,7 +115,7 @@ export function EmployeeDashboard() {
       const response = await fetch(`/api/employee/service-requests`)
       if (response.ok) {
         const data = await response.json()
-        const requestsWithFirmName = data.map((req: Omit<ServiceRequest, 'firmBilledWith'>) => ({
+        const requestsWithFirmName = data.map((req: ServiceRequest) => ({
           ...req,
           firmBilledWith: user?.firmName || "Unknown Firm",
         }))
@@ -115,25 +130,22 @@ export function EmployeeDashboard() {
   }
 
   const filterRequests = () => {
-    let filtered = serviceRequests
+    let filtered = serviceRequests;
     if (searchTerm) {
-      filtered = filtered.filter(
-        (request) =>
-          request.customerName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          request.rmaCode.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          request.productName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          request.serialNumber.toLowerCase().includes(searchTerm.toLowerCase()),
-      )
+      const lowercasedFilter = searchTerm.toLowerCase();
+      filtered = filtered.filter(request =>
+        request.rmaCode.toLowerCase().includes(lowercasedFilter) ||
+        (request.requesterInfo.name && request.requesterInfo.name.toLowerCase().includes(lowercasedFilter)) ||
+        request.servicedProducts.some(p =>
+          p.productName.toLowerCase().includes(lowercasedFilter) ||
+          p.serialNumbers.some(sn => sn.toLowerCase().includes(lowercasedFilter))
+        )
+      );
     }
     if (statusFilter !== "all") {
       filtered = filtered.filter((request) => request.status === statusFilter)
     }
     setFilteredRequests(filtered)
-  }
-
-  const handleViewDetails = (service: ServiceRequest) => {
-    setSelectedService(service)
-    setShowServiceDetails(true)
   }
 
   const handleStatusUpdate = () => {
@@ -148,7 +160,6 @@ export function EmployeeDashboard() {
 
   return (
     <div className="min-h-screen bg-gray-900">
-      {/* Header */}
       <header className="bg-gray-800 shadow-sm border-b border-gray-700">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between items-center py-4">
@@ -163,10 +174,9 @@ export function EmployeeDashboard() {
         </div>
       </header>
 
-      {/* Main Content */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {/* Stats Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-6 gap-4 mb-8">
+        {/* **MODIFIED**: Grid now accommodates 7 status cards */}
+        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-4 mb-8">
           {Object.entries(statusLabels).map(([status, label]) => {
             const count = serviceRequests.filter((req) => req.status === status).length
             return (
@@ -180,12 +190,11 @@ export function EmployeeDashboard() {
           })}
         </div>
 
-        {/* Search and Filter */}
         <div className="flex flex-col md:flex-row gap-4 mb-6">
           <div className="flex-1">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
-              <Input placeholder="Search..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" />
+              <Input placeholder="Search by RMA, Requester, Product, or Serial No." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" />
             </div>
           </div>
           <div className="flex gap-4">
@@ -200,35 +209,47 @@ export function EmployeeDashboard() {
           </div>
         </div>
 
-        {/* Service Requests Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filteredRequests.map((request) => (
-            <Card key={request.id} className="bg-gray-800 border-gray-700 hover:border-red-500 transition-colors">
-              <CardHeader className="pb-3">
-                <div className="flex justify-between items-start">
-                  <div>
-                    <CardTitle className="text-white text-lg">{request.customerName}</CardTitle>
-                    <CardDescription className="text-gray-400">RMA: {request.rmaCode}</CardDescription>
+          {filteredRequests.map((request) => {
+            const firstProduct = request.servicedProducts && request.servicedProducts[0];
+            const totalQuantity = request.servicedProducts ? request.servicedProducts.reduce((sum, p) => sum + p.quantity, 0) : 0;
+            const isAnyOutOfWarranty = request.servicedProducts ? request.servicedProducts.some(p => !p.inWarranty) : false;
+
+            // **NEW**: Check if the card should be locked for the current user
+            const isLocked = terminalStatuses.includes(request.status) && user?.role !== 'firmAdmin';
+
+            return (
+              // **MODIFIED**: Apply grey-out style if the request is locked
+              <Card key={request.id} className={`bg-gray-800 border-gray-700 transition-colors ${isLocked ? 'opacity-70 border-gray-800' : 'hover:border-red-500'}`}>
+                <CardHeader className="pb-3">
+                  <div className="flex justify-between items-start">
+                    <div>
+                      <CardTitle className="text-white text-lg">{request.requesterInfo.name || 'N/A'}</CardTitle>
+                      <CardDescription className="text-gray-400">RMA: {request.rmaCode}</CardDescription>
+                    </div>
+                    <Badge className={`${statusColors[request.status]} text-white`}>{statusLabels[request.status]}</Badge>
                   </div>
-                  <Badge className={`${statusColors[request.status]} text-white`}>{statusLabels[request.status]}</Badge>
-                </div>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <div className="text-sm text-gray-300">
-                  <p><strong>Product:</strong> {request.productName}</p>
-                  <p><strong>Problem:</strong> {request.problem.substring(0, 50)}...</p>
-                </div>
-                <div className="flex justify-between items-center">
-                  <Badge variant={request.warrantyStatus === "in_warranty" ? "default" : "secondary"}>{request.warrantyStatus === "in_warranty" ? "In Warranty" : "Out of Warranty"}</Badge>
-                  {request.warrantyStatus === "out_of_warranty" && (request.finalCost || request.estimatedCost) && (<span className="text-red-400 font-semibold">₹{request.finalCost || request.estimatedCost}</span>)}
-                </div>
-                <div className="flex gap-2 pt-2">
-                  <Button onClick={() => handleViewDetails(request)} className="flex-1 bg-gray-700 hover:bg-gray-600 text-white" size="sm"><Eye className="h-3 w-3 mr-2" />View Details</Button>
-                  <Button onClick={() => setEditingService(request)} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent" size="sm"><Edit className="h-3 w-3 mr-2" />Edit</Button>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  <div className="text-sm text-gray-300">
+                    <p><strong>Product(s):</strong> {firstProduct ? `${firstProduct.productName} ${request.servicedProducts.length > 1 ? `(+${request.servicedProducts.length - 1} more)` : ''}` : 'N/A'}</p>
+                    <p><strong>Total Items:</strong> {totalQuantity}</p>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <Badge variant={isAnyOutOfWarranty ? "secondary" : "default"}>{isAnyOutOfWarranty ? "Out of Warranty Items" : "All In Warranty"}</Badge>
+                    {(request.finalCost || request.estimatedCost) && (<span className="text-red-400 font-semibold">₹{request.finalCost || request.estimatedCost}</span>)}
+                  </div>
+                  <div className="flex gap-2 pt-2">
+                    <Button onClick={() => setShowServiceDetails(request)} className="flex-1 bg-gray-700 hover:bg-gray-600 text-white" size="sm"><Eye className="h-3 w-3 mr-2" />View Details</Button>
+                    {/* **MODIFIED**: Edit button is disabled if the request is locked */}
+                    <Button onClick={() => setEditingService(request)} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent" size="sm" disabled={isLocked}>
+                      <Edit className="h-3 w-3 mr-2" />Edit
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+            )
+          })}
         </div>
 
         {filteredRequests.length === 0 && (
@@ -239,37 +260,21 @@ export function EmployeeDashboard() {
         )}
       </main>
 
-      {/* Modals */}
       {showCreateRequest && (<CreateServiceRequestModal onClose={() => setShowCreateRequest(false)} onSubmit={() => { setShowCreateRequest(false); fetchServiceRequests(); }} />)}
-      {showServiceDetails && selectedService && (<ServiceDetailsModal service={selectedService} onClose={() => { setShowServiceDetails(false); setSelectedService(null); }} onStatusUpdate={handleStatusUpdate} />)}
+      {showServiceDetails && (<ServiceDetailsModal service={showServiceDetails} onClose={() => { setShowServiceDetails(null); fetchServiceRequests(); }} onStatusUpdate={handleStatusUpdate} />)}
+      {editingService && (<EditServiceRequestModal service={editingService} onClose={() => setEditingService(null)} onSubmit={() => { setEditingService(null); fetchServiceRequests(); }} />)}
       {showStatusGroup && selectedStatusGroup && (
         <StatusGroupModal
           statusLabel={selectedStatusGroup.label}
           requests={selectedStatusGroup.requests}
           onClose={() => setShowStatusGroup(false)}
-          onViewDetails={(partialRequest) => {
-            const fullRequest = serviceRequests.find(req => req.id === partialRequest.id);
-            if (fullRequest) {
-              setShowStatusGroup(false);
-              handleViewDetails(fullRequest);
-            }
+          onViewDetails={(req) => {
+            setShowStatusGroup(false);
+            setShowServiceDetails(req);
           }}
-          onEditDetails={(partialRequest) => {
-            const fullRequest = serviceRequests.find(req => req.id === partialRequest.id);
-            if (fullRequest) {
-              setShowStatusGroup(false);
-              setEditingService(fullRequest);
-            }
-          }}
-        />
-      )}
-      {editingService && (
-        <EditServiceRequestModal
-          service={editingService}
-          onClose={() => setEditingService(null)}
-          onSubmit={() => {
-            setEditingService(null);
-            fetchServiceRequests();
+          onEditDetails={(req) => {
+            setShowStatusGroup(false);
+            setEditingService(req);
           }}
         />
       )}

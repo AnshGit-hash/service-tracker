@@ -10,13 +10,15 @@ import { X, Plus, Trash2 } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import { Combobox } from "@/components/ui/combobox"
 
+// **MODIFIED**: Added 'closed' status
 type ServiceStatus =
     | "in_for_service"
     | "gone_for_service"
     | "in_house_repair"
     | "same_day_replacement"
     | "back_from_service"
-    | "rejected_for_service";
+    | "rejected_for_service"
+    | "closed";
 
 interface StatusUpdateDetailsModalProps {
     companyId: string | null;
@@ -37,7 +39,7 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
         if (companyId) {
             fetchCommonDetails();
         }
-    }, [companyId, newStatus]); // Refetch if the status to update changes
+    }, [companyId, newStatus]);
 
     const fetchCommonDetails = async () => {
         try {
@@ -158,6 +160,14 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
                     <div className="space-y-2">
                         <Label htmlFor="reason" className="text-white">Reason for Rejection *</Label>
                         <Textarea id="reason" value={details.reason || ""} onChange={(e) => handleInputChange("reason", e.target.value)} placeholder="e.g., Liquid damage, physical damage not covered." className="bg-gray-700 border-gray-600 text-white" required />
+                    </div>
+                );
+            // **NEW**: Added case for the 'closed' status
+            case "closed":
+                return (
+                    <div className="space-y-2">
+                        <Label htmlFor="handoverNotes" className="text-white">Handover Notes *</Label>
+                        <Textarea id="handoverNotes" value={details.handoverNotes || ""} onChange={(e) => handleInputChange("handoverNotes", e.target.value)} placeholder="e.g., Handed over to customer Ansh Singh." className="bg-gray-700 border-gray-600 text-white" required />
                     </div>
                 );
             default:

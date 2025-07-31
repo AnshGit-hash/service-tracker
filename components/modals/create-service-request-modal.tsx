@@ -1,24 +1,35 @@
 "use client"
 
 import type React from "react"
-import { useState, useEffect } from "react"
+import { useState, useEffect, useMemo } from "react"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Checkbox } from "@/components/ui/checkbox"
-import { X, Search, Upload, CheckCircle } from "lucide-react"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import { X, Upload, CheckCircle, Trash2 } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { useToast } from "@/hooks/use-toast"
+import { Combobox } from "@/components/ui/combobox"
 
 interface Product {
-  id: string
-  name: string
-  model: string
-  companyName: string
-  serviceCharge: number
+  id: string; name: string; model: string; companyId: string; companyName: string; serviceCharge: number;
+}
+
+interface ServicedProduct {
+  clientId: string; productId: string; productName: string; model: string; companyId: string; companyName: string;
+  serviceCharge: number; quantity: number; serialNumbers: string[]; purchaseDate: string; inWarranty: boolean;
+}
+
+// **MODIFIED**: Dealer interface now includes all contact fields
+interface Dealer {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  address: string;
 }
 
 interface CreateServiceRequestModalProps {
@@ -29,89 +40,140 @@ interface CreateServiceRequestModalProps {
 export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRequestModalProps) {
   const { user } = useAuth()
   const { toast } = useToast()
-  const [products, setProducts] = useState<Product[]>([])
-  const [filteredProducts, setFilteredProducts] = useState<Product[]>([])
-  const [searchTerm, setSearchTerm] = useState("")
-  const [formData, setFormData] = useState({
-    customerName: "",
-    customerPhone: "",
-    customerEmail: "",
-    customerAddress: "",
-    productId: "",
-    serialNo: "",
-    purchaseDate: "",
-    problemDescription: "",
-    inWarranty: true,
-    billImageBase64: "" as string | null,
-    // **NEW**: Added billReferenceNo to the form state
-    billReferenceNo: "",
-  })
-  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null)
+
+  const [allProducts, setAllProducts] = useState<Product[]>([])
+  const [allDealers, setAllDealers] = useState<Dealer[]>([])
+
+  const [requesterType, setRequesterType] = useState<'customer' | 'dealer'>('customer');
+  const [customerInfo, setCustomerInfo] = useState({ name: "", phone: "", email: "", address: "" });
+  const [selectedDealerId, setSelectedDealerId] = useState<string>("");
+  const [servicedProducts, setServicedProducts] = useState<ServicedProduct[]>([]);
+  const [problemDescription, setProblemDescription] = useState("");
+  const [billReferenceNo, setBillReferenceNo] = useState("");
+  const [billImageUrl, setBillImageUrl] = useState<string | null>(null);
+
+  const [selectedCompanyId, setSelectedCompanyId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [fileName, setFileName] = useState<string | null>(null)
+  const [comboboxKey, setComboboxKey] = useState(0);
 
   useEffect(() => {
     if (user?.firmId) {
-      fetchProducts()
+      fetchProducts();
+      fetchDealers();
     }
   }, [user])
-
-  useEffect(() => {
-    const filtered = products.filter(
-      (product) =>
-        product.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        product.model.toLowerCase().includes(searchTerm.toLowerCase()),
-    )
-    setFilteredProducts(filtered)
-  }, [searchTerm, products])
 
   const fetchProducts = async () => {
     try {
       const response = await fetch(`/api/firm-admin/products`)
-      if (response.ok) {
-        const data = await response.json()
-        setProducts(data)
-      }
+      if (response.ok) setAllProducts(await response.json())
+    } catch (error) { console.error("Error fetching products:", error) }
+  }
+
+  const fetchDealers = async () => {
+    try {
+      // This API should now fetch from your 'dealers' collection
+      const response = await fetch(`/api/firm-admin/dealers`);
+      if (response.ok) setAllDealers(await response.json());
     } catch (error) {
-      console.error("Error fetching products:", error)
+      console.error("Error fetching dealers:", error);
     }
   }
 
-  const handleInputChange = (field: string, value: string | boolean) => {
-    setFormData((prev) => ({ ...prev, [field]: value }))
-  }
+  // **NEW**: Handler to populate form when a dealer is selected
+  const handleDealerSelect = (dealerId: string) => {
+    setSelectedDealerId(dealerId);
+    if (!dealerId) {
+      setCustomerInfo({ name: "", phone: "", email: "", address: "" });
+      return;
+    }
+    const selectedDealer = allDealers.find(d => d.id === dealerId);
+    if (selectedDealer) {
+      setCustomerInfo({
+        name: selectedDealer.name,
+        phone: selectedDealer.phone,
+        email: selectedDealer.email,
+        address: selectedDealer.address,
+      });
+    }
+  };
 
-  const handleProductSelect = (productId: string) => {
-    const product = products.find((p) => p.id === productId)
-    setSelectedProduct(product || null)
-    setFormData((prev) => ({ ...prev, productId }))
-  }
+  const availableProducts = useMemo(() => {
+    if (!selectedCompanyId) { return allProducts; }
+    return allProducts.filter(p => p.companyId === selectedCompanyId);
+  }, [allProducts, selectedCompanyId]);
+
+  const handleAddProduct = (productId: string) => {
+    const product = allProducts.find(p => p.id === productId);
+    if (!product) return;
+    if (!selectedCompanyId) { setSelectedCompanyId(product.companyId); }
+    setServicedProducts(prev => [...prev, {
+      clientId: `product-${Date.now()}-${Math.random()}`, productId: product.id, productName: product.name,
+      model: product.model, companyId: product.companyId, companyName: product.companyName,
+      serviceCharge: product.serviceCharge, quantity: 1, serialNumbers: [''], purchaseDate: '', inWarranty: true,
+    }]);
+    setComboboxKey(prev => prev + 1);
+  };
+
+  const handleProductUpdate = (clientId: string, field: keyof ServicedProduct, value: any) => {
+    setServicedProducts(prevProducts =>
+      prevProducts.map(p => {
+        if (p.clientId === clientId) {
+          const updatedProduct = { ...p };
+          if (field === 'quantity') {
+            const newQuantity = Math.max(0, Number(value) || 0);
+            updatedProduct.quantity = newQuantity;
+            const oldQuantity = updatedProduct.serialNumbers.length;
+            if (newQuantity > oldQuantity) {
+              updatedProduct.serialNumbers = [...updatedProduct.serialNumbers, ...Array(newQuantity - oldQuantity).fill('')];
+            } else if (newQuantity < oldQuantity) {
+              updatedProduct.serialNumbers = updatedProduct.serialNumbers.slice(0, newQuantity);
+            }
+          } else {
+            (updatedProduct[field] as any) = value;
+          }
+          return updatedProduct;
+        }
+        return p;
+      })
+    );
+  };
+
+  const handleSerialNumberChange = (clientId: string, snIndex: number, value: string) => {
+    setServicedProducts(prevProducts =>
+      prevProducts.map(p => {
+        if (p.clientId === clientId) {
+          const updatedSerials = [...p.serialNumbers];
+          updatedSerials[snIndex] = value;
+          return { ...p, serialNumbers: updatedSerials };
+        }
+        return p;
+      })
+    );
+  };
+
+  const handleRemoveProduct = (clientId: string) => {
+    const updatedProducts = servicedProducts.filter(p => p.clientId !== clientId);
+    setServicedProducts(updatedProducts);
+    if (updatedProducts.length === 0) { setSelectedCompanyId(null); }
+  };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0] || null;
     if (!file) return;
-
     setUploading(true);
     setFileName(file.name);
-
     const formData = new FormData();
     formData.append("file", file);
-
     try {
-      const response = await fetch("/api/upload", {
-        method: "POST",
-        body: formData,
-      });
-
+      const response = await fetch("/api/upload", { method: "POST", body: formData });
       const result = await response.json();
-
       if (response.ok) {
-        setFormData(prev => ({ ...prev, billImageBase64: result.dataUri }));
+        setBillImageUrl(result.fileUrl);
         toast({ title: "Success", description: "Bill image uploaded." });
-      } else {
-        throw new Error(result.error || "Upload failed");
-      }
+      } else { throw new Error(result.error || "Upload failed"); }
     } catch (error: any) {
       setFileName(null);
       toast({ title: "Upload Error", description: error.message, variant: "destructive" });
@@ -120,39 +182,55 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
     }
   };
 
+  const totalEstimatedCost = useMemo(() => {
+    return servicedProducts.reduce((total, product) => {
+      if (!product.inWarranty) { return total + (product.serviceCharge * product.quantity); }
+      return total;
+    }, 0);
+  }, [servicedProducts]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setLoading(true)
 
-    try {
-      const requestData = {
-        ...formData,
-        estimatedCost: !formData.inWarranty && selectedProduct ? selectedProduct.serviceCharge : null,
-      };
+    const requestData = {
+      requesterType,
+      requesterInfo: requesterType === 'customer'
+        ? customerInfo
+        : { ...customerInfo, dealerId: selectedDealerId },
+      servicedProducts: servicedProducts.map(({ clientId, productName, model, companyId, companyName, serviceCharge, ...rest }) => rest),
+      problemDescription,
+      billReferenceNo,
+      billImageUrl,
+      estimatedCost: totalEstimatedCost > 0 ? totalEstimatedCost : null,
+    };
 
+    if ((requesterType === 'customer' && !customerInfo.name) || (requesterType === 'dealer' && !selectedDealerId)) {
+      toast({ title: "Validation Error", description: "Please provide requester details.", variant: "destructive" });
+      setLoading(false);
+      return;
+    }
+    if (servicedProducts.length === 0) {
+      toast({ title: "Validation Error", description: "Please add at least one product.", variant: "destructive" });
+      setLoading(false);
+      return;
+    }
+
+    try {
       const response = await fetch("/api/employee/service-requests", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(requestData),
       })
-
       const result = await response.json();
-
       if (response.ok) {
         onSubmit()
-        toast({
-          title: "Service Request Created",
-          description: `Request created with RMA code: ${result.rmaCode}`,
-        })
+        toast({ title: "Service Request Created", description: `Request created with RMA code: ${result.rmaCode}` })
       } else {
         throw new Error(result.error || "Failed to create service request")
       }
     } catch (error: any) {
-      toast({
-        title: "Error",
-        description: error.message || "Please try again.",
-        variant: "destructive",
-      })
+      toast({ title: "Error", description: error.message || "Please try again.", variant: "destructive" })
     } finally {
       setLoading(false)
     }
@@ -163,141 +241,89 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
       <Card className="w-full max-w-4xl max-h-[90vh] overflow-y-auto bg-gray-800 border-gray-700">
         <CardHeader>
           <div className="flex justify-between items-center">
-            <div>
-              <CardTitle className="text-white">Create Service Request</CardTitle>
-              <CardDescription className="text-gray-400">Add a new service request</CardDescription>
-            </div>
-            <Button variant="ghost" size="sm" onClick={onClose} className="text-white hover:bg-gray-700">
-              <X className="h-4 w-4" />
-            </Button>
+            <CardTitle className="text-white">Create Service Request</CardTitle>
+            <Button variant="ghost" size="sm" onClick={onClose} className="text-white hover:bg-gray-700"><X className="h-4 w-4" /></Button>
           </div>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-6">
-            {/* Customer Information */}
             <div className="space-y-4 p-4 border border-gray-700 rounded-lg">
-              <h3 className="text-lg font-medium text-white">Customer Information</h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="customerName" className="text-white">Customer Name *</Label>
-                  <Input id="customerName" value={formData.customerName} onChange={(e) => handleInputChange("customerName", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="phone" className="text-white">Phone *</Label>
-                  <Input id="phone" value={formData.customerPhone} onChange={(e) => handleInputChange("customerPhone", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="email" className="text-white">Email (Optional)</Label>
-                  <Input id="email" type="email" value={formData.customerEmail} onChange={(e) => handleInputChange("customerEmail", e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
-                </div>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="address" className="text-white">Address *</Label>
-                <Textarea id="address" value={formData.customerAddress} onChange={(e) => handleInputChange("customerAddress", e.target.value)} className="bg-gray-700 border-gray-600 text-white" rows={2} required />
-              </div>
-            </div>
-
-            {/* Product Information */}
-            <div className="space-y-4 p-4 border border-gray-700 rounded-lg">
-              <h3 className="text-lg font-medium text-white">Product Information</h3>
-              <div className="space-y-2">
-                <Label htmlFor="productId" className="text-white">Select Product *</Label>
-                <Select value={formData.productId} onValueChange={handleProductSelect}>
-                  <SelectTrigger className="bg-gray-700 border-gray-600 text-white">
-                    <SelectValue placeholder="Click to search and select a product" />
-                  </SelectTrigger>
-                  <SelectContent className="bg-gray-800 border-gray-600 max-h-60">
-                    <div className="p-2">
-                      <div className="relative">
-                        <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
-                        <Input
-                          placeholder="Search by name or model..."
-                          value={searchTerm}
-                          onChange={(e) => setSearchTerm(e.target.value)}
-                          onKeyDown={(e) => e.stopPropagation()}
-                          className="pl-10 bg-gray-700 border-gray-600 text-white"
-                        />
-                      </div>
-                    </div>
-                    {filteredProducts.map((product) => (
-                      <SelectItem key={product.id} value={product.id}>
-                        {product.name} - {product.model} ({product.companyName})
-                      </SelectItem>
-                    ))}
-                    {filteredProducts.length === 0 && <div className="text-center text-sm text-gray-400 p-4">No products found.</div>}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {selectedProduct && (
-                <div className="bg-gray-700 p-4 rounded-lg">
-                  <h4 className="text-white font-medium mb-2">Selected Product Details</h4>
-                  <div className="grid grid-cols-2 gap-4 text-sm text-gray-300">
-                    <div><strong>Product:</strong> {selectedProduct.name}</div>
-                    <div><strong>Model:</strong> {selectedProduct.model}</div>
-                    <div><strong>Company:</strong> {selectedProduct.companyName}</div>
-                    <div><strong>Service Charge:</strong> ₹{selectedProduct.serviceCharge}</div>
-                  </div>
+              <h3 className="text-lg font-medium text-white">Requester Information</h3>
+              <RadioGroup value={requesterType} onValueChange={(v) => setRequesterType(v as any)} className="flex gap-4">
+                <div className="flex items-center space-x-2"><RadioGroupItem value="customer" id="r1" /><Label htmlFor="r1" className="text-white">Customer</Label></div>
+                <div className="flex items-center space-x-2"><RadioGroupItem value="dealer" id="r2" /><Label htmlFor="r2" className="text-white">Dealer</Label></div>
+              </RadioGroup>
+              {requesterType === 'dealer' && (
+                <div className="space-y-2 pb-4">
+                  <Label htmlFor="dealerId" className="text-white">Select Dealer *</Label>
+                  <Combobox
+                    value={selectedDealerId}
+                    onChange={handleDealerSelect}
+                    options={allDealers.map(d => ({ value: d.id, label: d.name }))}
+                    placeholder="Search and select a dealer to auto-fill details"
+                    emptyText="No dealers found."
+                  />
                 </div>
               )}
-
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="serialNumber" className="text-white">Serial Number *</Label>
-                  <Input id="serialNumber" value={formData.serialNo} onChange={(e) => handleInputChange("serialNo", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="purchaseDate" className="text-white">Purchase Date *</Label>
-                  <Input id="purchaseDate" type="date" value={formData.purchaseDate} onChange={(e) => handleInputChange("purchaseDate", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
-                </div>
+                <div className="space-y-2"><Label htmlFor="customerName" className="text-white">Name *</Label><Input id="customerName" value={customerInfo.name} onChange={(e) => setCustomerInfo(p => ({ ...p, name: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" required /></div>
+                <div className="space-y-2"><Label htmlFor="phone" className="text-white">Phone *</Label><Input id="phone" value={customerInfo.phone} onChange={(e) => setCustomerInfo(p => ({ ...p, phone: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" required /></div>
+                <div className="space-y-2"><Label htmlFor="email" className="text-white">Email (Optional)</Label><Input id="email" type="email" value={customerInfo.email} onChange={(e) => setCustomerInfo(p => ({ ...p, email: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" /></div>
+                <div className="space-y-2 md:col-span-2"><Label htmlFor="address" className="text-white">Address *</Label><Textarea id="address" value={customerInfo.address} onChange={(e) => setCustomerInfo(p => ({ ...p, address: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" rows={2} required /></div>
               </div>
             </div>
 
-            {/* Issue Details */}
             <div className="space-y-4 p-4 border border-gray-700 rounded-lg">
-              <h3 className="text-lg font-medium text-white">Issue Details</h3>
-              <div className="space-y-2">
-                <Label htmlFor="problem" className="text-white">Problem Description *</Label>
-                <Textarea id="problem" value={formData.problemDescription} onChange={(e) => handleInputChange("problemDescription", e.target.value)} className="bg-gray-700 border-gray-600 text-white" rows={3} placeholder="Describe the issue..." required />
+              <div className="flex justify-between items-center">
+                <h3 className="text-lg font-medium text-white">Products for Service</h3>
+                <Combobox key={comboboxKey} value="" onChange={handleAddProduct}
+                  options={availableProducts.map(p => ({ value: p.id, label: `${p.name} - ${p.model} (${p.companyName})` }))}
+                  placeholder="Search to add a product..." emptyText="No products found." />
               </div>
-              <div className="flex items-center space-x-2">
-                <Checkbox id="inWarranty" checked={formData.inWarranty} onCheckedChange={(checked) => handleInputChange("inWarranty", checked as boolean)} className="border-gray-600" />
-                <Label htmlFor="inWarranty" className="text-white">Product is in warranty</Label>
-              </div>
-
-              {/* **NEW**: Bill Reference and Upload Section */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="billReferenceNo" className="text-white">Bill Reference No. (Optional)</Label>
-                  <Input id="billReferenceNo" value={formData.billReferenceNo} onChange={(e) => handleInputChange("billReferenceNo", e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="billImage" className="text-white">Upload Bill (Optional)</Label>
-                  <div className="flex items-center space-x-2">
-                    <Label htmlFor="billImage" className="flex-1 cursor-pointer">
-                      <div className="flex items-center justify-center w-full px-3 py-2 text-sm text-gray-300 bg-gray-700 border border-gray-600 rounded-md hover:bg-gray-600">
-                        {uploading ? "Uploading..." : (fileName ? <CheckCircle className="h-4 w-4 mr-2 text-green-400" /> : <Upload className="h-4 w-4 mr-2" />)}
-                        {uploading ? "Please wait..." : (fileName || "Choose a file")}
+              {servicedProducts.length === 0 && <p className="text-center text-gray-400 py-4">No products added yet.</p>}
+              <div className="space-y-4">
+                {servicedProducts.map((product) => (
+                  <div key={product.clientId} className="bg-gray-700/50 p-4 rounded-lg border border-gray-600 space-y-4">
+                    <div className="flex justify-between items-start">
+                      <div>
+                        <p className="font-semibold text-white">{product.productName} - {product.model}</p>
+                        <p className="text-sm text-gray-400">{product.companyName}</p>
                       </div>
-                    </Label>
-                    <Input id="billImage" type="file" accept="image/*" onChange={handleFileChange} className="hidden" />
+                      <Button type="button" variant="ghost" size="icon" className="text-red-500 hover:bg-red-900/50" onClick={() => handleRemoveProduct(product.clientId)}><Trash2 className="h-4 w-4" /></Button>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      <div className="space-y-2"><Label className="text-white">Quantity *</Label><Input type="number" min="1" value={product.quantity} onChange={(e) => handleProductUpdate(product.clientId, 'quantity', e.target.value)} className="bg-gray-700 border-gray-600 text-white" required /></div>
+                      <div className="space-y-2"><Label className="text-white">Purchase Date *</Label><Input type="date" value={product.purchaseDate} onChange={(e) => handleProductUpdate(product.clientId, 'purchaseDate', e.target.value)} className="bg-gray-700 border-gray-600 text-white" required /></div>
+                      <div className="flex items-end pb-2"><div className="flex items-center space-x-2"><Checkbox checked={product.inWarranty} onCheckedChange={(c) => handleProductUpdate(product.clientId, 'inWarranty', c)} /><Label className="text-white">In Warranty</Label></div></div>
+                    </div>
+                    <div className="space-y-2">
+                      <Label className="text-white">Serial Numbers *</Label>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                        {product.serialNumbers.map((sn, snIndex) => (
+                          <Input key={snIndex} value={sn} onChange={(e) => handleSerialNumberChange(product.clientId, snIndex, e.target.value)} placeholder={`Serial Number ${snIndex + 1}`} className="bg-gray-700 border-gray-600 text-white" required />
+                        ))}
+                      </div>
+                    </div>
                   </div>
-                </div>
+                ))}
               </div>
+            </div>
 
-              {!formData.inWarranty && selectedProduct && (
-                <div className="bg-red-900/20 border border-red-600 p-4 rounded-lg">
-                  <h4 className="text-red-400 font-medium mb-2">Out of Warranty Service</h4>
-                  <p className="text-gray-300 text-sm">Estimated service charge: <strong className="text-xl">₹{selectedProduct.serviceCharge}</strong></p>
-                </div>
+            <div className="space-y-4 p-4 border border-gray-700 rounded-lg">
+              <h3 className="text-lg font-medium text-white">Issue & Bill Details</h3>
+              <div className="space-y-2"><Label htmlFor="problem" className="text-white">Problem Description *</Label><Textarea id="problem" value={problemDescription} onChange={(e) => setProblemDescription(e.target.value)} className="bg-gray-700 border-gray-600 text-white" rows={3} placeholder="Describe the issue for all products..." required /></div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-2"><Label htmlFor="billReferenceNo" className="text-white">Bill Reference No. (Optional)</Label><Input id="billReferenceNo" value={billReferenceNo} onChange={(e) => setBillReferenceNo(e.target.value)} className="bg-gray-700 border-gray-600 text-white" /></div>
+                <div className="space-y-2"><Label className="text-white">Upload Bill (Optional)</Label><div className="flex items-center space-x-2"><Label htmlFor="billImage" className="flex-1 cursor-pointer"><div className="flex items-center justify-center w-full px-3 py-2 text-sm text-gray-300 bg-gray-700 border border-gray-600 rounded-md hover:bg-gray-600">{uploading ? "Uploading..." : (fileName ? <CheckCircle className="h-4 w-4 mr-2 text-green-400" /> : <Upload className="h-4 w-4 mr-2" />)}{uploading ? "Please wait..." : (fileName || "Choose a file")}</div></Label><Input id="billImage" type="file" accept="image/*" onChange={handleFileChange} className="hidden" /></div></div>
+              </div>
+              {totalEstimatedCost > 0 && (
+                <div className="bg-red-900/20 border border-red-600 p-4 rounded-lg"><h4 className="text-red-400 font-medium mb-2">Out of Warranty Service</h4><p className="text-gray-300 text-sm">Total estimated service charge: <strong className="text-xl">₹{totalEstimatedCost}</strong></p></div>
               )}
             </div>
 
             <div className="flex justify-end space-x-4 pt-4">
               <Button type="button" variant="outline" onClick={onClose} className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">Cancel</Button>
-              <Button type="submit" disabled={loading || uploading || !selectedProduct} className="bg-red-600 hover:bg-red-700">
-                {loading ? "Creating..." : "Create Service Request"}
-              </Button>
+              <Button type="submit" disabled={loading || uploading || servicedProducts.length === 0} className="bg-red-600 hover:bg-red-700">{loading ? "Creating..." : "Create Service Request"}</Button>
             </div>
           </form>
         </CardContent>
