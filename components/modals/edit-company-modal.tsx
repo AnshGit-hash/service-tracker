@@ -1,0 +1,112 @@
+"use client"
+
+import type React from "react"
+import { useState } from "react"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { X } from "lucide-react"
+import { useToast } from "@/hooks/use-toast"
+
+interface Company {
+    id: string
+    name: string
+    address: string
+    contact: string
+    email: string
+    website?: string
+}
+
+interface EditCompanyModalProps {
+    company: Company;
+    onClose: () => void
+    onSubmit: () => void
+}
+
+export function EditCompanyModal({ company, onClose, onSubmit }: EditCompanyModalProps) {
+    const { toast } = useToast()
+    const [formData, setFormData] = useState({
+        name: company.name,
+        address: company.address,
+        contact: company.contact,
+        email: company.email,
+        website: company.website || "",
+    })
+    const [loading, setLoading] = useState(false)
+
+    const handleInputChange = (field: string, value: string) => {
+        setFormData((prev) => ({ ...prev, [field]: value }))
+    }
+
+    const handleSubmit = async (e: React.FormEvent) => {
+        e.preventDefault()
+        setLoading(true)
+
+        try {
+            const response = await fetch(`/api/firm-admin/companies/${company.id}`, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(formData),
+            })
+
+            if (response.ok) {
+                onSubmit()
+                toast({ title: "Company Updated", description: `${formData.name} has been updated successfully.` })
+            } else {
+                const errorData = await response.json();
+                throw new Error(errorData.error || "Failed to update company")
+            }
+        } catch (error: any) {
+            toast({ title: "Error", description: error.message, variant: "destructive" })
+        } finally {
+            setLoading(false)
+        }
+    }
+
+    return (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+            <Card className="w-full max-w-lg bg-gray-800 border-gray-700">
+                <CardHeader>
+                    <div className="flex justify-between items-center">
+                        <div>
+                            <CardTitle className="text-white">Edit Company</CardTitle>
+                            <CardDescription className="text-gray-400">Update details for {company.name}</CardDescription>
+                        </div>
+                        <Button variant="ghost" size="sm" onClick={onClose} className="text-white hover:bg-gray-700">
+                            <X className="h-4 w-4" />
+                        </Button>
+                    </div>
+                </CardHeader>
+                <CardContent>
+                    <form onSubmit={handleSubmit} className="space-y-4">
+                        <div className="space-y-2">
+                            <Label htmlFor="name" className="text-white">Company Name *</Label>
+                            <Input id="name" value={formData.name} onChange={(e) => handleInputChange("name", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
+                        </div>
+                        <div className="space-y-2">
+                            <Label htmlFor="email" className="text-white">Email *</Label>
+                            <Input id="email" type="email" value={formData.email} onChange={(e) => handleInputChange("email", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
+                        </div>
+                        <div className="space-y-2">
+                            <Label htmlFor="contact" className="text-white">Contact</Label>
+                            <Input id="contact" value={formData.contact} onChange={(e) => handleInputChange("contact", e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
+                        </div>
+                        <div className="space-y-2">
+                            <Label htmlFor="address" className="text-white">Address</Label>
+                            <Input id="address" value={formData.address} onChange={(e) => handleInputChange("address", e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
+                        </div>
+                        <div className="space-y-2">
+                            <Label htmlFor="website" className="text-white">Website</Label>
+                            <Input id="website" value={formData.website} onChange={(e) => handleInputChange("website", e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
+                        </div>
+                        <div className="flex justify-end space-x-4 pt-4">
+                            <Button type="button" variant="outline" onClick={onClose} className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">Cancel</Button>
+                            <Button type="submit" disabled={loading} className="bg-red-600 hover:bg-red-700">{loading ? "Saving..." : "Save Changes"}</Button>
+                        </div>
+                    </form>
+                </CardContent>
+            </Card>
+        </div>
+    )
+}
