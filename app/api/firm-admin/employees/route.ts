@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { ObjectId } from "mongodb";
+import bcrypt from "bcrypt";
 import { verifyJwtToken } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/mongodb";
 
@@ -58,7 +59,7 @@ export async function GET(request: NextRequest) {
       ...emp,
       id: emp._id.toString(),
       username: emp.name.toLowerCase().replace(/\s/g, ''), // Create a username for display
-      status: "active", // Default status
+      status: emp.status || "active", // Include status, default to active
       createdAt: emp.createdAt || new Date(),
     }));
 
@@ -88,13 +89,15 @@ export async function POST(request: NextRequest) {
       }
   
       const { db } = await connectToDatabase();
+      const hashedPassword = await bcrypt.hash(password, 10);
   
       const newEmployee = {
         name,
         email,
-        password, // In a real app, this password MUST be hashed.
+        password: hashedPassword,
         phone: phone || '',
         role: 'employee',
+        status: 'active', // Default status
         firmId: new ObjectId(firmId as string),
         createdAt: new Date(),
       };
@@ -105,7 +108,6 @@ export async function POST(request: NextRequest) {
       const { password: _, ...createdEmployee } = {
         id: result.insertedId.toString(),
         ...newEmployee,
-        status: "active",
         username: newEmployee.name.toLowerCase().replace(/\s/g, ''),
       };
   

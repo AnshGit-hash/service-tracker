@@ -1,11 +1,12 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { ObjectId } from "mongodb";
+import bcrypt from "bcrypt";
 import { verifyJwtToken } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/mongodb";
 
 /**
- * Middleware to verify the JWT and check for 'masterAdmin' role.
- */
+ * Middleware to verify the JWT and check for 'masterAdmin' role.
+ */
 async function verifyMasterAdmin(request: NextRequest) {
  const tokenCookie = request.cookies.get("token");
  if (!tokenCookie) {
@@ -24,8 +25,8 @@ async function verifyMasterAdmin(request: NextRequest) {
 
 
 /**
- * GET handler to fetch all firm admins.
- */
+ * GET handler to fetch all firm admins.
+ */
 export async function GET(request: NextRequest) {
  const authError = await verifyMasterAdmin(request);
  if (authError) {
@@ -58,9 +59,9 @@ export async function GET(request: NextRequest) {
      email: 1,
      phone: 1,
      role: 1,
+     status: 1, // Include the status field
      firmId: { $ifNull: [{ $toString: '$firmId' }, null] },
      firmName: { $ifNull: ['$firmDetails.name', 'N/A'] },
-     status: { $literal: 'active' },
      createdAt: { $ifNull: ["$createdAt", new Date()] },
     }
    }]
@@ -79,69 +80,62 @@ export async function GET(request: NextRequest) {
 }
 
 /**
- * POST handler to create a new firm admin.
- */
+ * POST handler to create a new firm admin.
+ */
 export async function POST(request: NextRequest) {
   const authError = await verifyMasterAdmin(request);
   if (authError) {
-   return authError;
+    return authError;
   }
  
   try {
-   const { name, email, password, phone, firmId } = await request.json();
+    const { name, email, password, phone, firmId } = await request.json();
  
-   if (!name || !email || !password || !firmId) {
-    return NextResponse.json({ error: "Name, email, password, and firm are required." }, { status: 400 });
-   }
+    if (!name || !email || !password || !firmId) {
+     return NextResponse.json({ error: "Name, email, password, and firm are required." }, { status: 400 });
+    }
  
-   const { db } = await connectToDatabase();
+    const { db } = await connectToDatabase();
  
-   const firm = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
-   if (!firm) {
-    return NextResponse.json({ error: "The selected firm does not exist." }, { status: 404 });
-   }
+    const firm = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
+    if (!firm) {
+     return NextResponse.json({ error: "The selected firm does not exist." }, { status: 404 });
+    }
 
-      // **FIXED HERE**: This check was preventing the creation of new admins for firms that already had one.
-      // I have removed it. Now, creating a new admin for a firm will simply update the firm's adminId.
-      /*
-      if (firm.adminId) {
-        return NextResponse.json({ error: "This firm already has an administrator assigned." }, { status: 409 });
-      }
-      */
+    const hashedPassword = await bcrypt.hash(password, 10);
  
-   const newUser = {
-    name,
-    email,
-    password, // IMPORTANT: Hash passwords in a real app!
-    phone: phone || '',
-    role: 'firmAdmin',
-    firmId: new ObjectId(firmId),
-    createdAt: new Date(),
-   };
+    const newUser = {
+     name,
+     email,
+     password: hashedPassword,
+     phone: phone || '',
+     role: 'firmAdmin',
+     status: 'active', // Default status
+     firmId: new ObjectId(firmId),
+     createdAt: new Date(),
+    };
  
   const result = await db.collection('users').insertOne(newUser);
   const newAdminId = result.insertedId;
 
-     // This will now update the adminId, even if one already exists.
   await db.collection('firms').updateOne(
    { _id: new ObjectId(firmId) },
-    { $set: { adminId: newAdminId } }
+   { $set: { adminId: newAdminId } }
   );
 
- const createdAdmin = {
+  const { password: _, ...createdAdmin } = {
     id: newAdminId.toString(),
     ...newUser,
     firmName: firm.name,
-    status: "active",
-   };
+  };
  
-   return NextResponse.json(createdAdmin, { status: 201 });
+    return NextResponse.json(createdAdmin, { status: 201 });
  
   } catch (error) {
-   console.error("Failed to create firm admin:", error);
-   if (typeof error === 'object' && error !== null && 'code' in error && (error as any).code === 11000) {
-    return NextResponse.json({ error: "A user with this email already exists." }, { status: 409 });
- }
- return NextResponse.json({ error: "An internal server error occurred." }, { status: 500 });
+    console.error("Failed to create firm admin:", error);
+    if (typeof error === 'object' && error !== null && 'code' in error && (error as any).code === 11000) {
+     return NextResponse.json({ error: "A user with this email already exists." }, { status: 409 });
+  }
+  return NextResponse.json({ error: "An internal server error occurred." }, { status: 500 });
 }
- }
+}
