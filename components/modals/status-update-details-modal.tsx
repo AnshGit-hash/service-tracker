@@ -5,12 +5,11 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Textarea } from "@/components/ui/textarea"
+import { Textarea } from "@/components/ui/textarea" // **NEW**: Added Textarea import
 import { X, Plus, Trash2 } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import { Combobox } from "@/components/ui/combobox"
 
-// **MODIFIED**: Added 'closed' status
 type ServiceStatus =
     | "in_for_service"
     | "gone_for_service"
@@ -27,6 +26,11 @@ interface StatusUpdateDetailsModalProps {
     onClose: () => void;
     onSubmit: () => void;
 }
+
+const createLabel = (key: string) => {
+    const result = key.replace(/([A-Z])/g, ' $1');
+    return result.charAt(0).toUpperCase() + result.slice(1);
+};
 
 export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onClose, onSubmit }: StatusUpdateDetailsModalProps) {
     const { toast } = useToast()
@@ -76,7 +80,6 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
         setLoading(true)
-
         const finalDetails = { ...details };
         customFields.forEach(field => {
             if (field.key) { finalDetails[field.key] = field.value; }
@@ -84,22 +87,18 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
 
         try {
             const statusInCamelCase = newStatus.replace(/_([a-z])/g, g => g[1].toUpperCase());
-
             const response = await fetch(`/api/employee/service-requests/${serviceId}`, {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ status: statusInCamelCase, details: finalDetails }),
             })
-
             if (!response.ok) {
                 const errorData = await response.json();
                 throw new Error(errorData.error || "Failed to update status.");
             }
-
             toast({ title: "Success", description: "Service request has been updated." });
             onSubmit();
             onClose();
-
         } catch (error: any) {
             toast({ title: "Error", description: error.message, variant: "destructive" });
         } finally {
@@ -107,32 +106,44 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
         }
     }
 
+    // **REWRITTEN**: This function now renders dynamic fields if suggestions exist,
+    // otherwise it falls back to a predefined static form for each status.
     const renderFormFields = () => {
+        const predefinedFields = Object.keys(suggestions);
+
+        if (predefinedFields.length > 0) {
+            return (
+                <div className="space-y-4">
+                    {predefinedFields.map(key => (
+                        <div key={key} className="space-y-2">
+                            <Label htmlFor={key} className="text-white">{createLabel(key)} *</Label>
+                            <Combobox
+                                value={details[key] || ""}
+                                onChange={(value) => handleInputChange(key, value)}
+                                options={(suggestions[key] || []).map(s => ({ value: s, label: s }))}
+                                placeholder={`Type or select ${createLabel(key).toLowerCase()}`}
+                                emptyText={`No saved ${key}s. Type to add a new one.`}
+                            />
+                        </div>
+                    ))}
+                </div>
+            );
+        }
+
+        // Fallback to static fields if no suggestions are found
         switch (newStatus) {
             case "gone_for_service":
                 return (
                     <div className="space-y-2">
                         <Label htmlFor="address" className="text-white">Service Center Address *</Label>
-                        <Combobox
-                            value={details.address || ""}
-                            onChange={(value) => handleInputChange("address", value)}
-                            options={(suggestions.address || []).map(s => ({ value: s, label: s }))}
-                            placeholder="Type or select an address"
-                            emptyText="No saved addresses. Type to add a new one."
-                        />
+                        <Textarea id="address" value={details.address || ""} onChange={(e) => handleInputChange("address", e.target.value)} placeholder="Enter the service center address" className="bg-gray-700 border-gray-600 text-white" required />
                     </div>
                 );
             case "in_house_repair":
                 return (
                     <div className="space-y-2">
                         <Label htmlFor="engineerName" className="text-white">Assigned Engineer Name *</Label>
-                        <Combobox
-                            value={details.engineerName || ""}
-                            onChange={(value) => handleInputChange("engineerName", value)}
-                            options={(suggestions.engineerName || []).map(s => ({ value: s, label: s }))}
-                            placeholder="Type or select a name"
-                            emptyText="No saved engineers. Type to add a new one."
-                        />
+                        <Input id="engineerName" value={details.engineerName || ""} onChange={(e) => handleInputChange("engineerName", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
                     </div>
                 );
             case "back_from_service":
@@ -162,7 +173,6 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
                         <Textarea id="reason" value={details.reason || ""} onChange={(e) => handleInputChange("reason", e.target.value)} placeholder="e.g., Liquid damage, physical damage not covered." className="bg-gray-700 border-gray-600 text-white" required />
                     </div>
                 );
-            // **NEW**: Added case for the 'closed' status
             case "closed":
                 return (
                     <div className="space-y-2">
@@ -193,6 +203,10 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
                     <form onSubmit={handleSubmit} className="space-y-6">
                         {renderFormFields()}
                         <div className="space-y-4">
+                            <div className="relative">
+                                <div className="absolute inset-0 flex items-center"><span className="w-full border-t border-gray-600"></span></div>
+                                <div className="relative flex justify-center text-xs uppercase"><span className="bg-gray-800 px-2 text-gray-400">Or Add Custom Details</span></div>
+                            </div>
                             {customFields.map((field, index) => (
                                 <div key={index} className="flex items-end gap-2">
                                     <div className="flex-1 space-y-2">

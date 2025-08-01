@@ -44,22 +44,13 @@ export async function PUT(request: NextRequest, { params }: { params: { id: stri
     const productResult = await db.collection("products").updateOne(
       { _id: new ObjectId(id), firmId: new ObjectId(firmId as string) },
       {
-        $set: { name, modelNo, category, warranty: warranty || 12 },
+        $set: { name, modelNo, category,serviceCharge: serviceCharge || 0, warranty: warranty || 12 },
       }
     );
 
     if (productResult.matchedCount === 0) {
       return NextResponse.json({ error: "Product not found or access denied." }, { status: 404 });
     }
-
-    // Update the associated estimate document
-    await db.collection("estimates").updateOne(
-      { productId: new ObjectId(id) },
-      {
-        $set: { serviceCharge: serviceCharge || 0 },
-      },
-      { upsert: true } // Create an estimate if one doesn't exist
-    );
 
     return NextResponse.json({ message: "Product updated successfully." }, { status: 200 });
   } catch (error) {

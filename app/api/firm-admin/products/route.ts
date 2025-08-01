@@ -59,18 +59,7 @@ export async function GET(request: NextRequest) {
         }
       },
       {
-          $lookup: {
-              from: 'estimates',
-              localField: '_id',
-              foreignField: 'productId',
-              as: 'estimateDetails'
-          }
-      },
-      {
         $unwind: { path: "$companyDetails", preserveNullAndEmptyArrays: true }
-      },
-      {
-          $unwind: { path: "$estimateDetails", preserveNullAndEmptyArrays: true }
       },
       {
         $project: {
@@ -81,7 +70,7 @@ export async function GET(request: NextRequest) {
           companyId: { $ifNull: [{ $toString: '$companyId' }, null] },
           companyName: { $ifNull: ['$companyDetails.name', 'N/A'] },
           firmId: { $toString: '$firmId' },
-          serviceCharge: { $ifNull: ['$estimateDetails.serviceCharge', 0] },
+           serviceCharge: { $ifNull: ['$serviceCharge', 0] },
           warranty: 12 // This is a placeholder, adjust as needed
         }
       }
@@ -132,6 +121,7 @@ export async function POST(request: NextRequest) {
         modelNo,
         category,
         warranty,
+        serviceCharge: serviceCharge || 0,
         // FIX: Cast IDs to string before creating ObjectId
         companyId: new ObjectId(companyId as string),
         firmId: new ObjectId(firmId as string),
@@ -141,20 +131,13 @@ export async function POST(request: NextRequest) {
       const productResult = await db.collection('products').insertOne(newProduct);
       const newProductId = productResult.insertedId;
 
-      // Also create an estimate for this product
-      const newEstimate = {
-        productId: newProductId,
-        serviceCharge: serviceCharge || 0,
-        description: 'Standard service charge.', // Default description
-      };
-      await db.collection('estimates').insertOne(newEstimate);
   
       const createdProduct = {
         id: newProductId.toString(),
         ...newProduct,
         model: newProduct.modelNo,
         companyName: company.name,
-        serviceCharge: newEstimate.serviceCharge,
+        serviceCharge: newProduct.serviceCharge,
         warrantyPeriod: 12
       };
   

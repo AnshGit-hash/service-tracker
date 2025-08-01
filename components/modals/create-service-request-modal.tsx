@@ -23,7 +23,6 @@ interface ServicedProduct {
   serviceCharge: number; quantity: number; serialNumbers: string[]; purchaseDate: string; inWarranty: boolean;
 }
 
-// **MODIFIED**: Dealer interface now includes all contact fields
 interface Dealer {
   id: string;
   name: string;
@@ -74,7 +73,6 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
 
   const fetchDealers = async () => {
     try {
-      // This API should now fetch from your 'dealers' collection
       const response = await fetch(`/api/firm-admin/dealers`);
       if (response.ok) setAllDealers(await response.json());
     } catch (error) {
@@ -82,7 +80,6 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
     }
   }
 
-  // **NEW**: Handler to populate form when a dealer is selected
   const handleDealerSelect = (dealerId: string) => {
     setSelectedDealerId(dealerId);
     if (!dealerId) {
@@ -100,10 +97,16 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
     }
   };
 
-  const availableProducts = useMemo(() => {
-    if (!selectedCompanyId) { return allProducts; }
-    return allProducts.filter(p => p.companyId === selectedCompanyId);
-  }, [allProducts, selectedCompanyId]);
+  const productOptions = useMemo(() => {
+    const selectedProductIds = new Set(servicedProducts.map(p => p.productId));
+    const companyFilteredProducts = selectedCompanyId
+      ? allProducts.filter(p => p.companyId === selectedCompanyId)
+      : allProducts;
+
+    return companyFilteredProducts
+      .filter(p => !selectedProductIds.has(p.id))
+      .map(p => ({ value: p.id, label: `${p.name} - ${p.model} (${p.companyName})` }));
+  }, [allProducts, servicedProducts, selectedCompanyId]);
 
   const handleAddProduct = (productId: string) => {
     const product = allProducts.find(p => p.id === productId);
@@ -171,7 +174,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
       const response = await fetch("/api/upload", { method: "POST", body: formData });
       const result = await response.json();
       if (response.ok) {
-        setBillImageUrl(result.fileUrl);
+        setBillImageUrl(result.dataUri);
         toast({ title: "Success", description: "Bill image uploaded." });
       } else { throw new Error(result.error || "Upload failed"); }
     } catch (error: any) {
@@ -257,8 +260,8 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
                 <div className="space-y-2 pb-4">
                   <Label htmlFor="dealerId" className="text-white">Select Dealer *</Label>
                   <Combobox
-                    value={selectedDealerId}
-                    onChange={handleDealerSelect}
+                    value={selectedDealerId} // **FIXED**: Bind to the ID
+                    onChange={handleDealerSelect} // **FIXED**: Use onChange
                     options={allDealers.map(d => ({ value: d.id, label: d.name }))}
                     placeholder="Search and select a dealer to auto-fill details"
                     emptyText="No dealers found."
@@ -277,7 +280,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
               <div className="flex justify-between items-center">
                 <h3 className="text-lg font-medium text-white">Products for Service</h3>
                 <Combobox key={comboboxKey} value="" onChange={handleAddProduct}
-                  options={availableProducts.map(p => ({ value: p.id, label: `${p.name} - ${p.model} (${p.companyName})` }))}
+                  options={productOptions}
                   placeholder="Search to add a product..." emptyText="No products found." />
               </div>
               {servicedProducts.length === 0 && <p className="text-center text-gray-400 py-4">No products added yet.</p>}
@@ -288,6 +291,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
                       <div>
                         <p className="font-semibold text-white">{product.productName} - {product.model}</p>
                         <p className="text-sm text-gray-400">{product.companyName}</p>
+                        <p className="text-sm text-gray-400">Service Charge: {product.serviceCharge.toLocaleString('en-IN', { style: 'currency', currency: 'INR' })}</p>
                       </div>
                       <Button type="button" variant="ghost" size="icon" className="text-red-500 hover:bg-red-900/50" onClick={() => handleRemoveProduct(product.clientId)}><Trash2 className="h-4 w-4" /></Button>
                     </div>
@@ -317,7 +321,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
                 <div className="space-y-2"><Label className="text-white">Upload Bill (Optional)</Label><div className="flex items-center space-x-2"><Label htmlFor="billImage" className="flex-1 cursor-pointer"><div className="flex items-center justify-center w-full px-3 py-2 text-sm text-gray-300 bg-gray-700 border border-gray-600 rounded-md hover:bg-gray-600">{uploading ? "Uploading..." : (fileName ? <CheckCircle className="h-4 w-4 mr-2 text-green-400" /> : <Upload className="h-4 w-4 mr-2" />)}{uploading ? "Please wait..." : (fileName || "Choose a file")}</div></Label><Input id="billImage" type="file" accept="image/*" onChange={handleFileChange} className="hidden" /></div></div>
               </div>
               {totalEstimatedCost > 0 && (
-                <div className="bg-red-900/20 border border-red-600 p-4 rounded-lg"><h4 className="text-red-400 font-medium mb-2">Out of Warranty Service</h4><p className="text-gray-300 text-sm">Total estimated service charge: <strong className="text-xl">₹{totalEstimatedCost}</strong></p></div>
+                <div className="bg-red-900/20 border border-red-600 p-4 rounded-lg"><h4 className="text-red-400 font-medium mb-2">Out of Warranty Service</h4><p className="text-gray-300 text-sm">Total estimated service charge: <strong className="text-xl">{totalEstimatedCost.toLocaleString('en-IN', { style: 'currency', currency: 'INR' })}</strong></p></div>
               )}
             </div>
 

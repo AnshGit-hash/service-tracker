@@ -146,6 +146,7 @@ export async function GET(request: NextRequest) {
                 }
             }
         ]).toArray();
+        
 
         return NextResponse.json(requests);
 

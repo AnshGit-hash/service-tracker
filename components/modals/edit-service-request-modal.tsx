@@ -13,51 +13,34 @@ import { X, Trash2 } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import { Combobox } from "@/components/ui/combobox"
 
-// Interface for a product fetched from the DB
 interface Product {
-    id: string
-    name: string
-    model: string
-    companyId: string
-    companyName: string
-    serviceCharge: number
+    id: string; name: string; model: string; companyId: string; companyName: string; serviceCharge: number;
 }
 
 interface ServicedProduct {
-    clientId: string;
-    productId: string;
-    productName: string;
-    model: string;
-    companyId: string;
-    companyName: string;
-    serviceCharge: number;
-    quantity: number;
-    serialNumbers: string[];
-    purchaseDate: string;
-    inWarranty: boolean;
+    clientId: string; productId: string; productName: string; model: string; companyId: string; companyName: string;
+    serviceCharge: number; quantity: number; serialNumbers: string[]; purchaseDate: string; inWarranty: boolean;
 }
 
 interface Dealer {
     id: string;
     name: string;
+    email: string;
+    phone: string;
+    address: string;
 }
 
 interface ServiceRequestForEdit {
     id: string;
     requesterType: 'customer' | 'dealer';
     requesterInfo: {
-        name?: string;
-        phone?: string;
-        address?: string;
-        dealerId?: string;
-        email?: string;
+        name?: string; phone?: string; address?: string; dealerId?: string; email?: string;
     };
     servicedProducts: Omit<ServicedProduct, 'clientId'>[];
     problemDescription: string;
     billReferenceNo?: string | null;
     estimatedCost?: number | null;
 }
-
 
 interface EditServiceRequestModalProps {
     service: ServiceRequestForEdit;
@@ -91,7 +74,6 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
     const [billReferenceNo, setBillReferenceNo] = useState(service.billReferenceNo || "");
     const [estimatedCost, setEstimatedCost] = useState<string>(service.estimatedCost?.toString() || "");
 
-
     const [selectedCompanyId, setSelectedCompanyId] = useState<string | null>(
         service.servicedProducts.length > 0 ? service.servicedProducts[0].companyId : null
     );
@@ -103,34 +85,20 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
         fetchDealers();
     }, []);
 
-    // **NEW**: A memoized value to check if any product is out of warranty.
     const isAnyProductOutOfWarranty = useMemo(() => {
         return servicedProducts.some(p => !p.inWarranty);
     }, [servicedProducts]);
 
-    // **NEW**: A memoized value to perform comprehensive form validation.
     const isFormValid = useMemo(() => {
-        if (requesterType === 'customer' && (!customerInfo.name.trim() || !customerInfo.phone.trim() || !customerInfo.address.trim())) {
-            return false;
-        }
-        if (requesterType === 'dealer' && !selectedDealerId) {
-            return false;
-        }
-        if (!problemDescription.trim()) {
-            return false;
-        }
-        if (servicedProducts.length === 0) {
-            return false;
-        }
-        // Check that all serial numbers for all products are filled
+        if (requesterType === 'customer' && (!customerInfo.name.trim() || !customerInfo.phone.trim() || !customerInfo.address.trim())) { return false; }
+        if (requesterType === 'dealer' && !selectedDealerId) { return false; }
+        if (!problemDescription.trim()) { return false; }
+        if (servicedProducts.length === 0) { return false; }
         for (const product of servicedProducts) {
-            if (product.serialNumbers.length === 0 || product.serialNumbers.some(sn => !sn.trim())) {
-                return false;
-            }
+            if (product.serialNumbers.length === 0 || product.serialNumbers.some(sn => !sn.trim())) { return false; }
         }
         return true;
     }, [requesterType, customerInfo, selectedDealerId, problemDescription, servicedProducts]);
-
 
     const fetchProducts = async () => {
         try {
@@ -143,17 +111,38 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
         try {
             const response = await fetch(`/api/firm-admin/dealers`);
             if (response.ok) setAllDealers(await response.json());
-            else setAllDealers([{ id: 'dealer1', name: 'Example Dealer One' }, { id: 'dealer2', name: 'Example Dealer Two' }]);
         } catch (error) {
             console.error("Error fetching dealers:", error);
-            setAllDealers([{ id: 'dealer1', name: 'Example Dealer One' }, { id: 'dealer2', name: 'Example Dealer Two' }]);
         }
     };
 
-    const availableProducts = useMemo(() => {
-        if (!selectedCompanyId) return allProducts;
-        return allProducts.filter(p => p.companyId === selectedCompanyId);
-    }, [allProducts, selectedCompanyId]);
+    const handleDealerSelect = (dealerId: string) => {
+        setSelectedDealerId(dealerId);
+        if (!dealerId) {
+            setCustomerInfo({ name: "", phone: "", email: "", address: "" });
+            return;
+        }
+        const selectedDealer = allDealers.find(d => d.id === dealerId);
+        if (selectedDealer) {
+            setCustomerInfo({
+                name: selectedDealer.name,
+                phone: selectedDealer.phone,
+                email: selectedDealer.email,
+                address: selectedDealer.address,
+            });
+        }
+    };
+
+    const productOptions = useMemo(() => {
+        const selectedProductIds = new Set(servicedProducts.map(p => p.productId));
+        const companyFilteredProducts = selectedCompanyId
+            ? allProducts.filter(p => p.companyId === selectedCompanyId)
+            : allProducts;
+
+        return companyFilteredProducts
+            .filter(p => !selectedProductIds.has(p.id))
+            .map(p => ({ value: p.id, label: `${p.name} - ${p.model} (${p.companyName})` }));
+    }, [allProducts, servicedProducts, selectedCompanyId]);
 
     const handleAddProduct = (productId: string) => {
         const product = allProducts.find(p => p.id === productId);
@@ -173,12 +162,10 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
             prevProducts.map(p => {
                 if (p.clientId === clientId) {
                     const updatedProduct = { ...p };
-
                     if (field === 'quantity') {
-                        const newQuantity = Math.max(1, Number(value) || 1); // Quantity should be at least 1
+                        const newQuantity = Math.max(1, Number(value) || 1);
                         updatedProduct.quantity = newQuantity;
                         const oldQuantity = updatedProduct.serialNumbers.length;
-
                         if (newQuantity > oldQuantity) {
                             updatedProduct.serialNumbers.push(...Array(newQuantity - oldQuantity).fill(''));
                         } else if (newQuantity < oldQuantity) {
@@ -223,7 +210,9 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
 
         const requestData = {
             requesterType,
-            requesterInfo: requesterType === 'customer' ? customerInfo : { dealerId: selectedDealerId },
+            requesterInfo: requesterType === 'customer'
+                ? customerInfo
+                : { ...customerInfo, dealerId: selectedDealerId },
             servicedProducts: servicedProducts.map(({ clientId, productName, model, companyId, companyName, serviceCharge, ...rest }) => rest),
             problemDescription,
             billReferenceNo,
@@ -267,19 +256,24 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                                 <div className="flex items-center space-x-2"><RadioGroupItem value="customer" id="r1-edit" /><Label htmlFor="r1-edit" className="text-white">Customer</Label></div>
                                 <div className="flex items-center space-x-2"><RadioGroupItem value="dealer" id="r2-edit" /><Label htmlFor="r2-edit" className="text-white">Dealer</Label></div>
                             </RadioGroup>
-                            {requesterType === 'customer' ? (
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                    <div className="space-y-2"><Label htmlFor="customerName-edit" className="text-white">Name *</Label><Input id="customerName-edit" value={customerInfo.name} onChange={(e) => setCustomerInfo(p => ({ ...p, name: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" required /></div>
-                                    <div className="space-y-2"><Label htmlFor="phone-edit" className="text-white">Phone *</Label><Input id="phone-edit" value={customerInfo.phone} onChange={(e) => setCustomerInfo(p => ({ ...p, phone: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" required /></div>
-                                    <div className="space-y-2"><Label htmlFor="email-edit" className="text-white">Email (Optional)</Label><Input id="email-edit" type="email" value={customerInfo.email} onChange={(e) => setCustomerInfo(p => ({ ...p, email: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" /></div>
-                                    <div className="space-y-2 md:col-span-2"><Label htmlFor="address-edit" className="text-white">Address *</Label><Textarea id="address-edit" value={customerInfo.address} onChange={(e) => setCustomerInfo(p => ({ ...p, address: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" rows={2} required /></div>
-                                </div>
-                            ) : (
-                                <div className="space-y-2">
+                            {requesterType === 'dealer' && (
+                                <div className="space-y-2 pb-4">
                                     <Label htmlFor="dealerId-edit" className="text-white">Select Dealer *</Label>
-                                    <Combobox value={selectedDealerId} onChange={setSelectedDealerId} options={allDealers.map(d => ({ value: d.id, label: d.name }))} placeholder="Search and select a dealer" emptyText="No dealers found." />
+                                    <Combobox
+                                        value={selectedDealerId} // **FIXED**: Bind to the ID
+                                        onChange={handleDealerSelect} // **FIXED**: Use onChange
+                                        options={allDealers.map(d => ({ value: d.id, label: d.name }))}
+                                        placeholder="Search and select a dealer"
+                                        emptyText="No dealers found."
+                                    />
                                 </div>
                             )}
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div className="space-y-2"><Label htmlFor="customerName-edit" className="text-white">Name *</Label><Input id="customerName-edit" value={customerInfo.name} onChange={(e) => setCustomerInfo(p => ({ ...p, name: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" required /></div>
+                                <div className="space-y-2"><Label htmlFor="phone-edit" className="text-white">Phone *</Label><Input id="phone-edit" value={customerInfo.phone} onChange={(e) => setCustomerInfo(p => ({ ...p, phone: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" required /></div>
+                                <div className="space-y-2"><Label htmlFor="email-edit" className="text-white">Email (Optional)</Label><Input id="email-edit" type="email" value={customerInfo.email} onChange={(e) => setCustomerInfo(p => ({ ...p, email: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" /></div>
+                                <div className="space-y-2 md:col-span-2"><Label htmlFor="address-edit" className="text-white">Address *</Label><Textarea id="address-edit" value={customerInfo.address} onChange={(e) => setCustomerInfo(p => ({ ...p, address: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" rows={2} required /></div>
+                            </div>
                         </div>
 
                         <div className="space-y-4 p-4 border border-gray-700 rounded-lg">
@@ -289,7 +283,7 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                                     key={comboboxKey}
                                     value=""
                                     onChange={handleAddProduct}
-                                    options={availableProducts.map(p => ({ value: p.id, label: `${p.name} - ${p.model} (${p.companyName})` }))}
+                                    options={productOptions} // **MODIFIED**: Use the filtered options
                                     placeholder="Search to add a product..."
                                     emptyText="No products found."
                                 />
@@ -298,7 +292,7 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                                 {servicedProducts.map((product) => (
                                     <div key={product.clientId} className="bg-gray-700/50 p-4 rounded-lg border border-gray-600 space-y-4">
                                         <div className="flex justify-between items-start">
-                                            <div><p className="font-semibold text-white">{product.productName} - {product.model}</p><p className="text-sm text-gray-400">{product.companyName}</p></div>
+                                            <div><p className="font-semibold text-white">{product.productName} - {product.model}</p><p className="text-sm text-gray-400">{product.companyName}</p><p className="text-sm text-gray-400">Service Charge: {product.serviceCharge.toLocaleString('en-IN', { style: 'currency', currency: 'INR' })}</p></div>
                                             <Button type="button" variant="ghost" size="icon" className="text-red-500 hover:bg-red-900/50" onClick={() => handleRemoveProduct(product.clientId)}><Trash2 className="h-4 w-4" /></Button>
                                         </div>
                                         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -327,7 +321,6 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                                     <Label htmlFor="billReferenceNo-edit" className="text-white">Bill Reference No. (Optional)</Label>
                                     <Input id="billReferenceNo-edit" value={billReferenceNo} onChange={(e) => setBillReferenceNo(e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
                                 </div>
-                                {/* **MODIFIED**: This field is now only shown if a product is out of warranty */}
                                 {isAnyProductOutOfWarranty && (
                                     <div className="space-y-2">
                                         <Label htmlFor="estimatedCost-edit" className="text-white">Estimated Cost (Optional)</Label>
@@ -346,7 +339,6 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
 
                         <div className="flex justify-end space-x-4 pt-4">
                             <Button type="button" variant="outline" onClick={onClose} className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">Cancel</Button>
-                            {/* **MODIFIED**: Button is disabled based on the new validation logic */}
                             <Button type="submit" disabled={!isFormValid || loading} className="bg-red-600 hover:bg-red-700 disabled:bg-gray-500 disabled:cursor-not-allowed">{loading ? "Saving..." : "Save Changes"}</Button>
                         </div>
                     </form>

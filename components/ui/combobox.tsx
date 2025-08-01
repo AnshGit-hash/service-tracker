@@ -9,49 +9,62 @@ import { cn } from "@/lib/utils"
 
 interface ComboboxProps {
     options: { value: string; label: string }[];
-    value: string;
-    onChange: (value: string) => void;
+    value: string; // This should be the ID
+    onChange: (value: string) => void; // This should be called with the ID
     placeholder?: string;
     emptyText?: string;
 }
 
 export function Combobox({ options, value, onChange, placeholder, emptyText }: ComboboxProps) {
     const [open, setOpen] = React.useState(false)
-    const [inputValue, setInputValue] = React.useState(value || "")
-    const [filteredOptions, setFilteredOptions] = React.useState(options);
 
-    // When the parent's value changes, update our internal input value
-    React.useEffect(() => {
-        setInputValue(value || "")
-    }, [value])
+    // Find the label of the currently selected value.
+    const selectedLabel = React.useMemo(() => {
+        return options.find(option => option.value === value)?.label || "";
+    }, [value, options]);
 
-    // Filter the options list based on what the user is typing
+    const [inputValue, setInputValue] = React.useState(selectedLabel);
+
+    // When the selected value from the parent changes, update the input text to show the label.
     React.useEffect(() => {
-        const lowercasedInput = inputValue.toLowerCase();
-        setFilteredOptions(
-            options.filter(option =>
-                option.label.toLowerCase().includes(lowercasedInput)
-            )
-        );
-    }, [inputValue, options]);
+        setInputValue(selectedLabel);
+    }, [selectedLabel]);
+
+    const handleSelect = (optionValue: string) => {
+        onChange(optionValue); // Send the ID back to the parent
+        setOpen(false);
+    }
 
     const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-        const text = e.target.value;
-        setInputValue(text);
-        onChange(text); // Allow free-form typing
+        setInputValue(e.target.value);
         if (!open) {
             setOpen(true);
         }
     }
 
-    const handleSelect = (optionValue: string) => {
-        onChange(optionValue);
-        setInputValue(optionValue);
-        setOpen(false);
+    const filteredOptions = React.useMemo(() => {
+        // If the input value exactly matches the selected label, show all options.
+        // Otherwise, filter based on what the user is typing.
+        if (inputValue === selectedLabel) {
+            return options;
+        }
+        const lowercasedInput = inputValue.toLowerCase();
+        return options.filter(option =>
+            option.label.toLowerCase().includes(lowercasedInput)
+        );
+    }, [inputValue, options, selectedLabel]);
+
+    // When the popover closes, if the input text doesn't match any option,
+    // reset it to the currently selected value's label.
+    const handleOpenChange = (isOpen: boolean) => {
+        if (!isOpen) {
+            setInputValue(selectedLabel);
+        }
+        setOpen(isOpen);
     }
 
     return (
-        <Popover open={open} onOpenChange={setOpen}>
+        <Popover open={open} onOpenChange={handleOpenChange}>
             <div className="relative">
                 <PopoverTrigger asChild>
                     <div className="relative">
@@ -60,7 +73,6 @@ export function Combobox({ options, value, onChange, placeholder, emptyText }: C
                             onChange={handleInputChange}
                             placeholder={placeholder}
                             className="w-full bg-gray-700 border-gray-600 text-white pr-10"
-                            // Open the popover when the user focuses the input
                             onFocus={() => setOpen(true)}
                         />
                         <Button
@@ -76,10 +88,8 @@ export function Combobox({ options, value, onChange, placeholder, emptyText }: C
                     </div>
                 </PopoverTrigger>
             </div>
-            {/* **FIXED HERE**: The z-index is set very high to ensure it appears above all other modals. */}
             <PopoverContent
                 className="w-[--radix-popover-trigger-width] p-0 bg-gray-800 border-gray-600 text-white z-[100]"
-                // This prevents the popover from stealing focus from the input inside it
                 onOpenAutoFocus={(e) => e.preventDefault()}
             >
                 <div className="max-h-60 overflow-y-auto">

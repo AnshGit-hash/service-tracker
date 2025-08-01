@@ -12,21 +12,17 @@ interface StatusUpdate {
     details: Record<string, any>;
 }
 
-// **NEW**: Define clear types for product data to ensure type safety
 interface ServicedProductInDB {
     productId: ObjectId;
     quantity: number;
     inWarranty: boolean;
-    // other fields if needed for comparison
 }
 
 interface ServicedProductFromClient {
     productId: string;
     quantity: number;
     inWarranty: boolean;
-    // other fields from the request body
 }
-
 
 // Helper to verify the user's token and role
 async function verifyUser(request: NextRequest) {
@@ -123,10 +119,6 @@ export async function GET(request: NextRequest, context: { params: { id: string 
     }
 }
 
-/**
- * **CORRECTED**: This PUT handler is now fully type-safe and performs a detailed,
- * field-by-field comparison to create a precise audit log.
- */
 export async function PUT(request: NextRequest, context: { params: { id: string } }) {
     const { decodedToken, error } = await verifyUser(request);
     if (error) { return error; }
@@ -183,7 +175,6 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
             const newEstimatedCost = estimatedCost ? Number(estimatedCost) : null;
             if (newEstimatedCost !== existingRequest.estimatedCost) { changes.estimatedCost = { from: existingRequest.estimatedCost || 0, to: newEstimatedCost || 0 }; }
 
-            // **FIXED**: Detailed comparison for the serviced products list with strong types
             const productChanges: string[] = [];
             const oldProducts: ServicedProductInDB[] = existingRequest.servicedProducts || [];
             const newProducts: ServicedProductFromClient[] = servicedProducts || [];
@@ -230,6 +221,7 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
                 requesterType,
                 requesterInfo: requesterType === 'dealer' ? { dealerId: new ObjectId(requesterInfo.dealerId) } : requesterInfo,
                 servicedProducts: servicedProducts.map((p: any) => ({
+                    ...p,
                     productId: new ObjectId(p.productId),
                     quantity: p.quantity,
                     serialNumbers: p.serialNumbers,
@@ -250,6 +242,32 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
             updateOperation.$set.updatedAt = new Date();
             await serviceRequestCollection.updateOne({ _id: new ObjectId(id as string) }, updateOperation);
         }
+
+        // --- START OF RESTORED LOGIC ---
+        // **RESTORED**: Learn from the input and update the company's common details
+        if (body.status && Object.keys(body.details).length > 0 && existingRequest.servicedProducts.length > 0) {
+            // Find the first product to identify the company
+            const firstProductId = existingRequest.servicedProducts[0].productId;
+            const product = await db.collection('products').findOne({ _id: firstProductId });
+
+            if (product && product.companyId) {
+                const companyUpdate: any = {};
+                for (const [key, value] of Object.entries(body.details)) {
+                    // Only save new, non-empty string values
+                    if (typeof value === 'string' && value.trim() !== '') {
+                        const fieldPath = `commonStatusDetails.${body.status}.${key}`;
+                        companyUpdate[fieldPath] = value;
+                    }
+                }
+                if (Object.keys(companyUpdate).length > 0) {
+                    await db.collection('companies').updateOne(
+                        { _id: product.companyId },
+                        { $addToSet: companyUpdate } // Use $addToSet to avoid duplicate entries
+                    );
+                }
+            }
+        }
+        // --- END OF RESTORED LOGIC ---
 
         return NextResponse.json({ message: "Update successful" });
 
