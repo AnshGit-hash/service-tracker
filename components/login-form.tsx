@@ -83,7 +83,7 @@ export function LoginForm() {
               {loading ? "Signing in..." : "Sign In"}
             </Button>
           </form>
-          <div className="mt-6 text-sm text-center text-gray-400">
+          {/* <div className="mt-6 text-sm text-center text-gray-400">
             <p className="font-semibold">Demo Accounts:</p>
             <ul className="list-disc list-inside text-left inline-block mt-2">
               <li><span className="font-medium">Master Admin:</span> master@app.com</li>
@@ -91,7 +91,7 @@ export function LoginForm() {
               <li><span className="font-medium">Employee:</span> employee@firm1.com</li>
               <li><span className="font-medium">Password for all:</span> password123</li>
             </ul>
-          </div>
+          </div> */}
         </CardContent>
       </Card>
     </div>
