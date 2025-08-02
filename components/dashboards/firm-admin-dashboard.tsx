@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Users, Package, Building2, UserCheck, Edit, Search, Eye, FileText } from "lucide-react"
+import { Plus, LogOut, Users, Package, Building2, Edit, Search, Eye, FileText } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Input } from "@/components/ui/input"
@@ -12,12 +12,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { CreateEmployeeModal } from "@/components/modals/create-employee-modal"
 import { CreateProductModal } from "@/components/modals/create-product-modal"
 import { CreateCompanyModal } from "@/components/modals/create-company-modal"
-import { CreateDealerModal } from "@/components/modals/create-dealer-modal"
 import { CreateServiceRequestModal } from "@/components/modals/create-service-request-modal"
 import { EditEmployeeModal } from "@/components/modals/edit-employee-modal"
 import { EditProductModal } from "@/components/modals/edit-product-modal"
 import { EditCompanyModal } from "@/components/modals/edit-company-modal"
-import { EditDealerModal } from "@/components/modals/edit-dealer-modal"
 import { EditServiceRequestModal } from "@/components/modals/edit-service-request-modal"
 import { ServiceDetailsModal } from "@/components/modals/service-details-modal"
 import { Badge } from "@/components/ui/badge"
@@ -26,7 +24,6 @@ import { Badge } from "@/components/ui/badge"
 interface Employee { id: string; name: string; email: string; phone: string; role: string; status: "active" | "inactive"; createdAt: string; }
 interface Product { id: string; name: string; model: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
-interface Dealer { id: string; name: string; email: string; phone: string; address: string; status: "active" | "inactive"; createdAt: string; }
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
 interface StatusUpdate { id: string; status: string; updatedAt: string; updatedBy: string; details: Record<string, any>; editedAt?: string; editedBy?: string; }
 interface ServicedProduct { productId: string; productName: string; model: string; companyId: string; companyName: string; serviceCharge: number; quantity: number; serialNumbers: string[]; purchaseDate: string; inWarranty: boolean; }
@@ -40,7 +37,6 @@ export function FirmAdminDashboard() {
   const [employees, setEmployees] = useState<Employee[]>([])
   const [products, setProducts] = useState<Product[]>([])
   const [companies, setCompanies] = useState<Company[]>([])
-  const [dealers, setDealers] = useState<Dealer[]>([]);
   const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>([]);
   const [filteredRequests, setFilteredRequests] = useState<ServiceRequest[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
@@ -50,18 +46,16 @@ export function FirmAdminDashboard() {
   const [showCreateEmployee, setShowCreateEmployee] = useState(false)
   const [showCreateProduct, setShowCreateProduct] = useState(false)
   const [showCreateCompany, setShowCreateCompany] = useState(false)
-  const [showCreateDealer, setShowCreateDealer] = useState(false);
   const [showCreateRequest, setShowCreateRequest] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [editingCompany, setEditingCompany] = useState<Company | null>(null);
-  const [editingDealer, setEditingDealer] = useState<Dealer | null>(null);
   const [editingService, setEditingService] = useState<ServiceRequest | null>(null);
   const [viewingService, setViewingService] = useState<ServiceRequest | null>(null);
 
   useEffect(() => {
     if (user?.firmId) {
-      fetchEmployees(); fetchProducts(); fetchCompanies(); fetchDealers(); fetchServiceRequests();
+      fetchEmployees(); fetchProducts(); fetchCompanies(); fetchServiceRequests();
     }
   }, [user])
 
@@ -84,7 +78,6 @@ export function FirmAdminDashboard() {
   const fetchEmployees = async () => { try { const res = await fetch(`/api/firm-admin/employees`); if (res.ok) setEmployees(await res.json()) } catch (e) { console.error(e) } }
   const fetchProducts = async () => { try { const res = await fetch(`/api/firm-admin/products`); if (res.ok) setProducts(await res.json()) } catch (e) { console.error(e) } }
   const fetchCompanies = async () => { try { const res = await fetch(`/api/firm-admin/companies`); if (res.ok) setCompanies(await res.json()) } catch (e) { console.error(e) } }
-  const fetchDealers = async () => { try { const res = await fetch(`/api/firm-admin/dealers`); if (res.ok) setDealers(await res.json()) } catch (e) { console.error(e) } };
   const fetchServiceRequests = async () => { try { const res = await fetch(`/api/employee/service-requests`); if (res.ok) setServiceRequests(await res.json()) } catch (e) { console.error(e) } };
 
   return (
@@ -102,10 +95,9 @@ export function FirmAdminDashboard() {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="grid grid-cols-1 md:grid-cols-5 gap-6 mb-8">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
           <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Service Requests</CardTitle><FileText className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{serviceRequests.length}</div><p className="text-xs text-gray-400">Total requests</p></CardContent></Card>
           <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Employees</CardTitle><Users className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{employees.length}</div><p className="text-xs text-gray-400">Active employees</p></CardContent></Card>
-          <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Dealers</CardTitle><UserCheck className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{dealers.length}</div><p className="text-xs text-gray-400">Registered dealers</p></CardContent></Card>
           <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Products</CardTitle><Package className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{products.length}</div><p className="text-xs text-gray-400">Serviceable products</p></CardContent></Card>
           <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Companies</CardTitle><Building2 className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{companies.length}</div><p className="text-xs text-gray-400">Partner companies</p></CardContent></Card>
         </div>
@@ -114,7 +106,6 @@ export function FirmAdminDashboard() {
           <TabsList className="bg-gray-800 border-gray-700">
             <TabsTrigger value="requests" className="data-[state=active]:bg-red-600">Service Requests</TabsTrigger>
             <TabsTrigger value="employees" className="data-[state=active]:bg-red-600">Employees</TabsTrigger>
-            <TabsTrigger value="dealers" className="data-[state=active]:bg-red-600">Dealers</TabsTrigger>
             <TabsTrigger value="products" className="data-[state=active]:bg-red-600">Products</TabsTrigger>
             <TabsTrigger value="companies" className="data-[state=active]:bg-red-600">Companies</TabsTrigger>
           </TabsList>
@@ -178,36 +169,6 @@ export function FirmAdminDashboard() {
             </div>
           </TabsContent>
 
-          <TabsContent value="dealers" className="space-y-6">
-            <div className="flex justify-between items-center">
-              <h2 className="text-xl font-semibold text-white">Dealers</h2>
-              <Button onClick={() => setShowCreateDealer(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Dealer</Button>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {dealers.map((dealer) => (
-                <Card key={dealer.id} className="bg-gray-800 border-gray-700 flex flex-col">
-                  <CardHeader>
-                    <div className="flex justify-between items-start">
-                      <div>
-                        <CardTitle className="text-white">{dealer.name}</CardTitle>
-                        <CardDescription className="text-gray-400">{dealer.email}</CardDescription>
-                      </div>
-                      <Badge variant={dealer.status === "active" ? "default" : "secondary"} className={dealer.status === "active" ? "bg-green-600" : "bg-gray-600"}>{dealer.status}</Badge>
-                    </div>
-                  </CardHeader>
-                  <CardContent className="flex-grow space-y-1">
-                    <p><strong>Phone:</strong> {dealer.phone}</p>
-                    <p><strong>Address:</strong> {dealer.address}</p>
-                    <p><strong>Added:</strong> {new Date(dealer.createdAt).toLocaleDateString()}</p>
-                  </CardContent>
-                  <div className="p-4 pt-0">
-                    <Button onClick={() => setEditingDealer(dealer)} variant="outline" className="w-full border-gray-600 text-white hover:bg-gray-700 bg-transparent"><Edit className="h-4 w-4 mr-2" />Edit Dealer</Button>
-                  </div>
-                </Card>
-              ))}
-            </div>
-          </TabsContent>
-
           <TabsContent value="products" className="space-y-6">
             <div className="flex justify-between items-center">
               <h2 className="text-xl font-semibold text-white">Products</h2>
@@ -246,13 +207,11 @@ export function FirmAdminDashboard() {
       {showCreateEmployee && (<CreateEmployeeModal onClose={() => setShowCreateEmployee(false)} onSubmit={() => { setShowCreateEmployee(false); fetchEmployees(); }} />)}
       {showCreateProduct && (<CreateProductModal companies={companies} onClose={() => setShowCreateProduct(false)} onSubmit={() => { setShowCreateProduct(false); fetchProducts(); }} />)}
       {showCreateCompany && (<CreateCompanyModal onClose={() => setShowCreateCompany(false)} onSubmit={() => { setShowCreateCompany(false); fetchCompanies(); }} />)}
-      {showCreateDealer && (<CreateDealerModal onClose={() => setShowCreateDealer(false)} onSubmit={() => { setShowCreateDealer(false); fetchDealers(); }} />)}
       {showCreateRequest && (<CreateServiceRequestModal onClose={() => setShowCreateRequest(false)} onSubmit={() => { setShowCreateRequest(false); fetchServiceRequests(); }} />)}
 
       {editingEmployee && (<EditEmployeeModal employee={editingEmployee} onClose={() => setEditingEmployee(null)} onSubmit={() => { setEditingEmployee(null); fetchEmployees(); }} />)}
       {editingProduct && (<EditProductModal product={editingProduct} onClose={() => setEditingProduct(null)} onSubmit={() => { setEditingProduct(null); fetchProducts(); }} />)}
       {editingCompany && (<EditCompanyModal company={editingCompany} onClose={() => setEditingCompany(null)} onSubmit={() => { setEditingCompany(null); fetchCompanies(); }} />)}
-      {editingDealer && (<EditDealerModal dealer={editingDealer} onClose={() => setEditingDealer(null)} onSubmit={() => { setEditingDealer(null); fetchDealers(); }} />)}
       {editingService && (<EditServiceRequestModal service={editingService} onClose={() => setEditingService(null)} onSubmit={() => { setEditingService(null); fetchServiceRequests(); }} />)}
       {viewingService && (<ServiceDetailsModal service={viewingService} onClose={() => setViewingService(null)} onStatusUpdate={() => { setViewingService(null); fetchServiceRequests(); }} />)}
     </div>

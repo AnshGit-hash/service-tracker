@@ -7,7 +7,7 @@ interface User {
   id: string
   name: string
   email: string
-  role: "masterAdmin" | "firmAdmin" | "employee"
+  role: "masterAdmin" | "firmAdmin" | "employee" | "dealer" | "customer"
   firmId?: string
   firmName?: string
   phone?: string

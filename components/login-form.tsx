@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useAuth } from "@/components/auth-provider"
 import { useToast } from "@/hooks/use-toast"
+import Link from "next/link"
 
 export function LoginForm() {
   const [email, setEmail] = useState("")
@@ -20,7 +21,6 @@ export function LoginForm() {
     e.preventDefault()
     setLoading(true)
 
-    // The login function in your AuthProvider will now receive email and password
     const success = await login(email, password)
 
     if (success) {
@@ -28,7 +28,6 @@ export function LoginForm() {
         title: "Login successful",
         description: "Welcome back to SmartCare Service Tracker.",
       })
-      // No need to redirect here, the AuthProvider handles it
     } else {
       toast({
         title: "Login failed",
@@ -83,15 +82,12 @@ export function LoginForm() {
               {loading ? "Signing in..." : "Sign In"}
             </Button>
           </form>
-          {/* <div className="mt-6 text-sm text-center text-gray-400">
-            <p className="font-semibold">Demo Accounts:</p>
-            <ul className="list-disc list-inside text-left inline-block mt-2">
-              <li><span className="font-medium">Master Admin:</span> master@app.com</li>
-              <li><span className="font-medium">Firm Admin:</span> admin@firm1.com</li>
-              <li><span className="font-medium">Employee:</span> employee@firm1.com</li>
-              <li><span className="font-medium">Password for all:</span> password123</li>
-            </ul>
-          </div> */}
+          <div className="mt-6 text-center text-sm text-gray-400">
+            Don't have an account?{" "}
+            <Link href="/register" className="font-medium text-red-500 hover:underline">
+              Create one
+            </Link>
+          </div>
         </CardContent>
       </Card>
     </div>

@@ -131,7 +131,6 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate }: Servic
   const companyId = service.servicedProducts?.[0]?.companyId || null;
 
   // **NEW**: Check if the request is locked for the current user
-  const isLocked = terminalStatuses.includes(service.status) && user?.role !== 'firmAdmin';
 
   const sortedStatusUpdates = useMemo(() => {
     return [...service.statusUpdates].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
@@ -159,16 +158,15 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate }: Servic
               {/* **MODIFIED**: Status update controls are now disabled if locked */}
               <div className="flex items-center gap-4">
                 <div className="flex-1">
-                  <Select value={selectedStatus} onValueChange={(value: ServiceStatus) => setSelectedStatus(value)} disabled={isLocked}>
+                  <Select value={selectedStatus} onValueChange={(value: ServiceStatus) => setSelectedStatus(value)} >
                     <SelectTrigger className="bg-gray-600 border-gray-500 text-white disabled:opacity-70 disabled:cursor-not-allowed"><SelectValue /></SelectTrigger>
                     <SelectContent className="bg-gray-800 border-gray-600 text-white">
                       {statusOptions.map((status) => (<SelectItem key={status.value} value={status.value}>{status.label}</SelectItem>))}
                     </SelectContent>
                   </Select>
                 </div>
-                <Button onClick={() => setShowDetailsModal(true)} className="bg-red-600 hover:bg-red-700" disabled={isLocked || selectedStatus === service.status}>Update Status</Button>
+                <Button onClick={() => setShowDetailsModal(true)} className="bg-red-600 hover:bg-red-700" disabled={selectedStatus === service.status}>Update Status</Button>
               </div>
-              {isLocked && <p className="text-xs text-yellow-400 mt-2">This request is locked. Only a Firm Admin can make further changes.</p>}
             </div>
 
             {/* ... rest of the modal content remains the same ... */}
