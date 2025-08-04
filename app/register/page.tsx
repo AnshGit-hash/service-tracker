@@ -17,10 +17,10 @@ export default function RegisterPage() {
         email: "",
         password: "",
         phone: "",
-        role: "customer",
+        role: "customer", // Default role
         firmName: "",
-        address: "", // Added address state
-        website: "", // Added website state
+        address: "",
+        website: "",
     });
     const [loading, setLoading] = useState(false);
 
@@ -66,7 +66,7 @@ export default function RegisterPage() {
                 <CardHeader className="text-center">
                     <CardTitle className="text-2xl">Create an Account</CardTitle>
                     <CardDescription className="text-gray-400">
-                        Join as a Dealer or a Customer.
+                        Join as a Customer, Dealer, or Distributor.
                     </CardDescription>
                 </CardHeader>
                 <CardContent>
@@ -76,7 +76,7 @@ export default function RegisterPage() {
                             <RadioGroup
                                 value={formData.role}
                                 onValueChange={(value) => handleInputChange("role", value)}
-                                className="flex space-x-4 pt-1"
+                                className="flex flex-wrap gap-4 pt-1"
                             >
                                 <div className="flex items-center space-x-2">
                                     <RadioGroupItem value="customer" id="customer" className="text-red-600 border-gray-600" />
@@ -86,12 +86,17 @@ export default function RegisterPage() {
                                     <RadioGroupItem value="dealer" id="dealer" className="text-red-600 border-gray-600" />
                                     <Label htmlFor="dealer" className="text-white">Dealer</Label>
                                 </div>
+                                <div className="flex items-center space-x-2">
+                                    <RadioGroupItem value="distributor" id="distributor" className="text-red-600 border-gray-600" />
+                                    <Label htmlFor="distributor" className="text-white">Distributor</Label>
+                                </div>
                             </RadioGroup>
                         </div>
 
-                        {formData.role === 'dealer' && (
+                        {/* Conditionally render Firm details for Dealer or Distributor */}
+                        {(formData.role === 'dealer' || formData.role === 'distributor') && (
                             <>
-                                <div className="space-y-2">
+                                <div className="space-y-2 pt-2 border-t border-gray-700">
                                     <Label htmlFor="firmName" className="text-white">Firm Name *</Label>
                                     <Input
                                         id="firmName"
@@ -111,7 +116,7 @@ export default function RegisterPage() {
                                     />
                                 </div>
                                 <div className="space-y-2">
-                                    <Label htmlFor="website" className="text-white">Firm Website (Optional)</Label>
+                                    <Label htmlFor="website" className="text-white">Firm Website</Label>
                                     <Input
                                         id="website"
                                         type="url"
@@ -124,7 +129,7 @@ export default function RegisterPage() {
                             </>
                         )}
 
-                        <div className="space-y-2">
+                        <div className="space-y-2 pt-2 border-t border-gray-700">
                             <Label htmlFor="name" className="text-white">Full Name *</Label>
                             <Input
                                 id="name"
@@ -174,7 +179,7 @@ export default function RegisterPage() {
                     </form>
                     <div className="mt-4 text-center text-sm text-gray-400">
                         Already have an account?{" "}
-                        <Link href="/login" className="font-medium text-red-500 hover:underline">
+                        <Link href="/" className="font-medium text-red-500 hover:underline">
                             Log in
                         </Link>
                     </div>

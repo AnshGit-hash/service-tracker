@@ -19,7 +19,7 @@ async function verifyFirmAdmin(request: NextRequest) {
   const decodedToken = await verifyJwtToken(token);
 
   // Security check: Only firm administrators can manage employees.
-  if (!decodedToken || decodedToken.role !== 'firmAdmin') {
+  if (!decodedToken || decodedToken.role !== 'distributor'&& decodedToken.role !== 'dealer') {
     return { decodedToken: null, error: NextResponse.json({ error: "Access denied. You must be a firm administrator." }, { status: 403 }) };
   }
   

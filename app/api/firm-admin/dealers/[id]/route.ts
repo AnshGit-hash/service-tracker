@@ -11,7 +11,7 @@ async function verifyFirmAdmin(request: NextRequest) {
     }
     const token = tokenCookie.value;
     const decodedToken = await verifyJwtToken(token);
-    if (!decodedToken || decodedToken.role !== 'firmAdmin') {
+    if (!decodedToken || decodedToken.role !== 'distributor'&& decodedToken.role !== 'dealer') {
         return { decodedToken: null, error: NextResponse.json({ error: "Access denied. Only firm administrators can perform this action." }, { status: 403 }) };
     }
     if (!decodedToken.firmId) {

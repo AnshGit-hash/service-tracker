@@ -16,8 +16,8 @@ async function verifyUser(request: NextRequest) {
         return { decodedToken: null, error: NextResponse.json({ error: "Invalid token or missing firm information." }, { status: 403 }) };
     }
 
-    // For creating a dealer, ensure the user is a firmAdmin
-    if (request.method === 'POST' && decodedToken.role !== 'firmAdmin') {
+    // For creating a dealer, ensure the user is a distributor
+    if (request.method === 'POST' && decodedToken.role !== 'distributor'&& decodedToken.role !== 'dealer') {
         return { decodedToken: null, error: NextResponse.json({ error: "Access denied. Only firm administrators can create dealers." }, { status: 403 }) };
     }
     

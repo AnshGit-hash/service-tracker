@@ -15,7 +15,7 @@ async function verifyUser(request: NextRequest) {
  const token = tokenCookie.value;
  const decodedToken = await verifyJwtToken(token);
 
- if (!decodedToken || (decodedToken.role !== 'firmAdmin' && decodedToken.role !== 'employee')) {
+ if (!decodedToken || (decodedToken.role !== 'distributor' && decodedToken.role !== 'employee'&& decodedToken.role !== 'dealer')) {
   return { decodedToken: null, error: NextResponse.json({ error: "Access denied. You must be a firm administrator or employee." }, { status: 403 }) };
  }
  
@@ -73,7 +73,7 @@ export async function POST(request: NextRequest) {
     const firmId = decodedToken.firmId;
 
   // Strict check: Only firm admins can create companies
-  if (decodedToken.role !== 'firmAdmin') {
+  if (decodedToken.role !== 'distributor'&& decodedToken.role !== 'dealer'&& decodedToken.role !== 'employee') {
     return NextResponse.json({ error: "Access denied. Only firm administrators can create new companies." }, { status: 403 });
   }
 

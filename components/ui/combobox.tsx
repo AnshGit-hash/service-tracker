@@ -9,85 +9,84 @@ import { cn } from "@/lib/utils"
 
 interface ComboboxProps {
     options: { value: string; label: string }[];
-    value: string; // This should be the ID
-    onChange: (value: string) => void; // This should be called with the ID
+    value: string;
+    onChange: (value: string) => void;
+    onUnmatchedSubmit?: (inputValue: string) => void; // **NEW**: Prop to handle creation
     placeholder?: string;
     emptyText?: string;
 }
 
-export function Combobox({ options, value, onChange, placeholder, emptyText }: ComboboxProps) {
+export function Combobox({ options, value, onChange, onUnmatchedSubmit, placeholder, emptyText }: ComboboxProps) {
     const [open, setOpen] = React.useState(false)
+    const [inputValue, setInputValue] = React.useState("")
 
-    // Find the label of the currently selected value.
-    const selectedLabel = React.useMemo(() => {
-        return options.find(option => option.value === value)?.label || "";
+    React.useEffect(() => {
+        const selectedLabel = options.find(option => option.value === value)?.label || "";
+        setInputValue(selectedLabel);
     }, [value, options]);
 
-    const [inputValue, setInputValue] = React.useState(selectedLabel);
-
-    // When the selected value from the parent changes, update the input text to show the label.
-    React.useEffect(() => {
-        setInputValue(selectedLabel);
-    }, [selectedLabel]);
-
     const handleSelect = (optionValue: string) => {
-        onChange(optionValue); // Send the ID back to the parent
+        onChange(optionValue);
         setOpen(false);
     }
 
     const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         setInputValue(e.target.value);
-        if (!open) {
-            setOpen(true);
-        }
+        if (!open) setOpen(true);
     }
 
     const filteredOptions = React.useMemo(() => {
-        // If the input value exactly matches the selected label, show all options.
-        // Otherwise, filter based on what the user is typing.
-        if (inputValue === selectedLabel) {
-            return options;
-        }
+        if (!inputValue) return options;
         const lowercasedInput = inputValue.toLowerCase();
         return options.filter(option =>
             option.label.toLowerCase().includes(lowercasedInput)
         );
-    }, [inputValue, options, selectedLabel]);
+    }, [inputValue, options]);
 
-    // When the popover closes, if the input text doesn't match any option,
-    // reset it to the currently selected value's label.
-    const handleOpenChange = (isOpen: boolean) => {
-        if (!isOpen) {
-            setInputValue(selectedLabel);
+    // **NEW**: Handles the submission when the input text doesn't match any option
+    const handleCreateNew = () => {
+        if (inputValue.trim() && onUnmatchedSubmit) {
+            onUnmatchedSubmit(inputValue);
+            setOpen(false);
         }
-        setOpen(isOpen);
-    }
+    };
+
+    // **NEW**: Handles the "Enter" key press
+    const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            if (filteredOptions.length === 1) {
+                handleSelect(filteredOptions[0].value);
+            } else if (filteredOptions.length === 0) {
+                handleCreateNew();
+            }
+        }
+    };
 
     return (
-        <Popover open={open} onOpenChange={handleOpenChange}>
-            <div className="relative">
-                <PopoverTrigger asChild>
-                    <div className="relative">
-                        <Input
-                            value={inputValue}
-                            onChange={handleInputChange}
-                            placeholder={placeholder}
-                            className="w-full bg-gray-700 border-gray-600 text-white pr-10"
-                            onFocus={() => setOpen(true)}
-                        />
-                        <Button
-                            type="button"
-                            variant="ghost"
-                            role="combobox"
-                            aria-expanded={open}
-                            onClick={() => setOpen(o => !o)}
-                            className="absolute right-0 top-0 h-full px-3 text-gray-400 hover:bg-transparent hover:text-white"
-                        >
-                            <ChevronsUpDown className="h-4 w-4 shrink-0 opacity-50" />
-                        </Button>
-                    </div>
-                </PopoverTrigger>
-            </div>
+        <Popover open={open} onOpenChange={setOpen}>
+            <PopoverTrigger asChild>
+                <div className="relative">
+                    <Input
+                        value={inputValue}
+                        onChange={handleInputChange}
+                        onKeyDown={handleKeyDown} // Added keydown handler
+                        placeholder={placeholder}
+                        className="w-full bg-gray-700 border-gray-600 text-white pr-10"
+                        onFocus={() => setOpen(true)}
+                    />
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        role="combobox"
+                        aria-expanded={open}
+                        onClick={() => setOpen(o => !o)}
+                        className="absolute right-0 top-0 h-full px-3 text-gray-400 hover:bg-transparent hover:text-white"
+                    >
+                        <ChevronsUpDown className="h-4 w-4 shrink-0 opacity-50" />
+                    </Button>
+                </div>
+            </PopoverTrigger>
             <PopoverContent
                 className="w-[--radix-popover-trigger-width] p-0 bg-gray-800 border-gray-600 text-white z-[100]"
                 onOpenAutoFocus={(e) => e.preventDefault()}
@@ -100,18 +99,19 @@ export function Combobox({ options, value, onChange, placeholder, emptyText }: C
                                 onClick={() => handleSelect(option.value)}
                                 className="relative flex cursor-pointer select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-gray-700"
                             >
-                                <Check
-                                    className={cn(
-                                        "mr-2 h-4 w-4",
-                                        value === option.value ? "opacity-100" : "opacity-0"
-                                    )}
-                                />
+                                <Check className={cn("mr-2 h-4 w-4", value === option.value ? "opacity-100" : "opacity-0")} />
                                 {option.label}
                             </div>
                         ))
                     ) : (
-                        <div className="py-6 text-center text-sm text-gray-400">
-                            {emptyText || "No results found."}
+                        <div className="p-1">
+                            <button
+                                type="button"
+                                onClick={handleCreateNew}
+                                className="w-full text-left relative flex cursor-pointer select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-gray-700"
+                            >
+                                {emptyText || `Create "${inputValue}"`}
+                            </button>
                         </div>
                     )}
                 </div>

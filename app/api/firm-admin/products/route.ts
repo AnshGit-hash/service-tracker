@@ -17,7 +17,7 @@ async function verifyFirmAdmin(request: NextRequest) {
   const token = tokenCookie.value;
   const decodedToken = await verifyJwtToken(token);
 
-  if (!decodedToken || (decodedToken.role !== 'firmAdmin' && decodedToken.role !== 'employee')) {
+  if (!decodedToken || (decodedToken.role !== 'distributor' && decodedToken.role !== 'employee'&& decodedToken.role !== 'dealer'&& decodedToken.role !== 'employee')) {
     return { decodedToken: null, error: NextResponse.json({ error: "Access denied. You must be a firm administrator or employee." }, { status: 403 }) };
   }
   

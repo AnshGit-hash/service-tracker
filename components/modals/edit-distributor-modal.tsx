@@ -18,13 +18,13 @@ interface FirmAdmin {
     status: 'active' | 'inactive'
 }
 
-interface EditFirmAdminModalProps {
+interface EditDistributorModalProps {
     admin: FirmAdmin;
     onClose: () => void
     onSubmit: () => void
 }
 
-export function EditFirmAdminModal({ admin, onClose, onSubmit }: EditFirmAdminModalProps) {
+export function EditDistributorModal({ admin, onClose, onSubmit }: EditDistributorModalProps) {
     const { toast } = useToast()
     const [formData, setFormData] = useState({
         name: admin.name,

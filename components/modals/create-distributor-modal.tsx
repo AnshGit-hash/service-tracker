@@ -15,13 +15,13 @@ interface Firm {
   name: string
 }
 
-interface CreateFirmAdminModalProps {
+interface CreateDistributorModalProps {
   firms: Firm[]
   onClose: () => void
   onSubmit: () => void
 }
 
-export function CreateFirmAdminModal({ firms, onClose, onSubmit }: CreateFirmAdminModalProps) {
+export function CreateDistributorModal({ firms, onClose, onSubmit }: CreateDistributorModalProps) {
   const { toast } = useToast()
   const [formData, setFormData] = useState({
     name: "",

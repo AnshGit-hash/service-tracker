@@ -3,7 +3,7 @@
 import { useAuth } from "@/components/auth-provider"
 import { LoginForm } from "@/components/login-form"
 import { MasterAdminDashboard } from "@/components/dashboards/master-admin-dashboard"
-import { FirmAdminDashboard } from "@/components/dashboards/firm-admin-dashboard"
+import { DistributorDashboard } from "@/components/dashboards/distributor-dashboard"
 import { EmployeeDashboard } from "@/components/dashboards/employee-dashboard"
 import { DealerDashboard } from "@/components/dashboards/dealer-dashboard" // Import the new dashboard
 
@@ -26,8 +26,8 @@ export default function Home() {
   switch (user.role) {
     case "masterAdmin":
       return <MasterAdminDashboard />
-    case "firmAdmin":
-      return <FirmAdminDashboard />
+    case "distributor":
+      return <DistributorDashboard />
     case "employee":
       return <EmployeeDashboard />
     case "dealer":

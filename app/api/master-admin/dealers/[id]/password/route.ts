@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { ObjectId } from "mongodb";
+import bcrypt from "bcrypt";
 import { verifyJwtToken } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/mongodb";
 
@@ -17,7 +18,7 @@ async function verifyMasterAdmin(request: NextRequest) {
 }
 
 /**
- * PUT handler to update a firm admin's status.
+ * PUT handler to update a dealer's password.
  */
 export async function PUT(request: NextRequest, { params }: { params: { id: string } }) {
     const authError = await verifyMasterAdmin(request);
@@ -27,26 +28,27 @@ export async function PUT(request: NextRequest, { params }: { params: { id: stri
 
     const { id } = params;
     try {
-        const { status } = await request.json();
+        const { password } = await request.json();
 
-        if (!status || !['active', 'inactive'].includes(status)) {
-            return NextResponse.json({ error: "A valid status ('active' or 'inactive') is required." }, { status: 400 });
+        if (!password) {
+            return NextResponse.json({ error: "Password is required." }, { status: 400 });
         }
 
+        const hashedPassword = await bcrypt.hash(password, 10);
         const { db } = await connectToDatabase();
 
         const result = await db.collection("users").updateOne(
-            { _id: new ObjectId(id), role: "firmAdmin" },
-            { $set: { status } }
+            { _id: new ObjectId(id), role: "dealer" },
+            { $set: { password: hashedPassword } }
         );
 
         if (result.matchedCount === 0) {
-            return NextResponse.json({ error: "Firm admin not found." }, { status: 404 });
+            return NextResponse.json({ error: "Dealer not found." }, { status: 404 });
         }
 
-        return NextResponse.json({ message: `Firm admin status updated to ${status}.` }, { status: 200 });
+        return NextResponse.json({ message: "Dealer password updated successfully." }, { status: 200 });
     } catch (error) {
-        console.error("Failed to update firm admin status:", error);
+        console.error("Failed to update dealer password:", error);
         return NextResponse.json({ error: "An internal server error occurred." }, { status: 500 });
     }
 }

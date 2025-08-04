@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Checkbox } from "@/components/ui/checkbox"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { X, Trash2 } from "lucide-react"
+import { useAuth } from "@/components/auth-provider"
 import { useToast } from "@/hooks/use-toast"
 import { Combobox } from "@/components/ui/combobox"
 
@@ -49,12 +50,14 @@ interface EditServiceRequestModalProps {
 }
 
 export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServiceRequestModalProps) {
+    const { user } = useAuth();
     const { toast } = useToast();
 
+    const [firmType, setFirmType] = useState<string | null>(null);
     const [allProducts, setAllProducts] = useState<Product[]>([])
     const [allDealers, setAllDealers] = useState<Dealer[]>([])
-
     const [requesterType, setRequesterType] = useState(service.requesterType);
+
     const [customerInfo, setCustomerInfo] = useState({
         name: service.requesterInfo.name || "",
         phone: service.requesterInfo.phone || "",
@@ -81,9 +84,25 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
     const [comboboxKey, setComboboxKey] = useState(0);
 
     useEffect(() => {
-        fetchProducts();
-        fetchDealers();
-    }, []);
+        const initialize = async () => {
+            if (user?.firmId) {
+                try {
+                    const res = await fetch(`/api/firms/${user.firmId}`);
+                    if (res.ok) {
+                        const firmData = await res.json();
+                        setFirmType(firmData.type);
+                        if (firmData.type === 'distributor') {
+                            fetchDealers();
+                        }
+                    }
+                } catch (error) {
+                    console.error("Error fetching firm type:", error);
+                }
+            }
+            fetchProducts();
+        };
+        initialize();
+    }, [user]);
 
     const isAnyProductOutOfWarranty = useMemo(() => {
         return servicedProducts.some(p => !p.inWarranty);
@@ -213,7 +232,7 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
             requesterInfo: requesterType === 'customer'
                 ? customerInfo
                 : { ...customerInfo, dealerId: selectedDealerId },
-            servicedProducts: servicedProducts.map(({ clientId, productName, model, companyId, companyName, serviceCharge, ...rest }) => rest),
+            servicedProducts: servicedProducts.map(({ clientId, ...rest }) => rest),
             problemDescription,
             billReferenceNo,
             estimatedCost: isAnyProductOutOfWarranty && estimatedCost ? Number(estimatedCost) : null,
@@ -252,16 +271,20 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                     <form onSubmit={handleSubmit} className="space-y-6">
                         <div className="space-y-4 p-4 border border-gray-700 rounded-lg">
                             <h3 className="text-lg font-medium text-white">Requester Information</h3>
-                            <RadioGroup value={requesterType} onValueChange={(v) => setRequesterType(v as any)} className="flex gap-4">
-                                <div className="flex items-center space-x-2"><RadioGroupItem value="customer" id="r1-edit" /><Label htmlFor="r1-edit" className="text-white">Customer</Label></div>
-                                <div className="flex items-center space-x-2"><RadioGroupItem value="dealer" id="r2-edit" /><Label htmlFor="r2-edit" className="text-white">Dealer</Label></div>
-                            </RadioGroup>
-                            {requesterType === 'dealer' && (
+
+                            {firmType === 'distributor' && (
+                                <RadioGroup value={requesterType} onValueChange={(v) => setRequesterType(v as any)} className="flex gap-4">
+                                    <div className="flex items-center space-x-2"><RadioGroupItem value="customer" id="r1-edit" /><Label htmlFor="r1-edit" className="text-white">Customer</Label></div>
+                                    <div className="flex items-center space-x-2"><RadioGroupItem value="dealer" id="r2-edit" /><Label htmlFor="r2-edit" className="text-white">Dealer</Label></div>
+                                </RadioGroup>
+                            )}
+
+                            {requesterType === 'dealer' && firmType === 'distributor' && (
                                 <div className="space-y-2 pb-4">
                                     <Label htmlFor="dealerId-edit" className="text-white">Select Dealer *</Label>
                                     <Combobox
-                                        value={selectedDealerId} // **FIXED**: Bind to the ID
-                                        onChange={handleDealerSelect} // **FIXED**: Use onChange
+                                        value={selectedDealerId}
+                                        onChange={handleDealerSelect}
                                         options={allDealers.map(d => ({ value: d.id, label: d.name }))}
                                         placeholder="Search and select a dealer"
                                         emptyText="No dealers found."
@@ -276,6 +299,7 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                             </div>
                         </div>
 
+                        {/* ... Rest of the form is unchanged ... */}
                         <div className="space-y-4 p-4 border border-gray-700 rounded-lg">
                             <div className="flex justify-between items-center">
                                 <h3 className="text-lg font-medium text-white">Products for Service</h3>
@@ -283,7 +307,7 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                                     key={comboboxKey}
                                     value=""
                                     onChange={handleAddProduct}
-                                    options={productOptions} // **MODIFIED**: Use the filtered options
+                                    options={productOptions}
                                     placeholder="Search to add a product..."
                                     emptyText="No products found."
                                 />
