@@ -36,15 +36,23 @@ export async function GET(request: NextRequest) {
                     as: 'users'
                 }
             },
+            // **NEW**: Added a lookup to get the specific admin's details
+            {
+                $lookup: {
+                    from: 'users',
+                    localField: 'adminId',
+                    foreignField: '_id',
+                    as: 'adminInfo'
+                }
+            },
+            {
+                $unwind: {
+                    path: "$adminInfo",
+                    preserveNullAndEmptyArrays: true // Keep firms even if admin is not found
+                }
+            },
             {
                 $addFields: {
-                    // Note: adminCount is no longer relevant as dealers/distributors are their own admins.
-                    // You may want to remove this field from the frontend later.
-                    adminCount: {
-                        $size: {
-                            $filter: { input: '$users', as: 'user', cond: { $in: ['$$user.role', ['dealer', 'distributor']] } }
-                        }
-                    },
                     employeeCount: {
                         $size: {
                             $filter: { input: '$users', as: 'user', cond: { $eq: ['$$user.role', 'employee'] } }
@@ -60,12 +68,12 @@ export async function GET(request: NextRequest) {
                     phone: 1,
                     email: 1,
                     website: 1,
-                    type: 1, // Added the 'type' field
+                    type: 1,
                     adminId: { $ifNull: [{ $toString: '$adminId' }, null] },
-                    adminCount: 1,
+                    adminName: { $ifNull: ['$adminInfo.name', 'N/A'] }, // **NEW**: Project the admin's name
                     employeeCount: 1,
                     registrationDate: { $ifNull: ["$createdAt", new Date()] },
-                    status: { $literal: "active" } // This is a placeholder status
+                    status: { $literal: "active" }
                 }
             }
         ]).toArray();
@@ -81,5 +89,3 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: "An internal server error occurred." }, { status: 500 });
     }
 }
-
-// The POST function has been removed as requested.

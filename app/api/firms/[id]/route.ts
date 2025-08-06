@@ -35,7 +35,16 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
         const { db } = await connectToDatabase();
         const firm = await db.collection('firms').findOne(
             { _id: new ObjectId(id) },
-            { projection: { type: 1 } } // We only need the 'type' field
+            // **FIXED**: Projection now includes all necessary fields for the RMA slip.
+            { 
+                projection: { 
+                    name: 1,
+                    address: 1,
+                    email: 1,
+                    phone: 1,
+                    type: 1 
+                } 
+            }
         );
 
         if (!firm) {

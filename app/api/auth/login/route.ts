@@ -64,6 +64,7 @@ export async function POST(request: Request) {
     const tokenPayload = {
       id: user._id.toString(),
       email: user.email,
+      phone: user.phone,
       name: user.name,
       role: user.role,
       firmId: user.firmId ? user.firmId.toString() : null,

@@ -56,7 +56,7 @@ export function EditDealerModal({ dealer, onClose, onSubmit }: EditDealerModalPr
                 phone: formData.phone,
             };
             apiCalls.push(
-                fetch(`/api/master-admin/firm-admins/${dealer.id}`, {
+                fetch(`/api/master-admin/dealers/${dealer.id}`, {
                     method: "PUT",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify(userDetailsPayload),
@@ -66,7 +66,7 @@ export function EditDealerModal({ dealer, onClose, onSubmit }: EditDealerModalPr
             // 2. Update password if provided
             if (formData.password) {
                 apiCalls.push(
-                    fetch(`/api/master-admin/firm-admins/${dealer.id}/password`, {
+                    fetch(`/api/master-admin/dealers/${dealer.id}/password`, {
                         method: "PUT",
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({ password: formData.password }),
@@ -76,7 +76,7 @@ export function EditDealerModal({ dealer, onClose, onSubmit }: EditDealerModalPr
 
             // 3. Update status
             apiCalls.push(
-                fetch(`/api/master-admin/firm-admins/${dealer.id}/status`, {
+                fetch(`/api/master-admin/dealers/${dealer.id}/status`, {
                     method: "PUT",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ status: formData.status }),

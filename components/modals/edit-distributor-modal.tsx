@@ -53,7 +53,7 @@ export function EditDistributorModal({ admin, onClose, onSubmit }: EditDistribut
                 phone: formData.phone,
             };
             apiCalls.push(
-                fetch(`/api/master-admin/firm-admins/${admin.id}`, {
+                fetch(`/api/master-admin/distributors/${admin.id}`, {
                     method: "PUT",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify(userDetailsPayload),
@@ -63,7 +63,7 @@ export function EditDistributorModal({ admin, onClose, onSubmit }: EditDistribut
             // 2. Update password ONLY if a new one is provided
             if (formData.password) {
                 apiCalls.push(
-                    fetch(`/api/master-admin/firm-admins/${admin.id}/password`, {
+                    fetch(`/api/master-admin/distributors/${admin.id}/password`, {
                         method: "PUT",
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({ password: formData.password }),
@@ -73,7 +73,7 @@ export function EditDistributorModal({ admin, onClose, onSubmit }: EditDistribut
 
             // 3. Update status
             apiCalls.push(
-                fetch(`/api/master-admin/firm-admins/${admin.id}/status`, {
+                fetch(`/api/master-admin/distributors/${admin.id}/status`, {
                     method: "PUT",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ status: formData.status }),

@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Users, Package, Building2, Edit, Search, Eye, FileText } from "lucide-react"
+import { Plus, LogOut, Users, Package, Building2, Edit, Search, Eye, FileText, Printer } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Input } from "@/components/ui/input"
@@ -20,12 +20,13 @@ import { Badge } from "@/components/ui/badge"
 import { StatusGroupModal } from "../modals/status-group-modal"
 
 // Interfaces
+interface Employee { id: string; name: string; email: string; phone: string; role: string; status: "active" | "inactive"; createdAt: string; }
 interface Product { id: string; name: string; model: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
 interface StatusUpdate { id: string; status: string; updatedAt: string; updatedBy: string; details: Record<string, any>; editedAt?: string; editedBy?: string; }
 interface ServicedProduct { productId: string; productName: string; model: string; companyId: string; companyName: string; serviceCharge: number; quantity: number; serialNumbers: string[]; purchaseDate: string; inWarranty: boolean; }
-interface ServiceRequest { id: string; rmaCode: string; requesterType: 'customer' | 'dealer'; requesterInfo: { name?: string; phone?: string; address?: string; dealerId?: string; email?: string; }; servicedProducts: ServicedProduct[]; problemDescription: string; firmBilledWith: string; status: ServiceStatus; statusUpdates: StatusUpdate[]; estimatedCost?: number | null; finalCost?: number | null; billImage?: string | null; billReferenceNo?: string | null; createdAt: string; updatedAt: string; createdBy: string; }
+interface ServiceRequest { id: string; rmaCode: string; requesterType: 'customer' | 'dealer'; requesterInfo: { name?: string; phone?: string; address?: string; dealerId?: string; email?: string; }; servicedProducts: ServicedProduct[]; problemDescription: string; firmBilledWith: string; status: ServiceStatus; statusUpdates: StatusUpdate[]; estimatedCost?: number | null; finalCost?: number | null; billImage?: string | null; rmaSlipUrl?: string | null; billReferenceNo?: string | null; createdAt: string; updatedAt: string; createdBy: string; }
 const statusLabels: Record<ServiceStatus, string> = { in_for_service: "In for Service", gone_for_service: "Gone for Service", in_house_repair: "In House Repair", same_day_replacement: "Same Day Replacement", back_from_service: "Back from Service", rejected_for_service: "Rejected for Service", closed: "Closed", };
 const statusColors: Record<ServiceStatus, string> = { in_for_service: "bg-blue-600", gone_for_service: "bg-yellow-600", in_house_repair: "bg-purple-600", same_day_replacement: "bg-green-600", back_from_service: "bg-emerald-600", rejected_for_service: "bg-red-600", closed: "bg-gray-500", };
 const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
@@ -53,9 +54,7 @@ export function EmployeeDashboard() {
 
   useEffect(() => {
     if (user?.firmId) {
-      fetchServiceRequests();
-      fetchProducts();
-      fetchCompanies();
+      fetchProducts(); fetchCompanies(); fetchServiceRequests();
     }
   }, [user])
 
@@ -63,9 +62,13 @@ export function EmployeeDashboard() {
     let filtered = serviceRequests;
     if (searchTerm) {
       const lowercasedFilter = searchTerm.toLowerCase();
+      // **MODIFIED**: Added search by product serial number
       filtered = filtered.filter(request =>
-        request.rmaCode.toLowerCase().includes(lowercasedFilter) ||
-        (request.requesterInfo.name && request.requesterInfo.name.toLowerCase().includes(lowercasedFilter))
+        request.rmaCode?.toLowerCase().includes(lowercasedFilter) ||
+        (request.requesterInfo.name && request.requesterInfo.name.toLowerCase().includes(lowercasedFilter)) ||
+        request.servicedProducts?.some(p =>
+          p.serialNumbers?.some(sn => sn.toLowerCase().includes(lowercasedFilter))
+        )
       );
     }
     if (statusFilter !== "all") {
@@ -91,7 +94,7 @@ export function EmployeeDashboard() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between items-center py-4">
             <div>
-              <h1 className="text-2xl font-bold text-white">Employee Dashboard</h1>
+              <h1 className="text-2xl font-bold text-white">Operator Dashboard</h1>
               <p className="text-sm text-gray-300">{user?.firmName} - Welcome, {user?.name}</p>
             </div>
             <Button onClick={logout} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent"><LogOut className="h-4 w-4 mr-2" />Logout</Button>
@@ -126,7 +129,8 @@ export function EmployeeDashboard() {
               <div className="flex-1">
                 <div className="relative">
                   <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
-                  <Input placeholder="Search by RMA or Requester..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" />
+                  {/* **MODIFIED**: Updated placeholder text */}
+                  <Input placeholder="Search by RMA, Requester, or Serial No..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" />
                 </div>
               </div>
               <div className="flex gap-4">
@@ -155,6 +159,7 @@ export function EmployeeDashboard() {
                           <TableCell><Badge className={`${statusColors[req.status]} text-white`}>{statusLabels[req.status]}</Badge></TableCell>
                           <TableCell className="text-gray-300">{new Date(req.createdAt).toLocaleDateString()}</TableCell>
                           <TableCell className="text-right space-x-2">
+                            <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => { if (req.rmaSlipUrl) window.open(req.rmaSlipUrl, '_blank') }} disabled={!req.rmaSlipUrl}><Printer className="h-4 w-4" /></Button>
                             <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setViewingService(req)}><Eye className="h-4 w-4" /></Button>
                             <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setEditingService(req)} disabled={isLocked}><Edit className="h-4 w-4" /></Button>
                           </TableCell>
@@ -166,6 +171,7 @@ export function EmployeeDashboard() {
               </CardContent>
             </Card>
           </TabsContent>
+
 
           <TabsContent value="products" className="space-y-6">
             <div className="flex justify-between items-center">
@@ -202,9 +208,9 @@ export function EmployeeDashboard() {
       </main>
 
       {/* Modals */}
-      {showCreateRequest && (<CreateServiceRequestModal onClose={() => setShowCreateRequest(false)} onSubmit={() => { setShowCreateRequest(false); fetchServiceRequests(); }} />)}
       {showCreateProduct && (<CreateProductModal companies={companies} onClose={() => setShowCreateProduct(false)} onSubmit={() => { setShowCreateProduct(false); fetchProducts(); }} />)}
       {showCreateCompany && (<CreateCompanyModal onClose={() => setShowCreateCompany(false)} onSubmit={() => { setShowCreateCompany(false); fetchCompanies(); }} />)}
+      {showCreateRequest && (<CreateServiceRequestModal onClose={() => setShowCreateRequest(false)} onSubmit={() => { setShowCreateRequest(false); fetchServiceRequests(); }} />)}
 
       {editingProduct && (<EditProductModal product={editingProduct} onClose={() => setEditingProduct(null)} onSubmit={() => { setEditingProduct(null); fetchProducts(); }} />)}
       {editingCompany && (<EditCompanyModal company={editingCompany} onClose={() => setEditingCompany(null)} onSubmit={() => { setEditingCompany(null); fetchCompanies(); }} />)}
@@ -215,11 +221,11 @@ export function EmployeeDashboard() {
           statusLabel={selectedStatusGroup.label}
           requests={selectedStatusGroup.requests}
           onClose={() => setShowStatusGroup(false)}
-          onViewDetails={(req) => {
+          onViewDetails={(req: ServiceRequest) => {
             setShowStatusGroup(false);
             setViewingService(req);
           }}
-          onEditDetails={(req) => {
+          onEditDetails={(req: ServiceRequest) => {
             setShowStatusGroup(false);
             setEditingService(req);
           }}

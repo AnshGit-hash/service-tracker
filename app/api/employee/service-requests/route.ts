@@ -115,16 +115,18 @@ export async function GET(request: NextRequest) {
                     },
                     problemDescription: '$doc.problemDescription',
                     billReferenceNo: '$doc.billReferenceNo',
-                    billImage: '$doc.billImage',
+                    billImage: '$doc.billImageUrl',
+                    rmaSlipUrl: '$doc.rmaSlipUrl',
+                    customerReference: '$doc.customerReference',
                     status: {
                        $switch: {
                           branches: [
-                                      { case: { $eq: ['$doc.status', 'inForService'] }, then: 'in_for_service' },
-                                      { case: { $eq: ['$doc.status', 'goneForService'] }, then: 'gone_for_service' },
-                                      { case: { $eq: ['$doc.status', 'inHouseRepair'] }, then: 'in_house_repair' },
-                                      { case: { $eq: ['$doc.status', 'sameDayReplacement'] }, then: 'same_day_replacement' },
-                                      { case: { $eq: ['$doc.status', 'backFromService'] }, then: 'back_from_service' },
-                                      { case: { $eq: ['$doc.status', 'rejectedForService'] }, then: 'rejected_for_service' }
+                                      { case: { $eq: ['$doc.status', 'in_for_service'] }, then: 'in_for_service' },
+                                      { case: { $eq: ['$doc.status', 'gone_for_service'] }, then: 'gone_for_service' },
+                                      { case: { $eq: ['$doc.status', 'in_house_repair'] }, then: 'in_house_repair' },
+                                      { case: { $eq: ['$doc.status', 'same_day_replacement'] }, then: 'same_day_replacement' },
+                                      { case: { $eq: ['$doc.status', 'back_from_service'] }, then: 'back_from_service' },
+                                      { case: { $eq: ['$doc.status', 'rejected_for_service'] }, then: 'rejected_for_service' }
                                   ],
                                   default: '$doc.status'
                               }
@@ -167,11 +169,13 @@ export async function POST(request: NextRequest) {
         const {
             requesterType,
             requesterInfo,
+            customerReference,
             servicedProducts,
             problemDescription,
             billReferenceNo,
             billImageUrl,
             estimatedCost
+            // Note: rmaSlipUrl is now handled by the PUT request, so it's not needed here.
         } = body;
 
         if (!requesterType || !requesterInfo || !servicedProducts || servicedProducts.length === 0 || !problemDescription) {
@@ -181,7 +185,6 @@ export async function POST(request: NextRequest) {
         const { db } = await connectToDatabase();
         const rmaCode = `RMA-${new Date().getFullYear()}-${new ObjectId().toString().slice(-6).toUpperCase()}`;
 
-        // **MODIFIED**: Prepare the requesterInfo object before insertion
         const finalRequesterInfo = { ...requesterInfo };
         if (requesterType === 'dealer' && requesterInfo.dealerId) {
             finalRequesterInfo.dealerId = new ObjectId(requesterInfo.dealerId);
@@ -190,12 +193,14 @@ export async function POST(request: NextRequest) {
         const newServiceRequest = {
             requesterType,
             requesterInfo: finalRequesterInfo,
+            customerReference: customerReference || null,
             firmId: new ObjectId(firmId as string),
             rmaCode,
-            status: 'inForService',
+            status: 'in_for_service',
             problemDescription,
             billReferenceNo: billReferenceNo || null,
             billImage: billImageUrl || null,
+            rmaSlipUrl: null, // Initial value is null
             estimatedCost: estimatedCost || null,
             finalCost: null,
             createdByUserId: new ObjectId(userId as string),
@@ -208,7 +213,7 @@ export async function POST(request: NextRequest) {
             })),
             statusUpdates: [{
                 _id: new ObjectId(),
-                status: 'inForService',
+                status: 'in_for_service',
                 updatedAt: new Date(),
                 updatedByUserId: new ObjectId(userId as string),
                 details: { notes: 'Service request created.' }

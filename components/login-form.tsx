@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label"
 import { useAuth } from "@/components/auth-provider"
 import { useToast } from "@/hooks/use-toast"
 import Link from "next/link"
+import { Combobox } from './ui/combobox';
 
 export function LoginForm() {
   const [email, setEmail] = useState("")
@@ -82,6 +83,7 @@ export function LoginForm() {
               {loading ? "Signing in..." : "Sign In"}
             </Button>
           </form>
+
           <div className="mt-6 text-center text-sm text-gray-400">
             Don't have an account?{" "}
             <Link href="/register" className="font-medium text-red-500 hover:underline">

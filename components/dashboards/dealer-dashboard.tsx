@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Users, Package, Building2, Edit, Search, Eye, FileText } from "lucide-react"
+import { Plus, LogOut, Users, Package, Building2, Edit, Search, Eye, FileText, Printer, Download } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Input } from "@/components/ui/input"
@@ -19,6 +19,7 @@ import { EditCompanyModal } from "@/components/modals/edit-company-modal"
 import { EditServiceRequestModal } from "@/components/modals/edit-service-request-modal"
 import { ServiceDetailsModal } from "@/components/modals/service-details-modal"
 import { Badge } from "@/components/ui/badge"
+import * as XLSX from "xlsx";
 
 // Interfaces
 interface Employee { id: string; name: string; email: string; phone: string; role: string; status: "active" | "inactive"; createdAt: string; }
@@ -27,7 +28,7 @@ interface Company { id: string; name: string; address: string; contact: string; 
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
 interface StatusUpdate { id: string; status: string; updatedAt: string; updatedBy: string; details: Record<string, any>; editedAt?: string; editedBy?: string; }
 interface ServicedProduct { productId: string; productName: string; model: string; companyId: string; companyName: string; serviceCharge: number; quantity: number; serialNumbers: string[]; purchaseDate: string; inWarranty: boolean; }
-interface ServiceRequest { id: string; rmaCode: string; requesterType: 'customer' | 'dealer'; requesterInfo: { name?: string; phone?: string; address?: string; dealerId?: string; email?: string; }; servicedProducts: ServicedProduct[]; problemDescription: string; firmBilledWith: string; status: ServiceStatus; statusUpdates: StatusUpdate[]; estimatedCost?: number | null; finalCost?: number | null; billImage?: string | null; billReferenceNo?: string | null; createdAt: string; updatedAt: string; createdBy: string; }
+interface ServiceRequest { id: string; rmaCode: string; requesterType: 'customer' | 'dealer'; requesterInfo: { name?: string; phone?: string; address?: string; dealerId?: string; email?: string; }; servicedProducts: ServicedProduct[]; problemDescription: string; firmBilledWith: string; status: ServiceStatus; statusUpdates: StatusUpdate[]; estimatedCost?: number | null; finalCost?: number | null; billImage?: string | null; billReferenceNo?: string | null; rmaSlipUrl?: string | null; createdAt: string; updatedAt: string; createdBy: string; }
 const statusLabels: Record<ServiceStatus, string> = { in_for_service: "In for Service", gone_for_service: "Gone for Service", in_house_repair: "In House Repair", same_day_replacement: "Same Day Replacement", back_from_service: "Back from Service", rejected_for_service: "Rejected for Service", closed: "Closed", };
 const statusColors: Record<ServiceStatus, string> = { in_for_service: "bg-blue-600", gone_for_service: "bg-yellow-600", in_house_repair: "bg-purple-600", same_day_replacement: "bg-green-600", back_from_service: "bg-emerald-600", rejected_for_service: "bg-red-600", closed: "bg-gray-500", };
 
@@ -80,6 +81,56 @@ export function DealerDashboard() {
     const fetchCompanies = async () => { try { const res = await fetch(`/api/firm-admin/companies`); if (res.ok) setCompanies(await res.json()) } catch (e) { console.error(e) } }
     const fetchServiceRequests = async () => { try { const res = await fetch(`/api/employee/service-requests`); if (res.ok) setServiceRequests(await res.json()) } catch (e) { console.error(e) } };
 
+
+    const handleExportXlsx = () => {
+        const dataToExport = filteredRequests.length > 0 ? filteredRequests : serviceRequests;
+        const headers = [
+            "RMA Code", "Status", "Requester Type", "Requester Name", "Requester Phone", "Requester Email", "Requester Address",
+            "Products", "Problem Description", "Created Date", "Created By", "Last Updated",
+            "Estimated Cost", "Final Cost", "Bill Reference No.", "Bill Image URL", "RMA Slip URL"
+        ];
+
+        const rows = dataToExport.map(req => {
+            const domain = typeof window !== 'undefined' ? window.location.origin : '';
+            const productsSummary = req.servicedProducts.map(p =>
+                `Product: ${p.productName} | Model: ${p.model} | Qty: ${p.quantity} | SNs: [${p.serialNumbers.join(', ')}]`
+            ).join('\n');
+
+            return {
+                "RMA Code": req.rmaCode,
+                "Status": req.status,
+                "Requester Type": req.requesterType,
+                "Requester Name": req.requesterInfo.name || 'N/A',
+                "Requester Phone": req.requesterInfo.phone || 'N/A',
+                "Requester Email": req.requesterInfo.email || 'N/A',
+                "Requester Address": req.requesterInfo.address || 'N/A',
+                "Products": productsSummary,
+                "Problem Description": req.problemDescription,
+                "Created Date": new Date(req.createdAt).toLocaleString(),
+                "Created By": req.createdBy,
+                "Last Updated": new Date(req.updatedAt).toLocaleString(),
+                "Estimated Cost": req.estimatedCost || 0,
+                "Final Cost": req.finalCost || 0,
+                "Bill Reference No.": req.billReferenceNo || 'N/A',
+                "Bill Image URL": req.billImage ? `${domain}${req.billImage}` : 'N/A',
+                "RMA Slip URL": req.rmaSlipUrl ? `${domain}${req.rmaSlipUrl}` : 'N/A'
+            };
+        });
+
+        const workbook = XLSX.utils.book_new();
+        const worksheet = XLSX.utils.json_to_sheet(rows, { header: headers });
+
+        const colWidths = [
+            { wch: 15 }, { wch: 20 }, { wch: 15 }, { wch: 25 }, { wch: 15 }, { wch: 30 }, { wch: 40 },
+            { wch: 60 }, { wch: 60 }, { wch: 20 }, { wch: 20 }, { wch: 20 },
+            { wch: 15 }, { wch: 15 }, { wch: 20 }, { wch: 50 }, { wch: 50 }
+        ];
+        worksheet['!cols'] = colWidths;
+
+        XLSX.utils.book_append_sheet(workbook, worksheet, "Service Requests");
+        XLSX.writeFile(workbook, `service_requests_export.xlsx`);
+    };
+
     return (
         <div className="min-h-screen bg-gray-900">
             <header className="bg-gray-800 shadow-sm border-b border-gray-700">
@@ -126,6 +177,10 @@ export function DealerDashboard() {
                                         {Object.entries(statusLabels).map(([status, label]) => (<SelectItem key={status} value={status}>{label}</SelectItem>))}
                                     </SelectContent>
                                 </Select>
+                                <Button onClick={handleExportXlsx} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent" disabled={filteredRequests.length === 0}>
+                                    <Download className="h-4 w-4 mr-2" />
+                                    Export
+                                </Button>
                                 <Button onClick={() => setShowCreateRequest(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />New Request</Button>
                             </div>
                         </div>
@@ -142,6 +197,7 @@ export function DealerDashboard() {
                                                 <TableCell><Badge className={`${statusColors[req.status]} text-white`}>{statusLabels[req.status]}</Badge></TableCell>
                                                 <TableCell className="text-gray-300">{new Date(req.createdAt).toLocaleDateString()}</TableCell>
                                                 <TableCell className="text-right space-x-2">
+                                                    <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => { if (req.rmaSlipUrl) window.open(req.rmaSlipUrl, '_blank') }} disabled={!req.rmaSlipUrl}><Printer className="h-4 w-4" /></Button>
                                                     <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setViewingService(req)}><Eye className="h-4 w-4" /></Button>
                                                     <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setEditingService(req)}><Edit className="h-4 w-4" /></Button>
                                                 </TableCell>

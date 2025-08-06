@@ -3,63 +3,16 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { X, Eye, Edit } from "lucide-react"
-import { useAuth } from "@/components/auth-provider" // **NEW**: Import useAuth
+import { X, Eye, Edit, Download } from "lucide-react"
+import { useAuth } from "@/components/auth-provider"
+import * as XLSX from "xlsx"; // **NEW**: Import the xlsx library
 
-// **MODIFIED**: Added 'closed' status to align with the dashboard's type
+// Interfaces (ensure these match your dashboard)
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
-
-// **NEW**: Define terminal statuses to disable edit button for employees
 const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
-
-interface StatusUpdate {
-    id: string;
-    status: string;
-    updatedAt: string;
-    updatedBy: string;
-    details: Record<string, any>;
-    editedAt?: string;
-    editedBy?: string;
-}
-
-interface ServicedProduct {
-    productId: string;
-    productName: string;
-    model: string;
-    companyId: string;
-    companyName: string;
-    serviceCharge: number;
-    quantity: number;
-    serialNumbers: string[];
-    purchaseDate: string;
-    inWarranty: boolean;
-}
-
-// **MODIFIED**: This interface now matches the one in employee-dashboard.tsx
-interface ServiceRequest {
-    id: string;
-    rmaCode: string;
-    requesterType: 'customer' | 'dealer';
-    requesterInfo: {
-        name?: string;
-        phone?: string;
-        address?: string;
-        dealerId?: string;
-    };
-    servicedProducts: ServicedProduct[];
-    problemDescription: string;
-    firmBilledWith: string;
-    status: ServiceStatus; // This now includes 'closed'
-    statusUpdates: StatusUpdate[];
-    estimatedCost?: number | null;
-    finalCost?: number | null;
-    billImage?: string | null;
-    billReferenceNo?: string | null;
-    createdAt: string;
-    updatedAt: string;
-    createdBy: string;
-}
-
+interface StatusUpdate { id: string; status: string; updatedAt: string; updatedBy: string; details: Record<string, any>; editedAt?: string; editedBy?: string; }
+interface ServicedProduct { productId: string; productName: string; model: string; companyId: string; companyName: string; serviceCharge: number; quantity: number; serialNumbers: string[]; purchaseDate: string; inWarranty: boolean; }
+interface ServiceRequest { id: string; rmaCode: string; requesterType: 'customer' | 'dealer'; requesterInfo: { name?: string; phone?: string; address?: string; dealerId?: string; email?: string; }; servicedProducts: ServicedProduct[]; problemDescription: string; firmBilledWith: string; status: ServiceStatus; statusUpdates: StatusUpdate[]; estimatedCost?: number | null; finalCost?: number | null; billImage?: string | null; billReferenceNo?: string | null; rmaSlipUrl?: string | null; createdAt: string; updatedAt: string; createdBy: string; }
 
 interface StatusGroupModalProps {
     statusLabel: string;
@@ -70,22 +23,82 @@ interface StatusGroupModalProps {
 }
 
 export function StatusGroupModal({ statusLabel, requests, onClose, onViewDetails, onEditDetails }: StatusGroupModalProps) {
-    const { user } = useAuth(); // **NEW**: Get user to check role
+    const { user } = useAuth();
+
+    // **MODIFIED**: This function now generates an XLSX file instead of a CSV.
+    const handleExportXlsx = () => {
+        const headers = [
+            "RMA Code", "Status", "Requester Type", "Requester Name", "Requester Phone", "Requester Email", "Requester Address",
+            "Products", "Problem Description", "Created Date", "Created By", "Last Updated",
+            "Estimated Cost", "Final Cost", "Bill Reference No.", "Bill Image URL", "RMA Slip URL"
+        ];
+
+        const rows = requests.map(req => {
+            const domain = typeof window !== 'undefined' ? window.location.origin : '';
+            const productsSummary = req.servicedProducts.map(p => 
+                `Product: ${p.productName} | Model: ${p.model} | Qty: ${p.quantity} | SNs: [${p.serialNumbers.join(', ')}]`
+            ).join('\n'); // Use newline for better readability within a cell in Excel
+
+            return {
+                "RMA Code": req.rmaCode,
+                "Status": req.status,
+                "Requester Type": req.requesterType,
+                "Requester Name": req.requesterInfo.name || 'N/A',
+                "Requester Phone": req.requesterInfo.phone || 'N/A',
+                "Requester Email": req.requesterInfo.email || 'N/A',
+                "Requester Address": req.requesterInfo.address || 'N/A',
+                "Products": productsSummary,
+                "Problem Description": req.problemDescription,
+                "Created Date": new Date(req.createdAt).toLocaleString(),
+                "Created By": req.createdBy,
+                "Last Updated": new Date(req.updatedAt).toLocaleString(),
+                "Estimated Cost": req.estimatedCost || 0,
+                "Final Cost": req.finalCost || 0,
+                "Bill Reference No.": req.billReferenceNo || 'N/A',
+                "Bill Image URL": req.billImage ? `${domain}${req.billImage}` : 'N/A',
+                "RMA Slip URL": req.rmaSlipUrl ? `${domain}${req.rmaSlipUrl}` : 'N/A'
+            };
+        });
+
+        // Create a new workbook and a worksheet
+        const workbook = XLSX.utils.book_new();
+        const worksheet = XLSX.utils.json_to_sheet(rows, { header: headers });
+
+        // Set column widths for better readability
+        const colWidths = [
+            { wch: 15 }, { wch: 20 }, { wch: 15 }, { wch: 25 }, { wch: 15 }, { wch: 30 }, { wch: 40 },
+            { wch: 60 }, { wch: 60 }, { wch: 20 }, { wch: 20 }, { wch: 20 },
+            { wch: 15 }, { wch: 15 }, { wch: 20 }, { wch: 50 }, { wch: 50 }
+        ];
+        worksheet['!cols'] = colWidths;
+
+        // Append the worksheet to the workbook
+        XLSX.utils.book_append_sheet(workbook, worksheet, "Service Requests");
+
+        // Generate and trigger the download of the Excel file
+        XLSX.writeFile(workbook, `service_requests_${statusLabel.replace(/\s+/g, '_').toLowerCase()}.xlsx`);
+    };
 
     return (
         <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center p-4 z-50">
-            <Card className="w-full max-w-4xl max-h-[90vh] flex flex-col bg-gray-800 border-gray-700">
+            <Card className="w-full max-w-6xl max-h-[90vh] flex flex-col bg-gray-800 border-gray-700">
                 <CardHeader>
                     <div className="flex justify-between items-center">
                         <div>
                             <CardTitle className="text-white">Service Requests: {statusLabel}</CardTitle>
                             <CardDescription className="text-gray-400">
-                                Showing all requests with the selected status.
+                                Showing {requests.length} request(s) with the selected status.
                             </CardDescription>
                         </div>
-                        <Button variant="ghost" size="sm" onClick={onClose} className="text-white hover:bg-gray-700">
-                            <X className="h-4 w-4" />
-                        </Button>
+                        <div className="flex items-center gap-2">
+                            <Button variant="outline" size="sm" onClick={handleExportXlsx} className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">
+                                <Download className="h-4 w-4 mr-2" />
+                                Export Excel
+                            </Button>
+                            <Button variant="ghost" size="sm" onClick={onClose} className="text-white hover:bg-gray-700">
+                                <X className="h-4 w-4" />
+                            </Button>
+                        </div>
                     </div>
                 </CardHeader>
                 <CardContent className="flex-grow overflow-y-auto">
@@ -103,8 +116,7 @@ export function StatusGroupModal({ statusLabel, requests, onClose, onViewDetails
                             {requests.length > 0 ? (
                                 requests.map((request) => {
                                     const firstProduct = request.servicedProducts?.[0];
-                                    // **NEW**: Check if the request is locked for the current user
-                                    const isLocked = terminalStatuses.includes(request.status) && user?.role !== 'firmAdmin';
+                                    const isLocked = terminalStatuses.includes(request.status);
                                     return (
                                         <TableRow key={request.id} className="hover:bg-gray-700/50 border-gray-700">
                                             <TableCell className="font-medium text-gray-300">{request.rmaCode}</TableCell>
@@ -128,7 +140,7 @@ export function StatusGroupModal({ statusLabel, requests, onClose, onViewDetails
                                                     size="sm"
                                                     className="border-gray-600 text-white hover:bg-gray-600 bg-transparent"
                                                     onClick={() => onEditDetails(request)}
-                                                    disabled={isLocked} // **MODIFIED**: Disable button if locked
+                                                    disabled={isLocked}
                                                 >
                                                     <Edit className="h-3 w-3 mr-2" />
                                                     Edit

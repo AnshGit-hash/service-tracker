@@ -50,6 +50,9 @@
     "geist": "^1.3.1",
     "input-otp": "latest",
     "jose": "^6.0.12",
+    "jsbarcode": "^3.12.1",
+    "jspdf": "^3.0.1",
+    "jspdf-autotable": "^5.0.2",
     "lucide-react": "^0.454.0",
     "mongodb": "^6.18.0",
     "next": "15.2.4",
@@ -64,6 +67,7 @@
     "tailwind-merge": "^2.5.5",
     "tailwindcss-animate": "^1.0.7",
     "vaul": "latest",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.2/xlsx-0.20.2.tgz",
     "zod": "^3.24.1"
   },
   "devDependencies": {

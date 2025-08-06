@@ -1,0 +1,118 @@
+"use client"
+
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Trash2, Edit, Save, XCircle } from "lucide-react";
+
+// **FIXED**: This interface now perfectly matches the one in the parent modal.
+interface ServicedProduct {
+    clientId: string;
+    productId: string;
+    productName: string;
+    model: string;
+    companyId: string;
+    companyName: string;
+    serviceCharge: number;
+    quantity: number;
+    serialNumbers: string[];
+    purchaseDate: string;
+    inWarranty: boolean;
+}
+
+interface ServicedProductCardProps {
+    product: ServicedProduct;
+    onUpdate: (clientId: string, updatedProduct: ServicedProduct) => void;
+    onRemove: (clientId: string) => void;
+}
+
+export function ServicedProductCard({ product, onUpdate, onRemove }: ServicedProductCardProps) {
+    const [isEditing, setIsEditing] = useState(false);
+    const [editState, setEditState] = useState(product);
+
+    const handleQuantityChange = (qty: number) => {
+        const newQuantity = Math.max(1, qty);
+        const oldQuantity = editState.serialNumbers.length;
+        let newSerials = [...editState.serialNumbers];
+
+        if (newQuantity > oldQuantity) {
+            newSerials.push(...Array(newQuantity - oldQuantity).fill(''));
+        } else if (newQuantity < oldQuantity) {
+            newSerials = newSerials.slice(0, newQuantity);
+        }
+        setEditState(prev => ({ ...prev, quantity: newQuantity, serialNumbers: newSerials }));
+    };
+
+    const handleSerialNumberChange = (index: number, value: string) => {
+        const newSerials = [...editState.serialNumbers];
+        newSerials[index] = value;
+        setEditState(prev => ({ ...prev, serialNumbers: newSerials }));
+    };
+
+    const handleSave = () => {
+        onUpdate(product.clientId, editState);
+        setIsEditing(false);
+    };
+
+    const handleCancel = () => {
+        setEditState(product); // Revert changes
+        setIsEditing(false);
+    };
+
+    if (!isEditing) {
+        return (
+            <div className="bg-gray-700/50 p-3 rounded-lg border border-gray-600">
+                <div className="flex justify-between items-start">
+                    <div>
+                        <p className="font-semibold text-white">{product.productName} - {product.model}</p>
+                        <p className="text-sm text-gray-400">{product.companyName}</p>
+                        <p className="text-xs text-gray-400 mt-1">Qty: {product.quantity} | Serials: {product.serialNumbers.join(', ')}</p>
+                    </div>
+                    <div className="flex gap-1">
+                        <Button type="button" variant="ghost" size="icon" className="text-gray-400 hover:text-white" onClick={() => setIsEditing(true)}><Edit className="h-4 w-4" /></Button>
+                        <Button type="button" variant="ghost" size="icon" className="text-red-500 hover:bg-red-900/50" onClick={() => onRemove(product.clientId)}><Trash2 className="h-4 w-4" /></Button>
+                    </div>
+                </div>
+            </div>
+        );
+    }
+
+    return (
+        <div className="bg-gray-700/80 p-4 rounded-lg border border-red-500 space-y-4">
+            <div>
+                <p className="font-semibold text-white">{product.productName} - {product.model}</p>
+                <p className="text-sm text-gray-400">{product.companyName}</p>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="space-y-2">
+                    <Label className="text-white text-xs">Quantity *</Label>
+                    <Input type="number" min="1" value={editState.quantity} onChange={(e) => handleQuantityChange(Number(e.target.value))} className="bg-gray-800 border-gray-600 text-white" required />
+                </div>
+                <div className="space-y-2">
+                    <Label className="text-white text-xs">Purchase Date *</Label>
+                    <Input type="date" value={editState.purchaseDate} onChange={(e) => setEditState(p => ({ ...p, purchaseDate: e.target.value }))} className="bg-gray-800 border-gray-600 text-white" required />
+                </div>
+                <div className="flex items-end pb-2">
+                    <div className="flex items-center space-x-2">
+                        <Checkbox id={`inWarranty-${product.clientId}`} checked={editState.inWarranty} onCheckedChange={(c) => setEditState(p => ({ ...p, inWarranty: Boolean(c) }))} />
+                        <Label htmlFor={`inWarranty-${product.clientId}`} className="text-white">In Warranty</Label>
+                    </div>
+                </div>
+            </div>
+            <div className="space-y-2">
+                <Label className="text-white text-xs">Serial Numbers *</Label>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    {editState.serialNumbers.map((sn, snIndex) => (
+                        <Input key={snIndex} value={sn} onChange={(e) => handleSerialNumberChange(snIndex, e.target.value)} placeholder={`Serial Number ${snIndex + 1}`} className="bg-gray-800 border-gray-600 text-white" required />
+                    ))}
+                </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="ghost" onClick={handleCancel}><XCircle className="h-4 w-4 mr-2" />Cancel</Button>
+                <Button type="button" onClick={handleSave} className="bg-green-600 hover:bg-green-700"><Save className="h-4 w-4 mr-2" />Save Changes</Button>
+            </div>
+        </div>
+    );
+}
