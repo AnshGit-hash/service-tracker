@@ -3,7 +3,7 @@
 # dependencies
 /node_modules
 /lib/migrate-passwords.js
-/public/uploads
+/public/uploads/
 
 # next.js
 /.next/
