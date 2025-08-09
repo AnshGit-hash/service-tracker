@@ -116,7 +116,6 @@ export async function GET(request: NextRequest) {
                     problemDescription: '$doc.problemDescription',
                     billReferenceNo: '$doc.billReferenceNo',
                     billImage: '$doc.billImageUrl',
-                    rmaSlipUrl: '$doc.rmaSlipUrl',
                     customerReference: '$doc.customerReference',
                     status: {
                        $switch: {
@@ -175,7 +174,6 @@ export async function POST(request: NextRequest) {
             billReferenceNo,
             billImageUrl,
             estimatedCost
-            // Note: rmaSlipUrl is now handled by the PUT request, so it's not needed here.
         } = body;
 
         if (!requesterType || !requesterInfo || !servicedProducts || servicedProducts.length === 0 || !problemDescription) {
@@ -200,7 +198,6 @@ export async function POST(request: NextRequest) {
             problemDescription,
             billReferenceNo: billReferenceNo || null,
             billImage: billImageUrl || null,
-            rmaSlipUrl: null, // Initial value is null
             estimatedCost: estimatedCost || null,
             finalCost: null,
             createdByUserId: new ObjectId(userId as string),

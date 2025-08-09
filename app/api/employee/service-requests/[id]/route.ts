@@ -143,10 +143,7 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
 
         const updateOperation: any = { $set: {} };
         let newLogEntry: StatusUpdate | null = null;
-        if (body.rmaSlipUrl) {
-            updateOperation.$set.rmaSlipUrl = body.rmaSlipUrl;
-        }
-       else if (body.status) {
+        if (body.status) {
             updateOperation.$set.status = body.status;
             if (body.status === 'backFromService' && body.details?.finalEstimate) {
                 updateOperation.$set.finalCost = Number(body.details.finalEstimate);

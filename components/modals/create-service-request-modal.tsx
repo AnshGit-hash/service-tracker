@@ -48,7 +48,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
   const [servicedProducts, setServicedProducts] = useState<ServicedProduct[]>([]);
   const [problemDescription, setProblemDescription] = useState("");
   const [billReferenceNo, setBillReferenceNo] = useState("");
-  const [customerReference, setCustomerReference] = useState(""); // **NEW**: State for customer reference
+  const [customerReference, setCustomerReference] = useState("");
   const [billImageUrl, setBillImageUrl] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(false)
@@ -157,70 +157,81 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
     }, 0);
   }, [servicedProducts]);
 
-  const generateAndUploadRMASlip = async (rmaCode: string, requester: Contact): Promise<string> => {
+  // **MODIFIED**: This function now only generates the PDF and opens it.
+  const generateRMASlipPDF = (rmaCode: string, requester: Contact) => {
+    if (!firmDetails) {
+      toast({ title: "Error", description: "Firm details not loaded. Cannot generate PDF.", variant: "destructive" });
+      return;
+    }
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
 
+    // Header
     doc.setFontSize(10);
     doc.setFont('helvetica', 'bold');
     doc.text("Please return to:", 14, 15);
     doc.setFont('helvetica', 'normal');
-    doc.text(firmDetails?.name || "Your Firm Name", 14, 20);
-    doc.text(firmDetails?.address || "Your Firm Address, City, ZIP", 14, 25);
-    doc.text(`Email: ${firmDetails?.email || 'your-email@example.com'}`, 14, 30);
-    doc.text(`Phone: ${firmDetails?.phone || 'your-phone-number'}`, 14, 35);
+    doc.text(firmDetails.name, 14, 20);
+    doc.text(firmDetails.address, 14, 25);
+    doc.text(`Email: ${firmDetails.email}`, 14, 30);
+    doc.text(`Phone: ${firmDetails.phone}`, 14, 35);
 
+    // Barcode and RMA
     const canvas = document.createElement('canvas');
     JsBarcode(canvas, rmaCode, { height: 40, displayValue: false });
     const barcodeDataUrl = canvas.toDataURL('image/png');
     doc.addImage(barcodeDataUrl, 'PNG', pageWidth - 64, 15, 50, 20);
     doc.setFontSize(10);
     doc.text(`RMA#: ${rmaCode}`, pageWidth - 14, 40, { align: 'right' });
+    doc.text(`Date: ${new Date().toLocaleDateString()}`, pageWidth - 14, 45, { align: 'right' });
 
+    // Main Title
     doc.setFontSize(18);
     doc.setFont('helvetica', 'bold');
-    doc.text("Return Material Authorization Form", pageWidth / 2, 55, { align: 'center' });
+    doc.text("Return Material Authorization Form", pageWidth / 2, 60, { align: 'center' });
 
+    // Requester Details Table
     autoTable(doc, {
       body: [
-        ['Name', requester.name],
+        ['Name', requester.name || 'N/A'],
         ['Address', requester.address || 'N/A'],
-        ['Email Address', requester.email || 'N/A'],
         ['Phone Number', requester.phone || 'N/A'],
+        ['Email Address', requester.email || 'N/A']
       ],
-      startY: 65,
+      startY: 68,
       theme: 'grid',
-      styles: { fontSize: 9 },
+      styles: { fontSize: 9, cellPadding: 2 },
     });
 
     const productsY = (doc as any).lastAutoTable.finalY + 10;
-    // **MODIFIED**: Added "Customer Reference#" to the table header
+
     autoTable(doc, {
-      head: [['#', 'Model Name', 'Serial Number', 'Defect Description', 'Customer Reference#']],
-      body: servicedProducts.map((p, i) => [
-        i + 1,
-        p.productName,
-        p.serialNumbers.join(', '),
-        problemDescription,
-        customerReference // **NEW**: Added the reference to each product row
-      ]),
+      head: [['#', 'Product Name', 'Model No.', 'Purchase Date', 'Qty', 'Serial Number(s)', 'Problem Description']],
+      body: servicedProducts.flatMap((p, i) => {
+        const serials = p.serialNumbers.length > 0 ? p.serialNumbers : ['N/A'];
+        const masterRow = [
+          i + 1,
+          p.productName,
+          p.model,
+          new Date(p.purchaseDate).toLocaleDateString(),
+          p.quantity,
+          serials.join('\n'),
+          problemDescription
+        ];
+        return [masterRow];
+      }),
       startY: productsY,
       theme: 'grid',
       headStyles: { fillColor: [41, 41, 41] },
+      styles: { fontSize: 9, cellPadding: 2, valign: 'middle' },
+      columnStyles: {
+        0: { cellWidth: 10 },
+        5: { cellWidth: 40 },
+        6: { cellWidth: 'auto' },
+      }
     });
 
-    const pdfBlob = doc.output('blob');
-    const pdfFile = new File([pdfBlob], `RMA_${rmaCode}.pdf`, { type: 'application/pdf' });
-
-    const formData = new FormData();
-    formData.append("file", pdfFile);
-    const uploadResponse = await fetch("/api/upload", { method: "POST", body: formData });
-    const result = await uploadResponse.json();
-    if (!uploadResponse.ok) {
-      throw new Error(result.error || "Failed to upload RMA slip.");
-    }
-
-    return result.fileUrl;
+    doc.output('dataurlnewwindow');
   };
 
 
@@ -248,7 +259,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
       const finalRequesterType = firmDetails?.type === 'dealer' ? 'dealer' : requesterType;
       const dealerIdForRequest = finalRequesterType === 'dealer' ? finalRequesterInfo._id : null;
 
-      const initialRequestData = {
+      const requestData = {
         requesterType: finalRequesterType,
         requesterInfo: {
           name: finalRequesterInfo.name,
@@ -260,7 +271,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
         servicedProducts: servicedProducts.map(({ clientId, ...rest }) => rest),
         problemDescription,
         billReferenceNo,
-        customerReference, // **NEW**: Include customer reference in the payload
+        customerReference,
         billImageUrl,
         estimatedCost: totalEstimatedCost > 0 ? totalEstimatedCost : null,
       };
@@ -268,31 +279,23 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
       const response = await fetch("/api/employee/service-requests", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(initialRequestData),
+        body: JSON.stringify(requestData),
       });
       const result = await response.json();
       if (!response.ok) {
         throw new Error(result.error || "Failed to create service request");
       }
 
-      const { id: newServiceId, rmaCode: officialRmaCode } = result;
-
-      const rmaSlipUrl = await generateAndUploadRMASlip(officialRmaCode, finalRequesterInfo);
-
-      await fetch(`/api/employee/service-requests/${newServiceId}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rmaSlipUrl: rmaSlipUrl }),
-      });
+      const { rmaCode: officialRmaCode } = result;
 
       onSubmit();
       toast({
         title: "Service Request Created",
         description: `Request with RMA ${officialRmaCode} created.`,
         action: (
-          <Button onClick={() => window.open(rmaSlipUrl, '_blank')}>
+          <Button onClick={() => generateRMASlipPDF(officialRmaCode, finalRequesterInfo)}>
             <Printer className="h-4 w-4 mr-2" />
-            View/Print RMA Slip
+            Print RMA Slip
           </Button>
         )
       });
@@ -369,7 +372,6 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
                   <Label htmlFor="billReferenceNo" className="text-white">Bill Reference No. (Optional)</Label>
                   <Input id="billReferenceNo" value={billReferenceNo} onChange={(e) => setBillReferenceNo(e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
                 </div>
-                {/* **NEW**: Added Customer Reference Input */}
                 <div className="space-y-2">
                   <Label htmlFor="customerReference" className="text-white">Customer Reference # (Optional)</Label>
                   <Input id="customerReference" value={customerReference} onChange={(e) => setCustomerReference(e.target.value)} className="bg-gray-700 border-gray-600 text-white" />

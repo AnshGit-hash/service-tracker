@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Textarea } from "@/components/ui/textarea" // **NEW**: Added Textarea import
+import { Textarea } from "@/components/ui/textarea"
 import { X, Plus, Trash2 } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import { Combobox } from "@/components/ui/combobox"
@@ -50,8 +50,8 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
             const response = await fetch(`/api/firm-admin/companies/${companyId}/common-details`);
             if (response.ok) {
                 const data = await response.json();
-                const statusInCamelCase = newStatus.replace(/_([a-z])/g, g => g[1].toUpperCase());
-                setSuggestions(data[statusInCamelCase] || {});
+                // **FIXED**: Use the snake_case status directly to fetch suggestions
+                setSuggestions(data[newStatus] || {});
             }
         } catch (error) {
             console.error("Failed to fetch suggestions:", error);
@@ -86,11 +86,11 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
         });
 
         try {
-            const statusInCamelCase = newStatus.replace(/_([a-z])/g, g => g[1].toUpperCase());
+            // **FIXED**: Send the status in its original snake_case format
             const response = await fetch(`/api/employee/service-requests/${serviceId}`, {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ status: statusInCamelCase, details: finalDetails }),
+                body: JSON.stringify({ status: newStatus, details: finalDetails }),
             })
             if (!response.ok) {
                 const errorData = await response.json();
@@ -106,8 +106,6 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
         }
     }
 
-    // **REWRITTEN**: This function now renders dynamic fields if suggestions exist,
-    // otherwise it falls back to a predefined static form for each status.
     const renderFormFields = () => {
         const predefinedFields = Object.keys(suggestions);
 

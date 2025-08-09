@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Users, Package, Building2, Edit, Search, Eye, FileText, Printer, Download } from "lucide-react" // Added Download icon
+import { Plus, LogOut, Users, Package, Building2, Edit, Search, Eye, FileText, Printer, Download } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Input } from "@/components/ui/input"
@@ -19,22 +19,26 @@ import { EditCompanyModal } from "@/components/modals/edit-company-modal"
 import { EditServiceRequestModal } from "@/components/modals/edit-service-request-modal"
 import { ServiceDetailsModal } from "@/components/modals/service-details-modal"
 import { Badge } from "@/components/ui/badge"
-import * as XLSX from "xlsx"; // **NEW**: Import the xlsx library
+import * as XLSX from "xlsx";
+import jsPDF from "jspdf"
+import autoTable from 'jspdf-autotable'
+import JsBarcode from 'jsbarcode'
 
 // Interfaces
 interface Employee { id: string; name: string; email: string; phone: string; role: string; status: "active" | "inactive"; createdAt: string; }
 interface Product { id: string; name: string; model: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
+interface FirmDetails { name: string; address: string; email: string; type: string; phone: string; }
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
 interface StatusUpdate { id: string; status: string; updatedAt: string; updatedBy: string; details: Record<string, any>; editedAt?: string; editedBy?: string; }
 interface ServicedProduct { productId: string; productName: string; model: string; companyId: string; companyName: string; serviceCharge: number; quantity: number; serialNumbers: string[]; purchaseDate: string; inWarranty: boolean; }
-interface ServiceRequest { id: string; rmaCode: string; requesterType: 'customer' | 'dealer'; requesterInfo: { name?: string; phone?: string; address?: string; dealerId?: string; email?: string; }; servicedProducts: ServicedProduct[]; problemDescription: string; firmBilledWith: string; status: ServiceStatus; statusUpdates: StatusUpdate[]; estimatedCost?: number | null; finalCost?: number | null; billImage?: string | null; rmaSlipUrl?: string | null; billReferenceNo?: string | null; createdAt: string; updatedAt: string; createdBy: string; }
+interface ServiceRequest { id: string; rmaCode: string; requesterType: 'customer' | 'dealer'; requesterInfo: { name?: string; phone?: string; address?: string; dealerId?: string; email?: string; }; servicedProducts: ServicedProduct[]; problemDescription: string; firmBilledWith: string; status: ServiceStatus; statusUpdates: StatusUpdate[]; estimatedCost?: number | null; finalCost?: number | null; billImage?: string | null; rmaSlipUrl?: string | null; customerReference?: string | null; billReferenceNo?: string | null; createdAt: string; updatedAt: string; createdBy: string; }
 const statusLabels: Record<ServiceStatus, string> = { in_for_service: "In for Service", gone_for_service: "Gone for Service", in_house_repair: "In House Repair", same_day_replacement: "Same Day Replacement", back_from_service: "Back from Service", rejected_for_service: "Rejected for Service", closed: "Closed", };
 const statusColors: Record<ServiceStatus, string> = { in_for_service: "bg-blue-600", gone_for_service: "bg-yellow-600", in_house_repair: "bg-purple-600", same_day_replacement: "bg-green-600", back_from_service: "bg-emerald-600", rejected_for_service: "bg-red-600", closed: "bg-gray-500", };
 
 export function DistributorDashboard() {
   const { user, logout } = useAuth()
-  // State declarations
+  const [firmDetails, setFirmDetails] = useState<FirmDetails | null>(null);
   const [employees, setEmployees] = useState<Employee[]>([])
   const [products, setProducts] = useState<Product[]>([])
   const [companies, setCompanies] = useState<Company[]>([])
@@ -43,7 +47,6 @@ export function DistributorDashboard() {
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
 
-  // Modal states
   const [showCreateEmployee, setShowCreateEmployee] = useState(false)
   const [showCreateProduct, setShowCreateProduct] = useState(false)
   const [showCreateCompany, setShowCreateCompany] = useState(false)
@@ -56,7 +59,11 @@ export function DistributorDashboard() {
 
   useEffect(() => {
     if (user?.firmId) {
-      fetchEmployees(); fetchProducts(); fetchCompanies(); fetchServiceRequests();
+      fetchEmployees();
+      fetchProducts();
+      fetchCompanies();
+      fetchServiceRequests();
+      fetchFirmDetails();
     }
   }, [user])
 
@@ -75,13 +82,18 @@ export function DistributorDashboard() {
     setFilteredRequests(filtered);
   }, [serviceRequests, searchTerm, statusFilter]);
 
-  // Fetching functions
   const fetchEmployees = async () => { try { const res = await fetch(`/api/firm-admin/employees`); if (res.ok) setEmployees(await res.json()) } catch (e) { console.error(e) } }
   const fetchProducts = async () => { try { const res = await fetch(`/api/firm-admin/products`); if (res.ok) setProducts(await res.json()) } catch (e) { console.error(e) } }
   const fetchCompanies = async () => { try { const res = await fetch(`/api/firm-admin/companies`); if (res.ok) setCompanies(await res.json()) } catch (e) { console.error(e) } }
   const fetchServiceRequests = async () => { try { const res = await fetch(`/api/employee/service-requests`); if (res.ok) setServiceRequests(await res.json()) } catch (e) { console.error(e) } };
+  const fetchFirmDetails = async () => {
+    if (!user?.firmId) return;
+    try {
+      const res = await fetch(`/api/firms/${user.firmId}`);
+      if (res.ok) setFirmDetails(await res.json());
+    } catch (e) { console.error("Failed to fetch firm details", e); }
+  };
 
-  // **NEW**: Function to handle XLSX export
   const handleExportXlsx = () => {
     const dataToExport = filteredRequests.length > 0 ? filteredRequests : serviceRequests;
     const headers = [
@@ -131,6 +143,78 @@ export function DistributorDashboard() {
     XLSX.writeFile(workbook, `service_requests_export.xlsx`);
   };
 
+  const generateRMASlipPDF = (request: ServiceRequest) => {
+    if (!firmDetails) {
+      alert("Firm details not loaded yet. Please try again in a moment.");
+      return;
+    }
+    const doc = new jsPDF();
+    const pageWidth = doc.internal.pageSize.getWidth();
+
+    doc.setFontSize(10);
+    doc.setFont('helvetica', 'bold');
+    doc.text("Please return to:", 14, 15);
+    doc.setFont('helvetica', 'normal');
+    doc.text(firmDetails.name, 14, 20);
+    doc.text(firmDetails.address, 14, 25);
+    doc.text(`Email: ${firmDetails.email}`, 14, 30);
+    doc.text(`Phone: ${firmDetails.phone}`, 14, 35);
+
+    const canvas = document.createElement('canvas');
+    JsBarcode(canvas, request.rmaCode, { height: 40, displayValue: false });
+    const barcodeDataUrl = canvas.toDataURL('image/png');
+    doc.addImage(barcodeDataUrl, 'PNG', pageWidth - 64, 15, 50, 20);
+    doc.setFontSize(10);
+    doc.text(`RMA#: ${request.rmaCode}`, pageWidth - 14, 40, { align: 'right' });
+    doc.text(`Date: ${new Date(request.createdAt).toLocaleDateString()}`, pageWidth - 14, 45, { align: 'right' });
+
+    doc.setFontSize(18);
+    doc.setFont('helvetica', 'bold');
+    doc.text("Return Material Authorization Form", pageWidth / 2, 60, { align: 'center' });
+
+    autoTable(doc, {
+      body: [
+        ['Name', request.requesterInfo.name || 'N/A'],
+        ['Address', request.requesterInfo.address || 'N/A'],
+        ['Phone Number', request.requesterInfo.phone || 'N/A'],
+        ['Email Address', request.requesterInfo.email || 'N/A']
+      ],
+      startY: 68,
+      theme: 'grid',
+      styles: { fontSize: 9, cellPadding: 2 },
+    });
+
+    const productsY = (doc as any).lastAutoTable.finalY + 10;
+
+    autoTable(doc, {
+      head: [['#', 'Product Name', 'Model No.', 'Purchase Date', 'Qty', 'Serial Number(s)', 'Problem Description']],
+      body: request.servicedProducts.flatMap((p, i) => {
+        const serials = p.serialNumbers.length > 0 ? p.serialNumbers : ['N/A'];
+        const masterRow = [
+          i + 1,
+          p.productName,
+          p.model,
+          new Date(p.purchaseDate).toLocaleDateString(),
+          p.quantity,
+          serials.join('\n'),
+          request.problemDescription
+        ];
+        return [masterRow];
+      }),
+      startY: productsY,
+      theme: 'grid',
+      headStyles: { fillColor: [41, 41, 41] },
+      styles: { fontSize: 9, cellPadding: 2, valign: 'middle' },
+      columnStyles: {
+        0: { cellWidth: 10 },
+        5: { cellWidth: 40 },
+        6: { cellWidth: 'auto' },
+      }
+    });
+
+    doc.output('dataurlnewwindow');
+  };
+
   return (
     <div className="min-h-screen bg-gray-900">
       <header className="bg-gray-800 shadow-sm border-b border-gray-700">
@@ -169,7 +253,7 @@ export function DistributorDashboard() {
                   <Input placeholder="Search by RMA or Requester..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" />
                 </div>
               </div>
-              <div className="flex gap-4">
+              <div className="flex items-center gap-4">
                 <Select value={statusFilter} onValueChange={setStatusFilter}>
                   <SelectTrigger className="w-full md:w-48 bg-gray-800 border-gray-600 text-white"><SelectValue placeholder="Filter by status" /></SelectTrigger>
                   <SelectContent className="bg-gray-800 border-gray-600 text-white">
@@ -177,7 +261,6 @@ export function DistributorDashboard() {
                     {Object.entries(statusLabels).map(([status, label]) => (<SelectItem key={status} value={status}>{label}</SelectItem>))}
                   </SelectContent>
                 </Select>
-                {/* **NEW**: Export Button added here */}
                 <Button onClick={handleExportXlsx} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent" disabled={filteredRequests.length === 0}>
                   <Download className="h-4 w-4 mr-2" />
                   Export
@@ -198,7 +281,7 @@ export function DistributorDashboard() {
                         <TableCell><Badge className={`${statusColors[req.status]} text-white`}>{statusLabels[req.status]}</Badge></TableCell>
                         <TableCell className="text-gray-300">{new Date(req.createdAt).toLocaleDateString()}</TableCell>
                         <TableCell className="text-right space-x-2">
-                          <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => { if (req.rmaSlipUrl) window.open(req.rmaSlipUrl, '_blank') }} disabled={!req.rmaSlipUrl}><Printer className="h-4 w-4" /></Button>
+                          <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => generateRMASlipPDF(req)}><Printer className="h-4 w-4" /></Button>
                           <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setViewingService(req)}><Eye className="h-4 w-4" /></Button>
                           <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setEditingService(req)}><Edit className="h-4 w-4" /></Button>
                         </TableCell>
