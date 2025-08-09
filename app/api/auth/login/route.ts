@@ -7,34 +7,38 @@ import { ObjectId } from 'mongodb';
 
 export async function POST(request: Request) {
   try {
-    const { email, password } = await request.json();
+    // The 'identifier' can be either an email or a phone number.
+    const { identifier, password } = await request.json();
 
-    if (!email || !password) {
-      return NextResponse.json({ error: 'Email and password are required' }, { status: 400 });
+    if (!identifier || !password) {
+      return NextResponse.json({ error: 'Identifier and password are required' }, { status: 400 });
     }
 
     const { db } = await connectToDatabase();
 
-    // Find user by email
-    const user = await db.collection('users').findOne({ email });
+    // Find user by either email or phone number.
+    // The $or operator allows us to search for a document that matches any of the conditions.
+    const user = await db.collection('users').findOne({
+      $or: [{ email: identifier }, { phone: identifier }],
+    });
 
     if (!user) {
-        return NextResponse.json({ error: 'Invalid credentials' }, { status: 401 });
+      return NextResponse.json({ error: 'Invalid credentials' }, { status: 401 });
     }
 
-    // Compare submitted password with the stored hash
+    // Compare submitted password with the stored hash.
     const isPasswordValid = await bcrypt.compare(password, user.password);
 
     if (!isPasswordValid) {
       return NextResponse.json({ error: 'Invalid credentials' }, { status: 401 });
     }
 
-    // Check if the user's status is active
+    // Check if the user's account is active.
     if (user.status !== 'active') {
-        return NextResponse.json({ error: 'Your account is inactive. Please contact an administrator.' }, { status: 403 });
+      return NextResponse.json({ error: 'Your account is inactive. Please contact an administrator.' }, { status: 403 });
     }
-    
-    // Fetch firm name if firmId exists
+
+    // Fetch firm name if firmId exists using an aggregation pipeline.
     const aggregationResult = await db.collection('users').aggregate([
       { $match: { _id: user._id } },
       {
@@ -48,7 +52,7 @@ export async function POST(request: Request) {
       {
         $unwind: {
           path: '$firmInfo',
-          preserveNullAndEmptyArrays: true,
+          preserveNullAndEmptyArrays: true, // Keep users even if they don't have a firm
         },
       },
       {
@@ -59,8 +63,8 @@ export async function POST(request: Request) {
     ]).toArray();
 
     const userWithFirm = aggregationResult[0] || {};
-    
-    // Prepare the data to be included in the token
+
+    // Prepare the data to be included in the JWT payload.
     const tokenPayload = {
       id: user._id.toString(),
       email: user.email,
@@ -70,29 +74,29 @@ export async function POST(request: Request) {
       firmId: user.firmId ? user.firmId.toString() : null,
       firmName: userWithFirm.firmName,
     };
-    
-    // Create the JWT
+
+    // Create the JWT.
     const token = await new SignJWT(tokenPayload)
       .setProtectedHeader({ alg: 'HS256' })
       .setIssuedAt()
       .setExpirationTime('1h') // Token expires in 1 hour
       .sign(await getJwtSecretKey());
 
-    // Create the response
+    // Create the response with user data and token.
     const response = NextResponse.json({
       user: {
         ...tokenPayload,
       },
       token,
     });
-    
-    // Set the token in an HTTP-only cookie for security
+
+    // Set the token in an HTTP-only cookie for enhanced security.
     response.cookies.set({
       name: 'token',
       value: token,
       httpOnly: true,
       path: '/',
-      maxAge: 3600, // 1 hour
+      maxAge: 3600, // 1 hour in seconds
     });
 
     return response;

@@ -9,7 +9,7 @@ import { ObjectId } from "mongodb";
 export async function POST(request: NextRequest) {
     const { name, email, password, phone, role, firmName, address, website } = await request.json();
 
-    // --- Validation ---
+    // --- Basic Input Validation ---
     if (!name || !email || !password || !phone || !role) {
         return NextResponse.json({ error: "Name, email, phone, password, and role are required." }, { status: 400 });
     }
@@ -25,10 +25,19 @@ export async function POST(request: NextRequest) {
     try {
         const { db } = await connectToDatabase();
 
-        // Check if user already exists
-        const existingUser = await db.collection('users').findOne({ email });
+        // --- Check for Existing User (Email or Phone) ---
+        // Since both email and phone are unique indexes, we can check for either in one query.
+        const existingUser = await db.collection('users').findOne({
+            $or: [{ email }, { phone }],
+        });
+
         if (existingUser) {
-            return NextResponse.json({ error: "A user with this email already exists." }, { status: 409 });
+            if (existingUser.email === email) {
+                return NextResponse.json({ error: "A user with this email already exists." }, { status: 409 });
+            }
+            if (existingUser.phone === phone) {
+                return NextResponse.json({ error: "A user with this phone number already exists." }, { status: 409 });
+            }
         }
 
         const hashedPassword = await bcrypt.hash(password, 10);
@@ -43,7 +52,7 @@ export async function POST(request: NextRequest) {
                 password: hashedPassword,
                 phone,
                 role, // 'dealer' or 'distributor'
-                status: 'active',
+                status: 'active', // Or 'pending' if you want an approval flow
                 firmId: null, // Placeholder, will be updated next
                 createdAt: new Date(),
             });
@@ -67,7 +76,7 @@ export async function POST(request: NextRequest) {
                 { _id: newUserId },
                 { $set: { firmId: newFirmId } }
             );
-            
+
             return NextResponse.json({ message: `${role.charAt(0).toUpperCase() + role.slice(1)} account and firm created successfully!` }, { status: 201 });
 
         } else {
@@ -88,8 +97,9 @@ export async function POST(request: NextRequest) {
 
     } catch (error: any) {
         console.error("Registration failed:", error);
+        // Handle potential duplicate key errors from the database just in case
         if (error.code === 11000) {
-             return NextResponse.json({ error: "A user with this email already exists." }, { status: 409 });
+            return NextResponse.json({ error: "A user with this email or phone number already exists." }, { status: 409 });
         }
         return NextResponse.json({ error: "An internal server error occurred." }, { status: 500 });
     }

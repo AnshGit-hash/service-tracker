@@ -15,7 +15,7 @@ interface User {
 
 interface AuthContextType {
   user: User | null
-  login: (email: string, password: string) => Promise<boolean>
+  login: (identifier: string, password: string) => Promise<boolean>
   logout: () => void
   loading: boolean
 }
@@ -27,7 +27,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    // Check for stored auth token
+    // Check for stored auth token and user data on initial load.
     const token = localStorage.getItem("auth_token")
     const userData = localStorage.getItem("user_data")
 
@@ -35,6 +35,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         setUser(JSON.parse(userData))
       } catch (error) {
+        console.error("Failed to parse user data from localStorage", error)
+        // Clear corrupted data
         localStorage.removeItem("auth_token")
         localStorage.removeItem("user_data")
       }
@@ -43,14 +45,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setLoading(false)
   }, [])
 
-  const login = async (email: string, password: string): Promise<boolean> => {
+  /**
+   * Logs the user in using an identifier (email or phone) and password.
+   * @param identifier - The user's email or phone number.
+   * @param password - The user's password.
+   * @returns A promise that resolves to true if login is successful, false otherwise.
+   */
+  const login = async (identifier: string, password: string): Promise<boolean> => {
     try {
       const response = await fetch("/api/auth/login", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ identifier, password }),
       })
 
       if (response.ok) {
@@ -68,6 +76,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
+  /**
+   * Logs the user out by clearing the user state and removing tokens from localStorage.
+   */
   const logout = () => {
     setUser(null)
     localStorage.removeItem("auth_token")
@@ -77,6 +88,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   return <AuthContext.Provider value={{ user, login, logout, loading }}>{children}</AuthContext.Provider>
 }
 
+/**
+ * Custom hook to use the authentication context.
+ * @returns The authentication context.
+ */
 export function useAuth() {
   const context = useContext(AuthContext)
   if (context === undefined) {

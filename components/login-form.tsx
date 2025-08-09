@@ -9,20 +9,25 @@ import { Label } from "@/components/ui/label"
 import { useAuth } from "@/components/auth-provider"
 import { useToast } from "@/hooks/use-toast"
 import Link from "next/link"
-import { Combobox } from './ui/combobox';
 
 export function LoginForm() {
-  const [email, setEmail] = useState("")
+  const [identifier, setIdentifier] = useState("")
   const [password, setPassword] = useState("")
   const [loading, setLoading] = useState(false)
   const { login } = useAuth()
   const { toast } = useToast()
 
+  /**
+   * Handles the form submission for logging in.
+   * It calls the login function from the auth context and displays a toast message
+   * based on the result.
+   * @param e - The form event.
+   */
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setLoading(true)
 
-    const success = await login(email, password)
+    const success = await login(identifier, password)
 
     if (success) {
       toast({
@@ -32,7 +37,7 @@ export function LoginForm() {
     } else {
       toast({
         title: "Login failed",
-        description: "Invalid email or password. Please try again.",
+        description: "Invalid credentials. Please check your email/phone and password.",
         variant: "destructive",
       })
     }
@@ -52,15 +57,15 @@ export function LoginForm() {
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="email" className="text-white">
-                Email Address
+              <Label htmlFor="identifier" className="text-white">
+                Email or Phone Number
               </Label>
               <Input
-                id="email"
-                type="email"
-                placeholder="master@app.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                id="identifier"
+                type="text" // Changed from "email" to "text" to allow phone numbers
+                placeholder="your@email.com or 1234567890"
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
                 className="bg-gray-700 border-gray-600 text-white placeholder:text-gray-400"
                 required
               />
