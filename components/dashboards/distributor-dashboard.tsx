@@ -32,7 +32,7 @@ interface FirmDetails { name: string; address: string; email: string; type: stri
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
 interface StatusUpdate { id: string; status: string; updatedAt: string; updatedBy: string; details: Record<string, any>; editedAt?: string; editedBy?: string; }
 interface ServicedProduct { productId: string; productName: string; model: string; companyId: string; companyName: string; serviceCharge: number; quantity: number; serialNumbers: string[]; purchaseDate: string; inWarranty: boolean; }
-interface ServiceRequest { id: string; rmaCode: string; requesterType: 'customer' | 'dealer'; requesterInfo: { name?: string; phone?: string; address?: string; dealerId?: string; email?: string; }; servicedProducts: ServicedProduct[]; problemDescription: string; firmBilledWith: string; status: ServiceStatus; statusUpdates: StatusUpdate[]; estimatedCost?: number | null; finalCost?: number | null; billImage?: string | null; rmaSlipUrl?: string | null; customerReference?: string | null; billReferenceNo?: string | null; createdAt: string; updatedAt: string; createdBy: string; }
+interface ServiceRequest { id: string; rmaCode: string; requesterType: 'customer' | 'dealer'; requesterInfo: { name?: string; phone?: string; address?: string; dealerId?: string; email?: string; }; servicedProducts: ServicedProduct[]; problemDescription: string; firmBilledWith: string; status: ServiceStatus; statusUpdates: StatusUpdate[]; estimatedCost?: number | null; finalCost?: number | null; billImage?: string | null; billReferenceNo?: string | null; createdAt: string; updatedAt: string; createdBy: string; }
 const statusLabels: Record<ServiceStatus, string> = { in_for_service: "In for Service", gone_for_service: "Gone for Service", in_house_repair: "In House Repair", same_day_replacement: "Same Day Replacement", back_from_service: "Back from Service", rejected_for_service: "Rejected for Service", closed: "Closed", };
 const statusColors: Record<ServiceStatus, string> = { in_for_service: "bg-blue-600", gone_for_service: "bg-yellow-600", in_house_repair: "bg-purple-600", same_day_replacement: "bg-green-600", back_from_service: "bg-emerald-600", rejected_for_service: "bg-red-600", closed: "bg-gray-500", };
 
@@ -125,7 +125,6 @@ export function DistributorDashboard() {
         "Final Cost": req.finalCost || 0,
         "Bill Reference No.": req.billReferenceNo || 'N/A',
         "Bill Image URL": req.billImage ? `${domain}${req.billImage}` : 'N/A',
-        "RMA Slip URL": req.rmaSlipUrl ? `${domain}${req.rmaSlipUrl}` : 'N/A'
       };
     });
 

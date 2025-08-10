@@ -10,7 +10,7 @@ async function verifyUser(request: NextRequest) {
     }
     const token = tokenCookie.value;
     const decodedToken = await verifyJwtToken(token);
-    if (!decodedToken || (decodedToken.role !== 'distributor' && decodedToken.role !== 'employee'&& decodedToken.role !== 'dealer')) {
+    if (!decodedToken || (decodedToken.role !== 'distributor' && decodedToken.role !== 'employee' && decodedToken.role !== 'dealer')) {
         return { decodedToken: null, error: NextResponse.json({ error: "Access denied. You must be a firm administrator or employee." }, { status: 403 }) };
     }
     if (!decodedToken.firmId || !decodedToken.id) {
@@ -116,20 +116,19 @@ export async function GET(request: NextRequest) {
                     problemDescription: '$doc.problemDescription',
                     billReferenceNo: '$doc.billReferenceNo',
                     billImage: '$doc.billImageUrl',
-                    customerReference: '$doc.customerReference',
                     status: {
-                       $switch: {
-                          branches: [
-                                      { case: { $eq: ['$doc.status', 'in_for_service'] }, then: 'in_for_service' },
-                                      { case: { $eq: ['$doc.status', 'gone_for_service'] }, then: 'gone_for_service' },
-                                      { case: { $eq: ['$doc.status', 'in_house_repair'] }, then: 'in_house_repair' },
-                                      { case: { $eq: ['$doc.status', 'same_day_replacement'] }, then: 'same_day_replacement' },
-                                      { case: { $eq: ['$doc.status', 'back_from_service'] }, then: 'back_from_service' },
-                                      { case: { $eq: ['$doc.status', 'rejected_for_service'] }, then: 'rejected_for_service' }
-                                  ],
-                                  default: '$doc.status'
-                              }
-                          },
+                        $switch: {
+                            branches: [
+                                { case: { $eq: ['$doc.status', 'in_for_service'] }, then: 'in_for_service' },
+                                { case: { $eq: ['$doc.status', 'gone_for_service'] }, then: 'gone_for_service' },
+                                { case: { $eq: ['$doc.status', 'in_house_repair'] }, then: 'in_house_repair' },
+                                { case: { $eq: ['$doc.status', 'same_day_replacement'] }, then: 'same_day_replacement' },
+                                { case: { $eq: ['$doc.status', 'back_from_service'] }, then: 'back_from_service' },
+                                { case: { $eq: ['$doc.status', 'rejected_for_service'] }, then: 'rejected_for_service' }
+                            ],
+                            default: '$doc.status'
+                        }
+                    },
                     statusUpdates: {
                         $map: {
                             input: '$statusUpdates', as: 'update', in: {
@@ -147,7 +146,7 @@ export async function GET(request: NextRequest) {
                 }
             }
         ]).toArray();
-        
+
 
         return NextResponse.json(requests);
 
@@ -168,7 +167,6 @@ export async function POST(request: NextRequest) {
         const {
             requesterType,
             requesterInfo,
-            customerReference,
             servicedProducts,
             problemDescription,
             billReferenceNo,
@@ -191,7 +189,6 @@ export async function POST(request: NextRequest) {
         const newServiceRequest = {
             requesterType,
             requesterInfo: finalRequesterInfo,
-            customerReference: customerReference || null,
             firmId: new ObjectId(firmId as string),
             rmaCode,
             status: 'in_for_service',

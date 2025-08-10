@@ -48,7 +48,6 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
   const [servicedProducts, setServicedProducts] = useState<ServicedProduct[]>([]);
   const [problemDescription, setProblemDescription] = useState("");
   const [billReferenceNo, setBillReferenceNo] = useState("");
-  const [customerReference, setCustomerReference] = useState("");
   const [billImageUrl, setBillImageUrl] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(false)
@@ -271,7 +270,6 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
         servicedProducts: servicedProducts.map(({ clientId, ...rest }) => rest),
         problemDescription,
         billReferenceNo,
-        customerReference,
         billImageUrl,
         estimatedCost: totalEstimatedCost > 0 ? totalEstimatedCost : null,
       };
@@ -371,10 +369,6 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
                 <div className="space-y-2">
                   <Label htmlFor="billReferenceNo" className="text-white">Bill Reference No. (Optional)</Label>
                   <Input id="billReferenceNo" value={billReferenceNo} onChange={(e) => setBillReferenceNo(e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="customerReference" className="text-white">Customer Reference # (Optional)</Label>
-                  <Input id="customerReference" value={customerReference} onChange={(e) => setCustomerReference(e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
                 </div>
                 <div className="space-y-2 md:col-span-2"><Label className="text-white">Upload Bill (Optional)</Label><div className="flex items-center space-x-2"><Label htmlFor="billImage" className="flex-1 cursor-pointer"><div className="flex items-center justify-center w-full px-3 py-2 text-sm text-gray-300 bg-gray-700 border border-gray-600 rounded-md hover:bg-gray-600">{uploading ? "Uploading..." : (fileName ? <CheckCircle className="h-4 w-4 mr-2 text-green-400" /> : <Upload className="h-4 w-4 mr-2" />)}{uploading ? "Please wait..." : (fileName || "Choose a file")}</div></Label><Input id="billImage" type="file" accept="image/*" onChange={handleFileChange} className="hidden" /></div></div>
               </div>

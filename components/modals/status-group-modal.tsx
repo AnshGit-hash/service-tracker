@@ -12,7 +12,7 @@ type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" |
 const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
 interface StatusUpdate { id: string; status: string; updatedAt: string; updatedBy: string; details: Record<string, any>; editedAt?: string; editedBy?: string; }
 interface ServicedProduct { productId: string; productName: string; model: string; companyId: string; companyName: string; serviceCharge: number; quantity: number; serialNumbers: string[]; purchaseDate: string; inWarranty: boolean; }
-interface ServiceRequest { id: string; rmaCode: string; requesterType: 'customer' | 'dealer'; requesterInfo: { name?: string; phone?: string; address?: string; dealerId?: string; email?: string; }; servicedProducts: ServicedProduct[]; problemDescription: string; firmBilledWith: string; status: ServiceStatus; statusUpdates: StatusUpdate[]; estimatedCost?: number | null; finalCost?: number | null; billImage?: string | null; billReferenceNo?: string | null; rmaSlipUrl?: string | null; createdAt: string; updatedAt: string; createdBy: string; }
+interface ServiceRequest { id: string; rmaCode: string; requesterType: 'customer' | 'dealer'; requesterInfo: { name?: string; phone?: string; address?: string; dealerId?: string; email?: string; }; servicedProducts: ServicedProduct[]; problemDescription: string; firmBilledWith: string; status: ServiceStatus; statusUpdates: StatusUpdate[]; estimatedCost?: number | null; finalCost?: number | null; billImage?: string | null; billReferenceNo?: string | null; createdAt: string; updatedAt: string; createdBy: string; }
 
 interface StatusGroupModalProps {
     statusLabel: string;
@@ -35,7 +35,7 @@ export function StatusGroupModal({ statusLabel, requests, onClose, onViewDetails
 
         const rows = requests.map(req => {
             const domain = typeof window !== 'undefined' ? window.location.origin : '';
-            const productsSummary = req.servicedProducts.map(p => 
+            const productsSummary = req.servicedProducts.map(p =>
                 `Product: ${p.productName} | Model: ${p.model} | Qty: ${p.quantity} | SNs: [${p.serialNumbers.join(', ')}]`
             ).join('\n'); // Use newline for better readability within a cell in Excel
 
@@ -56,7 +56,6 @@ export function StatusGroupModal({ statusLabel, requests, onClose, onViewDetails
                 "Final Cost": req.finalCost || 0,
                 "Bill Reference No.": req.billReferenceNo || 'N/A',
                 "Bill Image URL": req.billImage ? `${domain}${req.billImage}` : 'N/A',
-                "RMA Slip URL": req.rmaSlipUrl ? `${domain}${req.rmaSlipUrl}` : 'N/A'
             };
         });
 
