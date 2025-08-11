@@ -11,7 +11,7 @@ interface ComboboxProps {
     options: { value: string; label: string }[];
     value: string;
     onChange: (value: string) => void;
-    onUnmatchedSubmit?: (inputValue: string) => void; // **NEW**: Prop to handle creation
+    onUnmatchedSubmit?: (inputValue: string) => void;
     placeholder?: string;
     emptyText?: string;
 }
@@ -19,6 +19,7 @@ interface ComboboxProps {
 export function Combobox({ options, value, onChange, onUnmatchedSubmit, placeholder, emptyText }: ComboboxProps) {
     const [open, setOpen] = React.useState(false)
     const [inputValue, setInputValue] = React.useState("")
+    const [activeIndex, setActiveIndex] = React.useState(-1); // To track highlighted option
 
     React.useEffect(() => {
         const selectedLabel = options.find(option => option.value === value)?.label || "";
@@ -32,6 +33,7 @@ export function Combobox({ options, value, onChange, onUnmatchedSubmit, placehol
 
     const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         setInputValue(e.target.value);
+        setActiveIndex(-1); // Reset active index on input change
         if (!open) setOpen(true);
     }
 
@@ -43,7 +45,6 @@ export function Combobox({ options, value, onChange, onUnmatchedSubmit, placehol
         );
     }, [inputValue, options]);
 
-    // **NEW**: Handles the submission when the input text doesn't match any option
     const handleCreateNew = () => {
         if (inputValue.trim() && onUnmatchedSubmit) {
             onUnmatchedSubmit(inputValue);
@@ -51,15 +52,35 @@ export function Combobox({ options, value, onChange, onUnmatchedSubmit, placehol
         }
     };
 
-    // **NEW**: Handles the "Enter" key press
     const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-        if (e.key === 'Enter') {
+        if (e.key === 'ArrowDown') {
             e.preventDefault();
-            if (filteredOptions.length === 1) {
+            setActiveIndex((prevIndex) => {
+                const newIndex = prevIndex + 1;
+                // Loop back to the start if at the end
+                return newIndex >= filteredOptions.length ? 0 : newIndex;
+            });
+        } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            setActiveIndex((prevIndex) => {
+                const newIndex = prevIndex - 1;
+                // Loop to the end if at the start
+                return newIndex < 0 ? filteredOptions.length - 1 : newIndex;
+            });
+        } else if (e.key === 'Enter') {
+            e.preventDefault();
+            if (activeIndex >= 0 && activeIndex < filteredOptions.length) {
+                // If an option is highlighted, select it
+                handleSelect(filteredOptions[activeIndex].value);
+            } else if (filteredOptions.length === 1) {
+                // If only one option is left, select it
                 handleSelect(filteredOptions[0].value);
             } else if (filteredOptions.length === 0) {
+                // If no options, create a new one
                 handleCreateNew();
             }
+        } else if (e.key === 'Escape') {
+            setOpen(false);
         }
     };
 
@@ -70,7 +91,7 @@ export function Combobox({ options, value, onChange, onUnmatchedSubmit, placehol
                     <Input
                         value={inputValue}
                         onChange={handleInputChange}
-                        onKeyDown={handleKeyDown} // Added keydown handler
+                        onKeyDown={handleKeyDown} // Updated keydown handler
                         placeholder={placeholder}
                         className="w-full bg-gray-700 border-gray-600 text-white pr-10"
                         onFocus={() => setOpen(true)}
@@ -93,11 +114,14 @@ export function Combobox({ options, value, onChange, onUnmatchedSubmit, placehol
             >
                 <div className="max-h-60 overflow-y-auto">
                     {filteredOptions.length > 0 ? (
-                        filteredOptions.map((option) => (
+                        filteredOptions.map((option, index) => (
                             <div
                                 key={option.value}
                                 onClick={() => handleSelect(option.value)}
-                                className="relative flex cursor-pointer select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-gray-700"
+                                className={cn(
+                                    "relative flex cursor-pointer select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-gray-700",
+                                    index === activeIndex && "bg-gray-700" // Style for the active item
+                                )}
                             >
                                 <Check className={cn("mr-2 h-4 w-4", value === option.value ? "opacity-100" : "opacity-0")} />
                                 {option.label}
