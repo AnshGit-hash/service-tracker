@@ -15,7 +15,6 @@ interface ServicedProduct {
     model: string;
     companyId: string;
     companyName: string;
-    serviceCharge: number;
     quantity: number;
     serialNumbers: string[];
     purchaseDate: string;

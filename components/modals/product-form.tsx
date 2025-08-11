@@ -10,9 +10,9 @@ import { useToast } from "@/hooks/use-toast";
 import { PlusCircle } from "lucide-react";
 
 // Interfaces
-interface Product { id: string; name: string; model: string; companyId: string; companyName: string; serviceCharge: number; warranty: number; }
+interface Product { id: string; name: string; model: string; companyId: string; companyName: string; warranty: number; }
 interface Company { id: string; name: string; }
-interface NewServicedProduct { productId: string; productName: string; model: string; companyId: string; companyName: string; serviceCharge: number; quantity: number; serialNumbers: string[]; purchaseDate: string; inWarranty: boolean; }
+interface NewServicedProduct { productId: string; productName: string; model: string; companyId: string; companyName: string; quantity: number; serialNumbers: string[]; purchaseDate: string; inWarranty: boolean; }
 
 interface ProductFormProps {
     allProducts: Product[];
@@ -28,7 +28,7 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
     const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
     const [isCreatingNewProduct, setIsCreatingNewProduct] = useState(false);
 
-    const [newProductDetails, setNewProductDetails] = useState({ name: "", modelNo: "", category: "", warranty: 12, serviceCharge: 0 });
+    const [newProductDetails, setNewProductDetails] = useState({ name: "", modelNo: "", category: "", warranty: 12 });
     const [selectedCompany, setSelectedCompany] = useState<Company | null>(null);
     const [isCreatingNewCompany, setIsCreatingNewCompany] = useState(false);
     const [newCompanyDetails, setNewCompanyDetails] = useState({ name: "", email: "", contact: "", address: "", website: "" });
@@ -89,7 +89,7 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
     const resetForm = () => {
         setSelectedProduct(null);
         setIsCreatingNewProduct(false);
-        setNewProductDetails({ name: "", modelNo: "", category: "", warranty: 12, serviceCharge: 0 });
+        setNewProductDetails({ name: "", modelNo: "", category: "", warranty: 12 });
         setSelectedCompany(null);
         setIsCreatingNewCompany(false);
         setNewCompanyDetails({ name: "", email: "", contact: "", address: "", website: "" });
@@ -145,7 +145,6 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
                 model: finalProductData.model,
                 companyId: finalProductData.companyId,
                 companyName: finalCompanyName,
-                serviceCharge: finalProductData.serviceCharge,
                 quantity,
                 serialNumbers,
                 purchaseDate,
@@ -181,21 +180,32 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
                     <div className="p-3 bg-gray-900/30 rounded-md">
                         <h4 className="font-semibold text-white mb-2">{selectedProduct ? "Selected Product" : "Create New Product"}</h4>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            <Input value={selectedProduct?.name || newProductDetails.name} onChange={(e) => setNewProductDetails(p => ({ ...p, name: e.target.value }))} placeholder="Product Name" className="bg-gray-700 border-gray-600" disabled={!!selectedProduct} />
-                            <Input value={selectedProduct?.model || newProductDetails.modelNo} onChange={(e) => setNewProductDetails(p => ({ ...p, modelNo: e.target.value }))} placeholder="Model No." className="bg-gray-700 border-gray-600" disabled={!!selectedProduct} />
+                            <div className="space-y-2">
+                                <Label className="text-white">Product Name</Label>
+                                <Input value={selectedProduct?.name || newProductDetails.name} onChange={(e) => setNewProductDetails(p => ({ ...p, name: e.target.value }))} placeholder="Product Name" className="bg-gray-700 border-gray-600" disabled={!!selectedProduct} />
+                            </div>
+                            <div className="space-y-2">
+                                <Label className="text-white">Model No.</Label>
+                                <Input value={selectedProduct?.model || newProductDetails.modelNo} onChange={(e) => setNewProductDetails(p => ({ ...p, modelNo: e.target.value }))} placeholder="Model No." className="bg-gray-700 border-gray-600" disabled={!!selectedProduct} />
+                            </div>
                             {isCreatingNewProduct && (
                                 <>
-                                    <Input value={newProductDetails.category} onChange={(e) => setNewProductDetails(p => ({ ...p, category: e.target.value }))} placeholder="Category (e.g., Camera)" className="bg-gray-700 border-gray-600" />
-                                    <Input type="number" value={newProductDetails.warranty} onChange={(e) => setNewProductDetails(p => ({ ...p, warranty: Number(e.target.value) }))} placeholder="Warranty (Months)" className="bg-gray-700 border-gray-600" />
-                                    <Input type="number" value={newProductDetails.serviceCharge} onChange={(e) => setNewProductDetails(p => ({ ...p, serviceCharge: Number(e.target.value) }))} placeholder="Service Charge (₹)" className="bg-gray-700 border-gray-600" />
+                                    <div className="space-y-2">
+                                        <Label className="text-white">Category</Label>
+                                        <Input value={newProductDetails.category} onChange={(e) => setNewProductDetails(p => ({ ...p, category: e.target.value }))} placeholder="e.g., Camera" className="bg-gray-700 border-gray-600" />
+                                    </div>
+                                    <div className="space-y-2">
+                                        <Label className="text-white">Warranty (Months)</Label>
+                                        <Input type="number" value={newProductDetails.warranty} onChange={(e) => setNewProductDetails(p => ({ ...p, warranty: Number(e.target.value) }))} placeholder="e.g., 12" className="bg-gray-700 border-gray-600" />
+                                    </div>
                                 </>
                             )}
                         </div>
                     </div>
 
                     {isCreatingNewProduct && (
-                        <div className="p-3 bg-gray-900/30 rounded-md space-y-2">
-                            <h4 className="font-semibold text-white mb-2">Company Information</h4>
+                        <div className="p-3 bg-gray-900/30 rounded-md space-y-4">
+                            <h4 className="font-semibold text-white">Company Information</h4>
                             {!selectedCompany && !isCreatingNewCompany && (
                                 <Combobox
                                     value={selectedCompany?.id || ""}
@@ -207,14 +217,29 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
                                 />
                             )}
                             {(selectedCompany || isCreatingNewCompany) && (
-                                <div className="space-y-2">
-                                    <Input value={selectedCompany?.name || newCompanyDetails.name} onChange={e => setNewCompanyDetails(c => ({ ...c, name: e.target.value }))} placeholder="Company Name" disabled={!!selectedCompany} className="bg-gray-700 border-gray-600" />
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    <div className="space-y-2 md:col-span-2">
+                                        <Label className="text-white">Company Name</Label>
+                                        <Input value={selectedCompany?.name || newCompanyDetails.name} onChange={e => setNewCompanyDetails(c => ({ ...c, name: e.target.value }))} placeholder="Company Name" disabled={!!selectedCompany} className="bg-gray-700 border-gray-600" />
+                                    </div>
                                     {isCreatingNewCompany && (
                                         <>
-                                            <Input value={newCompanyDetails.email} onChange={e => setNewCompanyDetails(c => ({ ...c, email: e.target.value }))} placeholder="Company Email" type="email" className="bg-gray-700 border-gray-600" />
-                                            <Input value={newCompanyDetails.contact} onChange={e => setNewCompanyDetails(c => ({ ...c, contact: e.target.value }))} placeholder="Company Contact" className="bg-gray-700 border-gray-600" />
-                                            <Input value={newCompanyDetails.address} onChange={e => setNewCompanyDetails(c => ({ ...c, address: e.target.value }))} placeholder="Company Address" className="bg-gray-700 border-gray-600" />
-                                            <Input value={newCompanyDetails.website} onChange={e => setNewCompanyDetails(c => ({ ...c, website: e.target.value }))} placeholder="Company Website (Optional)" type="url" className="bg-gray-700 border-gray-600" />
+                                            <div className="space-y-2">
+                                                <Label className="text-white">Company Email</Label>
+                                                <Input value={newCompanyDetails.email} onChange={e => setNewCompanyDetails(c => ({ ...c, email: e.target.value }))} placeholder="e.g., contact@company.com" type="email" className="bg-gray-700 border-gray-600" />
+                                            </div>
+                                            <div className="space-y-2">
+                                                <Label className="text-white">Company Contact</Label>
+                                                <Input value={newCompanyDetails.contact} onChange={e => setNewCompanyDetails(c => ({ ...c, contact: e.target.value }))} placeholder="e.g., +91 1234567890" className="bg-gray-700 border-gray-600" />
+                                            </div>
+                                            <div className="space-y-2 md:col-span-2">
+                                                <Label className="text-white">Company Address</Label>
+                                                <Input value={newCompanyDetails.address} onChange={e => setNewCompanyDetails(c => ({ ...c, address: e.target.value }))} placeholder="Company Address" className="bg-gray-700 border-gray-600" />
+                                            </div>
+                                            <div className="space-y-2 md:col-span-2">
+                                                <Label className="text-white">Company Website (Optional)</Label>
+                                                <Input value={newCompanyDetails.website} onChange={e => setNewCompanyDetails(c => ({ ...c, website: e.target.value }))} placeholder="e.g., https://company.com" type="url" className="bg-gray-700 border-gray-600" />
+                                            </div>
                                         </>
                                     )}
                                 </div>

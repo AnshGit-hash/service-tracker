@@ -30,7 +30,7 @@ export async function POST(request: NextRequest) {
         const { productData, companyData } = await request.json();
 
         // --- Validation ---
-        if (!productData || !productData.name || !productData.modelNo || !productData.category || !productData.warranty || !productData.serviceCharge) {
+        if (!productData || !productData.name || !productData.modelNo || !productData.category || !productData.warranty) {
             return NextResponse.json({ error: "Missing required product fields." }, { status: 400 });
         }
         if (!companyData || (!companyData.id && !companyData.name)) {
@@ -68,14 +68,13 @@ export async function POST(request: NextRequest) {
             modelNo: productData.modelNo,
             category: productData.category,
             warranty: Number(productData.warranty),
-            serviceCharge: Number(productData.serviceCharge),
             companyId: finalCompanyId,
             firmId: new ObjectId(firmId as string),
             createdAt: new Date(),
         };
 
         const productResult = await db.collection('products').insertOne(newProduct);
-        
+
         // **FIXED**: The 'companyId' is already part of the 'newProduct' object.
         const createdProduct = {
             id: productResult.insertedId.toString(),

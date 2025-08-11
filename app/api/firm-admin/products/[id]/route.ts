@@ -10,7 +10,7 @@ async function verifyFirmAdmin(request: NextRequest) {
   }
   const token = tokenCookie.value;
   const decodedToken = await verifyJwtToken(token);
-  if (!decodedToken || decodedToken.role !== 'distributor'&& decodedToken.role !== 'dealer'&& decodedToken.role !== 'employee') {
+  if (!decodedToken || decodedToken.role !== 'distributor' && decodedToken.role !== 'dealer' && decodedToken.role !== 'employee') {
     return { decodedToken: null, error: NextResponse.json({ error: "Access denied. You must be a firm administrator." }, { status: 403 }) };
   }
   if (!decodedToken.firmId) {
@@ -32,7 +32,7 @@ export async function PUT(request: NextRequest, { params }: { params: { id: stri
   const firmId = decodedToken.firmId;
 
   try {
-    const { name, modelNo, category, serviceCharge, warranty } = await request.json();
+    const { name, modelNo, category, warranty } = await request.json();
 
     if (!name || !modelNo || !category) {
       return NextResponse.json({ error: "Product name, model, and category are required." }, { status: 400 });
@@ -44,7 +44,7 @@ export async function PUT(request: NextRequest, { params }: { params: { id: stri
     const productResult = await db.collection("products").updateOne(
       { _id: new ObjectId(id), firmId: new ObjectId(firmId as string) },
       {
-        $set: { name, modelNo, category,serviceCharge: serviceCharge || 0, warranty: warranty || 12 },
+        $set: { name, modelNo, category, warranty: warranty || 12 },
       }
     );
 

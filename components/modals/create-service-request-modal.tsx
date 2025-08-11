@@ -19,9 +19,9 @@ import autoTable from 'jspdf-autotable'
 import JsBarcode from 'jsbarcode'
 
 // Interfaces
-interface Product { id: string; name: string; model: string; companyId: string; companyName: string; serviceCharge: number; warranty: number; }
+interface Product { id: string; name: string; model: string; companyId: string; companyName: string; warranty: number; }
 interface Company { id: string; name: string; }
-interface ServicedProduct { clientId: string; productId: string; productName: string; model: string; companyId: string; companyName: string; serviceCharge: number; quantity: number; serialNumbers: string[]; purchaseDate: string; inWarranty: boolean; }
+interface ServicedProduct { clientId: string; productId: string; productName: string; model: string; companyId: string; companyName: string; quantity: number; serialNumbers: string[]; purchaseDate: string; inWarranty: boolean; }
 interface Contact { _id: string; name: string; phone: string; email: string; address: string; type: 'customer' | 'dealer'; }
 interface FirmDetails { name: string; address: string; email: string; type: string; phone: string; }
 
@@ -149,12 +149,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
     }
   };
 
-  const totalEstimatedCost = useMemo(() => {
-    return servicedProducts.reduce((total, product) => {
-      if (!product.inWarranty) { return total + (product.serviceCharge * product.quantity); }
-      return total;
-    }, 0);
-  }, [servicedProducts]);
+
 
   // **MODIFIED**: This function now only generates the PDF and opens it.
   const generateRMASlipPDF = (rmaCode: string, requester: Contact) => {
@@ -271,7 +266,6 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
         problemDescription,
         billReferenceNo,
         billImageUrl,
-        estimatedCost: totalEstimatedCost > 0 ? totalEstimatedCost : null,
       };
 
       const response = await fetch("/api/employee/service-requests", {
@@ -372,9 +366,6 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
                 </div>
                 <div className="space-y-2 md:col-span-2"><Label className="text-white">Upload Bill (Optional)</Label><div className="flex items-center space-x-2"><Label htmlFor="billImage" className="flex-1 cursor-pointer"><div className="flex items-center justify-center w-full px-3 py-2 text-sm text-gray-300 bg-gray-700 border border-gray-600 rounded-md hover:bg-gray-600">{uploading ? "Uploading..." : (fileName ? <CheckCircle className="h-4 w-4 mr-2 text-green-400" /> : <Upload className="h-4 w-4 mr-2" />)}{uploading ? "Please wait..." : (fileName || "Choose a file")}</div></Label><Input id="billImage" type="file" accept="image/*" onChange={handleFileChange} className="hidden" /></div></div>
               </div>
-              {totalEstimatedCost > 0 && (
-                <div className="bg-red-900/20 border border-red-600 p-4 rounded-lg"><h4 className="text-red-400 font-medium mb-2">Out of Warranty Service</h4><p className="text-gray-300 text-sm">Total estimated service charge: <strong className="text-xl">{totalEstimatedCost.toLocaleString('en-IN', { style: 'currency', currency: 'INR' })}</strong></p></div>
-              )}
             </div>
 
             <div className="flex justify-end space-x-4 pt-4">

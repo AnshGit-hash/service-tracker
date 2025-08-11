@@ -70,7 +70,6 @@ export async function GET(request: NextRequest) {
                                     model: '$productInfo.modelNo',
                                     companyId: { $toString: '$companyInfo._id' },
                                     companyName: '$companyInfo.name',
-                                    serviceCharge: '$productInfo.serviceCharge',
                                     quantity: '$servicedProducts.quantity',
                                     serialNumbers: '$servicedProducts.serialNumbers',
                                     purchaseDate: '$servicedProducts.purchaseDate',
@@ -138,8 +137,6 @@ export async function GET(request: NextRequest) {
                             }
                         }
                     },
-                    estimatedCost: '$doc.estimatedCost',
-                    finalCost: '$doc.finalCost',
                     createdBy: { $ifNull: ['$creatorDetails.name', 'Unknown'] },
                     createdAt: '$doc.createdAt',
                     updatedAt: '$doc.updatedAt',
@@ -171,7 +168,6 @@ export async function POST(request: NextRequest) {
             problemDescription,
             billReferenceNo,
             billImageUrl,
-            estimatedCost
         } = body;
 
         if (!requesterType || !requesterInfo || !servicedProducts || servicedProducts.length === 0 || !problemDescription) {
@@ -195,8 +191,6 @@ export async function POST(request: NextRequest) {
             problemDescription,
             billReferenceNo: billReferenceNo || null,
             billImage: billImageUrl || null,
-            estimatedCost: estimatedCost || null,
-            finalCost: null,
             createdByUserId: new ObjectId(userId as string),
             createdAt: new Date(),
             updatedAt: new Date(),

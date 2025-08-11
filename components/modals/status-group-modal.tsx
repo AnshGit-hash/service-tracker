@@ -11,8 +11,8 @@ import * as XLSX from "xlsx"; // **NEW**: Import the xlsx library
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
 const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
 interface StatusUpdate { id: string; status: string; updatedAt: string; updatedBy: string; details: Record<string, any>; editedAt?: string; editedBy?: string; }
-interface ServicedProduct { productId: string; productName: string; model: string; companyId: string; companyName: string; serviceCharge: number; quantity: number; serialNumbers: string[]; purchaseDate: string; inWarranty: boolean; }
-interface ServiceRequest { id: string; rmaCode: string; requesterType: 'customer' | 'dealer'; requesterInfo: { name?: string; phone?: string; address?: string; dealerId?: string; email?: string; }; servicedProducts: ServicedProduct[]; problemDescription: string; firmBilledWith: string; status: ServiceStatus; statusUpdates: StatusUpdate[]; estimatedCost?: number | null; finalCost?: number | null; billImage?: string | null; billReferenceNo?: string | null; createdAt: string; updatedAt: string; createdBy: string; }
+interface ServicedProduct { productId: string; productName: string; model: string; companyId: string; companyName: string; quantity: number; serialNumbers: string[]; purchaseDate: string; inWarranty: boolean; }
+interface ServiceRequest { id: string; rmaCode: string; requesterType: 'customer' | 'dealer'; requesterInfo: { name?: string; phone?: string; address?: string; dealerId?: string; email?: string; }; servicedProducts: ServicedProduct[]; problemDescription: string; firmBilledWith: string; status: ServiceStatus; statusUpdates: StatusUpdate[]; billImage?: string | null; billReferenceNo?: string | null; createdAt: string; updatedAt: string; createdBy: string; }
 
 interface StatusGroupModalProps {
     statusLabel: string;
@@ -30,7 +30,7 @@ export function StatusGroupModal({ statusLabel, requests, onClose, onViewDetails
         const headers = [
             "RMA Code", "Status", "Requester Type", "Requester Name", "Requester Phone", "Requester Email", "Requester Address",
             "Products", "Problem Description", "Created Date", "Created By", "Last Updated",
-            "Estimated Cost", "Final Cost", "Bill Reference No.", "Bill Image URL", "RMA Slip URL"
+            "Bill Reference No.", "Bill Image URL", "RMA Slip URL"
         ];
 
         const rows = requests.map(req => {
@@ -52,8 +52,6 @@ export function StatusGroupModal({ statusLabel, requests, onClose, onViewDetails
                 "Created Date": new Date(req.createdAt).toLocaleString(),
                 "Created By": req.createdBy,
                 "Last Updated": new Date(req.updatedAt).toLocaleString(),
-                "Estimated Cost": req.estimatedCost || 0,
-                "Final Cost": req.finalCost || 0,
                 "Bill Reference No.": req.billReferenceNo || 'N/A',
                 "Bill Image URL": req.billImage ? `${domain}${req.billImage}` : 'N/A',
             };

@@ -15,12 +15,12 @@ import { useToast } from "@/hooks/use-toast"
 import { Combobox } from "@/components/ui/combobox"
 
 interface Product {
-    id: string; name: string; model: string; companyId: string; companyName: string; serviceCharge: number;
+    id: string; name: string; model: string; companyId: string; companyName: string;
 }
 
 interface ServicedProduct {
     clientId: string; productId: string; productName: string; model: string; companyId: string; companyName: string;
-    serviceCharge: number; quantity: number; serialNumbers: string[]; purchaseDate: string; inWarranty: boolean;
+    quantity: number; serialNumbers: string[]; purchaseDate: string; inWarranty: boolean;
 }
 
 interface Dealer {
@@ -40,7 +40,6 @@ interface ServiceRequestForEdit {
     servicedProducts: Omit<ServicedProduct, 'clientId'>[];
     problemDescription: string;
     billReferenceNo?: string | null;
-    estimatedCost?: number | null;
 }
 
 interface EditServiceRequestModalProps {
@@ -75,7 +74,6 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
     );
     const [problemDescription, setProblemDescription] = useState(service.problemDescription);
     const [billReferenceNo, setBillReferenceNo] = useState(service.billReferenceNo || "");
-    const [estimatedCost, setEstimatedCost] = useState<string>(service.estimatedCost?.toString() || "");
 
     const [selectedCompanyId, setSelectedCompanyId] = useState<string | null>(
         service.servicedProducts.length > 0 ? service.servicedProducts[0].companyId : null
@@ -170,7 +168,7 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
         setServicedProducts(prev => [...prev, {
             clientId: `product-${Date.now()}-${Math.random()}`,
             productId: product.id, productName: product.name, model: product.model,
-            companyId: product.companyId, companyName: product.companyName, serviceCharge: product.serviceCharge,
+            companyId: product.companyId, companyName: product.companyName,
             quantity: 1, serialNumbers: [''], purchaseDate: '', inWarranty: true,
         }]);
         setComboboxKey(prev => prev + 1);
@@ -235,7 +233,6 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
             servicedProducts: servicedProducts.map(({ clientId, ...rest }) => rest),
             problemDescription,
             billReferenceNo,
-            estimatedCost: isAnyProductOutOfWarranty && estimatedCost ? Number(estimatedCost) : null,
         };
 
         try {
@@ -316,7 +313,7 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                                 {servicedProducts.map((product) => (
                                     <div key={product.clientId} className="bg-gray-700/50 p-4 rounded-lg border border-gray-600 space-y-4">
                                         <div className="flex justify-between items-start">
-                                            <div><p className="font-semibold text-white">{product.productName} - {product.model}</p><p className="text-sm text-gray-400">{product.companyName}</p><p className="text-sm text-gray-400">Service Charge: {product.serviceCharge.toLocaleString('en-IN', { style: 'currency', currency: 'INR' })}</p></div>
+                                            <div><p className="font-semibold text-white">{product.productName} - {product.model}</p><p className="text-sm text-gray-400">{product.companyName}</p></div>
                                             <Button type="button" variant="ghost" size="icon" className="text-red-500 hover:bg-red-900/50" onClick={() => handleRemoveProduct(product.clientId)}><Trash2 className="h-4 w-4" /></Button>
                                         </div>
                                         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -345,19 +342,7 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                                     <Label htmlFor="billReferenceNo-edit" className="text-white">Bill Reference No. (Optional)</Label>
                                     <Input id="billReferenceNo-edit" value={billReferenceNo} onChange={(e) => setBillReferenceNo(e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
                                 </div>
-                                {isAnyProductOutOfWarranty && (
-                                    <div className="space-y-2">
-                                        <Label htmlFor="estimatedCost-edit" className="text-white">Estimated Cost (Optional)</Label>
-                                        <Input
-                                            id="estimatedCost-edit"
-                                            type="number"
-                                            value={estimatedCost}
-                                            onChange={(e) => setEstimatedCost(e.target.value)}
-                                            className="bg-gray-700 border-gray-600 text-white"
-                                            placeholder="Enter cost for out-of-warranty items"
-                                        />
-                                    </div>
-                                )}
+
                             </div>
                         </div>
 

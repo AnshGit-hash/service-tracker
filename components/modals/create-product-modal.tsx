@@ -32,7 +32,6 @@ export function CreateProductModal({ companies, onClose, onSubmit }: CreateProdu
     companyId: "",
     category: "",
     warranty: "",
-    serviceCharge: "",
   })
   const [loading, setLoading] = useState(false)
 
@@ -55,7 +54,6 @@ export function CreateProductModal({ companies, onClose, onSubmit }: CreateProdu
           firmId: user?.firmId,
           // Ensure these are parsed correctly, providing a default if empty
           warrantyPeriod: formData.warranty ? Number.parseInt(formData.warranty) : 0,
-          serviceCharge: formData.serviceCharge ? Number.parseFloat(formData.serviceCharge) : 0.0,
         }),
       })
 
@@ -167,20 +165,6 @@ export function CreateProductModal({ companies, onClose, onSubmit }: CreateProdu
                   type="number"
                   value={formData.warranty}
                   onChange={(e) => handleInputChange("warranty", e.target.value)}
-                  className="bg-gray-700 border-gray-600 text-white"
-                  required
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="serviceCharge" className="text-white">
-                  Service Charge ($) *
-                </Label>
-                <Input
-                  id="serviceCharge"
-                  type="number"
-                  step="0.01"
-                  value={formData.serviceCharge}
-                  onChange={(e) => handleInputChange("serviceCharge", e.target.value)}
                   className="bg-gray-700 border-gray-600 text-white"
                   required
                 />

@@ -50,8 +50,6 @@ interface ServiceRequest {
   firmBilledWith: string;
   status: ServiceStatus;
   statusUpdates: StatusUpdate[];
-  estimatedCost?: number | null;
-  finalCost?: number | null;
   billImage?: string | null;
   billReferenceNo?: string | null;
   createdAt: string;
@@ -220,11 +218,6 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate }: Servic
             {(service.billImage || service.billReferenceNo) && (
               <><Separator className="bg-gray-600" /><div><h3 className="text-lg font-medium text-white mb-4">Attachments & References</h3><div className="bg-gray-700 p-4 rounded-lg space-y-4">{service.billReferenceNo && (<div className="flex items-center gap-2 text-gray-300"><FileText className="h-4 w-4 text-red-500" /><div><p className="text-sm text-gray-400">Bill Reference No.</p><p className="font-medium">{service.billReferenceNo}</p></div></div>)}{service.billImage && (<Button variant="outline" className="border-gray-600 text-white hover:bg-gray-600 bg-transparent w-full" onClick={() => setShowImageViewer(true)}><FileImage className="h-4 w-4 mr-2" />View Uploaded Bill</Button>)}</div></div></>
             )}
-
-            {(service.estimatedCost != null || service.finalCost != null) && (
-              <><Separator className="bg-gray-600" /><div><h3 className="text-lg font-medium text-white mb-4">Cost Information</h3><div className="bg-red-900/20 border border-red-600 p-4 rounded-lg"><div className="flex items-center gap-2 mb-2"><DollarSign className="h-5 w-5 text-red-400" /><h4 className="text-red-400 font-medium">Service Cost</h4></div>{service.finalCost != null ? (<div><p className="text-sm text-gray-400">Final Billed Amount</p><div className="text-2xl font-bold text-green-400">₹{service.finalCost}</div></div>) : (<div><p className="text-sm text-gray-400">Estimated Service Charge</p><div className="text-2xl font-bold text-red-400">₹{service.estimatedCost}</div></div>)}</div></div></>
-            )}
-
             <Separator className="bg-gray-600" />
             <div>
               <h3 className="text-lg font-medium text-white mb-4 flex items-center"><History className="h-5 w-5 mr-2 text-red-500" />Timeline</h3>

@@ -30,7 +30,7 @@ async function verifyUser(request: NextRequest) {
     if (!tokenCookie) { return { decodedToken: null, error: NextResponse.json({ error: "Authorization token not provided." }, { status: 401 }) }; }
     const token = tokenCookie.value;
     const decodedToken = await verifyJwtToken(token);
-    if (!decodedToken || (decodedToken.role !== 'distributor' && decodedToken.role !== 'employee'&& decodedToken.role !== 'dealer')) { return { decodedToken: null, error: NextResponse.json({ error: "Access denied. You must be a firm administrator or employee." }, { status: 403 }) }; }
+    if (!decodedToken || (decodedToken.role !== 'distributor' && decodedToken.role !== 'employee' && decodedToken.role !== 'dealer')) { return { decodedToken: null, error: NextResponse.json({ error: "Access denied. You must be a firm administrator or employee." }, { status: 403 }) }; }
     if (!decodedToken.firmId || !decodedToken.id) { return { decodedToken: null, error: NextResponse.json({ error: "User or firm information is missing from your profile." }, { status: 403 }) }; }
     return { decodedToken, error: null };
 }
@@ -69,7 +69,6 @@ export async function GET(request: NextRequest, context: { params: { id: string 
                             model: '$productInfo.modelNo',
                             companyId: { $toString: '$companyInfo._id' },
                             companyName: '$companyInfo.name',
-                            serviceCharge: '$productInfo.serviceCharge',
                             quantity: '$servicedProducts.quantity',
                             serialNumbers: '$servicedProducts.serialNumbers',
                             purchaseDate: '$servicedProducts.purchaseDate',
@@ -103,7 +102,6 @@ export async function GET(request: NextRequest, context: { params: { id: string 
                     servicedProducts: 1,
                     problemDescription: '$doc.problemDescription',
                     billReferenceNo: '$doc.billReferenceNo',
-                    estimatedCost: '$doc.estimatedCost',
                 }
             }
         ]).toArray();
@@ -145,9 +143,6 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
         let newLogEntry: StatusUpdate | null = null;
         if (body.status) {
             updateOperation.$set.status = body.status;
-            if (body.status === 'backFromService' && body.details?.finalEstimate) {
-                updateOperation.$set.finalCost = Number(body.details.finalEstimate);
-            }
             newLogEntry = {
                 _id: new ObjectId(),
                 status: body.status,
@@ -156,7 +151,7 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
                 details: { ...body.details, from: existingRequest.status, to: body.status },
             };
         } else {
-            const { requesterType, requesterInfo, servicedProducts, problemDescription, billReferenceNo, estimatedCost } = body;
+            const { requesterType, requesterInfo, servicedProducts, problemDescription, billReferenceNo } = body;
             const changes: Record<string, any> = {};
 
             if (requesterType && requesterType !== existingRequest.requesterType) { changes.requesterType = { from: existingRequest.requesterType, to: requesterType }; }
@@ -170,15 +165,12 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
             }
             if (problemDescription && problemDescription !== existingRequest.problemDescription) { changes.problemDescription = { from: existingRequest.problemDescription, to: problemDescription }; }
             if (billReferenceNo !== undefined && billReferenceNo !== existingRequest.billReferenceNo) { changes.billReferenceNo = { from: existingRequest.billReferenceNo || 'None', to: billReferenceNo || 'None' }; }
-            
-            const newEstimatedCost = estimatedCost ? Number(estimatedCost) : null;
-            if (newEstimatedCost !== existingRequest.estimatedCost) { changes.estimatedCost = { from: existingRequest.estimatedCost || 0, to: newEstimatedCost || 0 }; }
 
             const productChanges: string[] = [];
             const oldProducts: ServicedProductInDB[] = existingRequest.servicedProducts || [];
             const newProducts: ServicedProductFromClient[] = servicedProducts || [];
             const allProductIds = [...new Set([...oldProducts.map(p => p.productId.toString()), ...newProducts.map(p => p.productId)])];
-            
+
             if (allProductIds.length > 0) {
                 const productDetails = await db.collection('products').find({ _id: { $in: allProductIds.map(id => new ObjectId(id)) } }).toArray();
                 const productNamesMap = new Map(productDetails.map(p => [p._id.toString(), p.name]));
@@ -229,14 +221,13 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
                 })),
                 problemDescription,
                 billReferenceNo,
-                estimatedCost: newEstimatedCost,
             };
         }
 
         if (newLogEntry) {
             updateOperation.$push = { statusUpdates: newLogEntry };
         }
-        
+
         if (Object.keys(updateOperation.$set).length > 0 || newLogEntry) {
             updateOperation.$set.updatedAt = new Date();
             await serviceRequestCollection.updateOne({ _id: new ObjectId(id as string) }, updateOperation);

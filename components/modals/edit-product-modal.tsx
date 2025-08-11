@@ -15,7 +15,6 @@ interface Product {
     model: string
     category: string
     warranty: number
-    serviceCharge: number
 }
 
 interface EditProductModalProps {
@@ -31,7 +30,6 @@ export function EditProductModal({ product, onClose, onSubmit }: EditProductModa
         modelNo: product.model,
         category: product.category,
         warranty: product.warranty,
-        serviceCharge: product.serviceCharge,
     })
     const [loading, setLoading] = useState(false)
 
@@ -50,7 +48,6 @@ export function EditProductModal({ product, onClose, onSubmit }: EditProductModa
                 body: JSON.stringify({
                     ...formData,
                     warranty: Number(formData.warranty),
-                    serviceCharge: Number(formData.serviceCharge),
                 }),
             })
 
@@ -99,10 +96,6 @@ export function EditProductModal({ product, onClose, onSubmit }: EditProductModa
                         <div className="space-y-2">
                             <Label htmlFor="warranty" className="text-white">Warranty (months)</Label>
                             <Input id="warranty" type="number" value={formData.warranty} onChange={(e) => handleInputChange("warranty", e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
-                        </div>
-                        <div className="space-y-2">
-                            <Label htmlFor="serviceCharge" className="text-white">Service Charge (₹)</Label>
-                            <Input id="serviceCharge" type="number" value={formData.serviceCharge} onChange={(e) => handleInputChange("serviceCharge", e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
                         </div>
                         <div className="flex justify-end space-x-4 pt-4">
                             <Button type="button" variant="outline" onClick={onClose} className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">Cancel</Button>

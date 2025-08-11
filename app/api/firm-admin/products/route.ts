@@ -17,12 +17,12 @@ async function verifyFirmAdmin(request: NextRequest) {
   const token = tokenCookie.value;
   const decodedToken = await verifyJwtToken(token);
 
-  if (!decodedToken || (decodedToken.role !== 'distributor' && decodedToken.role !== 'employee'&& decodedToken.role !== 'dealer'&& decodedToken.role !== 'employee')) {
+  if (!decodedToken || (decodedToken.role !== 'distributor' && decodedToken.role !== 'employee' && decodedToken.role !== 'dealer' && decodedToken.role !== 'employee')) {
     return { decodedToken: null, error: NextResponse.json({ error: "Access denied. You must be a firm administrator or employee." }, { status: 403 }) };
   }
-  
+
   if (!decodedToken.firmId) {
-      return { decodedToken: null, error: NextResponse.json({ error: "Firm information is missing from your profile." }, { status: 403 }) };
+    return { decodedToken: null, error: NextResponse.json({ error: "Firm information is missing from your profile." }, { status: 403 }) };
   }
 
 
@@ -38,7 +38,7 @@ export async function GET(request: NextRequest) {
   if (error) {
     return error;
   }
-  
+
   // The verifyFirmAdmin function ensures firmId exists, so we can access it directly.
   const firmId = decodedToken.firmId;
 
@@ -70,7 +70,6 @@ export async function GET(request: NextRequest) {
           companyId: { $ifNull: [{ $toString: '$companyId' }, null] },
           companyName: { $ifNull: ['$companyDetails.name', 'N/A'] },
           firmId: { $toString: '$firmId' },
-           serviceCharge: { $ifNull: ['$serviceCharge', 0] },
           warranty: 12 // This is a placeholder, adjust as needed
         }
       }
@@ -93,61 +92,59 @@ export async function GET(request: NextRequest) {
  * POST handler to create a new product for the logged-in firm admin's firm.
  */
 export async function POST(request: NextRequest) {
-    const { decodedToken, error } = await verifyFirmAdmin(request);
-    if (error) {
-      return error;
-    }
-
-    // The verifyFirmAdmin function ensures firmId exists.
-    const firmId = decodedToken.firmId;
-
-    try {
-      const { name, modelNo, category, companyId, serviceCharge, warranty } = await request.json();
-  
-      if (!name || !modelNo || !category || !companyId) {
-        return NextResponse.json({ error: "Name, model, category, and company are required." }, { status: 400 });
-      }
-  
-      const { db } = await connectToDatabase();
-  
-      // FIX: Cast companyId to string before creating ObjectId
-      const company = await db.collection('companies').findOne({ _id: new ObjectId(companyId as string) });
-      if (!company) {
-        return NextResponse.json({ error: "The selected company does not exist." }, { status: 404 });
-      }
-  
-      const newProduct = {
-        name,
-        modelNo,
-        category,
-        warranty,
-        serviceCharge: serviceCharge || 0,
-        // FIX: Cast IDs to string before creating ObjectId
-        companyId: new ObjectId(companyId as string),
-        firmId: new ObjectId(firmId as string),
-        createdAt: new Date(),
-      };
-  
-      const productResult = await db.collection('products').insertOne(newProduct);
-      const newProductId = productResult.insertedId;
-
-  
-      const createdProduct = {
-        id: newProductId.toString(),
-        ...newProduct,
-        model: newProduct.modelNo,
-        companyName: company.name,
-        serviceCharge: newProduct.serviceCharge,
-        warrantyPeriod: 12
-      };
-  
-      return NextResponse.json(createdProduct, { status: 201 });
-  
-    } catch (err) {
-      console.error("Failed to create product:", err);
-      if (typeof err === 'object' && err !== null && 'code' in err && (err as any).code === 11000) {
-        return NextResponse.json({ error: "A product with this name or model already exists for your firm." }, { status: 409 });
-      }
-      return NextResponse.json({ error: "An internal server error occurred." }, { status: 500 });
-    }
+  const { decodedToken, error } = await verifyFirmAdmin(request);
+  if (error) {
+    return error;
   }
+
+  // The verifyFirmAdmin function ensures firmId exists.
+  const firmId = decodedToken.firmId;
+
+  try {
+    const { name, modelNo, category, companyId, warranty } = await request.json();
+
+    if (!name || !modelNo || !category || !companyId) {
+      return NextResponse.json({ error: "Name, model, category, and company are required." }, { status: 400 });
+    }
+
+    const { db } = await connectToDatabase();
+
+    // FIX: Cast companyId to string before creating ObjectId
+    const company = await db.collection('companies').findOne({ _id: new ObjectId(companyId as string) });
+    if (!company) {
+      return NextResponse.json({ error: "The selected company does not exist." }, { status: 404 });
+    }
+
+    const newProduct = {
+      name,
+      modelNo,
+      category,
+      warranty,
+      // FIX: Cast IDs to string before creating ObjectId
+      companyId: new ObjectId(companyId as string),
+      firmId: new ObjectId(firmId as string),
+      createdAt: new Date(),
+    };
+
+    const productResult = await db.collection('products').insertOne(newProduct);
+    const newProductId = productResult.insertedId;
+
+
+    const createdProduct = {
+      id: newProductId.toString(),
+      ...newProduct,
+      model: newProduct.modelNo,
+      companyName: company.name,
+      warrantyPeriod: 12
+    };
+
+    return NextResponse.json(createdProduct, { status: 201 });
+
+  } catch (err) {
+    console.error("Failed to create product:", err);
+    if (typeof err === 'object' && err !== null && 'code' in err && (err as any).code === 11000) {
+      return NextResponse.json({ error: "A product with this name or model already exists for your firm." }, { status: 409 });
+    }
+    return NextResponse.json({ error: "An internal server error occurred." }, { status: 500 });
+  }
+}
