@@ -96,7 +96,7 @@ export async function POST(request: Request) {
       value: token,
       httpOnly: true,
       path: '/',
-      maxAge: 3600, // 1 hour in seconds
+      maxAge: 86400, // 1 day in seconds
     });
 
     return response;
