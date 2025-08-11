@@ -179,7 +179,7 @@ export async function POST(request: NextRequest) {
         }
 
         const { db } = await connectToDatabase();
-        const rmaCode = `RMA-${new Date().getFullYear()}-${new ObjectId().toString().slice(-6).toUpperCase()}`;
+        const rmaCode = `${new Date().getFullYear()}-${new ObjectId().toString().slice(-6).toUpperCase()}`;
 
         const finalRequesterInfo = { ...requesterInfo };
         if (requesterType === 'dealer' && requesterInfo.dealerId) {
