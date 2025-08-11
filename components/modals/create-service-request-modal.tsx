@@ -87,6 +87,22 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
     fetchData();
   }, [user]);
 
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+
+    // Add event listener when the modal is mounted
+    document.addEventListener('keydown', handleKeyDown);
+
+    // Remove event listener when the modal is unmounted
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [onClose]);
+
   const contactOptions = useMemo(() => {
     const filteredContacts = allContacts.filter(c => {
       if (firmDetails?.type === 'dealer') return c.type === 'customer';
@@ -300,8 +316,8 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
   };
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-      <Card className="w-full max-w-4xl max-h-[90vh] overflow-y-auto bg-gray-800 border-gray-700">
+    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50" onClick={onClose}>
+      <Card className="w-full max-w-4xl max-h-[90vh] overflow-y-auto bg-gray-800 border-gray-700" onClick={(e) => e.stopPropagation()}>
         <CardHeader>
           <div className="flex justify-between items-center">
             <CardTitle className="text-white">Create Service Request</CardTitle>
