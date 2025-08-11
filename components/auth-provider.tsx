@@ -41,6 +41,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const token = localStorage.getItem("auth_token");
     const userData = localStorage.getItem("user_data");
+    let timer: NodeJS.Timeout;
 
     if (token && userData) {
       if (isTokenExpired(token)) {
@@ -53,12 +54,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const decoded: { exp: number } = jwtDecode(token);
           const timeout = decoded.exp * 1000 - Date.now();
 
-          const timer = setTimeout(() => {
+          timer = setTimeout(() => {
             logout();
             alert("Your session has expired. Please log in again.");
           }, timeout);
-
-          return () => clearTimeout(timer); // cleanup if unmount
         } catch {
           localStorage.removeItem("auth_token");
           localStorage.removeItem("user_data");
@@ -67,7 +66,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     }
     setLoading(false);
+
+    return () => {
+      if (timer) {
+        clearTimeout(timer);
+      }
+    };
   }, []);
+
 
   /** Login */
   const login = async (identifier: string, password: string): Promise<boolean> => {
