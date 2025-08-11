@@ -3,8 +3,9 @@
 import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Users, Package, Building2, Edit, Search, Eye, FileText, Printer, Download } from "lucide-react"
+import { Plus, LogOut, Users, Package, Building2, Edit, Search, Eye, FileText, Printer, Download, Wrench, Truck, CircleCheck, CircleX, PackageCheck } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
+import { useToast } from "@/hooks/use-toast"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -36,16 +37,38 @@ interface ServiceRequest { id: string; rmaCode: string; requesterType: 'customer
 const statusLabels: Record<ServiceStatus, string> = { in_for_service: "In for Service", gone_for_service: "Gone for Service", in_house_repair: "In House Repair", same_day_replacement: "Same Day Replacement", back_from_service: "Back from Service", rejected_for_service: "Rejected for Service", closed: "Closed", };
 const statusColors: Record<ServiceStatus, string> = { in_for_service: "bg-blue-600", gone_for_service: "bg-yellow-600", in_house_repair: "bg-purple-600", same_day_replacement: "bg-green-600", back_from_service: "bg-emerald-600", rejected_for_service: "bg-red-600", closed: "bg-gray-500", };
 
+// Status Tracker Configuration
+const statusSteps: { status: ServiceStatus; label: string; icon: React.ElementType }[] = [
+    { status: 'in_for_service', label: 'Request Received', icon: FileText },
+    { status: 'gone_for_service', label: 'Sent to Service Center', icon: Truck },
+    { status: 'in_house_repair', label: 'Under Repair', icon: Wrench },
+    { status: 'back_from_service', label: 'Ready for Collection', icon: PackageCheck },
+    { status: 'closed', label: 'Delivered', icon: CircleCheck },
+];
+const terminalFailureStatus = { status: 'rejected_for_service', label: 'Request Rejected', icon: CircleX };
+const terminalSuccessStatus = { status: 'same_day_replacement', label: 'Replacement Issued', icon: CircleCheck };
+
+
 export function DealerDashboard() {
     const { user, logout } = useAuth()
+    const { toast } = useToast()
     const [firmDetails, setFirmDetails] = useState<FirmDetails | null>(null);
     const [employees, setEmployees] = useState<Employee[]>([])
     const [products, setProducts] = useState<Product[]>([])
     const [companies, setCompanies] = useState<Company[]>([])
+
+    // State for all service requests managed by the firm
     const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>([]);
     const [filteredRequests, setFilteredRequests] = useState<ServiceRequest[]>([]);
     const [searchTerm, setSearchTerm] = useState("");
     const [statusFilter, setStatusFilter] = useState<string>("all");
+
+    // State for service requests created BY the logged-in dealer
+    const [myServiceRequests, setMyServiceRequests] = useState<ServiceRequest[]>([]);
+    const [filteredMyRequests, setFilteredMyRequests] = useState<ServiceRequest[]>([]);
+    const [mySearchTerm, setMySearchTerm] = useState("");
+    const [loadingMyRequests, setLoadingMyRequests] = useState(true);
+
 
     const [showCreateEmployee, setShowCreateEmployee] = useState(false)
     const [showCreateProduct, setShowCreateProduct] = useState(false)
@@ -57,16 +80,23 @@ export function DealerDashboard() {
     const [editingService, setEditingService] = useState<ServiceRequest | null>(null);
     const [viewingService, setViewingService] = useState<ServiceRequest | null>(null);
 
+    // Unified data refresh function
+    const dataRefresh = () => {
+        fetchEmployees();
+        fetchProducts();
+        fetchCompanies();
+        fetchServiceRequests();
+        fetchMyServiceRequests();
+    };
+
     useEffect(() => {
         if (user?.firmId) {
-            fetchEmployees();
-            fetchProducts();
-            fetchCompanies();
-            fetchServiceRequests();
+            dataRefresh();
             fetchFirmDetails();
         }
-    }, [user])
+    }, [user]);
 
+    // Effect for filtering the main list of all service requests
     useEffect(() => {
         let filtered = serviceRequests;
         if (searchTerm) {
@@ -82,10 +112,53 @@ export function DealerDashboard() {
         setFilteredRequests(filtered);
     }, [serviceRequests, searchTerm, statusFilter]);
 
+    // Effect for filtering the dealer's own requests
+    useEffect(() => {
+        let filtered = myServiceRequests;
+        if (mySearchTerm) {
+            const lowercasedFilter = mySearchTerm.toLowerCase();
+            filtered = filtered.filter(req =>
+                req.rmaCode?.toLowerCase().includes(lowercasedFilter) ||
+                req.servicedProducts?.some(p => p.productName?.toLowerCase().includes(lowercasedFilter))
+            );
+        }
+        setFilteredMyRequests(filtered);
+    }, [myServiceRequests, mySearchTerm]);
+
+
     const fetchEmployees = async () => { try { const res = await fetch(`/api/firm-admin/employees`); if (res.ok) setEmployees(await res.json()) } catch (e) { console.error(e) } }
     const fetchProducts = async () => { try { const res = await fetch(`/api/firm-admin/products`); if (res.ok) setProducts(await res.json()) } catch (e) { console.error(e) } }
     const fetchCompanies = async () => { try { const res = await fetch(`/api/firm-admin/companies`); if (res.ok) setCompanies(await res.json()) } catch (e) { console.error(e) } }
+
+    // Fetches ALL requests for the firm (for the "Manage Requests" tab)
     const fetchServiceRequests = async () => { try { const res = await fetch(`/api/employee/service-requests`); if (res.ok) setServiceRequests(await res.json()) } catch (e) { console.error(e) } };
+
+    // CORRECTED: Fetches only requests for the logged-in dealer using their phone number
+    const fetchMyServiceRequests = async () => {
+        if (!user?.phone) {
+            setLoadingMyRequests(false);
+            return;
+        }
+        setLoadingMyRequests(true);
+        try {
+            const response = await fetch(`/api/public/service-requests?phone=${user.phone}`);
+            if (response.ok) {
+                const data = await response.json();
+                setMyServiceRequests(data);
+                if (data.length === 0) {
+                    toast({ title: "No requests found", description: "We couldn't find any service requests for your phone number." });
+                }
+            } else {
+                throw new Error("Failed to fetch your service requests.");
+            }
+        } catch (error) {
+            toast({ title: "Error", description: "An error occurred while fetching your requests.", variant: "destructive" });
+            setMyServiceRequests([]);
+        } finally {
+            setLoadingMyRequests(false);
+        }
+    };
+
     const fetchFirmDetails = async () => {
         if (!user?.firmId) return;
         try {
@@ -98,11 +171,10 @@ export function DealerDashboard() {
         const dataToExport = filteredRequests.length > 0 ? filteredRequests : serviceRequests;
         const headers = [
             "RMA Code", "Status", "Requester Type", "Requester Name", "Requester Phone", "Requester Email", "Requester Address",
-            "Products", "Problem Description", "Created Date", "Created By", "Last Updated", "Bill Reference No.", "Bill Image URL", "RMA Slip URL"
+            "Products", "Problem Description", "Created Date", "Created By", "Last Updated", "Bill Reference No.", "Bill Image URL"
         ];
 
         const rows = dataToExport.map(req => {
-            const domain = typeof window !== 'undefined' ? window.location.origin : '';
             const productsSummary = req.servicedProducts.map(p =>
                 `Product: ${p.productName} | Model: ${p.model} | Qty: ${p.quantity} | SNs: [${p.serialNumbers.join(', ')}]`
             ).join('\n');
@@ -121,7 +193,7 @@ export function DealerDashboard() {
                 "Created By": req.createdBy,
                 "Last Updated": new Date(req.updatedAt).toLocaleString(),
                 "Bill Reference No.": req.billReferenceNo || 'N/A',
-                "Bill Image URL": req.billImage ? `${domain}${req.billImage}` : 'N/A',
+                "Bill Image URL": req.billImage || 'N/A',
             };
         });
 
@@ -131,7 +203,7 @@ export function DealerDashboard() {
         const colWidths = [
             { wch: 15 }, { wch: 20 }, { wch: 15 }, { wch: 25 }, { wch: 15 }, { wch: 30 }, { wch: 40 },
             { wch: 60 }, { wch: 60 }, { wch: 20 }, { wch: 20 }, { wch: 20 },
-            { wch: 15 }, { wch: 15 }, { wch: 20 }, { wch: 50 }, { wch: 50 }
+            { wch: 20 }, { wch: 50 }
         ];
         worksheet['!cols'] = colWidths;
 
@@ -211,6 +283,38 @@ export function DealerDashboard() {
         doc.output('dataurlnewwindow');
     };
 
+    const StatusTracker = ({ currentStatus }: { currentStatus: ServiceStatus }) => {
+        if (currentStatus === terminalFailureStatus.status) {
+            const Icon = terminalFailureStatus.icon;
+            return <div className="flex items-center p-4 bg-red-900/50 rounded-lg border border-red-500/50"><Icon className="h-6 w-6 text-red-400 mr-4" /><p className="font-semibold text-red-300">{terminalFailureStatus.label}</p></div>;
+        }
+        if (currentStatus === terminalSuccessStatus.status) {
+            const Icon = terminalSuccessStatus.icon;
+            return <div className="flex items-center p-4 bg-green-900/50 rounded-lg border border-green-500/50"><Icon className="h-6 w-6 text-green-400 mr-4" /><p className="font-semibold text-green-300">{terminalSuccessStatus.label}</p></div>;
+        }
+
+        const currentIndex = statusSteps.findIndex(step => step.status === currentStatus);
+
+        return (
+            <div className="flex items-center justify-between">
+                {statusSteps.map((step, index) => {
+                    const isActive = index <= currentIndex;
+                    const isCurrent = index === currentIndex;
+                    const Icon = step.icon;
+                    return (
+                        <div key={step.status} className="flex flex-col items-center text-center w-1/5">
+                            <div className={`h-10 w-10 rounded-full flex items-center justify-center border-2 ${isActive ? 'bg-red-600 border-red-500' : 'bg-gray-700 border-gray-600'}`}>
+                                <Icon className={`h-5 w-5 ${isActive ? 'text-white' : 'text-gray-400'}`} />
+                            </div>
+                            <p className={`mt-2 text-xs font-semibold ${isCurrent ? 'text-red-400' : isActive ? 'text-white' : 'text-gray-500'}`}>{step.label}</p>
+                        </div>
+                    );
+                })}
+            </div>
+        );
+    };
+
+
     return (
         <div className="min-h-screen bg-gray-900">
             <header className="bg-gray-800 shadow-sm border-b border-gray-700">
@@ -235,7 +339,8 @@ export function DealerDashboard() {
 
                 <Tabs defaultValue="requests" className="space-y-6">
                     <TabsList className="bg-gray-800 border-gray-700">
-                        <TabsTrigger value="requests" className="data-[state=active]:bg-red-600">Service Requests</TabsTrigger>
+                        <TabsTrigger value="requests" className="data-[state=active]:bg-red-600">Manage Requests</TabsTrigger>
+                        <TabsTrigger value="your-requests" className="data-[state=active]:bg-red-600">Your Service Requests</TabsTrigger>
                         <TabsTrigger value="employees" className="data-[state=active]:bg-red-600">Employees</TabsTrigger>
                         <TabsTrigger value="products" className="data-[state=active]:bg-red-600">Products</TabsTrigger>
                         <TabsTrigger value="companies" className="data-[state=active]:bg-red-600">Companies</TabsTrigger>
@@ -289,6 +394,45 @@ export function DealerDashboard() {
                         </Card>
                     </TabsContent>
 
+                    <TabsContent value="your-requests" className="space-y-6">
+                        {loadingMyRequests ? (
+                            <div className="text-center text-gray-400">Loading your service requests...</div>
+                        ) : (
+                            <div className="space-y-6">
+                                <div className="relative">
+                                    <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
+                                    <Input placeholder="Filter by RMA code or product name..." value={mySearchTerm} onChange={(e) => setMySearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" />
+                                </div>
+
+                                {filteredMyRequests.length > 0 ? filteredMyRequests.map(req => (
+                                    <Card key={req.id} className="bg-gray-800 border-gray-700">
+                                        <CardHeader>
+                                            <div className="flex justify-between items-start">
+                                                <div>
+                                                    <CardTitle className="text-white">RMA: {req.rmaCode}</CardTitle>
+                                                    <CardDescription className="text-gray-400">
+                                                        Product: {req.servicedProducts[0]?.productName} {req.servicedProducts.length > 1 ? `(+${req.servicedProducts.length - 1} more)` : ''}
+                                                    </CardDescription>
+                                                </div>
+                                                <p className="text-xs text-gray-500">Requested on: {new Date(req.createdAt).toLocaleDateString()}</p>
+                                            </div>
+                                        </CardHeader>
+                                        <CardContent>
+                                            <StatusTracker currentStatus={req.status} />
+                                        </CardContent>
+                                    </Card>
+                                )) : (
+                                    <div className="text-center py-12">
+                                        <FileText className="mx-auto h-12 w-12 text-gray-500" />
+                                        <h3 className="mt-2 text-lg font-medium text-white">No Service Requests Found</h3>
+                                        <p className="mt-1 text-sm text-gray-400">You have not created any service requests with this phone number.</p>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+                    </TabsContent>
+
+
                     <TabsContent value="employees" className="space-y-6">
                         <div className="flex justify-between items-center">
                             <h2 className="text-xl font-semibold text-white">Employees</h2>
@@ -314,7 +458,7 @@ export function DealerDashboard() {
                             {products.map((product) => (
                                 <Card key={product.id} className="bg-gray-800 border-gray-700 flex flex-col">
                                     <CardHeader><CardTitle className="text-white">{product.name}</CardTitle><CardDescription className="text-gray-400">{product.model}</CardDescription></CardHeader>
-                                    <CardContent className="flex-grow space-y-2"><p><strong>Company:</strong> {product.companyName}</p><p><strong>Category:</strong> {product.category}</p><p><strong>Warranty:</strong> {product.warranty} months</p><div className="flex justify-between items-center pt-2"><span className="text-gray-400">Service Charge:</span></div></CardContent>
+                                    <CardContent className="flex-grow space-y-2"><p><strong>Company:</strong> {product.companyName}</p><p><strong>Category:</strong> {product.category}</p><p><strong>Warranty:</strong> {product.warranty} months</p></CardContent>
                                     <div className="p-4 pt-0"><Button onClick={() => setEditingProduct(product)} variant="outline" className="w-full border-gray-600 text-white hover:bg-gray-700 bg-transparent"><Edit className="h-4 w-4 mr-2" />Edit Product</Button></div>
                                 </Card>
                             ))}
@@ -340,16 +484,16 @@ export function DealerDashboard() {
             </main>
 
             {/* Modals */}
-            {showCreateEmployee && (<CreateEmployeeModal onClose={() => setShowCreateEmployee(false)} onSubmit={() => { setShowCreateEmployee(false); fetchEmployees(); }} />)}
-            {showCreateProduct && (<CreateProductModal companies={companies} onClose={() => setShowCreateProduct(false)} onSubmit={() => { setShowCreateProduct(false); fetchProducts(); }} />)}
-            {showCreateCompany && (<CreateCompanyModal onClose={() => setShowCreateCompany(false)} onSubmit={() => { setShowCreateCompany(false); fetchCompanies(); }} />)}
-            {showCreateRequest && (<CreateServiceRequestModal onClose={() => setShowCreateRequest(false)} onSubmit={() => { setShowCreateRequest(false); fetchServiceRequests(); }} />)}
+            {showCreateEmployee && (<CreateEmployeeModal onClose={() => setShowCreateEmployee(false)} onSubmit={() => { setShowCreateEmployee(false); dataRefresh(); }} />)}
+            {showCreateProduct && (<CreateProductModal companies={companies} onClose={() => setShowCreateProduct(false)} onSubmit={() => { setShowCreateProduct(false); dataRefresh(); }} />)}
+            {showCreateCompany && (<CreateCompanyModal onClose={() => setShowCreateCompany(false)} onSubmit={() => { setShowCreateCompany(false); dataRefresh(); }} />)}
+            {showCreateRequest && (<CreateServiceRequestModal onClose={() => setShowCreateRequest(false)} onSubmit={() => { setShowCreateRequest(false); dataRefresh(); }} />)}
 
-            {editingEmployee && (<EditEmployeeModal employee={editingEmployee} onClose={() => setEditingEmployee(null)} onSubmit={() => { setEditingEmployee(null); fetchEmployees(); }} />)}
-            {editingProduct && (<EditProductModal product={editingProduct} onClose={() => setEditingProduct(null)} onSubmit={() => { setEditingProduct(null); fetchProducts(); }} />)}
-            {editingCompany && (<EditCompanyModal company={editingCompany} onClose={() => setEditingCompany(null)} onSubmit={() => { setEditingCompany(null); fetchCompanies(); }} />)}
-            {editingService && (<EditServiceRequestModal service={editingService} onClose={() => setEditingService(null)} onSubmit={() => { setEditingService(null); fetchServiceRequests(); }} />)}
-            {viewingService && (<ServiceDetailsModal service={viewingService} onClose={() => setViewingService(null)} onStatusUpdate={() => { setViewingService(null); fetchServiceRequests(); }} />)}
+            {editingEmployee && (<EditEmployeeModal employee={editingEmployee} onClose={() => setEditingEmployee(null)} onSubmit={() => { setEditingEmployee(null); dataRefresh(); }} />)}
+            {editingProduct && (<EditProductModal product={editingProduct} onClose={() => setEditingProduct(null)} onSubmit={() => { setEditingProduct(null); dataRefresh(); }} />)}
+            {editingCompany && (<EditCompanyModal company={editingCompany} onClose={() => setEditingCompany(null)} onSubmit={() => { setEditingCompany(null); dataRefresh(); }} />)}
+            {editingService && (<EditServiceRequestModal service={editingService} onClose={() => setEditingService(null)} onSubmit={() => { setEditingService(null); dataRefresh(); }} />)}
+            {viewingService && (<ServiceDetailsModal service={viewingService} onClose={() => setViewingService(null)} onStatusUpdate={() => { setViewingService(null); dataRefresh(); }} />)}
         </div>
     )
 }
