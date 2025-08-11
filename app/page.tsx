@@ -7,32 +7,9 @@ import { DistributorDashboard } from "@/components/dashboards/distributor-dashbo
 import { EmployeeDashboard } from "@/components/dashboards/employee-dashboard";
 import { DealerDashboard } from "@/components/dashboards/dealer-dashboard";
 import { CustomerDashboard } from "@/components/dashboards/customer-dashboard";
-import { useRouter } from "next/navigation";
-import { useEffect } from "react";
-import { jwtDecode } from "jwt-decode";
-
-function isTokenExpired(token: string | null): boolean {
-  if (!token) return true;
-  try {
-    const decoded: { exp: number } = jwtDecode(token);
-    return decoded.exp * 1000 < Date.now();
-  } catch {
-    return true;
-  }
-}
 
 export default function Home() {
   const { user, loading } = useAuth();
-  const router = useRouter();
-
-  useEffect(() => {
-    const token = localStorage.getItem("token"); // or from cookie
-    if (!token || isTokenExpired(token)) {
-      localStorage.removeItem("token");
-      alert("Your session has expired. Please log in again.");
-      router.push("/login");
-    }
-  }, []);
 
   if (loading) {
     return (
