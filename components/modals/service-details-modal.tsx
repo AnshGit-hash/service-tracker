@@ -245,7 +245,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate }: Servic
               <h3 className="text-lg font-medium text-white mb-4 flex items-center"><History className="h-5 w-5 mr-2 text-red-500" />Status History</h3>
               <div className="space-y-4">
                 {sortedStatusUpdates.map((update, index) => {
-                  const statusInfo = statusOptions.find(s => s.label.toLowerCase().replace(/ /g, '') === update.status.toLowerCase().replace(/ /g, ''))
+                  const statusInfo = statusOptions.find(s => s.value === update.status);
                   const isInformationUpdate = update.status === 'informationUpdated';
                   return (
                     <div key={update.id || index} className="flex items-start gap-4">

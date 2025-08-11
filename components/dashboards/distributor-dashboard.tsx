@@ -268,7 +268,7 @@ export function DistributorDashboard() {
             <Card className="bg-gray-800 border-gray-700">
               <CardContent className="p-0">
                 <Table>
-                  <TableHeader><TableRow className="hover:bg-gray-700/50 border-gray-700"><TableHead className="text-white">RMA</TableHead><TableHead className="text-white">Requester</TableHead><TableHead className="text-white">Product</TableHead><TableHead className="text-white">Status</TableHead><TableHead className="text-white">Created</TableHead><TableHead className="text-right text-white">Actions</TableHead></TableRow></TableHeader>
+                  <TableHeader><TableRow className="hover:bg-gray-700/50 border-gray-700"><TableHead className="text-white">RMA</TableHead><TableHead className="text-white">Requester</TableHead><TableHead className="text-white">Product</TableHead><TableHead className="text-white">Status</TableHead><TableHead className="text-white">Created</TableHead><TableHead className="text-white">Last Updated</TableHead><TableHead className="text-right text-white">Actions</TableHead></TableRow></TableHeader>
                   <TableBody>
                     {filteredRequests.map(req => (
                       <TableRow key={req.id} className="hover:bg-gray-700/50 border-gray-700">
@@ -277,6 +277,7 @@ export function DistributorDashboard() {
                         <TableCell className="text-gray-300">{req.servicedProducts[0]?.productName}{req.servicedProducts.length > 1 ? ` (+${req.servicedProducts.length - 1})` : ''}</TableCell>
                         <TableCell><Badge className={`${statusColors[req.status]} text-white`}>{statusLabels[req.status]}</Badge></TableCell>
                         <TableCell className="text-gray-300">{new Date(req.createdAt).toLocaleDateString()}</TableCell>
+                        <TableCell className="text-gray-300">{new Date(req.updatedAt).toLocaleDateString()}</TableCell>
                         <TableCell className="text-right space-x-2">
                           <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => generateRMASlipPDF(req)}><Printer className="h-4 w-4" /></Button>
                           <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setViewingService(req)}><Eye className="h-4 w-4" /></Button>
