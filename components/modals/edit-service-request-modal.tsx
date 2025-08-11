@@ -102,6 +102,22 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
         initialize();
     }, [user]);
 
+    useEffect(() => {
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                onClose();
+            }
+        };
+
+        // Add event listener when the modal is mounted
+        document.addEventListener('keydown', handleKeyDown);
+
+        // Remove event listener when the modal is unmounted
+        return () => {
+            document.removeEventListener('keydown', handleKeyDown);
+        };
+    }, [onClose]);
+
     const isAnyProductOutOfWarranty = useMemo(() => {
         return servicedProducts.some(p => !p.inWarranty);
     }, [servicedProducts]);
@@ -256,8 +272,8 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
     };
 
     return (
-        <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center p-4 z-50">
-            <Card className="w-full max-w-4xl max-h-[90vh] overflow-y-auto bg-gray-800 border-gray-700">
+        <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center p-4 z-50" onClick={onClose}>
+            <Card className="w-full max-w-4xl max-h-[90vh] overflow-y-auto bg-gray-800 border-gray-700" onClick={(e) => e.stopPropagation()}>
                 <CardHeader>
                     <div className="flex justify-between items-center">
                         <CardTitle className="text-white">Edit Service Request</CardTitle>

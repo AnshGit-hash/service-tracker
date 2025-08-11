@@ -45,6 +45,23 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
         }
     }, [companyId, newStatus]);
 
+
+    useEffect(() => {
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                onClose();
+            }
+        };
+
+        // Add event listener when the modal is mounted
+        document.addEventListener('keydown', handleKeyDown);
+
+        // Remove event listener when the modal is unmounted
+        return () => {
+            document.removeEventListener('keydown', handleKeyDown);
+        };
+    }, [onClose]);
+
     const fetchCommonDetails = async () => {
         try {
             const response = await fetch(`/api/firm-admin/companies/${companyId}/common-details`);
@@ -184,8 +201,8 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
     }
 
     return (
-        <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center p-4 z-[70]">
-            <Card className="w-full max-w-lg bg-gray-800 border-gray-700">
+        <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center p-4 z-[70]" onClick={onClose}>
+            <Card className="w-full max-w-lg bg-gray-800 border-gray-700"  onClick={(e) => e.stopPropagation()}>
                 <CardHeader>
                     <div className="flex justify-between items-center">
                         <div>
