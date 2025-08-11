@@ -91,10 +91,10 @@ export function Combobox({ options, value, onChange, onUnmatchedSubmit, placehol
                     <Input
                         value={inputValue}
                         onChange={handleInputChange}
-                        onKeyDown={handleKeyDown} // Updated keydown handler
+                        onKeyDown={handleKeyDown}
                         placeholder={placeholder}
                         className="w-full bg-gray-700 border-gray-600 text-white pr-10"
-                        onFocus={() => setOpen(true)}
+                    // The onFocus handler was removed from here to fix the blinking issue
                     />
                     <Button
                         type="button"

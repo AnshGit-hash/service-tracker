@@ -231,7 +231,7 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
                                     placeholder="Model No."
                                     className="bg-gray-700 border-gray-600"
                                     // MODIFIED: Disabled if existing OR creating new (model is the key)
-                                    disabled={!!selectedProduct || isCreatingNewProduct}
+                                    disabled={!!selectedProduct}
                                 />
                             </div>
                             {isCreatingNewProduct && (
