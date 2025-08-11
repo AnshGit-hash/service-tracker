@@ -79,7 +79,7 @@ export async function POST(request: Request) {
     const token = await new SignJWT(tokenPayload)
       .setProtectedHeader({ alg: 'HS256' })
       .setIssuedAt()
-      .setExpirationTime('1h') // Token expires in 1 hour
+      .setExpirationTime('1d') // Token expires in 1 hour
       .sign(await getJwtSecretKey());
 
     // Create the response with user data and token.

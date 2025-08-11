@@ -28,6 +28,7 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
     const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
     const [isCreatingNewProduct, setIsCreatingNewProduct] = useState(false);
 
+    // MODIFIED: State to hold new product details, note the `modelNo` property
     const [newProductDetails, setNewProductDetails] = useState({ name: "", modelNo: "", category: "", warranty: 12 });
     const [selectedCompany, setSelectedCompany] = useState<Company | null>(null);
     const [isCreatingNewCompany, setIsCreatingNewCompany] = useState(false);
@@ -40,20 +41,37 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
 
     const [isLoading, setIsLoading] = useState(false);
 
-    const productOptions = useMemo(() => allProducts.map(p => ({ value: p.id, label: `${p.name} - ${p.model}` })), [allProducts]);
+    // MODIFIED: Product options are now based on model number for searching and display
+    const productOptions = useMemo(() => allProducts.map(p => ({ value: p.id, label: `${p.model} (${p.name})` })), [allProducts]);
     const companyOptions = useMemo(() => allCompanies.map(c => ({ value: c.id, label: c.name })), [allCompanies]);
 
     const handleProductSelect = (productId: string) => {
         const product = allProducts.find(p => p.id === productId);
-        setSelectedProduct(product || null);
-        setIsCreatingNewProduct(false);
+        // Find product by model, since that's what the user is typing
+        if (product) {
+            setSelectedProduct(product);
+            setIsCreatingNewProduct(false);
+        }
     };
 
-    const handleProductCreate = (productName: string) => {
+    // MODIFIED: This function is now triggered with an unmatched model number
+    const handleProductCreate = (modelNo: string) => {
+        // Check if a product with this model already exists to prevent duplicates
+        const existingProduct = allProducts.find(p => p.model.toLowerCase() === modelNo.toLowerCase());
+        if (existingProduct) {
+            toast({
+                title: "Product Exists",
+                description: `A product with model "${modelNo}" already exists. Please select it from the list.`,
+                variant: "destructive"
+            });
+            return;
+        }
         setIsCreatingNewProduct(true);
         setSelectedProduct(null);
-        setNewProductDetails(prev => ({ ...prev, name: productName }));
+        // Pre-fill the model number from the search, clear the name for user input
+        setNewProductDetails(prev => ({ ...prev, name: "", modelNo: modelNo }));
     };
+
 
     const handleCompanySelect = (companyId: string) => {
         const company = allCompanies.find(c => c.id === companyId);
@@ -110,6 +128,11 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
                 const company = allCompanies.find(c => c.id === finalProductData.companyId);
                 finalCompanyName = company ? company.name : "Unknown Company";
             } else if (isCreatingNewProduct) {
+                // Validation for new product form
+                if (!newProductDetails.name) throw new Error("Product Name is required.");
+                if (!selectedCompany && !isCreatingNewCompany) throw new Error("Please select or create a company.");
+                if (isCreatingNewCompany && !newCompanyDetails.name) throw new Error("Company Name is required for a new company.");
+
                 let companyForProduct: Company;
 
                 if (selectedCompany) {
@@ -123,15 +146,23 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
                     if (!companyRes.ok) throw new Error('Failed to create new company.');
                     companyForProduct = await companyRes.json() as Company;
                 } else {
-                    throw new Error("Please select or create a company.");
+                    throw new Error("A company must be associated with the product.");
                 }
 
                 finalCompanyName = companyForProduct.name;
 
+                // MODIFIED: Map `modelNo` from state to `model` for the API payload
+                const { modelNo, ...restDetails } = newProductDetails;
+                const productPayload = {
+                    ...restDetails,
+                    model: modelNo,
+                    companyId: companyForProduct.id,
+                };
+
                 const productRes = await fetch('/api/firm-admin/products', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ ...newProductDetails, companyId: companyForProduct.id })
+                    body: JSON.stringify(productPayload)
                 });
                 if (!productRes.ok) throw new Error('Failed to create new product.');
                 finalProductData = await productRes.json() as Omit<Product, 'companyName'>;
@@ -164,17 +195,19 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
 
     return (
         <div className="bg-gray-700/50 p-4 rounded-lg border border-gray-600 space-y-4">
+            {/* Initial State: Show Combobox for product search by model */}
             {!selectedProduct && !isCreatingNewProduct && (
                 <Combobox
                     value={selectedProduct?.id || ""}
                     onChange={handleProductSelect}
                     onUnmatchedSubmit={handleProductCreate}
                     options={productOptions}
-                    placeholder="Search for a product by name or model..."
-                    emptyText="No product found. Click to create new."
+                    placeholder="Search for a product by Model No..."
+                    emptyText="No product found. Enter Model No. to create new."
                 />
             )}
 
+            {/* State after selecting or creating a product */}
             {(selectedProduct || isCreatingNewProduct) && (
                 <div className="space-y-4">
                     <div className="p-3 bg-gray-900/30 rounded-md">
@@ -182,11 +215,24 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <div className="space-y-2">
                                 <Label className="text-white">Product Name</Label>
-                                <Input value={selectedProduct?.name || newProductDetails.name} onChange={(e) => setNewProductDetails(p => ({ ...p, name: e.target.value }))} placeholder="Product Name" className="bg-gray-700 border-gray-600" disabled={!!selectedProduct} />
+                                <Input
+                                    value={selectedProduct?.name || newProductDetails.name}
+                                    onChange={(e) => setNewProductDetails(p => ({ ...p, name: e.target.value }))}
+                                    placeholder="Enter Product Name"
+                                    className="bg-gray-700 border-gray-600"
+                                    disabled={!!selectedProduct} // Only disabled if product is existing
+                                />
                             </div>
                             <div className="space-y-2">
                                 <Label className="text-white">Model No.</Label>
-                                <Input value={selectedProduct?.model || newProductDetails.modelNo} onChange={(e) => setNewProductDetails(p => ({ ...p, modelNo: e.target.value }))} placeholder="Model No." className="bg-gray-700 border-gray-600" disabled={!!selectedProduct} />
+                                <Input
+                                    value={selectedProduct?.model || newProductDetails.modelNo}
+                                    onChange={(e) => setNewProductDetails(p => ({ ...p, modelNo: e.target.value }))}
+                                    placeholder="Model No."
+                                    className="bg-gray-700 border-gray-600"
+                                    // MODIFIED: Disabled if existing OR creating new (model is the key)
+                                    disabled={!!selectedProduct || isCreatingNewProduct}
+                                />
                             </div>
                             {isCreatingNewProduct && (
                                 <>
@@ -250,7 +296,7 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                         <div className="space-y-2"><Label className="text-white">Quantity *</Label><Input type="number" min="1" value={quantity} onChange={(e) => handleQuantityChange(Number(e.target.value))} className="bg-gray-700 border-gray-600 text-white" required /></div>
                         <div className="space-y-2"><Label className="text-white">Purchase Date *</Label><Input type="date" value={purchaseDate} onChange={(e) => setPurchaseDate(e.target.value)} className="bg-gray-700 border-gray-600 text-white" required /></div>
-                        <div className="flex items-end pb-2"><div className="flex items-center space-x-2"><Checkbox checked={inWarranty} onCheckedChange={(c) => setInWarranty(Boolean(c))} /><Label className="text-white">In Warranty</Label></div></div>
+                        <div className="flex items-end pb-2"><div className="flex items-center space-x-2"><Checkbox id="inWarranty" checked={inWarranty} onCheckedChange={(c) => setInWarranty(Boolean(c))} /><Label htmlFor="inWarranty" className="text-white">In Warranty</Label></div></div>
                     </div>
                     <div className="space-y-2">
                         <Label className="text-white">Serial Numbers *</Label>
