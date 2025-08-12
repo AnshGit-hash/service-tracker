@@ -11,7 +11,7 @@ async function verifyUser(request: NextRequest) {
   }
   const token = tokenCookie.value;
   const decodedToken = await verifyJwtToken(token);
-  if (!decodedToken || (decodedToken.role !== 'distributor' && decodedToken.role !== 'employee'&& decodedToken.role !== 'dealer')) {
+  if (!decodedToken || (decodedToken.role !== 'distributor' && decodedToken.role !== 'employee' && decodedToken.role !== 'dealer')) {
     return { decodedToken: null, error: NextResponse.json({ error: "Access denied." }, { status: 403 }) };
   }
   return { decodedToken, error: null };
@@ -26,9 +26,15 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
     return error;
   }
 
-  const { id } = params;
-
   try {
+    // FIX: Destructure 'id' from 'params' inside the try block
+    // to ensure it's accessed within the async context as Next.js expects.
+    const { id } = params; 
+
+    if (!id || !ObjectId.isValid(id)) {
+        return NextResponse.json({ error: "Invalid company ID provided." }, { status: 400 });
+    }
+
     const { db } = await connectToDatabase();
 
     const company = await db.collection("companies").findOne(
