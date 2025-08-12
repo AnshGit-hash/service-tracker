@@ -269,12 +269,39 @@ export function EmployeeDashboard() {
               <h2 className="text-xl font-semibold text-white">Products</h2>
               <Button onClick={() => setShowCreateProduct(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Product</Button>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {/* The grid is now more responsive and uses a smaller gap */}
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               {products.map((product) => (
-                <Card key={product.id} className="bg-gray-800 border-gray-700 flex flex-col">
-                  <CardHeader><CardTitle className="text-white">{product.name}</CardTitle><CardDescription className="text-gray-400">{product.model}</CardDescription></CardHeader>
-                  <CardContent className="flex-grow space-y-2"><p><strong>Company:</strong> {product.companyName}</p><p><strong>Category:</strong> {product.category}</p><p><strong>Warranty:</strong> {product.warranty} months</p><div className="flex justify-between items-center pt-2"><span className="text-gray-400">Service Charge:</span></div></CardContent>
-                  <div className="p-4 pt-0"><Button onClick={() => setEditingProduct(product)} variant="outline" className="w-full border-gray-600 text-white hover:bg-gray-700 bg-transparent"><Edit className="h-4 w-4 mr-2" />Edit Product</Button></div>
+                // Card redesign starts here
+                <Card key={product.id} className="bg-gray-800 border-gray-700 text-white flex flex-col justify-between">
+                  <CardHeader className="flex flex-row items-start justify-between pb-3">
+                    <div>
+                      <CardTitle className="text-base font-bold">{product.name}</CardTitle>
+                      <CardDescription className="text-xs text-gray-400 pt-1">{product.model}</CardDescription>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="text-gray-400 hover:text-white hover:bg-gray-700 -mt-2 -mr-2"
+                      onClick={() => setEditingProduct(product)}
+                    >
+                      <Edit className="h-4 w-4" />
+                    </Button>
+                  </CardHeader>
+                  <CardContent className="text-sm space-y-3">
+                    <div className="flex justify-between items-center border-t border-gray-700 pt-3">
+                      <span className="text-gray-400">Company</span>
+                      <span className="font-medium">{product.companyName}</span>
+                    </div>
+                    <div className="flex justify-between items-center">
+                      <span className="text-gray-400">Category</span>
+                      <span className="font-medium">{product.category}</span>
+                    </div>
+                    <div className="flex justify-between items-center">
+                      <span className="text-gray-400">Warranty</span>
+                      <span className="font-medium">{product.warranty} months</span>
+                    </div>
+                  </CardContent>
                 </Card>
               ))}
             </div>
@@ -285,12 +312,41 @@ export function EmployeeDashboard() {
               <h2 className="text-xl font-semibold text-white">Companies</h2>
               <Button onClick={() => setShowCreateCompany(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Company</Button>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               {companies.map((company) => (
-                <Card key={company.id} className="bg-gray-800 border-gray-700 flex flex-col">
-                  <CardHeader><CardTitle className="text-white">{company.name}</CardTitle><CardDescription className="text-gray-400">{company.email}</CardDescription></CardHeader>
-                  <CardContent className="flex-grow space-y-1"><p><strong>Address:</strong> {company.address}</p><p><strong>Contact:</strong> {company.contact}</p>{company.website && (<p><strong>Website:</strong> {company.website}</p>)}</CardContent>
-                  <div className="p-4 pt-0"><Button onClick={() => setEditingCompany(company)} variant="outline" className="w-full border-gray-600 text-white hover:bg-gray-700 bg-transparent"><Edit className="h-4 w-4 mr-2" />Edit Company</Button></div>
+                <Card key={company.id} className="bg-gray-800 border-gray-700 text-white">
+                  <CardHeader className="flex flex-row items-start justify-between pb-3">
+                    <div>
+                      <CardTitle className="text-base font-bold">{company.name}</CardTitle>
+                      <CardDescription className="text-xs text-gray-400 pt-1">{company.email}</CardDescription>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="text-gray-400 hover:text-white hover:bg-gray-700 -mt-2 -mr-2"
+                      onClick={() => setEditingCompany(company)}
+                    >
+                      <Edit className="h-4 w-4" />
+                    </Button>
+                  </CardHeader>
+                  <CardContent className="text-sm space-y-3">
+                    <div className="border-t border-gray-700 pt-3 space-y-1">
+                      <span className="text-gray-400 text-xs">Address</span>
+                      <p className="font-medium leading-snug">{company.address}</p>
+                    </div>
+                    <div className="flex justify-between items-center border-t border-gray-700 pt-3">
+                      <span className="text-gray-400">Contact</span>
+                      <span className="font-mono">{company.contact}</span>
+                    </div>
+                    {company.website && (
+                      <div className="flex justify-between items-center border-t border-gray-700 pt-3">
+                        <span className="text-gray-400">Website</span>
+                        <a href={`https://${company.website.replace(/^(https?:\/\/)?/, '')}`} target="_blank" rel="noopener noreferrer" className="font-medium text-red-400 hover:underline">
+                          {company.website.replace(/^(https?:\/\/)?(www\.)?/, '')}
+                        </a>
+                      </div>
+                    )}
+                  </CardContent>
                 </Card>
               ))}
             </div>
