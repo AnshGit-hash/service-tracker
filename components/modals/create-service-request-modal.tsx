@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
-import { X, Upload, CheckCircle, Trash2, Printer } from "lucide-react"
+import { X, Upload, CheckCircle, Loader2, Printer } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { useToast } from "@/hooks/use-toast"
 import { Combobox } from "@/components/ui/combobox"
@@ -18,7 +18,6 @@ import jsPDF from "jspdf"
 import autoTable from 'jspdf-autotable'
 import JsBarcode from 'jsbarcode'
 
-// Interfaces
 interface Product { id: string; name: string; model: string; companyId: string; companyName: string; warranty: number; }
 interface Company { id: string; name: string; }
 interface ServicedProduct { clientId: string; productId: string; productName: string; model: string; companyId: string; companyName: string; quantity: number; serialNumbers: string[]; purchaseDate: string; inWarranty: boolean; }
@@ -50,36 +49,42 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
   const [billReferenceNo, setBillReferenceNo] = useState("");
   const [billImageUrl, setBillImageUrl] = useState<string | null>(null);
 
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [loading, setLoading] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [fileName, setFileName] = useState<string | null>(null)
 
   const fetchData = async () => {
-    if (user?.firmId) {
-      try {
-        const [firmRes, productsRes, companiesRes, contactsRes] = await Promise.all([
-          fetch(`/api/firms/${user.firmId}`),
-          fetch(`/api/firm-admin/products`),
-          fetch(`/api/firm-admin/companies`),
-          fetch(`/api/firm-admin/contacts`)
-        ]);
+    if (!user?.firmId) {
+      setIsInitialLoading(false);
+      return;
+    }
+    try {
+      const [firmRes, productsRes, companiesRes, contactsRes] = await Promise.all([
+        fetch(`/api/firms/${user.firmId}`),
+        fetch(`/api/firm-admin/products`),
+        fetch(`/api/firm-admin/companies`),
+        fetch(`/api/firm-admin/contacts`)
+      ]);
 
-        const fetchedContacts: Contact[] = contactsRes.ok ? await contactsRes.json() : [];
-        setAllContacts(fetchedContacts);
+      const fetchedContacts: Contact[] = contactsRes.ok ? await contactsRes.json() : [];
+      setAllContacts(fetchedContacts);
 
-        if (firmRes.ok) {
-          const firmData = await firmRes.json();
-          setFirmDetails(firmData);
-          if (firmData.type === 'distributor') {
-            setAllDealers(fetchedContacts.filter(c => c.type === 'dealer'));
-          }
+      if (firmRes.ok) {
+        const firmData = await firmRes.json();
+        setFirmDetails(firmData);
+        if (firmData.type === 'distributor') {
+          setAllDealers(fetchedContacts.filter(c => c.type === 'dealer'));
         }
-        if (productsRes.ok) setAllProducts(await productsRes.json());
-        if (companiesRes.ok) setAllCompanies(await companiesRes.json());
-
-      } catch (error) {
-        console.error("Error fetching initial data:", error);
       }
+      if (productsRes.ok) setAllProducts(await productsRes.json());
+      if (companiesRes.ok) setAllCompanies(await companiesRes.json());
+
+    } catch (error) {
+      console.error("Error fetching initial data:", error);
+      toast({ title: "Error", description: "Could not load required data. Please try again.", variant: "destructive" });
+    } finally {
+      setIsInitialLoading(false);
     }
   };
 
@@ -93,11 +98,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
         onClose();
       }
     };
-
-    // Add event listener when the modal is mounted
     document.addEventListener('keydown', handleKeyDown);
-
-    // Remove event listener when the modal is unmounted
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
     };
@@ -165,9 +166,6 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
     }
   };
 
-
-
-  // **MODIFIED**: This function now only generates the PDF and opens it.
   const generateRMASlipPDF = (rmaCode: string, requester: Contact) => {
     if (!firmDetails) {
       toast({ title: "Error", description: "Firm details not loaded. Cannot generate PDF.", variant: "destructive" });
@@ -176,7 +174,6 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
 
-    // Header
     doc.setFontSize(10);
     doc.setFont('helvetica', 'bold');
     doc.text("Please return to:", 14, 15);
@@ -186,7 +183,6 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
     doc.text(`Email: ${firmDetails.email}`, 14, 30);
     doc.text(`Phone: ${firmDetails.phone}`, 14, 35);
 
-    // Barcode and RMA
     const canvas = document.createElement('canvas');
     JsBarcode(canvas, rmaCode, { height: 40, displayValue: false });
     const barcodeDataUrl = canvas.toDataURL('image/png');
@@ -195,12 +191,10 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
     doc.text(`RMA#: ${rmaCode}`, pageWidth - 14, 40, { align: 'right' });
     doc.text(`Date: ${new Date().toLocaleDateString()}`, pageWidth - 14, 45, { align: 'right' });
 
-    // Main Title
     doc.setFontSize(18);
     doc.setFont('helvetica', 'bold');
     doc.text("Return Material Authorization Form", pageWidth / 2, 60, { align: 'center' });
 
-    // Requester Details Table
     autoTable(doc, {
       body: [
         ['Name', requester.name || 'N/A'],
@@ -325,70 +319,77 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
           </div>
         </CardHeader>
         <CardContent>
-          <form onSubmit={handleSubmit} className="space-y-6">
-            <div className="space-y-4 p-4 border border-gray-700 rounded-lg">
-              <h3 className="text-lg font-medium text-white">Requester Information</h3>
-              {firmDetails?.type === 'distributor' && (
-                <RadioGroup value={requesterType} onValueChange={(v) => setRequesterType(v as any)} className="flex gap-4">
-                  <div className="flex items-center space-x-2"><RadioGroupItem value="customer" id="r1" /><Label htmlFor="r1" className="text-white">Customer</Label></div>
-                  <div className="flex items-center space-x-2"><RadioGroupItem value="dealer" id="r2" /><Label htmlFor="r2" className="text-white">Dealer</Label></div>
-                </RadioGroup>
-              )}
-
-              <Combobox
-                value={selectedContact?._id || ""}
-                onChange={handleContactSelect}
-                onUnmatchedSubmit={handleContactCreate}
-                options={contactOptions}
-                placeholder={`Search for an existing ${requesterType}...`}
-                emptyText={`No ${requesterType} found. Click to create new.`}
-              />
-
-              {(selectedContact || isCreatingNewContact) && (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4">
-                  <div className="space-y-2"><Label htmlFor="customerName" className="text-white">Name *</Label><Input id="customerName" value={contactInfo.name} onChange={(e) => setContactInfo(p => ({ ...p, name: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" required disabled={!!selectedContact} /></div>
-                  <div className="space-y-2"><Label htmlFor="phone" className="text-white">Phone *</Label><Input id="phone" value={contactInfo.phone} onChange={(e) => setContactInfo(p => ({ ...p, phone: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" required disabled={!!selectedContact} /></div>
-                  <div className="space-y-2"><Label htmlFor="email" className="text-white">Email</Label><Input id="email" type="email" value={contactInfo.email} onChange={(e) => setContactInfo(p => ({ ...p, email: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" disabled={!!selectedContact} /></div>
-                  <div className="space-y-2 md:col-span-2"><Label htmlFor="address" className="text-white">Address</Label><Textarea id="address" value={contactInfo.address} onChange={(e) => setContactInfo(p => ({ ...p, address: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" rows={2} disabled={!!selectedContact} /></div>
-                </div>
-              )}
+          {isInitialLoading ? (
+            <div className="flex flex-col items-center justify-center h-96 text-white">
+              <Loader2 className="h-8 w-8 animate-spin mb-4" />
+              <p>Loading initial data...</p>
             </div>
+          ) : (
+            <form onSubmit={handleSubmit} className="space-y-6">
+              <div className="space-y-4 p-4 border border-gray-700 rounded-lg">
+                <h3 className="text-lg font-medium text-white">Requester Information</h3>
+                {firmDetails?.type === 'distributor' && (
+                  <RadioGroup value={requesterType} onValueChange={(v) => setRequesterType(v as any)} className="flex gap-4">
+                    <div className="flex items-center space-x-2"><RadioGroupItem value="customer" id="r1" /><Label htmlFor="r1" className="text-white">Customer</Label></div>
+                    <div className="flex items-center space-x-2"><RadioGroupItem value="dealer" id="r2" /><Label htmlFor="r2" className="text-white">Dealer</Label></div>
+                  </RadioGroup>
+                )}
 
-            <div className="space-y-4 p-4 border border-gray-700 rounded-lg">
-              <h3 className="text-lg font-medium text-white">Products for Service</h3>
-              {servicedProducts.map((product) => (
-                <ServicedProductCard
-                  key={product.clientId}
-                  product={product}
-                  onUpdate={handleUpdateProductInList}
-                  onRemove={handleRemoveProduct}
+                <Combobox
+                  value={selectedContact?._id || ""}
+                  onChange={handleContactSelect}
+                  onUnmatchedSubmit={handleContactCreate}
+                  options={contactOptions}
+                  placeholder={`Search for an existing ${requesterType}...`}
+                  emptyText={`No ${requesterType} found. Click to create new.`}
                 />
-              ))}
-              <ProductForm
-                allProducts={allProducts}
-                allCompanies={allCompanies}
-                onProductAdd={handleAddProductToList}
-                onDataRefresh={fetchData}
-              />
-            </div>
 
-            <div className="space-y-4 p-4 border border-gray-700 rounded-lg">
-              <h3 className="text-lg font-medium text-white">Issue & Bill Details</h3>
-              <div className="space-y-2"><Label htmlFor="problem" className="text-white">Problem Description *</Label><Textarea id="problem" value={problemDescription} onChange={(e) => setProblemDescription(e.target.value)} className="bg-gray-700 border-gray-600 text-white" rows={3} placeholder="Describe the issue for all products..." required /></div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="billReferenceNo" className="text-white">Bill Reference No. (Optional)</Label>
-                  <Input id="billReferenceNo" value={billReferenceNo} onChange={(e) => setBillReferenceNo(e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
-                </div>
-                <div className="space-y-2 md:col-span-2"><Label className="text-white">Upload Bill (Optional)</Label><div className="flex items-center space-x-2"><Label htmlFor="billImage" className="flex-1 cursor-pointer"><div className="flex items-center justify-center w-full px-3 py-2 text-sm text-gray-300 bg-gray-700 border border-gray-600 rounded-md hover:bg-gray-600">{uploading ? "Uploading..." : (fileName ? <CheckCircle className="h-4 w-4 mr-2 text-green-400" /> : <Upload className="h-4 w-4 mr-2" />)}{uploading ? "Please wait..." : (fileName || "Choose a file")}</div></Label><Input id="billImage" type="file" accept="image/*" onChange={handleFileChange} className="hidden" /></div></div>
+                {(selectedContact || isCreatingNewContact) && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4">
+                    <div className="space-y-2"><Label htmlFor="customerName" className="text-white">Name *</Label><Input id="customerName" value={contactInfo.name} onChange={(e) => setContactInfo(p => ({ ...p, name: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" required disabled={!!selectedContact} /></div>
+                    <div className="space-y-2"><Label htmlFor="phone" className="text-white">Phone *</Label><Input id="phone" value={contactInfo.phone} onChange={(e) => setContactInfo(p => ({ ...p, phone: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" required disabled={!!selectedContact} /></div>
+                    <div className="space-y-2"><Label htmlFor="email" className="text-white">Email</Label><Input id="email" type="email" value={contactInfo.email} onChange={(e) => setContactInfo(p => ({ ...p, email: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" disabled={!!selectedContact} /></div>
+                    <div className="space-y-2 md:col-span-2"><Label htmlFor="address" className="text-white">Address</Label><Textarea id="address" value={contactInfo.address} onChange={(e) => setContactInfo(p => ({ ...p, address: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" rows={2} disabled={!!selectedContact} /></div>
+                  </div>
+                )}
               </div>
-            </div>
 
-            <div className="flex justify-end space-x-4 pt-4">
-              <Button type="button" variant="outline" onClick={onClose} className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">Cancel</Button>
-              <Button type="submit" disabled={loading || uploading || servicedProducts.length === 0} className="bg-red-600 hover:bg-red-700">{loading ? "Creating..." : "Create Service Request"}</Button>
-            </div>
-          </form>
+              <div className="space-y-4 p-4 border border-gray-700 rounded-lg">
+                <h3 className="text-lg font-medium text-white">Products for Service</h3>
+                {servicedProducts.map((product) => (
+                  <ServicedProductCard
+                    key={product.clientId}
+                    product={product}
+                    onUpdate={handleUpdateProductInList}
+                    onRemove={handleRemoveProduct}
+                  />
+                ))}
+                <ProductForm
+                  allProducts={allProducts}
+                  allCompanies={allCompanies}
+                  onProductAdd={handleAddProductToList}
+                  onDataRefresh={fetchData}
+                />
+              </div>
+
+              <div className="space-y-4 p-4 border border-gray-700 rounded-lg">
+                <h3 className="text-lg font-medium text-white">Issue & Bill Details</h3>
+                <div className="space-y-2"><Label htmlFor="problem" className="text-white">Problem Description *</Label><Textarea id="problem" value={problemDescription} onChange={(e) => setProblemDescription(e.target.value)} className="bg-gray-700 border-gray-600 text-white" rows={3} placeholder="Describe the issue for all products..." required /></div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="billReferenceNo" className="text-white">Bill Reference No. (Optional)</Label>
+                    <Input id="billReferenceNo" value={billReferenceNo} onChange={(e) => setBillReferenceNo(e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
+                  </div>
+                  <div className="space-y-2 md:col-span-2"><Label className="text-white">Upload Bill (Optional)</Label><div className="flex items-center space-x-2"><Label htmlFor="billImage" className="flex-1 cursor-pointer"><div className="flex items-center justify-center w-full px-3 py-2 text-sm text-gray-300 bg-gray-700 border border-gray-600 rounded-md hover:bg-gray-600">{uploading ? "Uploading..." : (fileName ? <CheckCircle className="h-4 w-4 mr-2 text-green-400" /> : <Upload className="h-4 w-4 mr-2" />)}{uploading ? "Please wait..." : (fileName || "Choose a file")}</div></Label><Input id="billImage" type="file" accept="image/*" onChange={handleFileChange} className="hidden" /></div></div>
+                </div>
+              </div>
+
+              <div className="flex justify-end space-x-4 pt-4">
+                <Button type="button" variant="outline" onClick={onClose} className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">Cancel</Button>
+                <Button type="submit" disabled={loading || uploading || servicedProducts.length === 0} className="bg-red-600 hover:bg-red-700">{loading ? "Creating..." : "Create Service Request"}</Button>
+              </div>
+            </form>
+          )}
         </CardContent>
       </Card>
     </div>
