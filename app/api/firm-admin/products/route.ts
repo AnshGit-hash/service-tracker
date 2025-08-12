@@ -101,9 +101,9 @@ export async function POST(request: NextRequest) {
   const firmId = decodedToken.firmId;
 
   try {
-    const { name, modelNo, category, companyId, warranty } = await request.json();
+    const { name, model, category, companyId, warranty } = await request.json();
 
-    if (!name || !modelNo || !category || !companyId) {
+    if (!name || !model || !category || !companyId) {
       return NextResponse.json({ error: "Name, model, category, and company are required." }, { status: 400 });
     }
 
@@ -117,7 +117,7 @@ export async function POST(request: NextRequest) {
 
     const newProduct = {
       name,
-      modelNo,
+      model,
       category,
       warranty,
       // FIX: Cast IDs to string before creating ObjectId
@@ -133,7 +133,7 @@ export async function POST(request: NextRequest) {
     const createdProduct = {
       id: newProductId.toString(),
       ...newProduct,
-      model: newProduct.modelNo,
+      model: newProduct.model,
       companyName: company.name,
       warrantyPeriod: 12
     };
