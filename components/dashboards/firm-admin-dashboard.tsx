@@ -36,7 +36,7 @@ interface ServiceRequest { id: string; rmaCode: string; requesterType: 'customer
 const statusLabels: Record<ServiceStatus, string> = { in_for_service: "In for Service", gone_for_service: "Gone for Service", in_house_repair: "In House Repair", same_day_replacement: "Same Day Replacement", back_from_service: "Back from Service", rejected_for_service: "Rejected for Service", closed: "Closed", };
 const statusColors: Record<ServiceStatus, string> = { in_for_service: "bg-blue-600", gone_for_service: "bg-yellow-600", in_house_repair: "bg-purple-600", same_day_replacement: "bg-green-600", back_from_service: "bg-emerald-600", rejected_for_service: "bg-red-600", closed: "bg-gray-500", };
 
-export function DistributorDashboard() {
+export function AdminDashboard() {
   const { user, logout } = useAuth()
   const [firmDetails, setFirmDetails] = useState<FirmDetails | null>(null);
   const [employees, setEmployees] = useState<Employee[]>([])
@@ -218,7 +218,7 @@ export function DistributorDashboard() {
         <div className=" px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between items-center py-4">
             <div>
-              <h1 className="text-2xl font-bold text-white">Distributor Dashboard</h1>
+              <h1 className="text-2xl font-bold text-white">Admin Dashboard</h1>
               <p className="text-sm text-gray-300">{user?.firmName} - Welcome, {user?.name}</p>
             </div>
             <Button onClick={logout} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent"><LogOut className="h-4 w-4 mr-2" />Logout</Button>
