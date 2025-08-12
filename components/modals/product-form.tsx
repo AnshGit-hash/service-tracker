@@ -155,7 +155,7 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
                 const { modelNo, ...restDetails } = newProductDetails;
                 const productPayload = {
                     ...restDetails,
-                    model: modelNo,
+                    modelNo: modelNo,
                     companyId: companyForProduct.id,
                 };
 
