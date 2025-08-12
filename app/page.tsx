@@ -3,9 +3,8 @@
 import { useAuth } from "@/components/auth-provider";
 import { LoginForm } from "@/components/login-form";
 import { MasterAdminDashboard } from "@/components/dashboards/master-admin-dashboard";
-import { DistributorDashboard } from "@/components/dashboards/distributor-dashboard";
+import { AdminDashboard } from "@/components/dashboards/firm-admin-dashboard";
 import { EmployeeDashboard } from "@/components/dashboards/employee-dashboard";
-import { DealerDashboard } from "@/components/dashboards/dealer-dashboard";
 import { CustomerDashboard } from "@/components/dashboards/customer-dashboard";
 
 export default function Home() {
@@ -27,11 +26,11 @@ export default function Home() {
     case "masterAdmin":
       return <MasterAdminDashboard />;
     case "distributor":
-      return <DistributorDashboard />;
+      return <AdminDashboard />;
+    case "dealer":
+      return <AdminDashboard />;
     case "employee":
       return <EmployeeDashboard />;
-    case "dealer":
-      return <DealerDashboard />;
     case "customer":
       return <CustomerDashboard />;
     default:
