@@ -37,6 +37,12 @@ interface EditStatusUpdateModalProps {
     onSubmit: () => void;
 }
 
+// Helper to format keys into human-readable labels
+const createLabel = (key: string) => {
+    const result = key.replace(/([A-Z])/g, ' $1');
+    return result.charAt(0).toUpperCase() + result.slice(1);
+};
+
 export function EditStatusUpdateModal({ companyId, serviceId, statusUpdate, onClose, onSubmit }: EditStatusUpdateModalProps) {
     const { toast } = useToast()
     const [details, setDetails] = useState<Record<string, any>>({})
@@ -45,7 +51,7 @@ export function EditStatusUpdateModal({ companyId, serviceId, statusUpdate, onCl
     const [suggestions, setSuggestions] = useState<Record<string, string[]>>({});
 
     // Convert the status from the update object into the snake_case format used by the form logic
-    const newStatus = statusUpdate.status.replace(/([A-Z])/g, '_$1').toLowerCase() as ServiceStatus;
+    const statusInSnakeCase = statusUpdate.status.replace(/([A-Z])/g, '_$1').toLowerCase() as ServiceStatus;
 
     useEffect(() => {
         // This effect runs when the modal opens, pre-filling the form with existing details.
@@ -77,26 +83,22 @@ export function EditStatusUpdateModal({ companyId, serviceId, statusUpdate, onCl
                 onClose();
             }
         };
-
-        // Add event listener when the modal is mounted
         document.addEventListener('keydown', handleKeyDown);
-
-        // Remove event listener when the modal is unmounted
         return () => {
             document.removeEventListener('keydown', handleKeyDown);
         };
     }, [onClose]);
 
     /**
-     * Fetches common/suggested details from the backend to populate comboboxes.
+     * Fetches common/suggested details from the backend.
      */
     const fetchCommonDetails = async () => {
+        if (!companyId) return;
         try {
             const response = await fetch(`/api/firm-admin/companies/${companyId}/common-details`);
             if (response.ok) {
                 const data = await response.json();
-                const statusInCamelCase = newStatus.replace(/_([a-z])/g, g => g[1].toUpperCase());
-                setSuggestions(data[statusInCamelCase] || {});
+                setSuggestions(data[statusInSnakeCase] || {});
             }
         } catch (error) {
             console.error("Failed to fetch suggestions:", error);
@@ -123,7 +125,7 @@ export function EditStatusUpdateModal({ companyId, serviceId, statusUpdate, onCl
     };
 
     /**
-     * Handles the form submission to the new API endpoint.
+     * Handles the form submission.
      */
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
@@ -134,10 +136,9 @@ export function EditStatusUpdateModal({ companyId, serviceId, statusUpdate, onCl
             if (field.key) { finalDetails[field.key] = field.value; }
         });
 
-        // Preserve metadata like 'from' and 'to' status changes
+        // Preserve metadata
         if (statusUpdate.details.from) finalDetails.from = statusUpdate.details.from;
         if (statusUpdate.details.to) finalDetails.to = statusUpdate.details.to;
-
 
         try {
             const response = await fetch(`/api/employee/service-requests/${serviceId}/status/${statusUpdate.id}`, {
@@ -163,67 +164,63 @@ export function EditStatusUpdateModal({ companyId, serviceId, statusUpdate, onCl
     }
 
     /**
-     * Renders the appropriate form fields based on the status type.
-     * This logic is identical to the StatusUpdateDetailsModal and could be refactored into a shared component.
+     * Dynamically renders form fields based on the data in the `details` state.
+     * This ensures all standard fields are rendered correctly.
      */
     const renderFormFields = () => {
-        switch (newStatus) {
-            case "gone_for_service":
-                return (
-                    <div className="space-y-2">
-                        <Label htmlFor="address" className="text-white">Service Center Address *</Label>
-                        <Combobox
-                            value={details.address || ""}
-                            onChange={(value) => handleInputChange("address", value)}
-                            options={(suggestions.address || []).map(s => ({ value: s, label: s }))}
-                            placeholder="Type or select an address"
-                            emptyText="No saved addresses. Type to add a new one."
-                        />
-                    </div>
-                );
-            case "in_house_repair":
-                return (
-                    <div className="space-y-2">
-                        <Label htmlFor="engineerName" className="text-white">Assigned Engineer Name *</Label>
-                        <Combobox
-                            value={details.engineerName || ""}
-                            onChange={(value) => handleInputChange("engineerName", value)}
-                            options={(suggestions.engineerName || []).map(s => ({ value: s, label: s }))}
-                            placeholder="Type or select a name"
-                            emptyText="No saved engineers. Type to add a new one."
-                        />
-                    </div>
-                );
-            case "back_from_service":
-                return (
-                    <div className="space-y-4">
-                        <div className="space-y-2">
-                            <Label htmlFor="billDetails" className="text-white">Bill Details / Work Done *</Label>
-                            <Textarea id="billDetails" value={details.billDetails || ""} onChange={(e) => handleInputChange("billDetails", e.target.value)} placeholder="e.g., Screen replaced, battery calibrated." className="bg-gray-700 border-gray-600 text-white" required />
-                        </div>
-                        <div className="space-y-2">
-                            <Label htmlFor="finalEstimate" className="text-white">Final Cost (₹) *</Label>
-                            <Input id="finalEstimate" type="number" value={details.finalEstimate || ""} onChange={(e) => handleInputChange("finalEstimate", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
-                        </div>
-                    </div>
-                );
-            case "same_day_replacement":
-                return (
-                    <div className="space-y-2">
-                        <Label htmlFor="newSerialNo" className="text-white">New Product Serial Number *</Label>
-                        <Input id="newSerialNo" value={details.newSerialNo || ""} onChange={(e) => handleInputChange("newSerialNo", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
-                    </div>
-                );
-            case "rejected_for_service":
-                return (
-                    <div className="space-y-2">
-                        <Label htmlFor="reason" className="text-white">Reason for Rejection *</Label>
-                        <Textarea id="reason" value={details.reason || ""} onChange={(e) => handleInputChange("reason", e.target.value)} placeholder="e.g., Liquid damage, physical damage not covered." className="bg-gray-700 border-gray-600 text-white" required />
-                    </div>
-                );
-            default:
-                return <p className="text-gray-400 text-center">No standard details for this status. You can edit custom details below.</p>;
+        const standardDetailKeys = Object.keys(details);
+
+        if (standardDetailKeys.length === 0) {
+            return <p className="text-gray-400 text-center">No standard details to edit. You can manage custom details below.</p>;
         }
+
+        return standardDetailKeys.map(key => {
+            const currentValue = details[key] || "";
+            const fieldLabel = createLabel(key);
+
+            // Check if suggestions exist for this key to determine if it should be a Combobox
+            const hasSuggestions = suggestions[key] && Array.isArray(suggestions[key]);
+
+            if (hasSuggestions) {
+                const suggestedOptions = suggestions[key] || [];
+                // Combine the current value with suggestions, ensuring no duplicates.
+                const combinedOptions = [...new Set([currentValue, ...suggestedOptions])]
+                    .filter(Boolean) // Remove any potential empty strings
+                    .map(s => ({ value: String(s), label: String(s) }));
+
+                return (
+                    <div key={key} className="space-y-2">
+                        <Label htmlFor={key} className="text-white">{fieldLabel} *</Label>
+                        <Combobox
+                            value={currentValue}
+                            onChange={(value) => handleInputChange(key, value)}
+                            options={combinedOptions}
+                            placeholder={`Type or select a ${fieldLabel.toLowerCase()}`}
+                            emptyText={`No saved options. Type to add a new one.`}
+                        />
+                    </div>
+                );
+            }
+
+            // Otherwise, render a standard Input or Textarea.
+            const isTextArea = key === 'billDetails' || key === 'reason';
+            const InputComponent = isTextArea ? Textarea : Input;
+            const inputType = key === 'finalEstimate' ? 'number' : 'text';
+
+            return (
+                <div key={key} className="space-y-2">
+                    <Label htmlFor={key} className="text-white">{fieldLabel} *</Label>
+                    <InputComponent
+                        id={key}
+                        type={inputType}
+                        value={currentValue}
+                        onChange={(e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => handleInputChange(key, e.target.value)}
+                        className="bg-gray-700 border-gray-600 text-white"
+                        required
+                    />
+                </div>
+            )
+        });
     }
 
     return (
@@ -242,7 +239,10 @@ export function EditStatusUpdateModal({ companyId, serviceId, statusUpdate, onCl
                 </CardHeader>
                 <CardContent>
                     <form onSubmit={handleSubmit} className="space-y-6">
-                        {renderFormFields()}
+                        <div className="space-y-4">
+                            {renderFormFields()}
+                        </div>
+
                         <div className="space-y-4">
                             <h3 className="text-sm font-medium text-white border-b border-gray-700 pb-2">Custom Details</h3>
                             {customFields.map((field, index) => (

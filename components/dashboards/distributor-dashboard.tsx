@@ -215,7 +215,7 @@ export function DistributorDashboard() {
   return (
     <div className="min-h-screen bg-gray-900">
       <header className="bg-gray-800 shadow-sm border-b border-gray-700">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="max-w-screen-xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between items-center py-4">
             <div>
               <h1 className="text-2xl font-bold text-white">Distributor Dashboard</h1>
@@ -226,7 +226,7 @@ export function DistributorDashboard() {
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <main className="max-w-screen-xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
           <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Service Requests</CardTitle><FileText className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{serviceRequests.length}</div><p className="text-xs text-gray-400">Total requests</p></CardContent></Card>
           <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Employees</CardTitle><Users className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{employees.length}</div><p className="text-xs text-gray-400">Active employees</p></CardContent></Card>
@@ -247,7 +247,7 @@ export function DistributorDashboard() {
               <div className="flex-1">
                 <div className="relative">
                   <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
-                  <Input placeholder="Search by RMA or Requester..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" />
+                  <Input placeholder="Search by RMA, Requester, or Serial No..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" />
                 </div>
               </div>
               <div className="flex items-center gap-4">
@@ -268,20 +268,36 @@ export function DistributorDashboard() {
             <Card className="bg-gray-800 border-gray-700">
               <CardContent className="p-0">
                 <Table>
-                  <TableHeader><TableRow className="hover:bg-gray-700/50 border-gray-700"><TableHead className="text-white">RMA</TableHead><TableHead className="text-white">Requester</TableHead><TableHead className="text-white">Product</TableHead><TableHead className="text-white">Status</TableHead><TableHead className="text-white">Created</TableHead><TableHead className="text-white">Last Updated</TableHead><TableHead className="text-right text-white">Actions</TableHead></TableRow></TableHeader>
+                  <TableHeader>
+                    <TableRow className="hover:bg-gray-700/50 border-gray-700">
+                      <TableHead className="text-white w-[140px] px-4">RMA</TableHead>
+                      <TableHead className="text-white min-w-[180px] px-4">Requester</TableHead>
+                      <TableHead className="text-white min-w-[250px] px-4">Product</TableHead>
+                      <TableHead className="text-white w-[180px] px-4">Status</TableHead>
+                      <TableHead className="text-white w-[120px] px-4">Created</TableHead>
+                      <TableHead className="text-white w-[120px] px-4">Updated</TableHead>
+                      <TableHead className="text-right text-white w-[150px] px-4">Actions</TableHead>
+                    </TableRow>
+                  </TableHeader>
                   <TableBody>
                     {filteredRequests.map(req => (
                       <TableRow key={req.id} className="hover:bg-gray-700/50 border-gray-700">
-                        <TableCell className="font-medium text-gray-300">{req.rmaCode}</TableCell>
-                        <TableCell className="text-gray-300">{req.requesterInfo.name}</TableCell>
-                        <TableCell className="text-gray-300">{req.servicedProducts[0]?.productName}{req.servicedProducts.length > 1 ? ` (+${req.servicedProducts.length - 1})` : ''}</TableCell>
-                        <TableCell><Badge className={`${statusColors[req.status]} text-white`}>{statusLabels[req.status]}</Badge></TableCell>
-                        <TableCell className="text-gray-300">{new Date(req.createdAt).toLocaleDateString()}</TableCell>
-                        <TableCell className="text-gray-300">{new Date(req.updatedAt).toLocaleDateString()}</TableCell>
-                        <TableCell className="text-right space-x-2">
-                          <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => generateRMASlipPDF(req)}><Printer className="h-4 w-4" /></Button>
-                          <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setViewingService(req)}><Eye className="h-4 w-4" /></Button>
-                          <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setEditingService(req)}><Edit className="h-4 w-4" /></Button>
+                        <TableCell className="font-medium text-gray-300 py-2 px-4 whitespace-nowrap">{req.rmaCode}</TableCell>
+                        <TableCell className="text-gray-300 py-2 px-4 whitespace-nowrap">{req.requesterInfo.name}</TableCell>
+                        <TableCell className="text-gray-300 py-2 px-4 whitespace-nowrap truncate max-w-xs">
+                          {req.servicedProducts[0]?.productName}{req.servicedProducts.length > 1 ? ` (+${req.servicedProducts.length - 1})` : ''}
+                        </TableCell>
+                        <TableCell className="py-2 px-4">
+                          <Badge className={`${statusColors[req.status]} text-white whitespace-nowrap`}>{statusLabels[req.status]}</Badge>
+                        </TableCell>
+                        <TableCell className="text-gray-300 py-2 px-4 whitespace-nowrap">{new Date(req.createdAt).toLocaleDateString()}</TableCell>
+                        <TableCell className="text-gray-300 py-2 px-4 whitespace-nowrap">{new Date(req.updatedAt).toLocaleDateString()}</TableCell>
+                        <TableCell className="py-2 px-4">
+                          <div className="flex items-center justify-end space-x-2">
+                            <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => generateRMASlipPDF(req)}><Printer className="h-4 w-4" /></Button>
+                            <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setViewingService(req)}><Eye className="h-4 w-4" /></Button>
+                            <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setEditingService(req)}><Edit className="h-4 w-4" /></Button>
+                          </div>
                         </TableCell>
                       </TableRow>
                     ))}
@@ -296,12 +312,42 @@ export function DistributorDashboard() {
               <h2 className="text-xl font-semibold text-white">Employees</h2>
               <Button onClick={() => setShowCreateEmployee(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Employee</Button>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               {employees.map((employee) => (
-                <Card key={employee.id} className="bg-gray-800 border-gray-700 flex flex-col">
-                  <CardHeader><div className="flex justify-between items-start"><div><CardTitle className="text-white">{employee.name}</CardTitle><CardDescription className="text-gray-400">{employee.email}</CardDescription></div><Badge variant={employee.status === "active" ? "default" : "secondary"} className={employee.status === "active" ? "bg-green-600" : "bg-gray-600"}>{employee.status}</Badge></div></CardHeader>
-                  <CardContent className="flex-grow space-y-1"><p><strong>Phone:</strong> {employee.phone}</p><p><strong>Role:</strong> {employee.role}</p><p><strong>Joined:</strong> {new Date(employee.createdAt).toLocaleDateString()}</p></CardContent>
-                  <div className="p-4 pt-0"><Button onClick={() => setEditingEmployee(employee)} variant="outline" className="w-full border-gray-600 text-white hover:bg-gray-700 bg-transparent"><Edit className="h-4 w-4 mr-2" />Edit Employee</Button></div>
+                <Card key={employee.id} className="bg-gray-800 border-gray-700 text-white">
+                  <CardHeader className="flex flex-row items-start justify-between pb-3">
+                    <div>
+                      <CardTitle className="text-base font-bold">{employee.name}</CardTitle>
+                      <CardDescription className="text-xs text-gray-400 pt-1">{employee.email}</CardDescription>
+                    </div>
+                    <div className="flex items-center gap-x-2 -mt-2 -mr-2">
+                      <Badge variant="outline" className={`text-xs capitalize ${employee.status === "active" ? "border-green-600/50 text-green-400 bg-green-500/10" : "border-gray-600 text-gray-400 bg-gray-500/10"}`}>
+                        {employee.status}
+                      </Badge>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="text-gray-400 hover:text-white hover:bg-gray-700"
+                        onClick={() => setEditingEmployee(employee)}
+                      >
+                        <Edit className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  </CardHeader>
+                  <CardContent className="text-sm space-y-3">
+                    <div className="flex justify-between items-center border-t border-gray-700 pt-3">
+                      <span className="text-gray-400">Phone</span>
+                      <span className="font-mono text-white">{employee.phone}</span>
+                    </div>
+                    <div className="flex justify-between items-center">
+                      <span className="text-gray-400">Role</span>
+                      <span className="font-medium">{employee.role}</span>
+                    </div>
+                    <div className="flex justify-between items-center">
+                      <span className="text-gray-400">Joined</span>
+                      <span className="font-medium">{new Date(employee.createdAt).toLocaleDateString()}</span>
+                    </div>
+                  </CardContent>
                 </Card>
               ))}
             </div>
@@ -312,12 +358,39 @@ export function DistributorDashboard() {
               <h2 className="text-xl font-semibold text-white">Products</h2>
               <Button onClick={() => setShowCreateProduct(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Product</Button>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {/* The grid is now more responsive and uses a smaller gap */}
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               {products.map((product) => (
-                <Card key={product.id} className="bg-gray-800 border-gray-700 flex flex-col">
-                  <CardHeader><CardTitle className="text-white">{product.name}</CardTitle><CardDescription className="text-gray-400">{product.model}</CardDescription></CardHeader>
-                  <CardContent className="flex-grow space-y-2"><p><strong>Company:</strong> {product.companyName}</p><p><strong>Category:</strong> {product.category}</p><p><strong>Warranty:</strong> {product.warranty} months</p><div className="flex justify-between items-center pt-2"><span className="text-gray-400">Service Charge:</span></div></CardContent>
-                  <div className="p-4 pt-0"><Button onClick={() => setEditingProduct(product)} variant="outline" className="w-full border-gray-600 text-white hover:bg-gray-700 bg-transparent"><Edit className="h-4 w-4 mr-2" />Edit Product</Button></div>
+                // Card redesign starts here
+                <Card key={product.id} className="bg-gray-800 border-gray-700 text-white flex flex-col justify-between">
+                  <CardHeader className="flex flex-row items-start justify-between pb-3">
+                    <div>
+                      <CardTitle className="text-base font-bold">{product.name}</CardTitle>
+                      <CardDescription className="text-xs text-gray-400 pt-1">{product.model}</CardDescription>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="text-gray-400 hover:text-white hover:bg-gray-700 -mt-2 -mr-2"
+                      onClick={() => setEditingProduct(product)}
+                    >
+                      <Edit className="h-4 w-4" />
+                    </Button>
+                  </CardHeader>
+                  <CardContent className="text-sm space-y-3">
+                    <div className="flex justify-between items-center border-t border-gray-700 pt-3">
+                      <span className="text-gray-400">Company</span>
+                      <span className="font-medium">{product.companyName}</span>
+                    </div>
+                    <div className="flex justify-between items-center">
+                      <span className="text-gray-400">Category</span>
+                      <span className="font-medium">{product.category}</span>
+                    </div>
+                    <div className="flex justify-between items-center">
+                      <span className="text-gray-400">Warranty</span>
+                      <span className="font-medium">{product.warranty} months</span>
+                    </div>
+                  </CardContent>
                 </Card>
               ))}
             </div>
@@ -328,12 +401,41 @@ export function DistributorDashboard() {
               <h2 className="text-xl font-semibold text-white">Companies</h2>
               <Button onClick={() => setShowCreateCompany(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Company</Button>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               {companies.map((company) => (
-                <Card key={company.id} className="bg-gray-800 border-gray-700 flex flex-col">
-                  <CardHeader><CardTitle className="text-white">{company.name}</CardTitle><CardDescription className="text-gray-400">{company.email}</CardDescription></CardHeader>
-                  <CardContent className="flex-grow space-y-1"><p><strong>Address:</strong> {company.address}</p><p><strong>Contact:</strong> {company.contact}</p>{company.website && (<p><strong>Website:</strong> {company.website}</p>)}</CardContent>
-                  <div className="p-4 pt-0"><Button onClick={() => setEditingCompany(company)} variant="outline" className="w-full border-gray-600 text-white hover:bg-gray-700 bg-transparent"><Edit className="h-4 w-4 mr-2" />Edit Company</Button></div>
+                <Card key={company.id} className="bg-gray-800 border-gray-700 text-white">
+                  <CardHeader className="flex flex-row items-start justify-between pb-3">
+                    <div>
+                      <CardTitle className="text-base font-bold">{company.name}</CardTitle>
+                      <CardDescription className="text-xs text-gray-400 pt-1">{company.email}</CardDescription>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="text-gray-400 hover:text-white hover:bg-gray-700 -mt-2 -mr-2"
+                      onClick={() => setEditingCompany(company)}
+                    >
+                      <Edit className="h-4 w-4" />
+                    </Button>
+                  </CardHeader>
+                  <CardContent className="text-sm space-y-3">
+                    <div className="border-t border-gray-700 pt-3 space-y-1">
+                      <span className="text-gray-400 text-xs">Address</span>
+                      <p className="font-medium leading-snug">{company.address}</p>
+                    </div>
+                    <div className="flex justify-between items-center border-t border-gray-700 pt-3">
+                      <span className="text-gray-400">Contact</span>
+                      <span className="font-mono">{company.contact}</span>
+                    </div>
+                    {company.website && (
+                      <div className="flex justify-between items-center border-t border-gray-700 pt-3">
+                        <span className="text-gray-400">Website</span>
+                        <a href={`https://${company.website.replace(/^(https?:\/\/)?/, '')}`} target="_blank" rel="noopener noreferrer" className="font-medium text-red-400 hover:underline">
+                          {company.website.replace(/^(https?:\/\/)?(www\.)?/, '')}
+                        </a>
+                      </div>
+                    )}
+                  </CardContent>
                 </Card>
               ))}
             </div>
