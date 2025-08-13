@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Users, Package, Building2, Edit, Search, Eye, FileText, Printer } from "lucide-react"
+import { Plus, LogOut, Edit, Search, Eye, Printer } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Input } from "@/components/ui/input"
@@ -22,15 +22,50 @@ import jsPDF from "jspdf"
 import autoTable from 'jspdf-autotable'
 import JsBarcode from 'jsbarcode'
 
-// Interfaces
-interface Employee { id: string; name: string; email: string; phone: string; role: string; status: "active" | "inactive"; createdAt: string; }
+// --- INTERFACES (Consistent across all components) ---
 interface Product { id: string; name: string; model: string; companyId: string; companyName: string; category: string; warranty: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
 interface FirmDetails { name: string; address: string; email: string; type: string; phone: string; }
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
-interface StatusUpdate { id: string; status: string; updatedAt: string; updatedBy: string; details: Record<string, any>; editedAt?: string; editedBy?: string; }
-interface ServicedProduct { productId: string; productName: string; model: string; companyId: string; companyName: string; quantity: number; serialNumbers: string[]; purchaseDate: string; inWarranty: boolean; }
-interface ServiceRequest { id: string; rmaCode: string; requesterType: 'customer' | 'dealer'; requesterInfo: { name?: string; phone?: string; address?: string; dealerId?: string; email?: string; }; servicedProducts: ServicedProduct[]; problemDescription: string; firmBilledWith: string; status: ServiceStatus; statusUpdates: StatusUpdate[]; billImage?: string | null; billReferenceNo?: string | null; createdAt: string; updatedAt: string; createdBy: string; }
+
+interface StatusUpdate {
+  id: string;
+  status: string;
+  updatedAt: string;
+  updatedBy: string;
+  details: Record<string, any>;
+  editedAt?: string;
+  editedBy?: string;
+}
+
+interface ServicedProduct {
+  productId: string;
+  productName: string;
+  model: string;
+  companyId: string;
+  companyName: string;
+  quantity: number;
+  serialNumbers: string[];
+  purchaseDate: string;
+  inWarranty: boolean;
+  problemDescriptions: string[];
+}
+
+interface ServiceRequest {
+  id: string;
+  rmaCode: string;
+  requesterType: 'customer' | 'dealer';
+  requesterInfo: { name?: string; phone?: string; address?: string; dealerId?: string; email?: string; };
+  servicedProducts: ServicedProduct[];
+  status: ServiceStatus;
+  statusUpdates: StatusUpdate[];
+  billImage?: string | null;
+  billReferenceNo?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  createdBy: string;
+}
+
 const statusLabels: Record<ServiceStatus, string> = { in_for_service: "In for Service", gone_for_service: "Gone for Service", in_house_repair: "In House Repair", same_day_replacement: "Same Day Replacement", back_from_service: "Back from Service", rejected_for_service: "Rejected for Service", closed: "Closed", };
 const statusColors: Record<ServiceStatus, string> = { in_for_service: "bg-blue-600", gone_for_service: "bg-yellow-600", in_house_repair: "bg-purple-600", same_day_replacement: "bg-green-600", back_from_service: "bg-emerald-600", rejected_for_service: "bg-red-600", closed: "bg-gray-500", };
 const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
@@ -99,10 +134,9 @@ export function EmployeeDashboard() {
     setShowStatusGroup(true);
   };
 
-  // **MODIFIED**: This function is now heavily updated for better formatting.
   const generateRMASlipPDF = (request: ServiceRequest) => {
     if (!firmDetails) {
-      alert("Firm details not loaded yet. Please try again in a moment.");
+      console.error("Firm details not loaded yet.");
       return;
     }
     const doc = new jsPDF();
@@ -140,40 +174,30 @@ export function EmployeeDashboard() {
         ['Phone Number', request.requesterInfo.phone || 'N/A'],
         ['Email Address', request.requesterInfo.email || 'N/A']
       ],
-      startY: 68,
-      theme: 'grid',
-      styles: { fontSize: 9, cellPadding: 2 },
+      startY: 68, theme: 'grid', styles: { fontSize: 9, cellPadding: 2 },
     });
 
     const productsY = (doc as any).lastAutoTable.finalY + 10;
 
-    // **MODIFIED**: This section is completely rewritten for professional formatting
+    // Products Table
     autoTable(doc, {
-      head: [['#', 'Product Name', 'Model No.', 'Purchase Date', 'Qty', 'Serial Number(s)', 'Problem Description']],
-      body: request.servicedProducts.flatMap((p, i) => {
-        const serials = p.serialNumbers.length > 0 ? p.serialNumbers : ['N/A'];
-        // Create a master row that will be used for merging
-        const masterRow = [
-          i + 1,
+      head: [['#', 'Product Name', 'Model No.', 'Purchase Date', 'Serial Number', 'Problem Description']],
+      body: request.servicedProducts.flatMap((p, productIndex) =>
+        p.serialNumbers.map((serial, serialIndex) => [
+          `${productIndex + 1}.${serialIndex + 1}`,
           p.productName,
           p.model,
           new Date(p.purchaseDate).toLocaleDateString(),
-          p.quantity,
-          serials.join('\n'), // Join with newline for multi-line display
-          request.problemDescription
-        ];
-        // Return just one row with all serials in it. autoTable handles multi-line text.
-        return [masterRow];
-      }),
-      startY: productsY,
-      theme: 'grid',
-      headStyles: { fillColor: [41, 41, 41] },
-      styles: { fontSize: 9, cellPadding: 2, valign: 'middle' }, // Vertically align all content
+          serial || 'N/A',
+          p.problemDescriptions[serialIndex] || 'N/A'
+        ])
+      ),
+      startY: productsY, theme: 'grid', headStyles: { fillColor: [41, 41, 41] },
+      styles: { fontSize: 8, cellPadding: 2, valign: 'middle' },
       columnStyles: {
-        // You can set specific column widths here if needed
         0: { cellWidth: 10 },
-        5: { cellWidth: 40 },
-        6: { cellWidth: 'auto' },
+        4: { cellWidth: 40 },
+        5: { cellWidth: 'auto' },
       }
     });
 
@@ -183,7 +207,7 @@ export function EmployeeDashboard() {
   return (
     <div className="min-h-screen bg-gray-900">
       <header className="bg-gray-800 shadow-sm border-b border-gray-700">
-        <div className=" px-4 sm:px-6 lg:px-8">
+        <div className="px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between items-center py-4">
             <div>
               <h1 className="text-2xl font-bold text-white">Operator Dashboard</h1>
@@ -194,7 +218,7 @@ export function EmployeeDashboard() {
         </div>
       </header>
 
-      <main className=" px-4 sm:px-6 lg:px-8 py-8">
+      <main className="px-4 sm:px-6 lg:px-8 py-8">
         <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-4 mb-8">
           {Object.entries(statusLabels).map(([status, label]) => {
             const count = serviceRequests.filter((req) => req.status === status).length
@@ -269,38 +293,20 @@ export function EmployeeDashboard() {
               <h2 className="text-xl font-semibold text-white">Products</h2>
               <Button onClick={() => setShowCreateProduct(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Product</Button>
             </div>
-            {/* The grid is now more responsive and uses a smaller gap */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               {products.map((product) => (
-                // Card redesign starts here
                 <Card key={product.id} className="bg-gray-800 border-gray-700 text-white flex flex-col justify-between">
                   <CardHeader className="flex flex-row items-start justify-between pb-3">
                     <div>
                       <CardTitle className="text-base font-bold">{product.name}</CardTitle>
                       <CardDescription className="text-xs text-gray-400 pt-1">{product.model}</CardDescription>
                     </div>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="text-gray-400 hover:text-white hover:bg-gray-700 -mt-2 -mr-2"
-                      onClick={() => setEditingProduct(product)}
-                    >
-                      <Edit className="h-4 w-4" />
-                    </Button>
+                    <Button variant="ghost" size="icon" className="text-gray-400 hover:text-white hover:bg-gray-700 -mt-2 -mr-2" onClick={() => setEditingProduct(product)}><Edit className="h-4 w-4" /></Button>
                   </CardHeader>
                   <CardContent className="text-sm space-y-3">
-                    <div className="flex justify-between items-center border-t border-gray-700 pt-3">
-                      <span className="text-gray-400">Company</span>
-                      <span className="font-medium">{product.companyName}</span>
-                    </div>
-                    <div className="flex justify-between items-center">
-                      <span className="text-gray-400">Category</span>
-                      <span className="font-medium">{product.category}</span>
-                    </div>
-                    <div className="flex justify-between items-center">
-                      <span className="text-gray-400">Warranty</span>
-                      <span className="font-medium">{product.warranty} months</span>
-                    </div>
+                    <div className="flex justify-between items-center border-t border-gray-700 pt-3"><span className="text-gray-400">Company</span><span className="font-medium">{product.companyName}</span></div>
+                    <div className="flex justify-between items-center"><span className="text-gray-400">Category</span><span className="font-medium">{product.category}</span></div>
+                    <div className="flex justify-between items-center"><span className="text-gray-400">Warranty</span><span className="font-medium">{product.warranty} months</span></div>
                   </CardContent>
                 </Card>
               ))}
@@ -320,32 +326,12 @@ export function EmployeeDashboard() {
                       <CardTitle className="text-base font-bold">{company.name}</CardTitle>
                       <CardDescription className="text-xs text-gray-400 pt-1">{company.email}</CardDescription>
                     </div>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="text-gray-400 hover:text-white hover:bg-gray-700 -mt-2 -mr-2"
-                      onClick={() => setEditingCompany(company)}
-                    >
-                      <Edit className="h-4 w-4" />
-                    </Button>
+                    <Button variant="ghost" size="icon" className="text-gray-400 hover:text-white hover:bg-gray-700 -mt-2 -mr-2" onClick={() => setEditingCompany(company)}><Edit className="h-4 w-4" /></Button>
                   </CardHeader>
                   <CardContent className="text-sm space-y-3">
-                    <div className="border-t border-gray-700 pt-3 space-y-1">
-                      <span className="text-gray-400 text-xs">Address</span>
-                      <p className="font-medium leading-snug">{company.address}</p>
-                    </div>
-                    <div className="flex justify-between items-center border-t border-gray-700 pt-3">
-                      <span className="text-gray-400">Contact</span>
-                      <span className="font-mono">{company.contact}</span>
-                    </div>
-                    {company.website && (
-                      <div className="flex justify-between items-center border-t border-gray-700 pt-3">
-                        <span className="text-gray-400">Website</span>
-                        <a href={`https://${company.website.replace(/^(https?:\/\/)?/, '')}`} target="_blank" rel="noopener noreferrer" className="font-medium text-red-400 hover:underline">
-                          {company.website.replace(/^(https?:\/\/)?(www\.)?/, '')}
-                        </a>
-                      </div>
-                    )}
+                    <div className="border-t border-gray-700 pt-3 space-y-1"><span className="text-gray-400 text-xs">Address</span><p className="font-medium leading-snug">{company.address}</p></div>
+                    <div className="flex justify-between items-center border-t border-gray-700 pt-3"><span className="text-gray-400">Contact</span><span className="font-mono">{company.contact}</span></div>
+                    {company.website && (<div className="flex justify-between items-center border-t border-gray-700 pt-3"><span className="text-gray-400">Website</span><a href={`https://${company.website.replace(/^(https?:\/\/)?/, '')}`} target="_blank" rel="noopener noreferrer" className="font-medium text-red-400 hover:underline">{company.website.replace(/^(https?:\/\/)?(www\.)?/, '')}</a></div>)}
                   </CardContent>
                 </Card>
               ))}
@@ -358,8 +344,7 @@ export function EmployeeDashboard() {
       {showCreateProduct && (<CreateProductModal companies={companies} onClose={() => setShowCreateProduct(false)} onSubmit={() => { setShowCreateProduct(false); fetchProducts(); }} />)}
       {showCreateCompany && (<CreateCompanyModal onClose={() => setShowCreateCompany(false)} onSubmit={() => { setShowCreateCompany(false); fetchCompanies(); }} />)}
       {showCreateRequest && (<CreateServiceRequestModal onClose={() => setShowCreateRequest(false)} onSubmit={() => { setShowCreateRequest(false); fetchServiceRequests(); }} />)}
-
-      {editingProduct && (<EditProductModal product={editingProduct} onClose={() => setEditingProduct(null)} onSubmit={() => { setEditingProduct(null); fetchProducts(); }} />)}
+      {editingProduct && (<EditProductModal product={editingProduct} companies={companies} onClose={() => setEditingProduct(null)} onSubmit={() => { setEditingProduct(null); fetchProducts(); }} />)}
       {editingCompany && (<EditCompanyModal company={editingCompany} onClose={() => setEditingCompany(null)} onSubmit={() => { setEditingCompany(null); fetchCompanies(); }} />)}
       {editingService && (<EditServiceRequestModal service={editingService} onClose={() => setEditingService(null)} onSubmit={() => { setEditingService(null); fetchServiceRequests(); }} />)}
       {viewingService && (<ServiceDetailsModal service={viewingService} onClose={() => setViewingService(null)} onStatusUpdate={() => { setViewingService(null); fetchServiceRequests(); }} />)}
@@ -368,14 +353,8 @@ export function EmployeeDashboard() {
           statusLabel={selectedStatusGroup.label}
           requests={selectedStatusGroup.requests}
           onClose={() => setShowStatusGroup(false)}
-          onViewDetails={(req: ServiceRequest) => {
-            setShowStatusGroup(false);
-            setViewingService(req);
-          }}
-          onEditDetails={(req: ServiceRequest) => {
-            setShowStatusGroup(false);
-            setEditingService(req);
-          }}
+          onViewDetails={(req) => { setShowStatusGroup(false); setViewingService(req); }}
+          onEditDetails={(req) => { setShowStatusGroup(false); setEditingService(req); }}
         />
       )}
     </div>
