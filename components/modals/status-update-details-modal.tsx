@@ -192,10 +192,10 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
                             <Input id="engineerName" value={details.engineerName || ""} onChange={(e) => handleInputChange("engineerName", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
                         ),
                         billDetails: (
-                            <Textarea id="billDetails" value={details.billDetails || ""} onChange={(e) => handleInputChange("billDetails", e.target.value)} placeholder="e.g., Screen replaced, battery calibrated." className="bg-gray-700 border-gray-600 text-white" required />
+                            <Textarea id="billDetails" value={details.billDetails || ""} onChange={(e) => handleInputChange("billDetails", e.target.value)} placeholder="e.g., Screen replaced, battery calibrated." className="bg-gray-700 border-gray-600 text-white" />
                         ),
                         finalEstimate: (
-                            <Input id="finalEstimate" type="number" value={details.finalEstimate || ""} onChange={(e) => handleInputChange("finalEstimate", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
+                            <Input id="finalEstimate" type="number" value={details.finalEstimate || ""} onChange={(e) => handleInputChange("finalEstimate", e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
                         ),
                         newSerialNo: (
                             <Input id="newSerialNo" value={details.newSerialNo || ""} onChange={(e) => handleInputChange("newSerialNo", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
