@@ -31,8 +31,8 @@ interface Company { id: string; name: string; address: string; contact: string; 
 interface FirmDetails { name: string; address: string; email: string; type: string; phone: string; }
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
 interface StatusUpdate { id: string; status: string; updatedAt: string; updatedBy: string; details: Record<string, any>; editedAt?: string; editedBy?: string; }
-interface ServicedProduct { productId: string; productName: string; model: string; companyId: string; companyName: string; quantity: number; serialNumbers: string[]; purchaseDate: string; inWarranty: boolean; }
-interface ServiceRequest { id: string; rmaCode: string; requesterType: 'customer' | 'dealer'; requesterInfo: { name?: string; phone?: string; address?: string; dealerId?: string; email?: string; }; servicedProducts: ServicedProduct[]; problemDescription: string; firmBilledWith: string; status: ServiceStatus; statusUpdates: StatusUpdate[]; billImage?: string | null; billReferenceNo?: string | null; createdAt: string; updatedAt: string; createdBy: string; }
+interface ServicedProduct { productId: string; productName: string; model: string; companyId: string; companyName: string; quantity: number; serialNumbers: string[]; purchaseDate: string; inWarranty: boolean; problemDescriptions: string[]; }
+interface ServiceRequest { id: string; rmaCode: string; requesterType: 'customer' | 'dealer'; requesterInfo: { name?: string; phone?: string; address?: string; dealerId?: string; email?: string; }; servicedProducts: ServicedProduct[]; firmBilledWith: string; status: ServiceStatus; statusUpdates: StatusUpdate[]; billImage?: string | null; billReferenceNo?: string | null; createdAt: string; updatedAt: string; createdBy: string; }
 const statusLabels: Record<ServiceStatus, string> = { in_for_service: "In for Service", gone_for_service: "Gone for Service", in_house_repair: "In House Repair", same_day_replacement: "Same Day Replacement", back_from_service: "Back from Service", rejected_for_service: "Rejected for Service", closed: "Closed", };
 const statusColors: Record<ServiceStatus, string> = { in_for_service: "bg-blue-600", gone_for_service: "bg-yellow-600", in_house_repair: "bg-purple-600", same_day_replacement: "bg-green-600", back_from_service: "bg-emerald-600", rejected_for_service: "bg-red-600", closed: "bg-gray-500", };
 
@@ -117,7 +117,6 @@ export function AdminDashboard() {
         "Requester Email": req.requesterInfo.email || 'N/A',
         "Requester Address": req.requesterInfo.address || 'N/A',
         "Products": productsSummary,
-        "Problem Description": req.problemDescription,
         "Created Date": new Date(req.createdAt).toLocaleString(),
         "Created By": req.createdBy,
         "Last Updated": new Date(req.updatedAt).toLocaleString(),
@@ -142,12 +141,13 @@ export function AdminDashboard() {
 
   const generateRMASlipPDF = (request: ServiceRequest) => {
     if (!firmDetails) {
-      alert("Firm details not loaded yet. Please try again in a moment.");
+      console.error("Firm details not loaded yet.");
       return;
     }
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
 
+    // Header
     doc.setFontSize(10);
     doc.setFont('helvetica', 'bold');
     doc.text("Please return to:", 14, 15);
@@ -157,6 +157,7 @@ export function AdminDashboard() {
     doc.text(`Email: ${firmDetails.email}`, 14, 30);
     doc.text(`Phone: ${firmDetails.phone}`, 14, 35);
 
+    // Barcode and RMA
     const canvas = document.createElement('canvas');
     JsBarcode(canvas, request.rmaCode, { height: 40, displayValue: false });
     const barcodeDataUrl = canvas.toDataURL('image/png');
@@ -165,10 +166,12 @@ export function AdminDashboard() {
     doc.text(`RMA#: ${request.rmaCode}`, pageWidth - 14, 40, { align: 'right' });
     doc.text(`Date: ${new Date(request.createdAt).toLocaleDateString()}`, pageWidth - 14, 45, { align: 'right' });
 
+    // Main Title
     doc.setFontSize(18);
     doc.setFont('helvetica', 'bold');
     doc.text("Return Material Authorization Form", pageWidth / 2, 60, { align: 'center' });
 
+    // Requester Details Table
     autoTable(doc, {
       body: [
         ['Name', request.requesterInfo.name || 'N/A'],
@@ -176,36 +179,30 @@ export function AdminDashboard() {
         ['Phone Number', request.requesterInfo.phone || 'N/A'],
         ['Email Address', request.requesterInfo.email || 'N/A']
       ],
-      startY: 68,
-      theme: 'grid',
-      styles: { fontSize: 9, cellPadding: 2 },
+      startY: 68, theme: 'grid', styles: { fontSize: 9, cellPadding: 2 },
     });
 
     const productsY = (doc as any).lastAutoTable.finalY + 10;
 
+    // Products Table
     autoTable(doc, {
-      head: [['#', 'Product Name', 'Model No.', 'Purchase Date', 'Qty', 'Serial Number(s)', 'Problem Description']],
-      body: request.servicedProducts.flatMap((p, i) => {
-        const serials = p.serialNumbers.length > 0 ? p.serialNumbers : ['N/A'];
-        const masterRow = [
-          i + 1,
+      head: [['#', 'Product Name', 'Model No.', 'Purchase Date', 'Serial Number', 'Problem Description']],
+      body: request.servicedProducts.flatMap((p, productIndex) =>
+        p.serialNumbers.map((serial, serialIndex) => [
+          `${productIndex + 1}.${serialIndex + 1}`,
           p.productName,
           p.model,
           new Date(p.purchaseDate).toLocaleDateString(),
-          p.quantity,
-          serials.join('\n'),
-          request.problemDescription
-        ];
-        return [masterRow];
-      }),
-      startY: productsY,
-      theme: 'grid',
-      headStyles: { fillColor: [41, 41, 41] },
-      styles: { fontSize: 9, cellPadding: 2, valign: 'middle' },
+          serial || 'N/A',
+          p.problemDescriptions[serialIndex] || 'N/A'
+        ])
+      ),
+      startY: productsY, theme: 'grid', headStyles: { fillColor: [41, 41, 41] },
+      styles: { fontSize: 8, cellPadding: 2, valign: 'middle' },
       columnStyles: {
         0: { cellWidth: 10 },
-        5: { cellWidth: 40 },
-        6: { cellWidth: 'auto' },
+        4: { cellWidth: 40 },
+        5: { cellWidth: 'auto' },
       }
     });
 
@@ -450,7 +447,7 @@ export function AdminDashboard() {
       {showCreateRequest && (<CreateServiceRequestModal onClose={() => setShowCreateRequest(false)} onSubmit={() => { setShowCreateRequest(false); fetchServiceRequests(); }} />)}
 
       {editingEmployee && (<EditEmployeeModal employee={editingEmployee} onClose={() => setEditingEmployee(null)} onSubmit={() => { setEditingEmployee(null); fetchEmployees(); }} />)}
-      {editingProduct && (<EditProductModal product={editingProduct} onClose={() => setEditingProduct(null)} onSubmit={() => { setEditingProduct(null); fetchProducts(); }} />)}
+      {editingProduct && (<EditProductModal product={editingProduct} companies={companies} onClose={() => setEditingProduct(null)} onSubmit={() => { setEditingProduct(null); fetchProducts(); }} />)}
       {editingCompany && (<EditCompanyModal company={editingCompany} onClose={() => setEditingCompany(null)} onSubmit={() => { setEditingCompany(null); fetchCompanies(); }} />)}
       {editingService && (<EditServiceRequestModal service={editingService} onClose={() => setEditingService(null)} onSubmit={() => { setEditingService(null); fetchServiceRequests(); }} />)}
       {viewingService && (<ServiceDetailsModal service={viewingService} onClose={() => setViewingService(null)} onStatusUpdate={() => { setViewingService(null); fetchServiceRequests(); }} />)}

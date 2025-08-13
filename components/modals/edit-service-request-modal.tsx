@@ -14,31 +14,39 @@ import { useAuth } from "@/components/auth-provider"
 import { useToast } from "@/hooks/use-toast"
 import { Combobox } from "@/components/ui/combobox"
 
+// --- CHANGE 1: Update interfaces to match the new data structure ---
 interface Product {
     id: string; name: string; model: string; companyId: string; companyName: string;
 }
 
 interface ServicedProduct {
-    clientId: string; productId: string; productName: string; model: string; companyId: string; companyName: string;
-    quantity: number; serialNumbers: string[]; purchaseDate: string; inWarranty: boolean;
+    clientId: string;
+    productId: string;
+    productName: string;
+    model: string;
+    companyId: string;
+    companyName: string;
+    quantity: number;
+    serialNumbers: string[];
+    purchaseDate: string;
+    inWarranty: boolean;
+    problemDescriptions: string[]; // Use an array for descriptions
 }
 
 interface Dealer {
-    id: string;
-    name: string;
-    email: string;
-    phone: string;
-    address: string;
+    id: string; name: string; email: string; phone: string; address: string;
 }
 
+// This interface now expects `problemDescriptions` within each product.
+// The top-level `problemDescription` is now optional for backward compatibility with old data.
 interface ServiceRequestForEdit {
     id: string;
     requesterType: 'customer' | 'dealer';
     requesterInfo: {
         name?: string; phone?: string; address?: string; dealerId?: string; email?: string;
     };
-    servicedProducts: Omit<ServicedProduct, 'clientId'>[];
-    problemDescription: string;
+    servicedProducts: (Omit<ServicedProduct, 'clientId' | 'problemDescriptions'> & { problemDescriptions?: string[] })[];
+    problemDescription?: string; // Kept for backward compatibility during initialization
     billReferenceNo?: string | null;
 }
 
@@ -65,14 +73,25 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
     });
     const [selectedDealerId, setSelectedDealerId] = useState(service.requesterInfo.dealerId || "");
 
+    // --- CHANGE 2: Update state initialization to handle the new structure ---
     const [servicedProducts, setServicedProducts] = useState<ServicedProduct[]>(
-        service.servicedProducts.map(p => ({
-            ...p,
-            clientId: `product-${p.productId}-${Math.random()}`,
-            purchaseDate: p.purchaseDate ? new Date(p.purchaseDate).toISOString().split('T')[0] : "",
-        }))
+        service.servicedProducts.map(p => {
+            const quantity = p.quantity || 0;
+            // If `problemDescriptions` exists, use it. Otherwise, create it from the old top-level field.
+            const descriptions = p.problemDescriptions && p.problemDescriptions.length === quantity
+                ? p.problemDescriptions
+                : Array(quantity).fill(service.problemDescription || '');
+
+            return {
+                ...p,
+                clientId: `product-${p.productId}-${Math.random()}`,
+                purchaseDate: p.purchaseDate ? new Date(p.purchaseDate).toISOString().split('T')[0] : "",
+                problemDescriptions: descriptions,
+            };
+        })
     );
-    const [problemDescription, setProblemDescription] = useState(service.problemDescription);
+    // The single problemDescription state is no longer needed.
+    // const [problemDescription, setProblemDescription] = useState(service.problemDescription);
     const [billReferenceNo, setBillReferenceNo] = useState(service.billReferenceNo || "");
 
     const [selectedCompanyId, setSelectedCompanyId] = useState<string | null>(
@@ -108,30 +127,24 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                 onClose();
             }
         };
-
-        // Add event listener when the modal is mounted
         document.addEventListener('keydown', handleKeyDown);
-
-        // Remove event listener when the modal is unmounted
         return () => {
             document.removeEventListener('keydown', handleKeyDown);
         };
     }, [onClose]);
 
-    const isAnyProductOutOfWarranty = useMemo(() => {
-        return servicedProducts.some(p => !p.inWarranty);
-    }, [servicedProducts]);
-
+    // --- CHANGE 3: Update form validation logic ---
     const isFormValid = useMemo(() => {
         if (requesterType === 'customer' && (!customerInfo.name.trim() || !customerInfo.phone.trim() || !customerInfo.address.trim())) { return false; }
         if (requesterType === 'dealer' && !selectedDealerId) { return false; }
-        if (!problemDescription.trim()) { return false; }
         if (servicedProducts.length === 0) { return false; }
         for (const product of servicedProducts) {
             if (product.serialNumbers.length === 0 || product.serialNumbers.some(sn => !sn.trim())) { return false; }
+            // Also check if problem descriptions are filled
+            if (product.problemDescriptions.length !== product.quantity || product.problemDescriptions.some(desc => !desc.trim())) { return false; }
         }
         return true;
-    }, [requesterType, customerInfo, selectedDealerId, problemDescription, servicedProducts]);
+    }, [requesterType, customerInfo, selectedDealerId, servicedProducts]);
 
     const fetchProducts = async () => {
         try {
@@ -177,6 +190,7 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
             .map(p => ({ value: p.id, label: `${p.name} - ${p.model} (${p.companyName})` }));
     }, [allProducts, servicedProducts, selectedCompanyId]);
 
+    // --- CHANGE 4: Update Add Product handler ---
     const handleAddProduct = (productId: string) => {
         const product = allProducts.find(p => p.id === productId);
         if (!product) return;
@@ -186,10 +200,12 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
             productId: product.id, productName: product.name, model: product.model,
             companyId: product.companyId, companyName: product.companyName,
             quantity: 1, serialNumbers: [''], purchaseDate: '', inWarranty: true,
+            problemDescriptions: [''] // Initialize with one empty description
         }]);
         setComboboxKey(prev => prev + 1);
     };
 
+    // --- CHANGE 5: Update Product Update handler for quantity changes ---
     const handleProductUpdate = (clientId: string, field: keyof ServicedProduct, value: any) => {
         setServicedProducts(prevProducts =>
             prevProducts.map(p => {
@@ -199,11 +215,21 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                         const newQuantity = Math.max(1, Number(value) || 1);
                         updatedProduct.quantity = newQuantity;
                         const oldQuantity = updatedProduct.serialNumbers.length;
+
+                        let newSerials = [...updatedProduct.serialNumbers];
+                        let newDescriptions = [...updatedProduct.problemDescriptions];
+
                         if (newQuantity > oldQuantity) {
-                            updatedProduct.serialNumbers.push(...Array(newQuantity - oldQuantity).fill(''));
+                            const diff = newQuantity - oldQuantity;
+                            newSerials.push(...Array(diff).fill(''));
+                            newDescriptions.push(...Array(diff).fill(''));
                         } else if (newQuantity < oldQuantity) {
-                            updatedProduct.serialNumbers = updatedProduct.serialNumbers.slice(0, newQuantity);
+                            newSerials = newSerials.slice(0, newQuantity);
+                            newDescriptions = newDescriptions.slice(0, newQuantity);
                         }
+                        updatedProduct.serialNumbers = newSerials;
+                        updatedProduct.problemDescriptions = newDescriptions;
+
                     } else {
                         (updatedProduct[field] as any) = value;
                     }
@@ -227,16 +253,31 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
         );
     };
 
+    // --- CHANGE 6: Add handler for individual problem descriptions ---
+    const handleProblemDescriptionChange = (clientId: string, descIndex: number, value: string) => {
+        setServicedProducts(prevProducts =>
+            prevProducts.map(p => {
+                if (p.clientId === clientId) {
+                    const updatedDescriptions = [...p.problemDescriptions];
+                    updatedDescriptions[descIndex] = value;
+                    return { ...p, problemDescriptions: updatedDescriptions };
+                }
+                return p;
+            })
+        );
+    };
+
     const handleRemoveProduct = (clientId: string) => {
         const updatedProducts = servicedProducts.filter(p => p.clientId !== clientId);
         setServicedProducts(updatedProducts);
         if (updatedProducts.length === 0) setSelectedCompanyId(null);
     };
 
+    // --- CHANGE 7: Update form submission payload ---
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!isFormValid) {
-            toast({ title: "Validation Error", description: "Please fill all required fields, including all serial numbers.", variant: "destructive" });
+            toast({ title: "Validation Error", description: "Please fill all required fields, including all serial numbers and their problem descriptions.", variant: "destructive" });
             return;
         }
         setLoading(true);
@@ -246,8 +287,7 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
             requesterInfo: requesterType === 'customer'
                 ? customerInfo
                 : { ...customerInfo, dealerId: selectedDealerId },
-            servicedProducts: servicedProducts.map(({ clientId, ...rest }) => rest),
-            problemDescription,
+            servicedProducts: servicedProducts.map(({ clientId, ...rest }) => rest), // This now includes `problemDescriptions`
             billReferenceNo,
         };
 
@@ -282,16 +322,15 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                 </CardHeader>
                 <CardContent>
                     <form onSubmit={handleSubmit} className="space-y-6">
+                        {/* Requester Information Section (unchanged) */}
                         <div className="space-y-4 p-4 border border-gray-700 rounded-lg">
                             <h3 className="text-lg font-medium text-white">Requester Information</h3>
-
                             {firmType === 'distributor' && (
                                 <RadioGroup value={requesterType} onValueChange={(v) => setRequesterType(v as any)} className="flex gap-4">
                                     <div className="flex items-center space-x-2"><RadioGroupItem value="customer" id="r1-edit" /><Label htmlFor="r1-edit" className="text-white">Customer</Label></div>
                                     <div className="flex items-center space-x-2"><RadioGroupItem value="dealer" id="r2-edit" /><Label htmlFor="r2-edit" className="text-white">Dealer</Label></div>
                                 </RadioGroup>
                             )}
-
                             {requesterType === 'dealer' && firmType === 'distributor' && (
                                 <div className="space-y-2 pb-4">
                                     <Label htmlFor="dealerId-edit" className="text-white">Select Dealer *</Label>
@@ -312,7 +351,7 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                             </div>
                         </div>
 
-                        {/* ... Rest of the form is unchanged ... */}
+                        {/* --- CHANGE 8: Update Product UI to include problem description per serial --- */}
                         <div className="space-y-4 p-4 border border-gray-700 rounded-lg">
                             <div className="flex justify-between items-center">
                                 <h3 className="text-lg font-medium text-white">Products for Service</h3>
@@ -333,32 +372,43 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                                             <Button type="button" variant="ghost" size="icon" className="text-red-500 hover:bg-red-900/50" onClick={() => handleRemoveProduct(product.clientId)}><Trash2 className="h-4 w-4" /></Button>
                                         </div>
                                         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                                            <div className="space-y-2"><Label className="text-white">Quantity *</Label><Input type="number" min="1" value={product.quantity} onChange={(e) => handleProductUpdate(product.clientId, 'quantity', e.target.value)} className="bg-gray-700 border-gray-600 text-white" required /></div>
-                                            <div className="space-y-2"><Label className="text-white">Purchase Date *</Label><Input type="date" value={product.purchaseDate} onChange={(e) => handleProductUpdate(product.clientId, 'purchaseDate', e.target.value)} className="bg-gray-700 border-gray-600 text-white" required /></div>
-                                            <div className="flex items-end pb-2"><div className="flex items-center space-x-2"><Checkbox checked={product.inWarranty} onCheckedChange={(c) => handleProductUpdate(product.clientId, 'inWarranty', c)} /><Label className="text-white">In Warranty</Label></div></div>
+                                            <div className="space-y-2"><Label className="text-white text-xs">Quantity *</Label><Input type="number" min="1" value={product.quantity} onChange={(e) => handleProductUpdate(product.clientId, 'quantity', e.target.value)} className="bg-gray-800 border-gray-600 text-white" required /></div>
+                                            <div className="space-y-2"><Label className="text-white text-xs">Purchase Date *</Label><Input type="date" value={product.purchaseDate} onChange={(e) => handleProductUpdate(product.clientId, 'purchaseDate', e.target.value)} className="bg-gray-800 border-gray-600 text-white" required /></div>
+                                            <div className="flex items-end pb-2"><div className="flex items-center space-x-2"><Checkbox id={`warranty-${product.clientId}`} checked={product.inWarranty} onCheckedChange={(c) => handleProductUpdate(product.clientId, 'inWarranty', c)} /><Label htmlFor={`warranty-${product.clientId}`} className="text-white text-xs">In Warranty</Label></div></div>
                                         </div>
-                                        <div className="space-y-2">
-                                            <Label className="text-white">Serial Numbers *</Label>
-                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                                                {product.serialNumbers.map((sn, snIndex) => (
-                                                    <Input key={snIndex} value={sn} onChange={(e) => handleSerialNumberChange(product.clientId, snIndex, e.target.value)} placeholder={`Serial Number ${snIndex + 1}`} className="bg-gray-700 border-gray-600 text-white" required />
-                                                ))}
-                                            </div>
+                                        <div className="space-y-3">
+                                            <Label className="text-white text-xs">Serial Numbers & Problem Descriptions *</Label>
+                                            {product.serialNumbers.map((sn, snIndex) => (
+                                                <div key={snIndex} className="grid grid-cols-1 md:grid-cols-2 gap-3 p-2 bg-gray-900/50 rounded">
+                                                    <Input
+                                                        value={sn}
+                                                        onChange={(e) => handleSerialNumberChange(product.clientId, snIndex, e.target.value)}
+                                                        placeholder={`Serial Number ${snIndex + 1}`}
+                                                        className="bg-gray-800 border-gray-600 text-white"
+                                                        required
+                                                    />
+                                                    <Textarea
+                                                        value={product.problemDescriptions[snIndex]}
+                                                        onChange={(e) => handleProblemDescriptionChange(product.clientId, snIndex, e.target.value)}
+                                                        placeholder={`Problem for SN ${snIndex + 1}`}
+                                                        className="bg-gray-800 border-gray-600 text-white"
+                                                        rows={1}
+                                                        required
+                                                    />
+                                                </div>
+                                            ))}
                                         </div>
                                     </div>
                                 ))}
                             </div>
                         </div>
 
+                        {/* Bill Details Section (Removed general problem description) */}
                         <div className="space-y-4 p-4 border border-gray-700 rounded-lg">
-                            <h3 className="text-lg font-medium text-white">Issue & Bill Details</h3>
-                            <div className="space-y-2"><Label htmlFor="problem-edit" className="text-white">Problem Description *</Label><Textarea id="problem-edit" value={problemDescription} onChange={(e) => setProblemDescription(e.target.value)} className="bg-gray-700 border-gray-600 text-white" rows={3} required /></div>
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                <div className="space-y-2">
-                                    <Label htmlFor="billReferenceNo-edit" className="text-white">Bill Reference No. (Optional)</Label>
-                                    <Input id="billReferenceNo-edit" value={billReferenceNo} onChange={(e) => setBillReferenceNo(e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
-                                </div>
-
+                            <h3 className="text-lg font-medium text-white">Bill Details</h3>
+                            <div className="space-y-2">
+                                <Label htmlFor="billReferenceNo-edit" className="text-white">Bill Reference No. (Optional)</Label>
+                                <Input id="billReferenceNo-edit" value={billReferenceNo} onChange={(e) => setBillReferenceNo(e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
                             </div>
                         </div>
 
