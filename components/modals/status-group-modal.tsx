@@ -6,7 +6,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { X, Eye, Edit, Download } from "lucide-react"
 import * as XLSX from "xlsx";
 
-// --- INTERFACES (Updated to the new `items` structure) ---
+// --- Interfaces (Updated to the new structure) ---
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
 const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
 
@@ -30,8 +30,14 @@ interface ServicedProduct {
 interface ServiceRequest {
     id: string;
     rmaCode: string;
-    requesterType: 'customer' | 'dealer';
-    requesterInfo: { name?: string; phone?: string; address?: string; dealerId?: string; email?: string; };
+    requesterInfo: {
+        _id: string;
+        name?: string;
+        phone?: string;
+        address?: string;
+        email?: string;
+        type: 'customer' | 'dealer';
+    };
     servicedProducts: ServicedProduct[];
     status: ServiceStatus;
     statusUpdates: StatusUpdate[];
@@ -80,13 +86,12 @@ export function StatusGroupModal({ statusLabel, requests, onClose, onViewDetails
             "Created Date", "Last Updated", "Bill Reference No."
         ];
 
-        // Flatten the data so each item gets its own row in the Excel sheet
         const rows = requests.flatMap(req =>
             req.servicedProducts.flatMap(p =>
                 p.items.map(item => ({
                     "RMA Code": req.rmaCode,
                     "Status": req.status,
-                    "Requester Type": req.requesterType,
+                    "Requester Type": req.requesterInfo.type,
                     "Requester Name": req.requesterInfo.name || 'N/A',
                     "Requester Phone": req.requesterInfo.phone || 'N/A',
                     "Product Name": p.productName,

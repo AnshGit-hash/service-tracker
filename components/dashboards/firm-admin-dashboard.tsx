@@ -33,7 +33,26 @@ type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" |
 interface StatusUpdate { id: string; status: string; updatedAt: string; updatedBy: string; details: Record<string, any>; editedAt?: string; editedBy?: string; }
 interface ServicedItem { serialNumber: string; problemDescription: string; purchaseDate: string; inWarranty: boolean; }
 interface ServicedProduct { productId: string; productName: string; model: string; companyId: string; companyName: string; quantity: number; items: ServicedItem[]; }
-interface ServiceRequest { id: string; rmaCode: string; requesterType: 'customer' | 'dealer'; requesterInfo: { name?: string; phone?: string; address?: string; dealerId?: string; email?: string; }; servicedProducts: ServicedProduct[]; status: ServiceStatus; statusUpdates: StatusUpdate[]; billImage?: string | null; billReferenceNo?: string | null; createdAt: string; updatedAt: string; createdBy: string; }
+interface ServiceRequest {
+  id: string;
+  rmaCode: string;
+  requesterInfo: {
+    _id: string;
+    name?: string;
+    phone?: string;
+    address?: string;
+    email?: string;
+    type: 'customer' | 'dealer';
+  };
+  servicedProducts: ServicedProduct[];
+  status: ServiceStatus;
+  statusUpdates: StatusUpdate[];
+  billImage?: string | null;
+  billReferenceNo?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  createdBy: string;
+}
 
 const statusLabels: Record<ServiceStatus, string> = { in_for_service: "In for Service", gone_for_service: "Gone for Service", in_house_repair: "In House Repair", same_day_replacement: "Same Day Replacement", back_from_service: "Back from Service", rejected_for_service: "Rejected for Service", closed: "Closed", };
 const statusColors: Record<ServiceStatus, string> = { in_for_service: "bg-blue-600", gone_for_service: "bg-yellow-600", in_house_repair: "bg-purple-600", same_day_replacement: "bg-green-600", back_from_service: "bg-emerald-600", rejected_for_service: "bg-red-600", closed: "bg-gray-500", };

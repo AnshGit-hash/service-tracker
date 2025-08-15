@@ -4,6 +4,7 @@
 /node_modules
 /lib/migrate-passwords.js
 /lib/migrate-script.js
+/lib/migrate-contacts.js
 /lib/migrate-service.js
 /public/uploads/
 

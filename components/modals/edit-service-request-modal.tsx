@@ -18,12 +18,14 @@ import { Combobox } from "@/components/ui/combobox"
 interface Product {
     id: string; name: string; model: string; companyId: string; companyName: string;
 }
+
 interface ServicedItem {
     serialNumber: string;
     problemDescription: string;
     purchaseDate: string;
     inWarranty: boolean;
 }
+
 interface ServicedProduct {
     clientId: string;
     productId: string;
@@ -34,18 +36,21 @@ interface ServicedProduct {
     quantity: number;
     items: ServicedItem[];
 }
+
 interface ServiceRequestForEdit {
     id: string;
-    requesterType: 'customer' | 'dealer';
     requesterInfo: {
-        name?: string; phone?: string; address?: string; email?: string;
-        dealerId?: string; // Still used for logic
-        contactId?: string; // The crucial link to the contacts array
+        _id: string;
+        name?: string;
+        phone?: string;
+        address?: string;
+        email?: string;
+        type: 'customer' | 'dealer'; // The type is now nested here
     };
     servicedProducts: any[];
-    problemDescription?: string;
     billReferenceNo?: string | null;
 }
+
 interface EditServiceRequestModalProps {
     service: ServiceRequestForEdit;
     onClose: () => void;
@@ -58,15 +63,14 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
 
     const [firmType, setFirmType] = useState<string | null>(null);
     const [allProducts, setAllProducts] = useState<Product[]>([]);
-    const [requesterType, setRequesterType] = useState(service.requesterType);
+
+    const [requesterType, setRequesterType] = useState(service.requesterInfo.type);
     const [customerInfo, setCustomerInfo] = useState({
-        name: service.requesterInfo.name || "",
-        phone: service.requesterInfo.phone || "",
-        address: service.requesterInfo.address || "",
-        email: service.requesterInfo.email || ""
+        name: service.requesterInfo?.name || "",
+        phone: service.requesterInfo?.phone || "",
+        address: service.requesterInfo?.address || "",
+        email: service.requesterInfo?.email || ""
     });
-    // This state now holds the generic link to the contact document
-    const [contactId, setContactId] = useState(service.requesterInfo.contactId || "");
 
     const [billReferenceNo, setBillReferenceNo] = useState(service.billReferenceNo || "");
     const [selectedCompanyId, setSelectedCompanyId] = useState<string | null>(
@@ -77,23 +81,19 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
 
     const [servicedProducts, setServicedProducts] = useState<ServicedProduct[]>(() => {
         if (!service.servicedProducts) return [];
-        return service.servicedProducts.map(p => {
-            const clientId = `product-${p.productId}-${Math.random()}`;
-            if (p.items && Array.isArray(p.items)) {
-                return { ...p, clientId, quantity: p.items.length, items: p.items.map((item: any) => ({ ...item, purchaseDate: item.purchaseDate ? new Date(item.purchaseDate).toISOString().split('T')[0] : "" })) };
-            }
-            const quantity = p.quantity || 0;
-            const items: ServicedItem[] = [];
-            for (let i = 0; i < quantity; i++) {
-                items.push({
-                    serialNumber: p.serialNumbers?.[i] || '',
-                    problemDescription: p.problemDescriptions?.[i] || service.problemDescription || '',
-                    purchaseDate: p.purchaseDate ? new Date(p.purchaseDate).toISOString().split('T')[0] : '',
-                    inWarranty: p.inWarranty !== undefined ? p.inWarranty : true,
-                });
-            }
-            return { clientId, productId: p.productId, productName: p.productName, model: p.model, companyId: p.companyId, companyName: p.companyName, quantity: quantity, items: items };
-        });
+        return service.servicedProducts.map(p => ({
+            clientId: `product-${p.productId}-${Math.random()}`,
+            productId: p.productId,
+            productName: p.productName,
+            model: p.model,
+            companyId: p.companyId,
+            companyName: p.companyName,
+            quantity: p.items.length,
+            items: p.items.map((item: any) => ({
+                ...item,
+                purchaseDate: item.purchaseDate ? new Date(item.purchaseDate).toISOString().split('T')[0] : "",
+            }))
+        }));
     });
 
     useEffect(() => {
@@ -183,35 +183,25 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
         }
         setLoading(true);
         try {
-            // THE FIX: This now uses the generic `contactId` to update the master contact list
-            // for both customers and dealers.
-            if (contactId) {
-                const contactUpdateData = {
-                    contactId: contactId,
-                    ...customerInfo,
-                    type: requesterType,
-                };
-                const contactRes = await fetch('/api/firm-admin/contacts', {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(contactUpdateData),
-                });
-                if (!contactRes.ok) {
-                    throw new Error("Failed to update contact in directory. Service request was not updated.");
-                }
+            const contactUpdateData = {
+                contactId: service.requesterInfo._id,
+                ...customerInfo,
+                type: requesterType,
+            };
+            const contactRes = await fetch('/api/firm-admin/contacts', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(contactUpdateData),
+            });
+            if (!contactRes.ok) {
+                throw new Error("Failed to update contact in directory.");
             }
 
             const requestData = {
-                requesterType,
-                requesterInfo: {
-                    ...customerInfo,
-                    dealerId: requesterType === 'dealer' ? contactId : null,
-                    contactId: contactId,
-                },
+                contactId: service.requesterInfo._id,
                 servicedProducts: servicedProducts.map(({ clientId, ...p }) => p),
                 billReferenceNo,
             };
-
             const response = await fetch(`/api/employee/service-requests/${service.id}`, {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
@@ -219,7 +209,7 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
             });
             if (response.ok) {
                 onSubmit();
-                toast({ title: "Success", description: "Service request and contact details have been updated." });
+                toast({ title: "Success", description: "Service request and contact details updated." });
             } else {
                 throw new Error("Failed to update service request");
             }
