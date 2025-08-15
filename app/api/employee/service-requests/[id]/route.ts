@@ -5,7 +5,6 @@ import { connectToDatabase } from "@/lib/mongodb";
 
 // --- Interfaces ---
 interface ServicedItem { serialNumber: string; problemDescription: string; purchaseDate: Date | null; inWarranty: boolean; }
-interface ServicedProductInDB { productId: ObjectId; productName: string; model: string; companyId: ObjectId; companyName: string; quantity: number; items: ServicedItem[]; }
 interface ServicedProductFromClient { productId: string; productName: string; model: string; companyId: string; companyName: string; quantity: number; items: { serialNumber: string; problemDescription: string; purchaseDate: string; inWarranty: boolean; }[]; }
 
 // Helper to verify the user's token and role.
@@ -80,20 +79,36 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
                 details: { ...body.details, from: existingRequest.status, to: body.status },
             };
         } else {
-            const { requesterType, requesterInfo, servicedProducts, billReferenceNo } = body;
+            const { contactId, servicedProducts, billReferenceNo } = body;
+            const changes: Record<string, any> = {};
+
+            // Since requesterInfo is no longer on the service request, we don't log its changes here.
+            // That is handled by the PUT /api/firm-admin/contacts route.
             
-            const finalRequesterInfo = {
-                name: requesterInfo.name,
-                phone: requesterInfo.phone,
-                address: requesterInfo.address,
-                email: requesterInfo.email,
-                contactId: requesterInfo.contactId ? new ObjectId(requesterInfo.contactId) : null,
-                dealerId: requesterType === 'dealer' && requesterInfo.contactId ? new ObjectId(requesterInfo.contactId) : null,
-            };
+            const productChanges: string[] = [];
+            const oldProductsJSON = JSON.stringify(existingRequest.servicedProducts);
+            const newProductsJSON = JSON.stringify(servicedProducts);
+            
+            if(oldProductsJSON !== newProductsJSON){
+                productChanges.push(`Serviced product details were updated.`);
+            }
+
+            if (productChanges.length > 0) {
+                changes.servicedProducts = { name: 'Serviced Products', changes: productChanges };
+            }
+
+            if (Object.keys(changes).length > 0) {
+                newLogEntry = {
+                    _id: new ObjectId(),
+                    status: "informationUpdated",
+                    updatedAt: new Date(),
+                    updatedByUserId: new ObjectId(userId as string),
+                    details: { changes },
+                };
+            }
 
             updateOperation.$set = {
-                requesterType,
-                requesterInfo: finalRequesterInfo,
+                contactId: new ObjectId(contactId),
                 billReferenceNo,
                 servicedProducts: servicedProducts.map((p: ServicedProductFromClient) => ({
                     productId: new ObjectId(p.productId),
@@ -119,6 +134,23 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
         if (Object.keys(updateOperation.$set).length > 0 || newLogEntry) {
             updateOperation.$set.updatedAt = new Date();
             await serviceRequestCollection.updateOne({ _id: new ObjectId(id as string) }, updateOperation);
+        }
+
+        if (body.status && Object.keys(body.details).length > 0 && existingRequest.servicedProducts.length > 0) {
+            const firstProductId = existingRequest.servicedProducts[0].productId;
+            const product = await db.collection('products').findOne({ _id: firstProductId });
+            if (product && product.companyId) {
+                const companyUpdate: any = {};
+                for (const [key, value] of Object.entries(body.details)) {
+                    if (typeof value === 'string' && value.trim() !== '') {
+                        const fieldPath = `commonStatusDetails.${body.status}.${key}`;
+                        companyUpdate[fieldPath] = value;
+                    }
+                }
+                if (Object.keys(companyUpdate).length > 0) {
+                    await db.collection('companies').updateOne({ _id: product.companyId }, { $set: companyUpdate });
+                }
+            }
         }
 
         return NextResponse.json({ message: "Update successful" });

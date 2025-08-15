@@ -18,21 +18,17 @@ import jsPDF from "jspdf"
 import autoTable from 'jspdf-autotable'
 import JsBarcode from 'jsbarcode'
 
-// --- CHANGE 1: Update interfaces to match the new per-item data structure ---
+// --- Interfaces ---
 interface Product { id: string; name: string; model: string; companyId: string; companyName: string; warranty: number; }
 interface Company { id: string; name: string; }
 interface Contact { _id: string; name: string; phone: string; email: string; address: string; type: 'customer' | 'dealer'; }
 interface FirmDetails { name: string; address: string; email: string; type: string; phone: string; }
-
-// Represents a single item with its unique details
 interface ServicedItem {
   serialNumber: string;
   problemDescription: string;
   purchaseDate: string;
   inWarranty: boolean;
 }
-
-// This is the data structure for a product once it's in the service request list.
 interface ServicedProduct {
   clientId: string;
   productId: string;
@@ -41,10 +37,8 @@ interface ServicedProduct {
   companyId: string;
   companyName: string;
   quantity: number;
-  items: ServicedItem[]; // Replaces the old separate fields
+  items: ServicedItem[];
 }
-
-// This is the data structure passed from the ProductForm to this component.
 interface NewServicedProduct {
   productId: string;
   productName: string;
@@ -52,7 +46,7 @@ interface NewServicedProduct {
   companyId: string;
   companyName: string;
   quantity: number;
-  items: ServicedItem[]; // Replaces the old separate fields
+  items: ServicedItem[];
 }
 
 interface CreateServiceRequestModalProps {
@@ -69,22 +63,17 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
   const [allCompanies, setAllCompanies] = useState<Company[]>([])
   const [allContacts, setAllContacts] = useState<Contact[]>([]);
   const [requesterType, setRequesterType] = useState<'customer' | 'dealer'>('customer');
-
   const [contactInfo, setContactInfo] = useState({ name: "", phone: "", email: "", address: "" });
   const [selectedContact, setSelectedContact] = useState<Contact | null>(null);
   const [isCreatingNewContact, setIsCreatingNewContact] = useState(false);
-
-  // This state now uses the updated ServicedProduct interface
   const [servicedProducts, setServicedProducts] = useState<ServicedProduct[]>([]);
   const [billReferenceNo, setBillReferenceNo] = useState("");
   const [billImageUrl, setBillImageUrl] = useState<string | null>(null);
-
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [loading, setLoading] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [fileName, setFileName] = useState<string | null>(null)
 
-  // Data fetching and other effects are unchanged
   const fetchData = async () => {
     if (!user?.firmId) {
       setIsInitialLoading(false);
@@ -139,7 +128,6 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
       setContactInfo({ name: inputValue, phone: "", email: "", address: "" });
     }
   };
-  // The types for these handlers will now match what their child components expect
   const handleAddProductToList = (newProduct: NewServicedProduct) => {
     setServicedProducts(prev => [
       ...prev,
@@ -174,7 +162,6 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
     }
   };
 
-  // --- CHANGE 2: PDF generation logic is updated for the new data structure ---
   const generateRMASlipPDF = (rmaCode: string, requester: Contact) => {
     if (!firmDetails) {
       toast({ title: "Error", description: "Firm details not loaded.", variant: "destructive" });
@@ -183,7 +170,6 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
 
-    // Header, Barcode, and Requester Info sections are unchanged
     doc.setFontSize(10);
     doc.setFont('helvetica', 'bold');
     doc.text("Please return to:", 14, 15);
@@ -214,7 +200,6 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
 
     const productsY = (doc as any).lastAutoTable.finalY + 10;
 
-    // Products table now includes a "Warranty" column and reads from the `items` array
     autoTable(doc, {
       head: [['#', 'Product', 'Model', 'Purchase Date', 'Warranty', 'Serial No.', 'Problem Description']],
       body: servicedProducts.flatMap((p, productIndex) =>
@@ -223,7 +208,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
           p.productName,
           p.model,
           item.purchaseDate ? new Date(item.purchaseDate).toLocaleDateString() : 'N/A',
-          item.inWarranty ? 'Yes' : 'No', // New Warranty Status column
+          item.inWarranty ? 'Yes' : 'No',
           item.serialNumber || 'N/A',
           item.problemDescription || 'N/A'
         ])
@@ -247,7 +232,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
     e.preventDefault();
     setLoading(true);
     try {
-      let finalRequesterInfo: Contact;
+      let finalContact: Contact;
       if (isCreatingNewContact) {
         const res = await fetch('/api/firm-admin/contacts', {
           method: 'POST',
@@ -255,23 +240,17 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
           body: JSON.stringify({ ...contactInfo, type: requesterType })
         });
         if (!res.ok) throw new Error('Failed to save new contact.');
-        finalRequesterInfo = await res.json();
+        finalContact = await res.json();
       } else if (selectedContact) {
-        finalRequesterInfo = selectedContact;
+        finalContact = selectedContact;
       } else {
         throw new Error("Please select or create a requester.");
       }
 
-      const dealerIdForRequest = requesterType === 'dealer' ? finalRequesterInfo._id : null;
-
-      // The payload is built correctly using the new `servicedProducts` structure
+      // ## THE FIX IS HERE: Send the simplified payload ##
       const requestData = {
-        requesterType,
-        requesterInfo: {
-          name: finalRequesterInfo.name, phone: finalRequesterInfo.phone,
-          email: finalRequesterInfo.email, address: finalRequesterInfo.address,
-          dealerId: dealerIdForRequest,
-        },
+        requesterType: finalContact.type, // Use the type from the final contact object
+        contactId: finalContact._id, // Send the contact ID
         servicedProducts: servicedProducts.map(({ clientId, ...rest }) => rest),
         billReferenceNo,
         billImageUrl,
@@ -294,7 +273,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
         title: "Service Request Created",
         description: `Request with RMA ${officialRmaCode} created.`,
         action: (
-          <Button onClick={() => generateRMASlipPDF(officialRmaCode, finalRequesterInfo)}>
+          <Button onClick={() => generateRMASlipPDF(officialRmaCode, finalContact)}>
             <Printer className="h-4 w-4 mr-2" /> Print RMA Slip
           </Button>
         )
@@ -306,7 +285,6 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
     }
   };
 
-  // The JSX is unchanged, as the props being passed to child components are now correct
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50" onClick={onClose}>
       <Card className="w-full max-w-4xl max-h-[90vh] overflow-y-auto bg-gray-800 border-gray-700" onClick={(e) => e.stopPropagation()}>

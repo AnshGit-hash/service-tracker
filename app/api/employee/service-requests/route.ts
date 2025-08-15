@@ -31,7 +31,9 @@ export async function GET(request: NextRequest) {
         const { db } = await connectToDatabase();
         const requests = await db.collection('serviceRequests').aggregate([
             { $match: { firmId: new ObjectId(firmId as string) } },
-            { $sort: { createdAt: -1 } },
+            { $sort: { updatedAt: -1 } },
+            { $lookup: { from: 'contacts', localField: 'contactId', foreignField: '_id', as: 'requesterInfo' } },
+            { $unwind: { path: "$requesterInfo", preserveNullAndEmptyArrays: true } },
             { $lookup: { from: 'users', localField: 'createdByUserId', foreignField: '_id', as: 'creatorDetails' } },
             { $unwind: { path: "$creatorDetails", preserveNullAndEmptyArrays: true } },
             { $unwind: { path: "$statusUpdates", preserveNullAndEmptyArrays: true } },
@@ -48,6 +50,7 @@ export async function GET(request: NextRequest) {
                 $group: {
                     _id: '$_id',
                     doc: { $first: '$$ROOT' },
+                    requesterInfo: { $first: '$requesterInfo' },
                     creatorDetails: { $first: '$creatorDetails' },
                     statusUpdates: {
                         $addToSet: {
@@ -80,15 +83,7 @@ export async function GET(request: NextRequest) {
                     _id: 0,
                     id: { $toString: '$_id' },
                     rmaCode: '$doc.rmaCode',
-                    requesterType: '$doc.requesterType',
-                    requesterInfo: {
-                        name: '$doc.requesterInfo.name',
-                        phone: '$doc.requesterInfo.phone',
-                        address: '$doc.requesterInfo.address',
-                        email: '$doc.requesterInfo.email',
-                        dealerId: { $toString: '$doc.requesterInfo.dealerId' },
-                        contactId: { $toString: '$doc.requesterInfo.contactId' }
-                    },
+                    requesterInfo: 1,
                     servicedProducts: {
                         $filter: {
                             input: "$servicedProducts",
@@ -114,7 +109,9 @@ export async function GET(request: NextRequest) {
                 }
             }
         ]).toArray();
+
         return NextResponse.json(requests);
+
     } catch (err) {
         console.error("Failed to fetch service requests:", err);
         return NextResponse.json({ error: "An internal server error occurred while fetching requests." }, { status: 500 });
@@ -130,32 +127,22 @@ export async function POST(request: NextRequest) {
 
     try {
         const body = await request.json();
-        const { requesterType, requesterInfo, servicedProducts, billReferenceNo, billImageUrl } = body;
+        const { contactId, servicedProducts, billReferenceNo, billImageUrl } = body;
 
-        if (!requesterType || !requesterInfo || !servicedProducts || servicedProducts.length === 0) {
-            return NextResponse.json({ error: "Missing required fields for service request." }, { status: 400 });
+        if (!contactId || !servicedProducts || servicedProducts.length === 0) {
+            return NextResponse.json({ error: "Missing required fields (contactId, servicedProducts)." }, { status: 400 });
         }
 
         const { db } = await connectToDatabase();
         const rmaCode = `${new Date().getFullYear()}-${new ObjectId().toString().slice(-6).toUpperCase()}`;
 
-        const finalRequesterInfo = {
-            name: requesterInfo.name,
-            phone: requesterInfo.phone,
-            email: requesterInfo.email,
-            address: requesterInfo.address,
-            contactId: new ObjectId(requesterInfo.dealerId), // The dealerId from the form IS the contactId
-            dealerId: requesterType === 'dealer' ? new ObjectId(requesterInfo.dealerId) : null,
-        };
-
         const newServiceRequest = {
-            requesterType,
-            requesterInfo: finalRequesterInfo,
             firmId: new ObjectId(firmId as string),
+            contactId: new ObjectId(contactId),
             rmaCode,
             status: 'in_for_service',
             billReferenceNo: billReferenceNo || null,
-            billImage: billImageUrl || null,
+            billImageUrl: billImageUrl || null,
             createdByUserId: new ObjectId(userId as string),
             createdAt: new Date(),
             updatedAt: new Date(),

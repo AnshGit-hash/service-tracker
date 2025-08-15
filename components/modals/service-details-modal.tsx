@@ -5,12 +5,12 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
-import { X, Calendar, Phone, MapPin, Package, Hash, AlertCircle, FileImage, ZoomIn, ZoomOut, RotateCcw, History, User, FileText, Pencil, Building } from "lucide-react"
+import { X, Calendar, Phone, MapPin, AlertCircle, FileImage, ZoomIn, ZoomOut, RotateCcw, History, User, FileText, Pencil, Building } from "lucide-react"
 import { StatusUpdateDetailsModal } from "./status-update-details-modal"
 import { EditStatusUpdateModal } from "./edit-status-update-modal"
 import { useAuth } from "@/components/auth-provider"
 
-// --- CHANGE 1: Update interfaces to the new `items` structure ---
+// --- Interfaces ---
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
 
 interface StatusUpdate {
@@ -43,12 +43,13 @@ interface ServicedProduct {
 interface ServiceRequest {
   id: string;
   rmaCode: string;
-  requesterType: 'customer' | 'dealer';
   requesterInfo: {
+    _id: string;
     name?: string;
     phone?: string;
     address?: string;
-    dealerId?: string;
+    email?: string;
+    type: 'customer' | 'dealer';
   };
   servicedProducts: ServicedProduct[];
   status: ServiceStatus;
@@ -112,6 +113,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate }: Servic
   const companyId = service.servicedProducts?.[0]?.companyId || null;
 
   const sortedStatusUpdates = useMemo(() => {
+    if (!service.statusUpdates) return [];
     return [...service.statusUpdates].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
   }, [service.statusUpdates]);
 
@@ -151,8 +153,8 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate }: Servic
               <h3 className="text-lg font-medium text-white mb-4">Requester Information</h3>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="flex items-center gap-2 text-gray-300">
-                  {service.requesterType === 'dealer' ? <Building className="h-4 w-4 text-red-500" /> : <User className="h-4 w-4 text-red-500" />}
-                  <div><p className="text-sm text-gray-400">{service.requesterType === 'dealer' ? 'Dealer Name' : 'Customer Name'}</p><p className="font-medium">{service.requesterInfo.name}</p></div>
+                  {service.requesterInfo.type === 'dealer' ? <Building className="h-4 w-4 text-red-500" /> : <User className="h-4 w-4 text-red-500" />}
+                  <div><p className="text-sm text-gray-400">{service.requesterInfo.type === 'dealer' ? 'Dealer Name' : 'Customer Name'}</p><p className="font-medium">{service.requesterInfo.name}</p></div>
                 </div>
                 <div className="flex items-center gap-2 text-gray-300"><Phone className="h-4 w-4 text-red-500" /><div><p className="text-sm text-gray-400">Phone</p><p className="font-medium">{service.requesterInfo.phone}</p></div></div>
                 <div className="flex items-start gap-2 text-gray-300 md:col-span-2"><MapPin className="h-4 w-4 text-red-500 mt-1" /><div><p className="text-sm text-gray-400">Address</p><p className="font-medium">{service.requesterInfo.address}</p></div></div>
@@ -160,7 +162,6 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate }: Servic
             </div>
             <Separator className="bg-gray-600" />
 
-            {/* --- CHANGE 2: Products section is rebuilt to display per-item details --- */}
             <div>
               <h3 className="text-lg font-medium text-white mb-4">Products Serviced</h3>
               <div className="space-y-4">
