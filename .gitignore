@@ -5,6 +5,7 @@
 /lib/migrate-passwords.js
 /lib/migrate-script.js
 /lib/migrate-contacts.js
+/lib/migration-cleanup.js
 /lib/migrate-service.js
 /public/uploads/
 
