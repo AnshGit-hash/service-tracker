@@ -8,10 +8,34 @@ import { useAuth } from "@/components/auth-provider"
 import { LogOut, Search, FileText, PackageCheck, Wrench, Truck, CircleCheck, CircleX } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 
-// Interfaces
+// --- Updated Interfaces ---
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
-interface ServicedProduct { productName: string; model: string; serialNumbers: string[]; }
-interface ServiceRequest { id: string; rmaCode: string; status: ServiceStatus; servicedProducts: ServicedProduct[]; createdAt: string; }
+
+interface ServicedItem {
+    serialNumber: string;
+    problemDescription: string;
+    purchaseDate: string;
+    inWarranty: boolean;
+}
+
+interface ServicedProduct {
+    productName: string;
+    model: string;
+    items: ServicedItem[];
+}
+
+interface ServiceRequest {
+    id: string;
+    rmaCode: string;
+    status: ServiceStatus;
+    servicedProducts: ServicedProduct[];
+    createdAt: string;
+    firmInfo: {
+        name: string;
+        address: string;
+        phone: string;
+    };
+}
 
 // Status Tracker Configuration
 const statusSteps: { status: ServiceStatus; label: string; icon: React.ElementType }[] = [
@@ -66,7 +90,6 @@ export function CustomerDashboard() {
         let filtered = serviceRequests;
         if (searchTerm) {
             const lowercasedFilter = searchTerm.toLowerCase();
-            // **FIXED**: Added safety checks (?.) to prevent crashes if data is missing.
             filtered = filtered.filter(req =>
                 req.rmaCode?.toLowerCase().includes(lowercasedFilter) ||
                 req.servicedProducts?.some(p => p.productName?.toLowerCase().includes(lowercasedFilter))
@@ -140,6 +163,9 @@ export function CustomerDashboard() {
                                             <CardTitle className="text-white">RMA: {req.rmaCode}</CardTitle>
                                             <CardDescription className="text-gray-400">
                                                 Product: {req.servicedProducts[0]?.productName} {req.servicedProducts.length > 1 ? `(+${req.servicedProducts.length - 1} more)` : ''}
+                                            </CardDescription>
+                                            <CardDescription className="text-xs text-gray-500 mt-1">
+                                                Service Center: {req.firmInfo?.name}
                                             </CardDescription>
                                         </div>
                                         <p className="text-xs text-gray-500">Requested on: {new Date(req.createdAt).toLocaleDateString()}</p>
