@@ -1,14 +1,15 @@
 "use client"
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { X, Plus, Trash2 } from "lucide-react";
+import { X, Plus, Trash2, Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { Combobox } from "@/components/ui/combobox";
+import { Separator } from "@/components/ui/separator";
 
 type ServiceStatus =
     | "in_for_service"
@@ -19,6 +20,14 @@ type ServiceStatus =
     | "rejected_for_service"
     | "closed";
 
+interface ServiceRequest {
+    servicedProducts: {
+        productName: string;
+        model: string;
+        items: { serialNumber: string }[];
+    }[];
+}
+
 interface StatusUpdateDetailsModalProps {
     companyId: string | null;
     serviceId: string;
@@ -27,13 +36,11 @@ interface StatusUpdateDetailsModalProps {
     onSubmit: () => void;
 }
 
-// Helper to format keys into labels (e.g., "engineerName" -> "Engineer Name")
 const createLabel = (key: string) => {
     const result = key.replace(/([A-Z])/g, ' $1');
     return result.charAt(0).toUpperCase() + result.slice(1);
 };
 
-// **NEW**: Defines the primary, non-deletable fields for each status.
 const primaryFields: Partial<Record<ServiceStatus, string[]>> = {
     gone_for_service: ['address'],
     in_house_repair: ['engineerName'],
@@ -51,29 +58,34 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
     const [customFields, setCustomFields] = useState<{ key: string, value: string }[]>([]);
     const [suggestions, setSuggestions] = useState<Record<string, string[]>>({});
     const [visibleDefaultFields, setVisibleDefaultFields] = useState<string[]>([]);
-
-    const handleInputChange = (field: string, value: string | undefined) => {
-        setDetails(prev => {
-            const newDetails = { ...prev };
-            if (value === undefined) {
-                delete newDetails[field];
-            } else {
-                newDetails[field] = value;
-            }
-            return newDetails;
-        });
-    };
-
-    const removeDefaultField = (keyToRemove: string) => {
-        setVisibleDefaultFields(prev => prev.filter(key => key !== keyToRemove));
-        handleInputChange(keyToRemove, undefined);
-    };
+    const [serviceRequest, setServiceRequest] = useState<ServiceRequest | null>(null);
+    const [initialLoading, setInitialLoading] = useState(true);
+    const [parts, setParts] = useState<{ name: string, cost: string }[]>([{ name: '', cost: '' }]);
+    const [serviceCharge, setServiceCharge] = useState('0');
+    const [replacements, setReplacements] = useState<Record<string, string>>({});
+    const [rejectionReason, setRejectionReason] = useState("");
+    const [handoverNotes, setHandoverNotes] = useState("");
 
     useEffect(() => {
         const setupForm = async () => {
+            setInitialLoading(true);
             let initialFields: string[] = [];
             let fetchedSuggestions = false;
 
+            // Fetch service request details if needed for replacements
+            if (newStatus === 'same_day_replacement') {
+                try {
+                    const response = await fetch(`/api/employee/service-requests/${serviceId}`);
+                    if (!response.ok) throw new Error("Failed to load service request details.");
+                    const data = await response.json();
+                    setServiceRequest(data);
+                } catch (error) {
+                    console.error(error);
+                    toast({ title: "Error", description: "Could not load request details for replacement.", variant: "destructive" });
+                }
+            }
+
+            // Fetch common details from the company record
             if (companyId) {
                 try {
                     const response = await fetch(`/api/firm-admin/companies/${companyId}/common-details`);
@@ -99,41 +111,80 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
 
             setVisibleDefaultFields(initialFields);
             setDetails({});
+            setInitialLoading(false);
         };
 
         setupForm();
 
         const handleKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') {
-                onClose();
-            }
+            if (event.key === 'Escape') onClose();
         };
         document.addEventListener('keydown', handleKeyDown);
-        return () => {
-            document.removeEventListener('keydown', handleKeyDown);
-        };
-    }, [companyId, newStatus, onClose]);
+        return () => document.removeEventListener('keydown', handleKeyDown);
+    }, [companyId, newStatus, onClose, serviceId, toast]);
 
+    const totalAmount = useMemo(() => {
+        const partsTotal = parts.reduce((sum, part) => sum + (Number(part.cost) || 0), 0);
+        const charge = Number(serviceCharge) || 0;
+        return (partsTotal + charge).toFixed(2);
+    }, [parts, serviceCharge]);
 
-    const addCustomField = () => {
-        setCustomFields([...customFields, { key: '', value: '' }]);
+    const handlePartChange = (index: number, field: 'name' | 'cost', value: string) => {
+        const newParts = [...parts];
+        newParts[index][field] = value;
+        setParts(newParts);
     };
 
+    const addPartField = () => setParts([...parts, { name: '', cost: '' }]);
+    const removePartField = (index: number) => setParts(parts.filter((_, i) => i !== index));
+    const handleReplacementChange = (oldSerial: string, newSerial: string) => {
+        setReplacements(prev => ({ ...prev, [oldSerial]: newSerial }));
+    };
+
+    const handleInputChange = (field: string, value: string | undefined) => {
+        setDetails(prev => {
+            const newDetails = { ...prev };
+            if (value === undefined) {
+                delete newDetails[field];
+            } else {
+                newDetails[field] = value;
+            }
+            return newDetails;
+        });
+    };
+
+    const removeDefaultField = (keyToRemove: string) => {
+        setVisibleDefaultFields(prev => prev.filter(key => key !== keyToRemove));
+        handleInputChange(keyToRemove, undefined);
+    };
+
+    const addCustomField = () => setCustomFields([...customFields, { key: '', value: '' }]);
     const handleCustomFieldChange = (index: number, field: 'key' | 'value', value: string) => {
         const newFields = [...customFields];
         newFields[index][field] = value;
         setCustomFields(newFields);
     };
-
-    const removeCustomField = (index: number) => {
-        const newFields = customFields.filter((_, i) => i !== index);
-        setCustomFields(newFields);
-    };
+    const removeCustomField = (index: number) => setCustomFields(customFields.filter((_, i) => i !== index));
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         setLoading(true);
-        const finalDetails = { ...details };
+
+        let finalDetails: Record<string, any> = { ...details };
+
+        if (newStatus === 'closed') {
+            finalDetails.handoverNotes = handoverNotes;
+            finalDetails.partsAndServices = parts.filter(p => p.name && p.cost);
+            finalDetails.serviceCharge = serviceCharge;
+            finalDetails.totalAmount = totalAmount;
+        } else if (newStatus === 'same_day_replacement') {
+            finalDetails.replacements = Object.entries(replacements)
+                .filter(([_, newSn]) => newSn.trim() !== "")
+                .map(([oldSn, newSn]) => ({ oldSerial: oldSn, newSerial: newSn }));
+        } else if (newStatus === 'rejected_for_service') {
+            finalDetails.reason = rejectionReason;
+        }
+
         customFields.forEach(field => {
             if (field.key) { finalDetails[field.key] = field.value; }
         });
@@ -148,6 +199,16 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
                 const errorData = await response.json();
                 throw new Error(errorData.error || "Failed to update status.");
             }
+
+            // Save new details to company for future suggestions
+            if (companyId && Object.keys(finalDetails).length > 0) {
+                fetch(`/api/firm-admin/companies/${companyId}/common-details`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ status: newStatus, details: finalDetails }),
+                }).catch(err => console.error("Could not save common details:", err)); // Non-critical error
+            }
+
             toast({ title: "Success", description: "Service request has been updated." });
             onSubmit();
             onClose();
@@ -158,75 +219,95 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
         }
     };
 
-    const renderFormFields = () => {
-        if (visibleDefaultFields.length === 0) {
-            const hadFieldsInitially = Object.keys(suggestions).length > 0 || (primaryFields[newStatus] || []).length > 0;
-            if (hadFieldsInitially) {
-                return <p className="text-gray-400 text-center">All optional fields removed. You can add custom details below.</p>;
-            }
-            return <p className="text-gray-400 text-center">No additional details required for this status. You can add custom details below.</p>;
+    const renderFormContent = () => {
+        if (initialLoading) {
+            return <div className="flex justify-center items-center h-40"><Loader2 className="h-8 w-8 animate-spin text-gray-400" /></div>;
         }
 
-        const fieldWrapper = (key: string, children: React.ReactNode) => {
-            const isPrimary = (primaryFields[newStatus] || []).includes(key);
-            return (
-                <div key={key} className="flex items-end gap-2">
-                    <div className="flex-1 space-y-2">{children}</div>
-                    {!isPrimary && (
-                        <Button type="button" variant="destructive" size="icon" onClick={() => removeDefaultField(key)}>
-                            <Trash2 className="h-4 w-4" />
-                        </Button>
-                    )}
-                </div>
-            );
-        };
-
-        return (
-            <div className="space-y-4">
-                {visibleDefaultFields.map(key => {
-                    const fieldConfig = {
-                        address: (
-                            <Textarea id="address" value={details.address || ""} onChange={(e) => handleInputChange("address", e.target.value)} placeholder="Enter the service center address" className="bg-gray-700 border-gray-600 text-white" required />
-                        ),
-                        engineerName: (
-                            <Input id="engineerName" value={details.engineerName || ""} onChange={(e) => handleInputChange("engineerName", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
-                        ),
-                        billDetails: (
-                            <Textarea id="billDetails" value={details.billDetails || ""} onChange={(e) => handleInputChange("billDetails", e.target.value)} placeholder="e.g., Screen replaced, battery calibrated." className="bg-gray-700 border-gray-600 text-white" />
-                        ),
-                        finalEstimate: (
-                            <Input id="finalEstimate" type="number" value={details.finalEstimate || ""} onChange={(e) => handleInputChange("finalEstimate", e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
-                        ),
-                        newSerialNo: (
-                            <Input id="newSerialNo" value={details.newSerialNo || ""} onChange={(e) => handleInputChange("newSerialNo", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
-                        ),
-                        reason: (
-                            <Textarea id="reason" value={details.reason || ""} onChange={(e) => handleInputChange("reason", e.target.value)} placeholder="e.g., Liquid damage, physical damage not covered." className="bg-gray-700 border-gray-600 text-white" required />
-                        ),
-                        handoverNotes: (
-                            <Textarea id="handoverNotes" value={details.handoverNotes || ""} onChange={(e) => handleInputChange("handoverNotes", e.target.value)} placeholder="e.g., Handed over to customer Ansh Singh." className="bg-gray-700 border-gray-600 text-white" required />
-                        ),
-                    }[key];
-
-                    const isSuggestionField = !!suggestions[key];
-
-                    return fieldWrapper(key, <>
-                        <Label htmlFor={key} className="text-white">{createLabel(key)} *</Label>
-                        {isSuggestionField ? (
-                            <Combobox
-                                value={details[key] || ""}
-                                onChange={(value) => handleInputChange(key, value)}
-                                options={(suggestions[key] || []).map(s => ({ value: s, label: s }))}
-                                placeholder={`Type or select ${createLabel(key).toLowerCase()}`}
-                                emptyText={`No saved ${key}s. Type to add a new one.`}
-                            />
-                        ) : (
-                            fieldConfig
-                        )}
-                    </>);
-                })}
-            </div>
-        );
+        switch (newStatus) {
+            case 'closed':
+                return (
+                    <div className="space-y-4">
+                        <div>
+                            <Label htmlFor="handoverNotes" className="text-white">Handover Notes *</Label>
+                            <Textarea id="handoverNotes" value={handoverNotes} onChange={(e) => setHandoverNotes(e.target.value)} placeholder="e.g., Handed over to customer Ansh Singh." className="bg-gray-700 border-gray-600 text-white" required />
+                        </div>
+                        <Separator className="bg-gray-600" />
+                        <Label className="text-white font-semibold">Parts & Service Charges (if any)</Label>
+                        {parts.map((part, index) => (
+                            <div key={index} className="flex items-end gap-2">
+                                <div className="flex-1 space-y-2"><Label className="text-xs text-gray-400">Part/Service Name</Label><Input value={part.name} onChange={(e) => handlePartChange(index, 'name', e.target.value)} placeholder="e.g., Motherboard" className="bg-gray-700 border-gray-600" /></div>
+                                <div className="w-1/3 space-y-2"><Label className="text-xs text-gray-400">Cost (Rs.)</Label><Input type="number" value={part.cost} onChange={(e) => handlePartChange(index, 'cost', e.target.value)} placeholder="e.g., 2000" className="bg-gray-700 border-gray-600" /></div>
+                                <Button type="button" variant="destructive" size="icon" onClick={() => removePartField(index)}><Trash2 className="h-4 w-4" /></Button>
+                            </div>
+                        ))}
+                        <Button type="button" variant="outline" size="sm" className="w-full border-dashed" onClick={addPartField}><Plus className="h-4 w-4 mr-2" />Add Part</Button>
+                        <div className="flex justify-end items-center gap-4">
+                            <Label className="text-white">Service Charge</Label>
+                            <Input type="number" value={serviceCharge} onChange={(e) => setServiceCharge(e.target.value)} className="bg-gray-700 border-gray-600 w-32" />
+                        </div>
+                        <div className="flex justify-end items-center gap-4 font-bold text-lg">
+                            <Label className="text-white">Total Amount</Label>
+                            <span className="text-green-400">Rs. {totalAmount}</span>
+                        </div>
+                    </div>
+                );
+            case 'same_day_replacement':
+                return (
+                    <div className="space-y-4">
+                        <Label className="text-white font-semibold">Enter New Serial Number for Each Replaced Item</Label>
+                        {serviceRequest?.servicedProducts.flatMap(p => p.items).map((item, index) => (
+                            <div key={index} className="space-y-2">
+                                <Label className="text-xs text-gray-400">Old Serial No: <span className="font-mono text-gray-300">{item.serialNumber}</span></Label>
+                                <Input onChange={(e) => handleReplacementChange(item.serialNumber, e.target.value)} placeholder="Enter new serial number" className="bg-gray-700 border-gray-600" required />
+                            </div>
+                        ))}
+                    </div>
+                );
+            case 'rejected_for_service':
+                return (
+                    <div>
+                        <Label htmlFor="reason" className="text-white">Reason for Rejection *</Label>
+                        <Textarea id="reason" value={rejectionReason} onChange={(e) => setRejectionReason(e.target.value)} placeholder="e.g., Liquid damage, physical damage not covered." className="bg-gray-700 border-gray-600 text-white" required />
+                    </div>
+                );
+            default:
+                const fieldWrapper = (key: string, children: React.ReactNode) => {
+                    const isPrimary = (primaryFields[newStatus] || []).includes(key);
+                    return (
+                        <div key={key} className="flex items-end gap-2">
+                            <div className="flex-1 space-y-2">{children}</div>
+                            {!isPrimary && (
+                                <Button type="button" variant="destructive" size="icon" onClick={() => removeDefaultField(key)}>
+                                    <Trash2 className="h-4 w-4" />
+                                </Button>
+                            )}
+                        </div>
+                    );
+                };
+                if (visibleDefaultFields.length === 0) return <p className="text-gray-400 text-center">You can add custom details for this status update below.</p>;
+                return (
+                    <div className="space-y-4">
+                        {visibleDefaultFields.map(key => {
+                            const isSuggestionField = !!suggestions[key];
+                            return fieldWrapper(key, <>
+                                <Label htmlFor={key} className="text-white">{createLabel(key)} *</Label>
+                                {isSuggestionField ? (
+                                    <Combobox
+                                        value={details[key] || ""}
+                                        onChange={(value) => handleInputChange(key, value)}
+                                        options={(suggestions[key] || []).map(s => ({ value: s, label: s }))}
+                                        placeholder={`Type or select ${createLabel(key).toLowerCase()}`}
+                                        emptyText={`No saved ${key}s. Type to add a new one.`}
+                                    />
+                                ) : (
+                                    <Input id={key} value={details[key] || ""} onChange={(e) => handleInputChange(key, e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
+                                )}
+                            </>);
+                        })}
+                    </div>
+                );
+        }
     };
 
     return (
@@ -238,45 +319,29 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
                             <CardTitle className="text-white">Add Status Details</CardTitle>
                             <CardDescription className="text-gray-400">Please provide the following information.</CardDescription>
                         </div>
-                        <Button variant="ghost" size="sm" onClick={onClose} className="text-white hover:bg-gray-700">
-                            <X className="h-4 w-4" />
-                        </Button>
+                        <Button variant="ghost" size="sm" onClick={onClose} className="text-white hover:bg-gray-700"><X className="h-4 w-4" /></Button>
                     </div>
                 </CardHeader>
                 <CardContent>
                     <form onSubmit={handleSubmit} className="space-y-6">
-                        {renderFormFields()}
-
+                        {renderFormContent()}
                         <div className="space-y-4">
                             <div className="relative">
                                 <div className="absolute inset-0 flex items-center"><span className="w-full border-t border-gray-600"></span></div>
                                 <div className="relative flex justify-center text-xs uppercase"><span className="bg-gray-800 px-2 text-gray-400">Or Add Custom Details</span></div>
                             </div>
-
                             {customFields.map((field, index) => (
                                 <div key={index} className="flex items-end gap-2">
-                                    <div className="flex-1 space-y-2">
-                                        <Label htmlFor={`custom-key-${index}`} className="text-white text-xs">Detail Name</Label>
-                                        <Input id={`custom-key-${index}`} value={field.key} onChange={(e) => handleCustomFieldChange(index, 'key', e.target.value)} placeholder="e.g., Part Replaced" className="bg-gray-700 border-gray-600 text-white" />
-                                    </div>
-                                    <div className="flex-1 space-y-2">
-                                        <Label htmlFor={`custom-value-${index}`} className="text-white text-xs">Detail Value</Label>
-                                        <Input id={`custom-value-${index}`} value={field.value} onChange={(e) => handleCustomFieldChange(index, 'value', e.target.value)} placeholder="e.g., Motherboard" className="bg-gray-700 border-gray-600 text-white" />
-                                    </div>
-                                    <Button type="button" variant="destructive" size="icon" onClick={() => removeCustomField(index)}>
-                                        <Trash2 className="h-4 w-4" />
-                                    </Button>
+                                    <div className="flex-1 space-y-2"><Label className="text-xs text-gray-400">Detail Name</Label><Input value={field.key} onChange={(e) => handleCustomFieldChange(index, 'key', e.target.value)} placeholder="e.g., Part Replaced" className="bg-gray-700 border-gray-600" /></div>
+                                    <div className="flex-1 space-y-2"><Label className="text-xs text-gray-400">Detail Value</Label><Input value={field.value} onChange={(e) => handleCustomFieldChange(index, 'value', e.target.value)} placeholder="e.g., Motherboard" className="bg-gray-700 border-gray-600" /></div>
+                                    <Button type="button" variant="destructive" size="icon" onClick={() => removeCustomField(index)}><Trash2 className="h-4 w-4" /></Button>
                                 </div>
                             ))}
-                            <Button type="button" variant="outline" className="w-full border-dashed border-gray-600 text-gray-400 hover:bg-gray-700 hover:text-white" onClick={addCustomField}>
-                                <Plus className="h-4 w-4 mr-2" />
-                                Add More Details
-                            </Button>
+                            <Button type="button" variant="outline" className="w-full border-dashed" onClick={addCustomField}><Plus className="h-4 w-4 mr-2" />Add Custom Detail</Button>
                         </div>
-
                         <div className="flex justify-end space-x-4 pt-4">
                             <Button type="button" variant="outline" onClick={onClose} className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">Cancel</Button>
-                            <Button type="submit" disabled={loading} className="bg-red-600 hover:bg-red-700">
+                            <Button type="submit" disabled={loading || initialLoading} className="bg-red-600 hover:bg-red-700">
                                 {loading ? "Submitting..." : "Submit Update"}
                             </Button>
                         </div>

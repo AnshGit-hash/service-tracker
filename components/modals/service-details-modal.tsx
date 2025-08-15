@@ -13,7 +13,6 @@ import jsPDF from "jspdf"
 import autoTable from 'jspdf-autotable'
 import JsBarcode from 'jsbarcode'
 
-
 // --- Interfaces ---
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
 
@@ -157,15 +156,33 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate }: Servic
     doc.text(`Final Status: ${statusInfo?.label || update.status}`, 14, finalY);
     finalY += 10;
 
-    // This function dynamically creates table rows from the details object
     const createDynamicRows = (details: Record<string, any>) => {
-      const ignoredKeys = ['from', 'to'];
-      return Object.entries(details)
+      const ignoredKeys = ['from', 'to', 'notes'];
+      let total = 0;
+      const rows = Object.entries(details)
         .filter(([key]) => !ignoredKeys.includes(key))
         .map(([key, value]) => {
           const formattedKey = key.replace(/([A-Z])/g, ' $1').replace(/^./, str => str.toUpperCase());
+
+          if (key === 'partsAndServices' && Array.isArray(value)) {
+            const partsText = value.map(p => `${p.name}: Rs. ${p.cost}`).join('\n');
+            return ['Parts / Services', partsText];
+          }
+          if (key === 'replacements' && Array.isArray(value)) {
+            const replacementText = value.map(r => `Old: ${r.oldSerial} -> New: ${r.newSerial}`).join('\n');
+            return ['Replacements', replacementText];
+          }
+          if (key === 'totalAmount') {
+            total = Number(value);
+            return null; // Will be handled separately
+          }
           return [formattedKey, String(value)];
-        });
+        }).filter(Boolean) as (string | number)[][];
+
+      if (total > 0) {
+        rows.push(['Total Amount', `Rs. ${total.toFixed(2)}`]);
+      }
+      return rows;
     };
 
     const tableBody = createDynamicRows(update.details);
@@ -187,7 +204,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate }: Servic
     doc.setFontSize(10);
     doc.text("Received the above mentioned product(s) in good condition.", 14, finalY);
     doc.text("Customer Signature:", 14, finalY + 20);
-    doc.line(50, finalY + 20, pageWidth - 14, finalY + 20); // Signature line
+    doc.line(50, finalY + 20, pageWidth - 14, finalY + 20);
 
     doc.output('dataurlnewwindow');
   };
@@ -352,7 +369,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate }: Servic
       </div>
       {showImageViewer && service.billImage && (<ImageViewer src={service.billImage} onClose={() => setShowImageViewer(false)} />)}
       {showDetailsModal && (
-        <StatusUpdateDetailsModal companyId={companyId} serviceId={service.id} newStatus={selectedStatus} onClose={() => setShowDetailsModal(false)}
+        <StatusUpdateDetailsModal serviceId={service.id} newStatus={selectedStatus} onClose={() => setShowDetailsModal(false)} companyId={companyId}
           onSubmit={() => { setShowDetailsModal(false); onStatusUpdate(); }}
         />
       )}
