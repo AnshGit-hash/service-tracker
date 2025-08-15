@@ -24,32 +24,33 @@ import jsPDF from "jspdf"
 import autoTable from 'jspdf-autotable'
 import JsBarcode from 'jsbarcode'
 
-// Interfaces
+// --- Interfaces ---
 interface Employee { id: string; name: string; email: string; phone: string; role: string; status: "active" | "inactive"; createdAt: string; }
 interface Product { id: string; name: string; model: string; companyId: string; companyName: string; category: string; warranty: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
 interface FirmDetails { name: string; address: string; email: string; type: string; phone: string; }
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
 interface StatusUpdate { id: string; status: string; updatedAt: string; updatedBy: string; details: Record<string, any>; editedAt?: string; editedBy?: string; }
-interface ServicedProduct { productId: string; productName: string; model: string; companyId: string; companyName: string; quantity: number; serialNumbers: string[]; purchaseDate: string; inWarranty: boolean; problemDescriptions: string[]; }
-interface ServiceRequest { id: string; rmaCode: string; requesterType: 'customer' | 'dealer'; requesterInfo: { name?: string; phone?: string; address?: string; dealerId?: string; email?: string; }; servicedProducts: ServicedProduct[]; firmBilledWith: string; status: ServiceStatus; statusUpdates: StatusUpdate[]; billImage?: string | null; billReferenceNo?: string | null; createdAt: string; updatedAt: string; createdBy: string; }
+interface ServicedItem { serialNumber: string; problemDescription: string; purchaseDate: string; inWarranty: boolean; }
+interface ServicedProduct { productId: string; productName: string; model: string; companyId: string; companyName: string; quantity: number; items: ServicedItem[]; }
+interface ServiceRequest { id: string; rmaCode: string; requesterType: 'customer' | 'dealer'; requesterInfo: { name?: string; phone?: string; address?: string; dealerId?: string; email?: string; }; servicedProducts: ServicedProduct[]; status: ServiceStatus; statusUpdates: StatusUpdate[]; billImage?: string | null; billReferenceNo?: string | null; createdAt: string; updatedAt: string; createdBy: string; }
+
 const statusLabels: Record<ServiceStatus, string> = { in_for_service: "In for Service", gone_for_service: "Gone for Service", in_house_repair: "In House Repair", same_day_replacement: "Same Day Replacement", back_from_service: "Back from Service", rejected_for_service: "Rejected for Service", closed: "Closed", };
 const statusColors: Record<ServiceStatus, string> = { in_for_service: "bg-blue-600", gone_for_service: "bg-yellow-600", in_house_repair: "bg-purple-600", same_day_replacement: "bg-green-600", back_from_service: "bg-emerald-600", rejected_for_service: "bg-red-600", closed: "bg-gray-500", };
 
 export function AdminDashboard() {
-  const { user, logout } = useAuth()
+  const { user, logout } = useAuth();
   const [firmDetails, setFirmDetails] = useState<FirmDetails | null>(null);
-  const [employees, setEmployees] = useState<Employee[]>([])
-  const [products, setProducts] = useState<Product[]>([])
-  const [companies, setCompanies] = useState<Company[]>([])
+  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [companies, setCompanies] = useState<Company[]>([]);
   const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>([]);
   const [filteredRequests, setFilteredRequests] = useState<ServiceRequest[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
-
-  const [showCreateEmployee, setShowCreateEmployee] = useState(false)
-  const [showCreateProduct, setShowCreateProduct] = useState(false)
-  const [showCreateCompany, setShowCreateCompany] = useState(false)
+  const [showCreateEmployee, setShowCreateEmployee] = useState(false);
+  const [showCreateProduct, setShowCreateProduct] = useState(false);
+  const [showCreateCompany, setShowCreateCompany] = useState(false);
   const [showCreateRequest, setShowCreateRequest] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -65,27 +66,47 @@ export function AdminDashboard() {
       fetchServiceRequests();
       fetchFirmDetails();
     }
-  }, [user])
+  }, [user]);
 
   useEffect(() => {
     let filtered = serviceRequests;
+
     if (searchTerm) {
-      const lowercasedFilter = searchTerm.toLowerCase();
-      filtered = filtered.filter(request =>
-        request.rmaCode.toLowerCase().includes(lowercasedFilter) ||
-        (request.requesterInfo.name && request.requesterInfo.name.toLowerCase().includes(lowercasedFilter))
-      );
+      const lowercasedFilter = searchTerm.toLowerCase().trim();
+      filtered = filtered.filter(request => {
+        const matchesRma = request.rmaCode?.toLowerCase().includes(lowercasedFilter);
+        const matchesPhone = request.requesterInfo?.phone?.toLowerCase().includes(lowercasedFilter);
+        const matchesModel = request.servicedProducts?.some(p =>
+          p.model?.toLowerCase().includes(lowercasedFilter)
+        );
+        const matchesSerial = request.servicedProducts?.some(p =>
+          p.items?.some(item =>
+            item.serialNumber?.toLowerCase().includes(lowercasedFilter)
+          )
+        );
+        return matchesRma || matchesPhone || matchesModel || matchesSerial;
+      });
     }
+
     if (statusFilter !== "all") {
       filtered = filtered.filter((request) => request.status === statusFilter);
     }
     setFilteredRequests(filtered);
   }, [serviceRequests, searchTerm, statusFilter]);
 
-  const fetchEmployees = async () => { try { const res = await fetch(`/api/firm-admin/employees`); if (res.ok) setEmployees(await res.json()) } catch (e) { console.error(e) } }
-  const fetchProducts = async () => { try { const res = await fetch(`/api/firm-admin/products`); if (res.ok) setProducts(await res.json()) } catch (e) { console.error(e) } }
-  const fetchCompanies = async () => { try { const res = await fetch(`/api/firm-admin/companies`); if (res.ok) setCompanies(await res.json()) } catch (e) { console.error(e) } }
-  const fetchServiceRequests = async () => { try { const res = await fetch(`/api/employee/service-requests`); if (res.ok) setServiceRequests(await res.json()) } catch (e) { console.error(e) } };
+  const fetchEmployees = async () => { try { const res = await fetch(`/api/firm-admin/employees`); if (res.ok) setEmployees(await res.json()) } catch (e) { console.error(e) } };
+  const fetchProducts = async () => { try { const res = await fetch(`/api/firm-admin/products`); if (res.ok) setProducts(await res.json()) } catch (e) { console.error(e) } };
+  const fetchCompanies = async () => { try { const res = await fetch(`/api/firm-admin/companies`); if (res.ok) setCompanies(await res.json()) } catch (e) { console.error(e) } };
+  const fetchServiceRequests = async () => {
+    try {
+      const res = await fetch(`/api/employee/service-requests`);
+      if (res.ok) {
+        const data: ServiceRequest[] = await res.json();
+        const sortedData = data.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+        setServiceRequests(sortedData);
+      }
+    } catch (e) { console.error(e) }
+  };
   const fetchFirmDetails = async () => {
     if (!user?.firmId) return;
     try {
@@ -96,47 +117,65 @@ export function AdminDashboard() {
 
   const handleExportXlsx = () => {
     const dataToExport = filteredRequests.length > 0 ? filteredRequests : serviceRequests;
-    const headers = [
-      "RMA Code", "Status", "Requester Type", "Requester Name", "Requester Phone", "Requester Email", "Requester Address",
-      "Products", "Problem Description", "Created Date", "Created By", "Last Updated",
-      "Bill Reference No.", "Bill Image URL", "RMA Slip URL"
-    ];
 
-    const rows = dataToExport.map(req => {
-      const domain = typeof window !== 'undefined' ? window.location.origin : '';
-      const productsSummary = req.servicedProducts.map(p =>
-        `Product: ${p.productName} | Model: ${p.model} | Qty: ${p.quantity} | SNs: [${p.serialNumbers.join(', ')}]`
-      ).join('\n');
+    const rows = dataToExport.flatMap(req => {
+      const statusHistory = req.statusUpdates
+        .sort((a, b) => new Date(a.updatedAt).getTime() - new Date(b.updatedAt).getTime())
+        .map(update => {
+          const date = new Date(update.updatedAt).toLocaleString();
+          const statusLabel = statusLabels[update.status as ServiceStatus] || update.status;
+          return `${date} | ${statusLabel} | By: ${update.updatedBy}`;
+        }).join('\n');
 
-      return {
-        "RMA Code": req.rmaCode,
-        "Status": req.status,
-        "Requester Type": req.requesterType,
-        "Requester Name": req.requesterInfo.name || 'N/A',
-        "Requester Phone": req.requesterInfo.phone || 'N/A',
-        "Requester Email": req.requesterInfo.email || 'N/A',
-        "Requester Address": req.requesterInfo.address || 'N/A',
-        "Products": productsSummary,
-        "Created Date": new Date(req.createdAt).toLocaleString(),
-        "Created By": req.createdBy,
-        "Last Updated": new Date(req.updatedAt).toLocaleString(),
-        "Bill Reference No.": req.billReferenceNo || 'N/A',
-        "Bill Image URL": req.billImage ? `${domain}${req.billImage}` : 'N/A',
-      };
+      if (!req.servicedProducts || req.servicedProducts.length === 0) {
+        return [{
+          "RMA Code": req.rmaCode,
+          "Current Status": statusLabels[req.status] || req.status,
+          "Requester Name": req.requesterInfo.name,
+          "Requester Phone": req.requesterInfo.phone,
+          "Product Name": "N/A", "Model": "N/A", "Serial Number": "N/A",
+          "Purchase Date": "N/A", "In Warranty": "N/A", "Problem Description": "N/A",
+          "Status History": statusHistory,
+          "Created Date": new Date(req.createdAt).toLocaleString(),
+          "Last Updated": new Date(req.updatedAt).toLocaleString(),
+        }];
+      }
+
+      return req.servicedProducts.flatMap(p =>
+        p.items.map(item => ({
+          "RMA Code": req.rmaCode,
+          "Current Status": statusLabels[req.status] || req.status,
+          "Requester Name": req.requesterInfo.name,
+          "Requester Phone": req.requesterInfo.phone,
+          "Product Name": p.productName,
+          "Model": p.model,
+          "Serial Number": item.serialNumber,
+          "Purchase Date": item.purchaseDate ? new Date(item.purchaseDate).toLocaleDateString() : 'N/A',
+          "In Warranty": item.inWarranty ? 'Yes' : 'No',
+          "Problem Description": item.problemDescription,
+          "Status History": statusHistory,
+          "Created Date": new Date(req.createdAt).toLocaleString(),
+          "Last Updated": new Date(req.updatedAt).toLocaleString(),
+        }))
+      );
     });
 
-    const workbook = XLSX.utils.book_new();
-    const worksheet = XLSX.utils.json_to_sheet(rows, { header: headers });
-
-    const colWidths = [
-      { wch: 15 }, { wch: 20 }, { wch: 15 }, { wch: 25 }, { wch: 15 }, { wch: 30 }, { wch: 40 },
-      { wch: 60 }, { wch: 60 }, { wch: 20 }, { wch: 20 }, { wch: 20 },
-      { wch: 15 }, { wch: 15 }, { wch: 20 }, { wch: 50 }, { wch: 50 }
+    const headers = [
+      "RMA Code", "Current Status", "Requester Name", "Requester Phone",
+      "Product Name", "Model", "Serial Number", "Purchase Date", "In Warranty",
+      "Problem Description", "Status History", "Created Date", "Last Updated"
     ];
-    worksheet['!cols'] = colWidths;
 
+    const worksheet = XLSX.utils.json_to_sheet(rows, { header: headers });
+    worksheet['!cols'] = [
+      { wch: 15 }, { wch: 20 }, { wch: 25 }, { wch: 15 },
+      { wch: 30 }, { wch: 20 }, { wch: 25 }, { wch: 15 }, { wch: 12 },
+      { wch: 40 }, { wch: 50 }, { wch: 20 }, { wch: 20 },
+    ];
+
+    const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, "Service Requests");
-    XLSX.writeFile(workbook, `service_requests_export.xlsx`);
+    XLSX.writeFile(workbook, `service_requests_export_${new Date().toISOString().split('T')[0]}.xlsx`);
   };
 
   const generateRMASlipPDF = (request: ServiceRequest) => {
@@ -147,7 +186,6 @@ export function AdminDashboard() {
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
 
-    // Header
     doc.setFontSize(10);
     doc.setFont('helvetica', 'bold');
     doc.text("Please return to:", 14, 15);
@@ -157,7 +195,6 @@ export function AdminDashboard() {
     doc.text(`Email: ${firmDetails.email}`, 14, 30);
     doc.text(`Phone: ${firmDetails.phone}`, 14, 35);
 
-    // Barcode and RMA
     const canvas = document.createElement('canvas');
     JsBarcode(canvas, request.rmaCode, { height: 40, displayValue: false });
     const barcodeDataUrl = canvas.toDataURL('image/png');
@@ -166,12 +203,10 @@ export function AdminDashboard() {
     doc.text(`RMA#: ${request.rmaCode}`, pageWidth - 14, 40, { align: 'right' });
     doc.text(`Date: ${new Date(request.createdAt).toLocaleDateString()}`, pageWidth - 14, 45, { align: 'right' });
 
-    // Main Title
     doc.setFontSize(18);
     doc.setFont('helvetica', 'bold');
     doc.text("Return Material Authorization Form", pageWidth / 2, 60, { align: 'center' });
 
-    // Requester Details Table
     autoTable(doc, {
       body: [
         ['Name', request.requesterInfo.name || 'N/A'],
@@ -184,25 +219,28 @@ export function AdminDashboard() {
 
     const productsY = (doc as any).lastAutoTable.finalY + 10;
 
-    // Products Table
     autoTable(doc, {
-      head: [['#', 'Product Name', 'Model No.', 'Purchase Date', 'Serial Number', 'Problem Description']],
+      head: [['#', 'Product', 'Model', 'Purchase Date', 'Warranty', 'Serial No.', 'Problem Description']],
       body: request.servicedProducts.flatMap((p, productIndex) =>
-        p.serialNumbers.map((serial, serialIndex) => [
-          `${productIndex + 1}.${serialIndex + 1}`,
+        p.items.map((item, itemIndex) => [
+          `${productIndex + 1}.${itemIndex + 1}`,
           p.productName,
           p.model,
-          new Date(p.purchaseDate).toLocaleDateString(),
-          serial || 'N/A',
-          p.problemDescriptions[serialIndex] || 'N/A'
+          item.purchaseDate ? new Date(item.purchaseDate).toLocaleDateString() : 'N/A',
+          item.inWarranty ? 'Yes' : 'No',
+          item.serialNumber || 'N/A',
+          item.problemDescription || 'N/A'
         ])
       ),
-      startY: productsY, theme: 'grid', headStyles: { fillColor: [41, 41, 41] },
+      startY: productsY,
+      theme: 'grid',
+      headStyles: { fillColor: [41, 41, 41] },
       styles: { fontSize: 8, cellPadding: 2, valign: 'middle' },
       columnStyles: {
-        0: { cellWidth: 10 },
-        4: { cellWidth: 40 },
-        5: { cellWidth: 'auto' },
+        0: { cellWidth: 8 },
+        4: { cellWidth: 15 },
+        5: { cellWidth: 35 },
+        6: { cellWidth: 'auto' }
       }
     });
 
@@ -244,7 +282,7 @@ export function AdminDashboard() {
               <div className="flex-1">
                 <div className="relative">
                   <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
-                  <Input placeholder="Search by RMA, Requester, or Serial No..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" />
+                  <Input placeholder="Search by RMA, Model, Serial, or Phone..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" />
                 </div>
               </div>
               <div className="flex items-center gap-4">
@@ -349,16 +387,13 @@ export function AdminDashboard() {
               ))}
             </div>
           </TabsContent>
-
           <TabsContent value="products" className="space-y-6">
             <div className="flex justify-between items-center">
               <h2 className="text-xl font-semibold text-white">Products</h2>
               <Button onClick={() => setShowCreateProduct(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Product</Button>
             </div>
-            {/* The grid is now more responsive and uses a smaller gap */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               {products.map((product) => (
-                // Card redesign starts here
                 <Card key={product.id} className="bg-gray-800 border-gray-700 text-white flex flex-col justify-between">
                   <CardHeader className="flex flex-row items-start justify-between pb-3">
                     <div>
@@ -392,7 +427,6 @@ export function AdminDashboard() {
               ))}
             </div>
           </TabsContent>
-
           <TabsContent value="companies" className="space-y-6">
             <div className="flex justify-between items-center">
               <h2 className="text-xl font-semibold text-white">Companies</h2>
@@ -440,12 +474,10 @@ export function AdminDashboard() {
         </Tabs>
       </main>
 
-      {/* Modals */}
       {showCreateEmployee && (<CreateEmployeeModal onClose={() => setShowCreateEmployee(false)} onSubmit={() => { setShowCreateEmployee(false); fetchEmployees(); }} />)}
       {showCreateProduct && (<CreateProductModal companies={companies} onClose={() => setShowCreateProduct(false)} onSubmit={() => { setShowCreateProduct(false); fetchProducts(); }} />)}
       {showCreateCompany && (<CreateCompanyModal onClose={() => setShowCreateCompany(false)} onSubmit={() => { setShowCreateCompany(false); fetchCompanies(); }} />)}
       {showCreateRequest && (<CreateServiceRequestModal onClose={() => setShowCreateRequest(false)} onSubmit={() => { setShowCreateRequest(false); fetchServiceRequests(); }} />)}
-
       {editingEmployee && (<EditEmployeeModal employee={editingEmployee} onClose={() => setEditingEmployee(null)} onSubmit={() => { setEditingEmployee(null); fetchEmployees(); }} />)}
       {editingProduct && (<EditProductModal product={editingProduct} companies={companies} onClose={() => setEditingProduct(null)} onSubmit={() => { setEditingProduct(null); fetchProducts(); }} />)}
       {editingCompany && (<EditCompanyModal company={editingCompany} onClose={() => setEditingCompany(null)} onSubmit={() => { setEditingCompany(null); fetchCompanies(); }} />)}

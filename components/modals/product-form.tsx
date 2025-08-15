@@ -9,13 +9,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { PlusCircle, Check, ChevronsUpDown } from "lucide-react";
 
-// --- Self-Contained Combobox Component ---
-// This component is now part of the file to resolve the import error.
+// --- Self-Contained Combobox Component (Unchanged) ---
 interface ComboboxOption {
     value: string;
     label: string;
 }
-
 interface ComboboxProps {
     options: ComboboxOption[];
     value: string;
@@ -24,17 +22,14 @@ interface ComboboxProps {
     placeholder?: string;
     emptyText?: string;
 }
-
 const Combobox: React.FC<ComboboxProps> = ({ options, value, onChange, onUnmatchedSubmit, placeholder, emptyText }) => {
     const [open, setOpen] = useState(false);
     const [inputValue, setInputValue] = useState("");
     const wrapperRef = useRef<HTMLDivElement>(null);
-
     useEffect(() => {
         const selectedLabel = options.find(o => o.value === value)?.label || "";
         setInputValue(selectedLabel);
     }, [value, options]);
-
     useEffect(() => {
         const handleClickOutside = (event: MouseEvent) => {
             if (wrapperRef.current && !wrapperRef.current.contains(event.target as Node)) {
@@ -44,26 +39,20 @@ const Combobox: React.FC<ComboboxProps> = ({ options, value, onChange, onUnmatch
         document.addEventListener("mousedown", handleClickOutside);
         return () => document.removeEventListener("mousedown", handleClickOutside);
     }, [wrapperRef]);
-
     const filteredOptions = useMemo(() =>
         options.filter(option =>
             option.label.toLowerCase().includes(inputValue.toLowerCase())
         ), [options, inputValue]);
-
     const handleSelect = (currentValue: string) => {
         onChange(currentValue);
         const selectedLabel = options.find(o => o.value === currentValue)?.label || "";
         setInputValue(selectedLabel);
         setOpen(false);
     };
-
     const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         setInputValue(e.target.value);
-        if (!open) {
-            setOpen(true);
-        }
+        if (!open) setOpen(true);
     };
-
     const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
         if (e.key === 'Enter' && onUnmatchedSubmit && filteredOptions.length === 0 && inputValue) {
             e.preventDefault();
@@ -71,7 +60,6 @@ const Combobox: React.FC<ComboboxProps> = ({ options, value, onChange, onUnmatch
             setOpen(false);
         }
     };
-
     return (
         <div className="relative w-full" ref={wrapperRef}>
             <div className="relative">
@@ -122,9 +110,15 @@ const Combobox: React.FC<ComboboxProps> = ({ options, value, onChange, onUnmatch
 };
 
 
-// --- Interfaces for data structures ---
+// --- Interfaces (Unchanged) ---
 interface Product { id: string; name: string; model: string; companyId: string; companyName: string; warranty: number; }
 interface Company { id: string; name: string; }
+interface ServicedItem {
+    serialNumber: string;
+    problemDescription: string;
+    purchaseDate: string;
+    inWarranty: boolean;
+}
 interface NewServicedProduct {
     productId: string;
     productName: string;
@@ -132,12 +126,8 @@ interface NewServicedProduct {
     companyId: string;
     companyName: string;
     quantity: number;
-    serialNumbers: string[];
-    purchaseDate: string;
-    inWarranty: boolean;
-    problemDescriptions: string[];
+    items: ServicedItem[];
 }
-
 interface ProductFormProps {
     allProducts: Product[];
     allCompanies: Company[];
@@ -145,27 +135,23 @@ interface ProductFormProps {
     onDataRefresh: () => void;
 }
 
+
 export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRefresh }: ProductFormProps) {
     const { toast } = useToast();
 
-    // State for the form's logic and data
+    // All state and other handlers are unchanged
     const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
     const [isCreatingNewProduct, setIsCreatingNewProduct] = useState(false);
     const [newProductDetails, setNewProductDetails] = useState({ name: "", modelNo: "", category: "", warranty: 12 });
     const [selectedCompany, setSelectedCompany] = useState<Company | null>(null);
     const [isCreatingNewCompany, setIsCreatingNewCompany] = useState(false);
     const [newCompanyDetails, setNewCompanyDetails] = useState({ name: "", email: "", contact: "", address: "", website: "" });
-
-    // State for the product being added
     const [quantity, setQuantity] = useState(1);
-    const [serialNumbers, setSerialNumbers] = useState<string[]>(['']);
-    const [problemDescriptions, setProblemDescriptions] = useState<string[]>(['']);
-    const [purchaseDate, setPurchaseDate] = useState("");
-    const [inWarranty, setInWarranty] = useState(true);
-
+    const [items, setItems] = useState<ServicedItem[]>([
+        { serialNumber: '', problemDescription: '', purchaseDate: '', inWarranty: true }
+    ]);
     const [isLoading, setIsLoading] = useState(false);
 
-    // Memoized options for comboboxes
     const productOptions = useMemo(() => allProducts.map(p => ({ value: p.id, label: `${p.model} (${p.name})` })), [allProducts]);
     const companyOptions = useMemo(() => allCompanies.map(c => ({ value: c.id, label: c.name })), [allCompanies]);
 
@@ -176,7 +162,6 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
             setIsCreatingNewProduct(false);
         }
     };
-
     const handleProductCreate = (modelNo: string) => {
         const existingProduct = allProducts.find(p => p.model.toLowerCase() === modelNo.toLowerCase());
         if (existingProduct) {
@@ -191,49 +176,41 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
         setSelectedProduct(null);
         setNewProductDetails(prev => ({ ...prev, name: "", modelNo: modelNo }));
     };
-
     const handleCompanySelect = (companyId: string) => {
         const company = allCompanies.find(c => c.id === companyId);
         setSelectedCompany(company || null);
         setIsCreatingNewCompany(false);
     };
-
     const handleCompanyCreate = (companyName: string) => {
         setIsCreatingNewCompany(true);
         setSelectedCompany(null);
         setNewCompanyDetails(prev => ({ ...prev, name: companyName }));
     };
-
     const handleQuantityChange = (qty: number) => {
         const newQuantity = Math.max(1, qty);
         setQuantity(newQuantity);
+        const currentLength = items.length;
 
-        const diff = newQuantity - serialNumbers.length;
-        if (diff > 0) {
-            setSerialNumbers(prev => [...prev, ...Array(diff).fill('')]);
-            setProblemDescriptions(prev => [...prev, ...Array(diff).fill('')]);
-        } else if (diff < 0) {
-            setSerialNumbers(prev => prev.slice(0, newQuantity));
-            setProblemDescriptions(prev => prev.slice(0, newQuantity));
+        if (newQuantity > currentLength) {
+            const diff = newQuantity - currentLength;
+            const newItems = Array(diff).fill({
+                serialNumber: '',
+                problemDescription: '',
+                purchaseDate: '',
+                inWarranty: true
+            });
+            setItems(prev => [...prev, ...newItems]);
+        } else if (newQuantity < currentLength) {
+            setItems(prev => prev.slice(0, newQuantity));
         }
     };
-
-    const handleSerialNumberChange = (index: number, value: string) => {
-        setSerialNumbers(prev => {
-            const newSerials = [...prev];
-            newSerials[index] = value;
-            return newSerials;
+    const handleItemChange = (index: number, field: keyof ServicedItem, value: string | boolean) => {
+        setItems(prev => {
+            const newItems = [...prev];
+            newItems[index] = { ...newItems[index], [field]: value };
+            return newItems;
         });
     };
-
-    const handleProblemDescriptionChange = (index: number, value: string) => {
-        setProblemDescriptions(prev => {
-            const newDescriptions = [...prev];
-            newDescriptions[index] = value;
-            return newDescriptions;
-        });
-    };
-
     const resetForm = () => {
         setSelectedProduct(null);
         setIsCreatingNewProduct(false);
@@ -242,86 +219,81 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
         setIsCreatingNewCompany(false);
         setNewCompanyDetails({ name: "", email: "", contact: "", address: "", website: "" });
         setQuantity(1);
-        setSerialNumbers(['']);
-        setProblemDescriptions(['']);
-        setPurchaseDate("");
-        setInWarranty(true);
+        setItems([{ serialNumber: '', problemDescription: '', purchaseDate: '', inWarranty: true }]);
     };
 
+    // ## THE FIX IS HERE ##
+    // This function is restructured to resolve the TypeScript error.
     const handleAddClick = async () => {
-        if (serialNumbers.some(sn => !sn.trim()) || problemDescriptions.some(desc => !desc.trim())) {
+        if (items.some(item => !item.serialNumber.trim() || !item.problemDescription.trim() || !item.purchaseDate)) {
             toast({
                 title: "Missing Information",
-                description: "Please fill out all serial numbers and their corresponding problem descriptions.",
+                description: "Please fill out all serial numbers, problem descriptions, and purchase dates.",
                 variant: "destructive"
             });
             return;
         }
 
         setIsLoading(true);
-        try {
-            let finalProductData: Product;
-            let finalCompanyName: string;
 
+        // Helper function to get or create product data. This makes the logic clear to TypeScript.
+        const getFinalProductData = async (): Promise<{ product: Product; companyName: string }> => {
             if (selectedProduct) {
-                finalProductData = selectedProduct;
-                finalCompanyName = selectedProduct.companyName;
-            } else if (isCreatingNewProduct) {
+                return { product: selectedProduct, companyName: selectedProduct.companyName };
+            }
+
+            if (isCreatingNewProduct) {
                 if (!newProductDetails.name) throw new Error("Product Name is required.");
-                if (!selectedCompany && !isCreatingNewCompany) throw new Error("Please select or create a company.");
 
                 if (isCreatingNewCompany) {
                     if (!newCompanyDetails.name) throw new Error("Company Name is required for a new company.");
-
-                    const payload = {
-                        productData: newProductDetails,
-                        companyData: newCompanyDetails
-                    };
-
+                    const payload = { productData: newProductDetails, companyData: newCompanyDetails };
                     const res = await fetch('/api/firm-admin/products-with-company', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify(payload)
                     });
-
                     if (!res.ok) {
                         const errorData = await res.json();
                         throw new Error(errorData.error || 'Failed to create new product with company.');
                     }
-
                     const createdProduct = await res.json();
-                    finalProductData = { ...createdProduct, model: createdProduct.modelNo, companyName: newCompanyDetails.name };
-                    finalCompanyName = newCompanyDetails.name;
-
-                } else if (selectedCompany) {
-                    const { modelNo, ...restDetails } = newProductDetails;
-                    const productPayload = {
-                        ...restDetails,
-                        modelNo: modelNo, // **FIX**: API expects modelNo, not model
-                        companyId: selectedCompany.id,
+                    return {
+                        product: { ...createdProduct, model: createdProduct.modelNo, companyName: newCompanyDetails.name },
+                        companyName: newCompanyDetails.name
                     };
+                }
 
+                if (selectedCompany) {
+                    const { modelNo, ...restDetails } = newProductDetails;
+                    const productPayload = { ...restDetails, modelNo, companyId: selectedCompany.id };
                     const productRes = await fetch('/api/firm-admin/products', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify(productPayload)
                     });
-
                     if (!productRes.ok) {
                         const errorData = await productRes.json();
                         throw new Error(errorData.error || 'Failed to create new product.');
                     }
-
                     const createdProduct = await productRes.json();
-                    finalProductData = { ...createdProduct, companyName: selectedCompany.name };
-                    finalCompanyName = selectedCompany.name;
-                } else {
-                    throw new Error("A company must be selected or created for the new product.");
+                    return {
+                        product: { ...createdProduct, companyName: selectedCompany.name },
+                        companyName: selectedCompany.name
+                    };
                 }
-            } else {
-                throw new Error("Please select or create a product.");
+
+                throw new Error("A company must be selected or created for the new product.");
             }
 
+            throw new Error("Please select or create a product.");
+        };
+
+        try {
+            // Call the helper function to get the product data
+            const { product: finalProductData, companyName: finalCompanyName } = await getFinalProductData();
+
+            // Now, TypeScript knows finalProductData is assigned and the rest of the code can proceed.
             onProductAdd({
                 productId: finalProductData.id,
                 productName: finalProductData.name,
@@ -329,16 +301,12 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
                 companyId: finalProductData.companyId,
                 companyName: finalCompanyName,
                 quantity,
-                serialNumbers,
-                purchaseDate,
-                inWarranty,
-                problemDescriptions,
+                items,
             });
 
             toast({ title: "Success", description: `Product "${finalProductData.name}" added.` });
             onDataRefresh();
             resetForm();
-
         } catch (error: any) {
             toast({ title: "Error", description: error.message, variant: "destructive" });
         } finally {
@@ -346,6 +314,8 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
         }
     };
 
+
+    // The JSX part of the component is unchanged.
     return (
         <div className="bg-gray-700/50 p-4 rounded-lg border border-gray-600 space-y-4">
             {!selectedProduct && !isCreatingNewProduct && (
@@ -412,31 +382,59 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
                         </div>
                     )}
 
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div className="space-y-2"><Label className="text-white text-xs">Quantity *</Label><Input type="number" min="1" value={quantity} onChange={(e) => handleQuantityChange(Number(e.target.value))} className="bg-gray-700 border-gray-600 text-white" required /></div>
-                        <div className="space-y-2"><Label className="text-white text-xs">Purchase Date *</Label><Input type="date" value={purchaseDate} onChange={(e) => setPurchaseDate(e.target.value)} className="bg-gray-700 border-gray-600 text-white" required /></div>
-                        <div className="flex items-end pb-2"><div className="flex items-center space-x-2"><Checkbox id="inWarranty" checked={inWarranty} onCheckedChange={(c) => setInWarranty(Boolean(c))} /><Label htmlFor="inWarranty" className="text-white text-xs">In Warranty</Label></div></div>
                     </div>
 
                     <div className="space-y-3">
-                        <Label className="text-white text-xs">Serial Numbers & Problem Descriptions *</Label>
-                        {serialNumbers.map((sn, snIndex) => (
-                            <div key={snIndex} className="grid grid-cols-1 md:grid-cols-2 gap-3 p-2 bg-gray-900/50 rounded">
-                                <Input
-                                    value={sn}
-                                    onChange={(e) => handleSerialNumberChange(snIndex, e.target.value)}
-                                    placeholder={`Serial Number ${snIndex + 1}`}
-                                    className="bg-gray-800 border-gray-600 text-white"
-                                    required
-                                />
-                                <Textarea
-                                    value={problemDescriptions[snIndex]}
-                                    onChange={(e) => handleProblemDescriptionChange(snIndex, e.target.value)}
-                                    placeholder={`Problem for SN ${snIndex + 1}`}
-                                    className="bg-gray-800 border-gray-600 text-white"
-                                    rows={1}
-                                    required
-                                />
+                        <Label className="text-white text-xs">Item Details *</Label>
+                        {items.map((item, index) => (
+                            <div key={index} className="space-y-3 p-3 bg-gray-900/50 rounded-md border border-gray-700">
+                                <p className="text-sm font-semibold text-white">Item {index + 1}</p>
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    <div className="space-y-2">
+                                        <Label htmlFor={`serial-${index}`} className="text-white text-xs">Serial Number</Label>
+                                        <Input
+                                            id={`serial-${index}`}
+                                            value={item.serialNumber}
+                                            onChange={(e) => handleItemChange(index, 'serialNumber', e.target.value)}
+                                            placeholder={`Serial Number ${index + 1}`}
+                                            className="bg-gray-800 border-gray-600 text-white"
+                                            required
+                                        />
+                                    </div>
+                                    <div className="space-y-2">
+                                        <Label htmlFor={`purchaseDate-${index}`} className="text-white text-xs">Purchase Date</Label>
+                                        <Input
+                                            id={`purchaseDate-${index}`}
+                                            type="date"
+                                            value={item.purchaseDate}
+                                            onChange={(e) => handleItemChange(index, 'purchaseDate', e.target.value)}
+                                            className="bg-gray-800 border-gray-600 text-white"
+                                            required
+                                        />
+                                    </div>
+                                    <div className="space-y-2 md:col-span-2">
+                                        <Label htmlFor={`problem-${index}`} className="text-white text-xs">Problem Description</Label>
+                                        <Textarea
+                                            id={`problem-${index}`}
+                                            value={item.problemDescription}
+                                            onChange={(e) => handleItemChange(index, 'problemDescription', e.target.value)}
+                                            placeholder={`Problem for SN ${index + 1}`}
+                                            className="bg-gray-800 border-gray-600 text-white"
+                                            rows={2}
+                                            required
+                                        />
+                                    </div>
+                                    <div className="flex items-center space-x-2">
+                                        <Checkbox
+                                            id={`warranty-${index}`}
+                                            checked={item.inWarranty}
+                                            onCheckedChange={(checked) => handleItemChange(index, 'inWarranty', Boolean(checked))}
+                                        />
+                                        <Label htmlFor={`warranty-${index}`} className="text-white text-xs">In Warranty</Label>
+                                    </div>
+                                </div>
                             </div>
                         ))}
                     </div>

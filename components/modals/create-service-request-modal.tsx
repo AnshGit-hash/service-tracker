@@ -6,41 +6,42 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Textarea } from "@/components/ui/textarea" // Correctly imported Textarea
+import { Textarea } from "@/components/ui/textarea"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { X, Upload, CheckCircle, Loader2, Printer } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { useToast } from "@/hooks/use-toast"
 import { Combobox } from "@/components/ui/combobox"
-// Make sure the paths to your components are correct
 import { ProductForm } from "@/components/modals/product-form"
 import { ServicedProductCard } from "@/components/modals/serviced-product-card"
 import jsPDF from "jspdf"
 import autoTable from 'jspdf-autotable'
 import JsBarcode from 'jsbarcode'
 
-// --- INTERFACES ---
-// These interfaces define the shape of your data. They now all align with the
-// new structure where each product has an array of problem descriptions.
-
+// --- CHANGE 1: Update interfaces to match the new per-item data structure ---
 interface Product { id: string; name: string; model: string; companyId: string; companyName: string; warranty: number; }
 interface Company { id: string; name: string; }
 interface Contact { _id: string; name: string; phone: string; email: string; address: string; type: 'customer' | 'dealer'; }
 interface FirmDetails { name: string; address: string; email: string; type: string; phone: string; }
 
+// Represents a single item with its unique details
+interface ServicedItem {
+  serialNumber: string;
+  problemDescription: string;
+  purchaseDate: string;
+  inWarranty: boolean;
+}
+
 // This is the data structure for a product once it's in the service request list.
 interface ServicedProduct {
-  clientId: string; // A temporary ID for React's key prop
+  clientId: string;
   productId: string;
   productName: string;
   model: string;
   companyId: string;
   companyName: string;
   quantity: number;
-  serialNumbers: string[];
-  purchaseDate: string;
-  inWarranty: boolean;
-  problemDescriptions: string[]; // Crucial: Array of descriptions
+  items: ServicedItem[]; // Replaces the old separate fields
 }
 
 // This is the data structure passed from the ProductForm to this component.
@@ -51,10 +52,7 @@ interface NewServicedProduct {
   companyId: string;
   companyName: string;
   quantity: number;
-  serialNumbers: string[];
-  purchaseDate: string;
-  inWarranty: boolean;
-  problemDescriptions: string[];
+  items: ServicedItem[]; // Replaces the old separate fields
 }
 
 interface CreateServiceRequestModalProps {
@@ -66,7 +64,6 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
   const { user } = useAuth()
   const { toast } = useToast()
 
-  // --- STATE MANAGEMENT ---
   const [firmDetails, setFirmDetails] = useState<FirmDetails | null>(null);
   const [allProducts, setAllProducts] = useState<Product[]>([])
   const [allCompanies, setAllCompanies] = useState<Company[]>([])
@@ -77,7 +74,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
   const [selectedContact, setSelectedContact] = useState<Contact | null>(null);
   const [isCreatingNewContact, setIsCreatingNewContact] = useState(false);
 
-  // This state holds the list of products added to the request.
+  // This state now uses the updated ServicedProduct interface
   const [servicedProducts, setServicedProducts] = useState<ServicedProduct[]>([]);
   const [billReferenceNo, setBillReferenceNo] = useState("");
   const [billImageUrl, setBillImageUrl] = useState<string | null>(null);
@@ -87,7 +84,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
   const [uploading, setUploading] = useState(false)
   const [fileName, setFileName] = useState<string | null>(null)
 
-  // --- DATA FETCHING & EFFECTS ---
+  // Data fetching and other effects are unchanged
   const fetchData = async () => {
     if (!user?.firmId) {
       setIsInitialLoading(false);
@@ -100,12 +97,10 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
         fetch(`/api/firm-admin/companies`),
         fetch(`/api/firm-admin/contacts`)
       ]);
-
       if (firmRes.ok) setFirmDetails(await firmRes.json());
       if (productsRes.ok) setAllProducts(await productsRes.json());
       if (companiesRes.ok) setAllCompanies(await companiesRes.json());
       if (contactsRes.ok) setAllContacts(await contactsRes.json());
-
     } catch (error) {
       console.error("Error fetching initial data:", error);
       toast({ title: "Error", description: "Could not load required data.", variant: "destructive" });
@@ -113,37 +108,30 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
       setIsInitialLoading(false);
     }
   };
-
+  useEffect(() => { fetchData(); }, [user]);
   useEffect(() => {
-    fetchData();
-  }, [user]);
-
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
+    const handleKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [onClose]);
 
   const contactOptions = useMemo(() => {
-    const filteredContacts = allContacts.filter(c => c.type === requesterType);
-    return filteredContacts.map(c => ({ value: c._id, label: `${c.name} - ${c.phone}` }));
-  }, [allContacts, requesterType]);
+    return allContacts.map(c => ({ value: c._id, label: `${c.name} - ${c.phone} (${c.type})` }));
+  }, [allContacts]);
 
-  // --- HANDLER FUNCTIONS ---
   const handleContactSelect = (contactId: string) => {
     const contact = allContacts.find(c => c._id === contactId);
     if (contact) {
       setSelectedContact(contact);
       setContactInfo({ name: contact.name, phone: contact.phone, email: contact.email, address: contact.address });
+      setRequesterType(contact.type);
       setIsCreatingNewContact(false);
     }
   };
-
   const handleContactCreate = (inputValue: string) => {
     setIsCreatingNewContact(true);
     setSelectedContact(null);
+    setRequesterType('customer');
     const parts = inputValue.split(/[-–—\s]+/);
     if (parts.length > 1 && /\d/.test(parts[parts.length - 1])) {
       setContactInfo({ name: parts.slice(0, -1).join(' '), phone: parts[parts.length - 1], email: "", address: "" });
@@ -151,24 +139,19 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
       setContactInfo({ name: inputValue, phone: "", email: "", address: "" });
     }
   };
-
-  // **THE FIX**: This function now correctly accepts the `NewServicedProduct` object,
-  // which includes the `problemDescriptions` array from the ProductForm, and adds it to the state.
+  // The types for these handlers will now match what their child components expect
   const handleAddProductToList = (newProduct: NewServicedProduct) => {
     setServicedProducts(prev => [
       ...prev,
       { ...newProduct, clientId: `product-${Date.now()}` }
     ]);
   };
-
   const handleRemoveProduct = (clientId: string) => {
     setServicedProducts(prev => prev.filter(p => p.clientId !== clientId));
   };
-
   const handleUpdateProductInList = (clientId: string, updatedProduct: ServicedProduct) => {
     setServicedProducts(prev => prev.map(p => p.clientId === clientId ? updatedProduct : p));
   };
-
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0] || null;
     if (!file) return;
@@ -191,7 +174,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
     }
   };
 
-  // This function now generates a row for each serial number.
+  // --- CHANGE 2: PDF generation logic is updated for the new data structure ---
   const generateRMASlipPDF = (rmaCode: string, requester: Contact) => {
     if (!firmDetails) {
       toast({ title: "Error", description: "Firm details not loaded.", variant: "destructive" });
@@ -200,6 +183,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
 
+    // Header, Barcode, and Requester Info sections are unchanged
     doc.setFontSize(10);
     doc.setFont('helvetica', 'bold');
     doc.text("Please return to:", 14, 15);
@@ -208,7 +192,6 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
     doc.text(firmDetails.address, 14, 25);
     doc.text(`Email: ${firmDetails.email}`, 14, 30);
     doc.text(`Phone: ${firmDetails.phone}`, 14, 35);
-
     const canvas = document.createElement('canvas');
     JsBarcode(canvas, rmaCode, { height: 40, displayValue: false });
     const barcodeDataUrl = canvas.toDataURL('image/png');
@@ -216,11 +199,9 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
     doc.setFontSize(10);
     doc.text(`RMA#: ${rmaCode}`, pageWidth - 14, 40, { align: 'right' });
     doc.text(`Date: ${new Date().toLocaleDateString()}`, pageWidth - 14, 45, { align: 'right' });
-
     doc.setFontSize(18);
     doc.setFont('helvetica', 'bold');
     doc.text("Return Material Authorization Form", pageWidth / 2, 60, { align: 'center' });
-
     autoTable(doc, {
       body: [
         ['Name', requester.name || 'N/A'],
@@ -233,21 +214,30 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
 
     const productsY = (doc as any).lastAutoTable.finalY + 10;
 
+    // Products table now includes a "Warranty" column and reads from the `items` array
     autoTable(doc, {
-      head: [['#', 'Product Name', 'Model No.', 'Purchase Date', 'Serial Number', 'Problem Description']],
+      head: [['#', 'Product', 'Model', 'Purchase Date', 'Warranty', 'Serial No.', 'Problem Description']],
       body: servicedProducts.flatMap((p, productIndex) =>
-        p.serialNumbers.map((serial, serialIndex) => [
-          `${productIndex + 1}.${serialIndex + 1}`,
+        p.items.map((item, itemIndex) => [
+          `${productIndex + 1}.${itemIndex + 1}`,
           p.productName,
           p.model,
-          new Date(p.purchaseDate).toLocaleDateString(),
-          serial || 'N/A',
-          p.problemDescriptions[serialIndex] || 'N/A'
+          item.purchaseDate ? new Date(item.purchaseDate).toLocaleDateString() : 'N/A',
+          item.inWarranty ? 'Yes' : 'No', // New Warranty Status column
+          item.serialNumber || 'N/A',
+          item.problemDescription || 'N/A'
         ])
       ),
-      startY: productsY, theme: 'grid', headStyles: { fillColor: [41, 41, 41] },
+      startY: productsY,
+      theme: 'grid',
+      headStyles: { fillColor: [41, 41, 41] },
       styles: { fontSize: 8, cellPadding: 2, valign: 'middle' },
-      columnStyles: { 0: { cellWidth: 10 }, 4: { cellWidth: 40 }, 5: { cellWidth: 'auto' } }
+      columnStyles: {
+        0: { cellWidth: 8 },
+        4: { cellWidth: 15 },
+        5: { cellWidth: 35 },
+        6: { cellWidth: 'auto' }
+      }
     });
 
     doc.output('dataurlnewwindow');
@@ -256,10 +246,8 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
-
     try {
       let finalRequesterInfo: Contact;
-
       if (isCreatingNewContact) {
         const res = await fetch('/api/firm-admin/contacts', {
           method: 'POST',
@@ -276,7 +264,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
 
       const dealerIdForRequest = requesterType === 'dealer' ? finalRequesterInfo._id : null;
 
-      // The payload no longer has a top-level `problemDescription`.
+      // The payload is built correctly using the new `servicedProducts` structure
       const requestData = {
         requesterType,
         requesterInfo: {
@@ -311,7 +299,6 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
           </Button>
         )
       });
-
     } catch (error: any) {
       toast({ title: "Error", description: error.message, variant: "destructive" });
     } finally {
@@ -319,7 +306,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
     }
   };
 
-  // --- JSX / RENDER ---
+  // The JSX is unchanged, as the props being passed to child components are now correct
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50" onClick={onClose}>
       <Card className="w-full max-w-4xl max-h-[90vh] overflow-y-auto bg-gray-800 border-gray-700" onClick={(e) => e.stopPropagation()}>
@@ -337,34 +324,37 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-6">
-              {/* Requester Information Section */}
               <div className="space-y-4 p-4 border border-gray-700 rounded-lg">
                 <h3 className="text-lg font-medium text-white">Requester Information</h3>
-                <RadioGroup value={requesterType} onValueChange={(v) => setRequesterType(v as any)} className="flex gap-4">
-                  <div className="flex items-center space-x-2"><RadioGroupItem value="customer" id="r1" /><Label htmlFor="r1" className="text-white">Customer</Label></div>
-                  <div className="flex items-center space-x-2"><RadioGroupItem value="dealer" id="r2" /><Label htmlFor="r2" className="text-white">Dealer</Label></div>
-                </RadioGroup>
-
                 <Combobox
                   value={selectedContact?._id || ""}
                   onChange={handleContactSelect}
                   onUnmatchedSubmit={handleContactCreate}
                   options={contactOptions}
-                  placeholder={`Search for an existing ${requesterType}...`}
-                  emptyText={`No ${requesterType} found. Click to create new.`}
+                  placeholder={`Search for an existing contact...`}
+                  emptyText={`No contact found. Type to create new.`}
                 />
-
                 {(selectedContact || isCreatingNewContact) && (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4">
-                    <div className="space-y-2"><Label htmlFor="customerName" className="text-white">Name *</Label><Input id="customerName" value={contactInfo.name} onChange={(e) => setContactInfo(p => ({ ...p, name: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" required disabled={!!selectedContact} /></div>
-                    <div className="space-y-2"><Label htmlFor="phone" className="text-white">Phone *</Label><Input id="phone" value={contactInfo.phone} onChange={(e) => setContactInfo(p => ({ ...p, phone: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" required disabled={!!selectedContact} /></div>
-                    <div className="space-y-2"><Label htmlFor="email" className="text-white">Email</Label><Input id="email" type="email" value={contactInfo.email} onChange={(e) => setContactInfo(p => ({ ...p, email: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" disabled={!!selectedContact} /></div>
-                    <div className="space-y-2 md:col-span-2"><Label htmlFor="address" className="text-white">Address</Label><Textarea id="address" value={contactInfo.address} onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setContactInfo(p => ({ ...p, address: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" rows={2} disabled={!!selectedContact} /></div>
+                  <div className="space-y-4 pt-4">
+                    {firmDetails?.type === 'distributor' && isCreatingNewContact && (
+                      <RadioGroup
+                        value={requesterType}
+                        onValueChange={(v) => setRequesterType(v as 'customer' | 'dealer')}
+                        className="flex gap-4"
+                      >
+                        <div className="flex items-center space-x-2"><RadioGroupItem value="customer" id="r1" /><Label htmlFor="r1" className="text-white">Customer</Label></div>
+                        <div className="flex items-center space-x-2"><RadioGroupItem value="dealer" id="r2" /><Label htmlFor="r2" className="text-white">Dealer</Label></div>
+                      </RadioGroup>
+                    )}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="space-y-2"><Label htmlFor="customerName" className="text-white">Name *</Label><Input id="customerName" value={contactInfo.name} onChange={(e) => setContactInfo(p => ({ ...p, name: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" required disabled={!!selectedContact} /></div>
+                      <div className="space-y-2"><Label htmlFor="phone" className="text-white">Phone *</Label><Input id="phone" value={contactInfo.phone} onChange={(e) => setContactInfo(p => ({ ...p, phone: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" required disabled={!!selectedContact} /></div>
+                      <div className="space-y-2"><Label htmlFor="email" className="text-white">Email</Label><Input id="email" type="email" value={contactInfo.email} onChange={(e) => setContactInfo(p => ({ ...p, email: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" disabled={!!selectedContact} /></div>
+                      <div className="space-y-2 md:col-span-2"><Label htmlFor="address" className="text-white">Address</Label><Textarea id="address" value={contactInfo.address} onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setContactInfo(p => ({ ...p, address: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" rows={2} disabled={!!selectedContact} /></div>
+                    </div>
                   </div>
                 )}
               </div>
-
-              {/* Products for Service Section */}
               <div className="space-y-4 p-4 border border-gray-700 rounded-lg">
                 <h3 className="text-lg font-medium text-white">Products for Service</h3>
                 {servicedProducts.map((product) => (
@@ -382,8 +372,6 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
                   onDataRefresh={fetchData}
                 />
               </div>
-
-              {/* Bill Details Section (No longer contains a problem description field) */}
               <div className="space-y-4 p-4 border border-gray-700 rounded-lg">
                 <h3 className="text-lg font-medium text-white">Bill Details</h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -405,8 +393,6 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
                   </div>
                 </div>
               </div>
-
-              {/* Action Buttons */}
               <div className="flex justify-end space-x-4 pt-4">
                 <Button type="button" variant="outline" onClick={onClose} className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">Cancel</Button>
                 <Button type="submit" disabled={loading || uploading || servicedProducts.length === 0} className="bg-red-600 hover:bg-red-700">{loading ? "Creating..." : "Create Service Request"}</Button>

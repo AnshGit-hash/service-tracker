@@ -29,11 +29,9 @@ export async function GET(request: NextRequest) {
 
     try {
         const { db } = await connectToDatabase();
-
         const requests = await db.collection('serviceRequests').aggregate([
             { $match: { firmId: new ObjectId(firmId as string) } },
             { $sort: { createdAt: -1 } },
-            // Joins for various details
             { $lookup: { from: 'users', localField: 'createdByUserId', foreignField: '_id', as: 'creatorDetails' } },
             { $unwind: { path: "$creatorDetails", preserveNullAndEmptyArrays: true } },
             { $unwind: { path: "$statusUpdates", preserveNullAndEmptyArrays: true } },
@@ -41,8 +39,6 @@ export async function GET(request: NextRequest) {
             { $unwind: { path: "$updaterDetails", preserveNullAndEmptyArrays: true } },
             { $lookup: { from: 'users', localField: 'statusUpdates.editedByUserId', foreignField: '_id', as: 'editorDetails' } },
             { $unwind: { path: "$editorDetails", preserveNullAndEmptyArrays: true } },
-            { $lookup: { from: 'dealers', localField: 'requesterInfo.dealerId', foreignField: '_id', as: 'dealerDetails' } },
-            { $unwind: { path: "$dealerDetails", preserveNullAndEmptyArrays: true } },
             { $unwind: { path: "$servicedProducts", preserveNullAndEmptyArrays: true } },
             { $lookup: { from: 'products', localField: 'servicedProducts.productId', foreignField: '_id', as: 'productInfo' } },
             { $unwind: { path: "$productInfo", preserveNullAndEmptyArrays: true } },
@@ -53,7 +49,6 @@ export async function GET(request: NextRequest) {
                     _id: '$_id',
                     doc: { $first: '$$ROOT' },
                     creatorDetails: { $first: '$creatorDetails' },
-                    dealerDetails: { $first: '$dealerDetails' },
                     statusUpdates: {
                         $addToSet: {
                             _id: '$statusUpdates._id', status: '$statusUpdates.status', updatedAt: '$statusUpdates.updatedAt',
@@ -61,7 +56,6 @@ export async function GET(request: NextRequest) {
                             editedAt: '$statusUpdates.editedAt', editedBy: { $ifNull: ['$editorDetails.name', null] }
                         }
                     },
-                    // --- CHANGE 1: Group serviced products with their problem descriptions ---
                     servicedProducts: {
                         $addToSet: {
                             $cond: {
@@ -74,10 +68,7 @@ export async function GET(request: NextRequest) {
                                     companyId: { $toString: '$companyInfo._id' },
                                     companyName: '$companyInfo.name',
                                     quantity: '$servicedProducts.quantity',
-                                    serialNumbers: '$servicedProducts.serialNumbers',
-                                    purchaseDate: '$servicedProducts.purchaseDate',
-                                    inWarranty: '$servicedProducts.inWarranty',
-                                    problemDescriptions: '$servicedProducts.problemDescriptions' // Add this line
+                                    items: '$servicedProducts.items'
                                 }
                             }
                         }
@@ -89,24 +80,14 @@ export async function GET(request: NextRequest) {
                     _id: 0,
                     id: { $toString: '$_id' },
                     rmaCode: '$doc.rmaCode',
-                    requesterType: { $ifNull: ['$doc.requesterType', 'customer'] },
+                    requesterType: '$doc.requesterType',
                     requesterInfo: {
-                        $cond: {
-                            if: { $eq: [{ $ifNull: ['$doc.requesterType', 'customer'] }, 'dealer'] },
-                            then: {
-                                dealerId: { $toString: '$doc.requesterInfo.dealerId' },
-                                name: '$doc.requesterInfo.name',
-                                phone: '$doc.requesterInfo.phone',
-                                address: '$doc.requesterInfo.address',
-                                email: '$doc.requesterInfo.email',
-                            },
-                            else: {
-                                name: { $ifNull: ['$doc.requesterInfo.name', null] },
-                                phone: { $ifNull: ['$doc.requesterInfo.phone', null] },
-                                address: { $ifNull: ['$doc.requesterInfo.address', null] },
-                                email: { $ifNull: ['$doc.requesterInfo.email', null] }
-                            }
-                        }
+                        name: '$doc.requesterInfo.name',
+                        phone: '$doc.requesterInfo.phone',
+                        address: '$doc.requesterInfo.address',
+                        email: '$doc.requesterInfo.email',
+                        dealerId: { $toString: '$doc.requesterInfo.dealerId' },
+                        contactId: { $toString: '$doc.requesterInfo.contactId' }
                     },
                     servicedProducts: {
                         $filter: {
@@ -115,11 +96,9 @@ export async function GET(request: NextRequest) {
                             cond: { $ne: ["$$item", null] }
                         }
                     },
-                    // --- CHANGE 2: Remove the old top-level problemDescription field ---
-                    // problemDescription: '$doc.problemDescription', 
                     billReferenceNo: '$doc.billReferenceNo',
                     billImage: '$doc.billImageUrl',
-                    status: '$doc.status', // Simplified status projection
+                    status: '$doc.status',
                     statusUpdates: {
                         $map: {
                             input: '$statusUpdates', as: 'update', in: {
@@ -135,9 +114,7 @@ export async function GET(request: NextRequest) {
                 }
             }
         ]).toArray();
-
         return NextResponse.json(requests);
-
     } catch (err) {
         console.error("Failed to fetch service requests:", err);
         return NextResponse.json({ error: "An internal server error occurred while fetching requests." }, { status: 500 });
@@ -153,52 +130,48 @@ export async function POST(request: NextRequest) {
 
     try {
         const body = await request.json();
-        // --- CHANGE 3: Remove `problemDescription` from destructuring ---
-        const {
-            requesterType,
-            requesterInfo,
-            servicedProducts,
-            // problemDescription, // Removed
-            billReferenceNo,
-            billImageUrl,
-        } = body;
+        const { requesterType, requesterInfo, servicedProducts, billReferenceNo, billImageUrl } = body;
 
-        // --- CHANGE 4: Update validation ---
         if (!requesterType || !requesterInfo || !servicedProducts || servicedProducts.length === 0) {
             return NextResponse.json({ error: "Missing required fields for service request." }, { status: 400 });
-        }
-        // Optional: Add deeper validation for the contents of servicedProducts
-        for (const p of servicedProducts) {
-            if (!p.productId || !p.problemDescriptions || p.problemDescriptions.length !== p.quantity) {
-                return NextResponse.json({ error: "Invalid serviced product data. Each product must have descriptions matching its quantity." }, { status: 400 });
-            }
         }
 
         const { db } = await connectToDatabase();
         const rmaCode = `${new Date().getFullYear()}-${new ObjectId().toString().slice(-6).toUpperCase()}`;
 
-        const finalRequesterInfo = { ...requesterInfo };
-        if (requesterType === 'dealer' && requesterInfo.dealerId) {
-            finalRequesterInfo.dealerId = new ObjectId(requesterInfo.dealerId);
-        }
+        const finalRequesterInfo = {
+            name: requesterInfo.name,
+            phone: requesterInfo.phone,
+            email: requesterInfo.email,
+            address: requesterInfo.address,
+            contactId: new ObjectId(requesterInfo.dealerId), // The dealerId from the form IS the contactId
+            dealerId: requesterType === 'dealer' ? new ObjectId(requesterInfo.dealerId) : null,
+        };
 
-        // --- CHANGE 5: Remove `problemDescription` from the new request object ---
         const newServiceRequest = {
             requesterType,
             requesterInfo: finalRequesterInfo,
             firmId: new ObjectId(firmId as string),
             rmaCode,
             status: 'in_for_service',
-            // problemDescription, // Removed
             billReferenceNo: billReferenceNo || null,
             billImage: billImageUrl || null,
             createdByUserId: new ObjectId(userId as string),
             createdAt: new Date(),
             updatedAt: new Date(),
             servicedProducts: servicedProducts.map((p: any) => ({
-                ...p, // This will include the `problemDescriptions` array
                 productId: new ObjectId(p.productId),
-                purchaseDate: p.purchaseDate ? new Date(p.purchaseDate) : null,
+                productName: p.productName,
+                model: p.model,
+                companyId: new ObjectId(p.companyId),
+                companyName: p.companyName,
+                quantity: p.quantity,
+                items: p.items.map((item: any) => ({
+                    serialNumber: item.serialNumber,
+                    problemDescription: item.problemDescription,
+                    purchaseDate: item.purchaseDate ? new Date(item.purchaseDate) : null,
+                    inWarranty: item.inWarranty,
+                })),
             })),
             statusUpdates: [{
                 _id: new ObjectId(),
@@ -211,7 +184,6 @@ export async function POST(request: NextRequest) {
 
         const result = await db.collection('serviceRequests').insertOne(newServiceRequest);
         const createdRequest = { id: result.insertedId.toString(), rmaCode: newServiceRequest.rmaCode };
-
         return NextResponse.json(createdRequest, { status: 201 });
 
     } catch (err) {
