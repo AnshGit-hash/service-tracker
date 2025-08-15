@@ -3,7 +3,6 @@ import { ObjectId, WithId, Document } from "mongodb";
 import { verifyJwtToken } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/mongodb";
 
-// **FIXED**: Simplified the interfaces by removing 'extends Document' to avoid type conflicts.
 interface Contact {
     _id: ObjectId;
     name: string;
@@ -17,10 +16,8 @@ interface Contact {
 interface Firm {
     _id: ObjectId;
     contacts?: Contact[];
-    // You can add other firm properties here if needed for type safety
     name: string; 
 }
-
 
 async function verifyUser(request: NextRequest) {
     const tokenCookie = request.cookies.get("token");
@@ -95,7 +92,7 @@ export async function POST(request: NextRequest) {
         const firmCollection = db.collection<Firm>('firms');
         const result = await firmCollection.updateOne(
             { _id: new ObjectId(firmId as string) },
-            { $push: { contacts: newContact as any } } // Using 'as any' here is a safe way to bypass this specific TS error
+            { $push: { contacts: newContact as any } }
         );
 
         if (result.modifiedCount === 0) {
@@ -106,6 +103,57 @@ export async function POST(request: NextRequest) {
 
     } catch (err: any) {
         console.error("Failed to create contact:", err);
+        return NextResponse.json({ error: err.message || "An internal server error occurred." }, { status: 500 });
+    }
+}
+
+/**
+ * PUT handler to update an existing contact within the user's firm.
+ */
+export async function PUT(request: NextRequest) {
+    const { decodedToken, error } = await verifyUser(request);
+    if (error) { return error; }
+
+    const firmId = decodedToken.firmId;
+
+    try {
+        const updateData = await request.json();
+        const { contactId, name, phone, email, address, type } = updateData;
+
+        if (!contactId) {
+            return NextResponse.json({ error: "Contact ID is required for an update." }, { status: 400 });
+        }
+
+        const { db } = await connectToDatabase();
+        const firmCollection = db.collection<Firm>('firms');
+
+        // This query finds the firm and the specific contact within the contacts array.
+        // The positional `$` operator is then used in the `$set` stage to update the correct element.
+        const result = await firmCollection.updateOne(
+            { 
+                _id: new ObjectId(firmId as string), 
+                "contacts._id": new ObjectId(contactId) 
+            },
+            { 
+                $set: {
+                    "contacts.$.name": name,
+                    "contacts.$.phone": phone,
+                    "contacts.$.email": email,
+                    "contacts.$.address": address,
+                    "contacts.$.type": type,
+                }
+            }
+        );
+
+        if (result.modifiedCount === 0) {
+            // This can happen if the contactId doesn't exist or if the data sent was identical to the existing data.
+            return NextResponse.json({ message: "No changes were made to the contact." }, { status: 200 });
+        }
+
+        return NextResponse.json({ message: "Contact updated successfully." }, { status: 200 });
+
+    } catch (err: any) {
+        console.error("Failed to update contact:", err);
         return NextResponse.json({ error: err.message || "An internal server error occurred." }, { status: 500 });
     }
 }

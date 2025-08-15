@@ -22,73 +22,38 @@ import jsPDF from "jspdf"
 import autoTable from 'jspdf-autotable'
 import JsBarcode from 'jsbarcode'
 
-// --- INTERFACES (Consistent across all components) ---
+// --- Interfaces ---
 interface Product { id: string; name: string; model: string; companyId: string; companyName: string; category: string; warranty: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
 interface FirmDetails { name: string; address: string; email: string; type: string; phone: string; }
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
-
-interface StatusUpdate {
-  id: string;
-  status: string;
-  updatedAt: string;
-  updatedBy: string;
-  details: Record<string, any>;
-  editedAt?: string;
-  editedBy?: string;
-}
-
-interface ServicedProduct {
-  productId: string;
-  productName: string;
-  model: string;
-  companyId: string;
-  companyName: string;
-  quantity: number;
-  serialNumbers: string[];
-  purchaseDate: string;
-  inWarranty: boolean;
-  problemDescriptions: string[];
-}
-
-interface ServiceRequest {
-  id: string;
-  rmaCode: string;
-  requesterType: 'customer' | 'dealer';
-  requesterInfo: { name?: string; phone?: string; address?: string; dealerId?: string; email?: string; };
-  servicedProducts: ServicedProduct[];
-  status: ServiceStatus;
-  statusUpdates: StatusUpdate[];
-  billImage?: string | null;
-  billReferenceNo?: string | null;
-  createdAt: string;
-  updatedAt: string;
-  createdBy: string;
-}
+interface StatusUpdate { id: string; status: string; updatedAt: string; updatedBy: string; details: Record<string, any>; editedAt?: string; editedBy?: string; }
+interface ServicedItem { serialNumber: string; problemDescription: string; purchaseDate: string; inWarranty: boolean; }
+interface ServicedProduct { productId: string; productName: string; model: string; companyId: string; companyName: string; quantity: number; items: ServicedItem[]; }
+interface ServiceRequest { id: string; rmaCode: string; requesterType: 'customer' | 'dealer'; requesterInfo: { name?: string; phone?: string; address?: string; dealerId?: string; email?: string; }; servicedProducts: ServicedProduct[]; status: ServiceStatus; statusUpdates: StatusUpdate[]; billImage?: string | null; billReferenceNo?: string | null; createdAt: string; updatedAt: string; createdBy: string; }
 
 const statusLabels: Record<ServiceStatus, string> = { in_for_service: "In for Service", gone_for_service: "Gone for Service", in_house_repair: "In House Repair", same_day_replacement: "Same Day Replacement", back_from_service: "Back from Service", rejected_for_service: "Rejected for Service", closed: "Closed", };
 const statusColors: Record<ServiceStatus, string> = { in_for_service: "bg-blue-600", gone_for_service: "bg-yellow-600", in_house_repair: "bg-purple-600", same_day_replacement: "bg-green-600", back_from_service: "bg-emerald-600", rejected_for_service: "bg-red-600", closed: "bg-gray-500", };
 const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
 
 export function EmployeeDashboard() {
-  const { user, logout } = useAuth()
+  const { user, logout } = useAuth();
   const [firmDetails, setFirmDetails] = useState<FirmDetails | null>(null);
-  const [products, setProducts] = useState<Product[]>([])
-  const [companies, setCompanies] = useState<Company[]>([])
+  const [products, setProducts] = useState<Product[]>([]);
+  const [companies, setCompanies] = useState<Company[]>([]);
   const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>([]);
   const [filteredRequests, setFilteredRequests] = useState<ServiceRequest[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
-
-  const [showCreateProduct, setShowCreateProduct] = useState(false)
-  const [showCreateCompany, setShowCreateCompany] = useState(false)
+  const [showCreateProduct, setShowCreateProduct] = useState(false);
+  const [showCreateCompany, setShowCreateCompany] = useState(false);
   const [showCreateRequest, setShowCreateRequest] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [editingCompany, setEditingCompany] = useState<Company | null>(null);
   const [editingService, setEditingService] = useState<ServiceRequest | null>(null);
   const [viewingService, setViewingService] = useState<ServiceRequest | null>(null);
-  const [showStatusGroup, setShowStatusGroup] = useState(false)
-  const [selectedStatusGroup, setSelectedStatusGroup] = useState<{ label: string, requests: ServiceRequest[] } | null>(null)
+  const [showStatusGroup, setShowStatusGroup] = useState(false);
+  const [selectedStatusGroup, setSelectedStatusGroup] = useState<{ label: string, requests: ServiceRequest[] } | null>(null);
 
   useEffect(() => {
     if (user?.firmId) {
@@ -97,29 +62,46 @@ export function EmployeeDashboard() {
       fetchServiceRequests();
       fetchFirmDetails();
     }
-  }, [user])
+  }, [user]);
 
   useEffect(() => {
     let filtered = serviceRequests;
+
     if (searchTerm) {
-      const lowercasedFilter = searchTerm.toLowerCase();
-      filtered = filtered.filter(request =>
-        request.rmaCode?.toLowerCase().includes(lowercasedFilter) ||
-        (request.requesterInfo.name && request.requesterInfo.name.toLowerCase().includes(lowercasedFilter)) ||
-        request.servicedProducts?.some(p =>
-          p.serialNumbers?.some(sn => sn.toLowerCase().includes(lowercasedFilter))
-        )
-      );
+      const lowercasedFilter = searchTerm.toLowerCase().trim();
+      filtered = filtered.filter(request => {
+        const matchesRma = request.rmaCode?.toLowerCase().includes(lowercasedFilter);
+        const matchesPhone = request.requesterInfo?.phone?.toLowerCase().includes(lowercasedFilter);
+        const matchesModel = request.servicedProducts?.some(p =>
+          p.model?.toLowerCase().includes(lowercasedFilter)
+        );
+        const matchesSerial = request.servicedProducts?.some(p =>
+          p.items?.some(item =>
+            item.serialNumber?.toLowerCase().includes(lowercasedFilter)
+          )
+        );
+        return matchesRma || matchesPhone || matchesModel || matchesSerial;
+      });
     }
+
     if (statusFilter !== "all") {
       filtered = filtered.filter((request) => request.status === statusFilter);
     }
     setFilteredRequests(filtered);
   }, [serviceRequests, searchTerm, statusFilter]);
 
-  const fetchProducts = async () => { try { const res = await fetch(`/api/firm-admin/products`); if (res.ok) setProducts(await res.json()) } catch (e) { console.error(e) } }
-  const fetchCompanies = async () => { try { const res = await fetch(`/api/firm-admin/companies`); if (res.ok) setCompanies(await res.json()) } catch (e) { console.error(e) } }
-  const fetchServiceRequests = async () => { try { const res = await fetch(`/api/employee/service-requests`); if (res.ok) setServiceRequests(await res.json()) } catch (e) { console.error(e) } };
+  const fetchProducts = async () => { try { const res = await fetch(`/api/firm-admin/products`); if (res.ok) setProducts(await res.json()) } catch (e) { console.error(e) } };
+  const fetchCompanies = async () => { try { const res = await fetch(`/api/firm-admin/companies`); if (res.ok) setCompanies(await res.json()) } catch (e) { console.error(e) } };
+  const fetchServiceRequests = async () => {
+    try {
+      const res = await fetch(`/api/employee/service-requests`);
+      if (res.ok) {
+        const data: ServiceRequest[] = await res.json();
+        const sortedData = data.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+        setServiceRequests(sortedData);
+      }
+    } catch (e) { console.error(e) }
+  };
   const fetchFirmDetails = async () => {
     if (!user?.firmId) return;
     try {
@@ -142,7 +124,6 @@ export function EmployeeDashboard() {
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
 
-    // Header
     doc.setFontSize(10);
     doc.setFont('helvetica', 'bold');
     doc.text("Please return to:", 14, 15);
@@ -152,7 +133,6 @@ export function EmployeeDashboard() {
     doc.text(`Email: ${firmDetails.email}`, 14, 30);
     doc.text(`Phone: ${firmDetails.phone}`, 14, 35);
 
-    // Barcode and RMA
     const canvas = document.createElement('canvas');
     JsBarcode(canvas, request.rmaCode, { height: 40, displayValue: false });
     const barcodeDataUrl = canvas.toDataURL('image/png');
@@ -161,12 +141,10 @@ export function EmployeeDashboard() {
     doc.text(`RMA#: ${request.rmaCode}`, pageWidth - 14, 40, { align: 'right' });
     doc.text(`Date: ${new Date(request.createdAt).toLocaleDateString()}`, pageWidth - 14, 45, { align: 'right' });
 
-    // Main Title
     doc.setFontSize(18);
     doc.setFont('helvetica', 'bold');
     doc.text("Return Material Authorization Form", pageWidth / 2, 60, { align: 'center' });
 
-    // Requester Details Table
     autoTable(doc, {
       body: [
         ['Name', request.requesterInfo.name || 'N/A'],
@@ -179,25 +157,28 @@ export function EmployeeDashboard() {
 
     const productsY = (doc as any).lastAutoTable.finalY + 10;
 
-    // Products Table
     autoTable(doc, {
-      head: [['#', 'Product Name', 'Model No.', 'Purchase Date', 'Serial Number', 'Problem Description']],
+      head: [['#', 'Product', 'Model', 'Purchase Date', 'Warranty', 'Serial No.', 'Problem Description']],
       body: request.servicedProducts.flatMap((p, productIndex) =>
-        p.serialNumbers.map((serial, serialIndex) => [
-          `${productIndex + 1}.${serialIndex + 1}`,
+        p.items.map((item, itemIndex) => [
+          `${productIndex + 1}.${itemIndex + 1}`,
           p.productName,
           p.model,
-          new Date(p.purchaseDate).toLocaleDateString(),
-          serial || 'N/A',
-          p.problemDescriptions[serialIndex] || 'N/A'
+          item.purchaseDate ? new Date(item.purchaseDate).toLocaleDateString() : 'N/A',
+          item.inWarranty ? 'Yes' : 'No',
+          item.serialNumber || 'N/A',
+          item.problemDescription || 'N/A'
         ])
       ),
-      startY: productsY, theme: 'grid', headStyles: { fillColor: [41, 41, 41] },
+      startY: productsY,
+      theme: 'grid',
+      headStyles: { fillColor: [41, 41, 41] },
       styles: { fontSize: 8, cellPadding: 2, valign: 'middle' },
       columnStyles: {
-        0: { cellWidth: 10 },
-        4: { cellWidth: 40 },
-        5: { cellWidth: 'auto' },
+        0: { cellWidth: 8 },
+        4: { cellWidth: 15 },
+        5: { cellWidth: 35 },
+        6: { cellWidth: 'auto' }
       }
     });
 
@@ -245,7 +226,7 @@ export function EmployeeDashboard() {
               <div className="flex-1">
                 <div className="relative">
                   <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
-                  <Input placeholder="Search by RMA, Requester, or Serial No..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" />
+                  <Input placeholder="Search by RMA, Model, Serial, or Phone..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" />
                 </div>
               </div>
               <div className="flex gap-4">
@@ -312,7 +293,6 @@ export function EmployeeDashboard() {
               ))}
             </div>
           </TabsContent>
-
           <TabsContent value="companies" className="space-y-6">
             <div className="flex justify-between items-center">
               <h2 className="text-xl font-semibold text-white">Companies</h2>
@@ -340,7 +320,6 @@ export function EmployeeDashboard() {
         </Tabs>
       </main>
 
-      {/* Modals */}
       {showCreateProduct && (<CreateProductModal companies={companies} onClose={() => setShowCreateProduct(false)} onSubmit={() => { setShowCreateProduct(false); fetchProducts(); }} />)}
       {showCreateCompany && (<CreateCompanyModal onClose={() => setShowCreateCompany(false)} onSubmit={() => { setShowCreateCompany(false); fetchCompanies(); }} />)}
       {showCreateRequest && (<CreateServiceRequestModal onClose={() => setShowCreateRequest(false)} onSubmit={() => { setShowCreateRequest(false); fetchServiceRequests(); }} />)}

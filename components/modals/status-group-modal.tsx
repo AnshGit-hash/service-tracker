@@ -6,9 +6,16 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { X, Eye, Edit, Download } from "lucide-react"
 import * as XLSX from "xlsx";
 
-// --- INTERFACES (Corrected to match the rest of the application) ---
+// --- INTERFACES (Updated to the new `items` structure) ---
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
 const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
+
+interface ServicedItem {
+    serialNumber: string;
+    problemDescription: string;
+    purchaseDate: string;
+    inWarranty: boolean;
+}
 
 interface ServicedProduct {
     productId: string;
@@ -17,10 +24,7 @@ interface ServicedProduct {
     companyId: string;
     companyName: string;
     quantity: number;
-    serialNumbers: string[];
-    purchaseDate: string;
-    inWarranty: boolean;
-    problemDescriptions: string[]; // Correct: Array of descriptions
+    items: ServicedItem[];
 }
 
 interface ServiceRequest {
@@ -30,7 +34,7 @@ interface ServiceRequest {
     requesterInfo: { name?: string; phone?: string; address?: string; dealerId?: string; email?: string; };
     servicedProducts: ServicedProduct[];
     status: ServiceStatus;
-    statusUpdates: StatusUpdate[]; // Correct: Added statusUpdates
+    statusUpdates: StatusUpdate[];
     billImage?: string | null;
     billReferenceNo?: string | null;
     createdAt: string;
@@ -47,7 +51,6 @@ interface StatusUpdate {
     editedAt?: string;
     editedBy?: string;
 }
-
 
 interface StatusGroupModalProps {
     statusLabel: string;
@@ -72,45 +75,41 @@ export function StatusGroupModal({ statusLabel, requests, onClose, onViewDetails
 
     const handleExportXlsx = () => {
         const headers = [
-            "RMA Code", "Status", "Requester Type", "Requester Name", "Requester Phone", "Requester Email", "Requester Address",
-            "Products & Problems", "Created Date", "Created By", "Last Updated",
-            "Bill Reference No.", "Bill Image URL"
+            "RMA Code", "Status", "Requester Type", "Requester Name", "Requester Phone",
+            "Product Name", "Model", "Serial Number", "Problem", "Purchase Date", "In Warranty",
+            "Created Date", "Last Updated", "Bill Reference No."
         ];
 
-        const rows = requests.map(req => {
-            const domain = typeof window !== 'undefined' ? window.location.origin : '';
-            const productsSummary = req.servicedProducts.map(p =>
-                p.serialNumbers.map((sn, index) =>
-                    `Product: ${p.productName} | Model: ${p.model} | SN: ${sn} | Problem: ${p.problemDescriptions[index] || 'N/A'}`
-                ).join('\n')
-            ).join('\n\n');
-
-            return {
-                "RMA Code": req.rmaCode,
-                "Status": req.status,
-                "Requester Type": req.requesterType,
-                "Requester Name": req.requesterInfo.name || 'N/A',
-                "Requester Phone": req.requesterInfo.phone || 'N/A',
-                "Requester Email": req.requesterInfo.email || 'N/A',
-                "Requester Address": req.requesterInfo.address || 'N/A',
-                "Products & Problems": productsSummary,
-                "Created Date": new Date(req.createdAt).toLocaleString(),
-                "Created By": req.createdBy,
-                "Last Updated": new Date(req.updatedAt).toLocaleString(),
-                "Bill Reference No.": req.billReferenceNo || 'N/A',
-                "Bill Image URL": req.billImage ? `${domain}${req.billImage}` : 'N/A',
-            };
-        });
+        // Flatten the data so each item gets its own row in the Excel sheet
+        const rows = requests.flatMap(req =>
+            req.servicedProducts.flatMap(p =>
+                p.items.map(item => ({
+                    "RMA Code": req.rmaCode,
+                    "Status": req.status,
+                    "Requester Type": req.requesterType,
+                    "Requester Name": req.requesterInfo.name || 'N/A',
+                    "Requester Phone": req.requesterInfo.phone || 'N/A',
+                    "Product Name": p.productName,
+                    "Model": p.model,
+                    "Serial Number": item.serialNumber,
+                    "Problem": item.problemDescription,
+                    "Purchase Date": item.purchaseDate ? new Date(item.purchaseDate).toLocaleDateString() : 'N/A',
+                    "In Warranty": item.inWarranty ? 'Yes' : 'No',
+                    "Created Date": new Date(req.createdAt).toLocaleString(),
+                    "Last Updated": new Date(req.updatedAt).toLocaleString(),
+                    "Bill Reference No.": req.billReferenceNo || 'N/A',
+                }))
+            )
+        );
 
         const workbook = XLSX.utils.book_new();
         const worksheet = XLSX.utils.json_to_sheet(rows, { header: headers });
 
-        const colWidths = [
-            { wch: 15 }, { wch: 20 }, { wch: 15 }, { wch: 25 }, { wch: 15 }, { wch: 30 }, { wch: 40 },
-            { wch: 80 }, { wch: 20 }, { wch: 20 }, { wch: 20 },
-            { wch: 20 }, { wch: 50 }
+        worksheet['!cols'] = [
+            { wch: 15 }, { wch: 20 }, { wch: 15 }, { wch: 25 }, { wch: 15 },
+            { wch: 30 }, { wch: 25 }, { wch: 25 }, { wch: 40 }, { wch: 15 }, { wch: 12 },
+            { wch: 20 }, { wch: 20 }, { wch: 20 }
         ];
-        worksheet['!cols'] = colWidths;
 
         XLSX.utils.book_append_sheet(workbook, worksheet, "Service Requests");
         XLSX.writeFile(workbook, `service_requests_${statusLabel.replace(/\s+/g, '_').toLowerCase()}.xlsx`);

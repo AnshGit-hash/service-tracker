@@ -5,10 +5,17 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Textarea } from "@/components/ui/textarea"; // Import Textarea
+import { Textarea } from "@/components/ui/textarea";
 import { Trash2, Edit, Save, XCircle } from "lucide-react";
 
-// --- CHANGE 1: Update the interface to handle an array of descriptions ---
+// --- CHANGE 1: Update interfaces for the new data structure ---
+interface ServicedItem {
+    serialNumber: string;
+    problemDescription: string;
+    purchaseDate: string;
+    inWarranty: boolean;
+}
+
 interface ServicedProduct {
     clientId: string;
     productId: string;
@@ -17,10 +24,7 @@ interface ServicedProduct {
     companyId: string;
     companyName: string;
     quantity: number;
-    serialNumbers: string[];
-    purchaseDate: string;
-    inWarranty: boolean;
-    problemDescriptions: string[]; // Changed from a single string to an array
+    items: ServicedItem[]; // Main data structure change
 }
 
 interface ServicedProductCardProps {
@@ -33,35 +37,31 @@ export function ServicedProductCard({ product, onUpdate, onRemove }: ServicedPro
     const [isEditing, setIsEditing] = useState(false);
     const [editState, setEditState] = useState(product);
 
-    // --- CHANGE 2: Update quantity handler to also manage problemDescriptions array ---
+    // --- CHANGE 2: Update logic to manage the `items` array ---
     const handleQuantityChange = (qty: number) => {
         const newQuantity = Math.max(1, qty);
-        const oldQuantity = editState.serialNumbers.length;
-        let newSerials = [...editState.serialNumbers];
-        let newDescriptions = [...editState.problemDescriptions]; // Handle descriptions
+        const oldQuantity = editState.items.length;
+        let newItems = [...editState.items];
 
         if (newQuantity > oldQuantity) {
             const diff = newQuantity - oldQuantity;
-            newSerials.push(...Array(diff).fill(''));
-            newDescriptions.push(...Array(diff).fill('')); // Add empty description fields
+            const blankItems = Array(diff).fill({
+                serialNumber: '',
+                problemDescription: '',
+                purchaseDate: '',
+                inWarranty: true
+            });
+            newItems.push(...blankItems);
         } else if (newQuantity < oldQuantity) {
-            newSerials = newSerials.slice(0, newQuantity);
-            newDescriptions = newDescriptions.slice(0, newQuantity); // Remove description fields
+            newItems = newItems.slice(0, newQuantity);
         }
-        setEditState(prev => ({ ...prev, quantity: newQuantity, serialNumbers: newSerials, problemDescriptions: newDescriptions }));
+        setEditState(prev => ({ ...prev, quantity: newQuantity, items: newItems }));
     };
 
-    const handleSerialNumberChange = (index: number, value: string) => {
-        const newSerials = [...editState.serialNumbers];
-        newSerials[index] = value;
-        setEditState(prev => ({ ...prev, serialNumbers: newSerials }));
-    };
-
-    // --- CHANGE 3: Add a handler for individual problem description changes ---
-    const handleDescriptionChange = (index: number, value: string) => {
-        const newDescriptions = [...editState.problemDescriptions];
-        newDescriptions[index] = value;
-        setEditState(prev => ({ ...prev, problemDescriptions: newDescriptions }));
+    const handleItemChange = (index: number, field: keyof ServicedItem, value: string | boolean) => {
+        const newItems = [...editState.items];
+        newItems[index] = { ...newItems[index], [field]: value };
+        setEditState(prev => ({ ...prev, items: newItems }));
     };
 
     const handleSave = () => {
@@ -70,7 +70,7 @@ export function ServicedProductCard({ product, onUpdate, onRemove }: ServicedPro
     };
 
     const handleCancel = () => {
-        setEditState(product); // Revert changes
+        setEditState(product);
         setIsEditing(false);
     };
 
@@ -83,12 +83,14 @@ export function ServicedProductCard({ product, onUpdate, onRemove }: ServicedPro
                         <p className="font-semibold text-white">{product.productName} - {product.model}</p>
                         <p className="text-sm text-gray-400">{product.companyName}</p>
                         <p className="text-xs text-gray-400 mt-2">Qty: {product.quantity}</p>
-                        {/* --- CHANGE 4: Display serials with their descriptions --- */}
-                        <div className="mt-2 space-y-1 text-xs">
-                            {product.serialNumbers.map((serial, index) => (
-                                <p key={index} className="text-gray-300">
-                                    <span className="font-medium text-gray-200">SN: {serial || 'N/A'}</span> - {product.problemDescriptions[index] || 'No description'}
-                                </p>
+                        {/* --- CHANGE 3: Display all details for each item --- */}
+                        <div className="mt-2 space-y-2 text-xs">
+                            {product.items.map((item, index) => (
+                                <div key={index} className="text-gray-300 border-t border-gray-600/50 pt-1">
+                                    <p><span className="font-medium text-gray-200">SN:</span> {item.serialNumber || 'N/A'}</p>
+                                    <p><span className="font-medium text-gray-200">Problem:</span> {item.problemDescription || 'No description'}</p>
+                                    <p><span className="font-medium text-gray-200">Purchased:</span> {item.purchaseDate || 'N/A'} (<span className={item.inWarranty ? 'text-green-400' : 'text-yellow-400'}>{item.inWarranty ? 'In Warranty' : 'Out of Warranty'}</span>)</p>
+                                </div>
                             ))}
                         </div>
                     </div>
@@ -113,37 +115,31 @@ export function ServicedProductCard({ product, onUpdate, onRemove }: ServicedPro
                     <Label className="text-white text-xs">Quantity *</Label>
                     <Input type="number" min="1" value={editState.quantity} onChange={(e) => handleQuantityChange(Number(e.target.value))} className="bg-gray-800 border-gray-600 text-white" required />
                 </div>
-                <div className="space-y-2">
-                    <Label className="text-white text-xs">Purchase Date *</Label>
-                    <Input type="date" value={editState.purchaseDate} onChange={(e) => setEditState(p => ({ ...p, purchaseDate: e.target.value }))} className="bg-gray-800 border-gray-600 text-white" required />
-                </div>
-                <div className="flex items-end pb-2">
-                    <div className="flex items-center space-x-2">
-                        <Checkbox id={`inWarranty-${product.clientId}`} checked={editState.inWarranty} onCheckedChange={(c) => setEditState(p => ({ ...p, inWarranty: Boolean(c) }))} />
-                        <Label htmlFor={`inWarranty-${product.clientId}`} className="text-white">In Warranty</Label>
-                    </div>
-                </div>
             </div>
-            {/* --- CHANGE 5: Render inputs for each serial number and its description --- */}
+            {/* --- CHANGE 4: Render detailed inputs for each item in edit mode --- */}
             <div className="space-y-3">
-                <Label className="text-white text-xs">Serial Numbers & Problem Descriptions *</Label>
-                {editState.serialNumbers.map((sn, snIndex) => (
-                    <div key={snIndex} className="grid grid-cols-1 md:grid-cols-2 gap-3 p-2 bg-gray-900/50 rounded">
-                        <Input
-                            value={sn}
-                            onChange={(e) => handleSerialNumberChange(snIndex, e.target.value)}
-                            placeholder={`Serial Number ${snIndex + 1}`}
-                            className="bg-gray-800 border-gray-600 text-white"
-                            required
-                        />
-                        <Textarea
-                            value={editState.problemDescriptions[snIndex]}
-                            onChange={(e) => handleDescriptionChange(snIndex, e.target.value)}
-                            placeholder={`Problem for SN ${snIndex + 1}`}
-                            className="bg-gray-800 border-gray-600 text-white"
-                            rows={1}
-                            required
-                        />
+                <Label className="text-white text-xs">Item Details *</Label>
+                {editState.items.map((item, index) => (
+                    <div key={index} className="space-y-3 p-3 bg-gray-900/50 rounded-md border border-gray-700">
+                        <p className="text-sm font-semibold text-white">Item {index + 1}</p>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div className="space-y-2">
+                                <Label htmlFor={`edit-serial-${index}`} className="text-white text-xs">Serial Number</Label>
+                                <Input id={`edit-serial-${index}`} value={item.serialNumber} onChange={(e) => handleItemChange(index, 'serialNumber', e.target.value)} placeholder={`Serial Number ${index + 1}`} className="bg-gray-800 border-gray-600 text-white" required />
+                            </div>
+                            <div className="space-y-2">
+                                <Label htmlFor={`edit-purchaseDate-${index}`} className="text-white text-xs">Purchase Date</Label>
+                                <Input id={`edit-purchaseDate-${index}`} type="date" value={item.purchaseDate} onChange={(e) => handleItemChange(index, 'purchaseDate', e.target.value)} className="bg-gray-800 border-gray-600 text-white" required />
+                            </div>
+                            <div className="space-y-2 md:col-span-2">
+                                <Label htmlFor={`edit-problem-${index}`} className="text-white text-xs">Problem Description</Label>
+                                <Textarea id={`edit-problem-${index}`} value={item.problemDescription} onChange={(e) => handleItemChange(index, 'problemDescription', e.target.value)} placeholder={`Problem for SN ${index + 1}`} className="bg-gray-800 border-gray-600 text-white" rows={2} required />
+                            </div>
+                            <div className="flex items-center space-x-2">
+                                <Checkbox id={`edit-warranty-${index}`} checked={item.inWarranty} onCheckedChange={(checked) => handleItemChange(index, 'inWarranty', Boolean(checked))} />
+                                <Label htmlFor={`edit-warranty-${index}`} className="text-white text-xs">In Warranty</Label>
+                            </div>
+                        </div>
                     </div>
                 ))}
             </div>

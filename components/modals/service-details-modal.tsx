@@ -10,7 +10,7 @@ import { StatusUpdateDetailsModal } from "./status-update-details-modal"
 import { EditStatusUpdateModal } from "./edit-status-update-modal"
 import { useAuth } from "@/components/auth-provider"
 
-// --- INTERFACES (Updated to match new data structure) ---
+// --- CHANGE 1: Update interfaces to the new `items` structure ---
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
 
 interface StatusUpdate {
@@ -23,6 +23,13 @@ interface StatusUpdate {
   editedBy?: string;
 }
 
+interface ServicedItem {
+  serialNumber: string;
+  problemDescription: string;
+  purchaseDate: string;
+  inWarranty: boolean;
+}
+
 interface ServicedProduct {
   productId: string;
   productName: string;
@@ -30,10 +37,7 @@ interface ServicedProduct {
   companyId: string;
   companyName: string;
   quantity: number;
-  serialNumbers: string[];
-  purchaseDate: string;
-  inWarranty: boolean;
-  problemDescriptions: string[]; // Now an array
+  items: ServicedItem[];
 }
 
 interface ServiceRequest {
@@ -47,7 +51,6 @@ interface ServiceRequest {
     dealerId?: string;
   };
   servicedProducts: ServicedProduct[];
-  // problemDescription is no longer a top-level field
   status: ServiceStatus;
   statusUpdates: StatusUpdate[];
   billImage?: string | null;
@@ -75,7 +78,6 @@ const statusOptions: { value: ServiceStatus, label: string, color: string }[] = 
 ];
 
 const ImageViewer = ({ src, onClose }: { src: string, onClose: () => void }) => {
-  // (ImageViewer component remains unchanged)
   const [scale, setScale] = useState(1);
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
@@ -158,38 +160,41 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate }: Servic
             </div>
             <Separator className="bg-gray-600" />
 
-            {/* **MODIFIED**: Products section now shows problem descriptions per serial */}
+            {/* --- CHANGE 2: Products section is rebuilt to display per-item details --- */}
             <div>
-              <h3 className="text-lg font-medium text-white mb-4">Products Serviced & Problem Descriptions</h3>
+              <h3 className="text-lg font-medium text-white mb-4">Products Serviced</h3>
               <div className="space-y-4">
                 {service.servicedProducts.map((product, index) => (
                   <div key={index} className="bg-gray-700/50 p-4 rounded-lg border border-gray-600">
                     <p className="font-semibold text-white">{product.productName} - {product.model}</p>
-                    <p className="text-sm text-gray-400 mb-3">{product.companyName}</p>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
-                      <div><p className="text-gray-400">Quantity</p><p className="font-medium text-white">{product.quantity}</p></div>
-                      <div><p className="text-gray-400">Purchase Date</p><p className="font-medium text-white">{new Date(product.purchaseDate).toLocaleDateString()}</p></div>
-                      <div><p className="text-gray-400">Warranty</p><Badge variant={product.inWarranty ? "default" : "secondary"}>{product.inWarranty ? "In Warranty" : "Out of Warranty"}</Badge></div>
-                    </div>
-                    <Separator className="bg-gray-600 my-3" />
-                    <div className="space-y-2">
-                      {product.serialNumbers.map((sn, snIndex) => (
-                        <div key={snIndex} className="text-sm">
-                          <p className="text-gray-400">Serial Number</p>
-                          <Badge variant="outline" className="text-gray-300 border-gray-500 mb-1">{sn || 'N/A'}</Badge>
-                          <div className="flex items-start gap-2 text-gray-300 leading-relaxed">
-                            <AlertCircle className="h-4 w-4 text-red-500 mt-1 flex-shrink-0" />
-                            <p>{product.problemDescriptions[snIndex] || 'No description provided.'}</p>
+                    <p className="text-sm text-gray-400 mb-3">{product.companyName} (Qty: {product.quantity})</p>
+
+                    {product.items.map((item, itemIndex) => (
+                      <div key={itemIndex} className="space-y-2 border-t border-gray-600 pt-3 mt-3">
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-x-4 gap-y-2 text-sm">
+                          <div>
+                            <p className="text-gray-400">Serial Number</p>
+                            <Badge variant="outline" className="text-gray-300 border-gray-500">{item.serialNumber || 'N/A'}</Badge>
+                          </div>
+                          <div>
+                            <p className="text-gray-400">Purchase Date</p>
+                            <p className="font-medium text-white">{item.purchaseDate ? new Date(item.purchaseDate).toLocaleDateString() : 'N/A'}</p>
+                          </div>
+                          <div>
+                            <p className="text-gray-400">Warranty</p>
+                            <Badge variant={item.inWarranty ? "default" : "secondary"}>{item.inWarranty ? "In Warranty" : "Out of Warranty"}</Badge>
                           </div>
                         </div>
-                      ))}
-                    </div>
+                        <div className="flex items-start gap-2 text-gray-300 leading-relaxed pt-2">
+                          <AlertCircle className="h-4 w-4 text-red-500 mt-1 flex-shrink-0" />
+                          <p>{item.problemDescription || 'No description provided.'}</p>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 ))}
               </div>
             </div>
-
-            {/* **REMOVED**: The old, separate problem description section is gone */}
 
             {(service.billImage || service.billReferenceNo) && (
               <><Separator className="bg-gray-600" /><div><h3 className="text-lg font-medium text-white mb-4">Attachments & References</h3><div className="bg-gray-700 p-4 rounded-lg space-y-4">{service.billReferenceNo && (<div className="flex items-center gap-2 text-gray-300"><FileText className="h-4 w-4 text-red-500" /><div><p className="text-sm text-gray-400">Bill Reference No.</p><p className="font-medium">{service.billReferenceNo}</p></div></div>)}{service.billImage && (<Button variant="outline" className="border-gray-600 text-white hover:bg-gray-600 bg-transparent w-full" onClick={() => setShowImageViewer(true)}><FileImage className="h-4 w-4 mr-2" />View Uploaded Bill</Button>)}</div></div></>
@@ -226,7 +231,6 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate }: Servic
                           </div>
                         </div>
                         <p className="text-sm text-gray-300 mt-1">Updated by: {update.updatedBy}</p>
-                        {/* **MODIFIED**: Detailed log rendering */}
                         <div className="text-xs text-gray-400 mt-2 space-y-1">
                           {update.details.changes ? (
                             Object.values(update.details.changes).map((value: any, i: number) => {
