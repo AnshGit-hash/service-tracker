@@ -5,10 +5,14 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
-import { X, Calendar, Phone, MapPin, AlertCircle, FileImage, ZoomIn, ZoomOut, RotateCcw, History, User, FileText, Pencil, Building } from "lucide-react"
+import { X, Calendar, Phone, MapPin, AlertCircle, FileImage, ZoomIn, ZoomOut, RotateCcw, History, User, FileText, Pencil, Building, Printer } from "lucide-react"
 import { StatusUpdateDetailsModal } from "./status-update-details-modal"
 import { EditStatusUpdateModal } from "./edit-status-update-modal"
 import { useAuth } from "@/components/auth-provider"
+import jsPDF from "jspdf"
+import autoTable from 'jspdf-autotable'
+import JsBarcode from 'jsbarcode'
+
 
 // --- Interfaces ---
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
@@ -117,6 +121,77 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate }: Servic
     return [...service.statusUpdates].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
   }, [service.statusUpdates]);
 
+  const generateDeliveryChallanPDF = (update: StatusUpdate) => {
+    const doc = new jsPDF();
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const statusInfo = statusOptions.find(s => s.value === update.status);
+
+    // Header
+    doc.setFontSize(20);
+    doc.setFont('helvetica', 'bold');
+    doc.text("Delivery Challan", pageWidth / 2, 20, { align: 'center' });
+
+    doc.setFontSize(10);
+    doc.text(`RMA Code: ${service.rmaCode}`, 14, 30);
+    doc.text(`Date: ${new Date(update.updatedAt).toLocaleString()}`, pageWidth - 14, 30, { align: 'right' });
+
+    // Requester & Product Details
+    autoTable(doc, {
+      startY: 35,
+      head: [['Customer Details', 'Product Details']],
+      body: [[
+        `Name: ${service.requesterInfo.name}\nPhone: ${service.requesterInfo.phone}\nAddress: ${service.requesterInfo.address}`,
+        service.servicedProducts.map(p =>
+          `${p.productName} - ${p.model}\nSN: ${p.items.map(i => i.serialNumber).join(', ')}`
+        ).join('\n\n')
+      ]],
+      theme: 'grid',
+      headStyles: { fillColor: [41, 41, 41] }
+    });
+
+    let finalY = (doc as any).lastAutoTable.finalY + 15;
+
+    // Dynamic Section based on Status
+    doc.setFontSize(14);
+    doc.setFont('helvetica', 'bold');
+    doc.text(`Final Status: ${statusInfo?.label || update.status}`, 14, finalY);
+    finalY += 10;
+
+    // This function dynamically creates table rows from the details object
+    const createDynamicRows = (details: Record<string, any>) => {
+      const ignoredKeys = ['from', 'to'];
+      return Object.entries(details)
+        .filter(([key]) => !ignoredKeys.includes(key))
+        .map(([key, value]) => {
+          const formattedKey = key.replace(/([A-Z])/g, ' $1').replace(/^./, str => str.toUpperCase());
+          return [formattedKey, String(value)];
+        });
+    };
+
+    const tableBody = createDynamicRows(update.details);
+
+    if (tableBody.length > 0) {
+      autoTable(doc, {
+        startY: finalY,
+        head: [['Description', 'Details']],
+        body: tableBody,
+        theme: 'grid',
+        headStyles: { fillColor: [41, 41, 41] }
+      });
+      finalY = (doc as any).lastAutoTable.finalY + 20;
+    } else {
+      finalY += 10;
+    }
+
+    // Footer & Signature
+    doc.setFontSize(10);
+    doc.text("Received the above mentioned product(s) in good condition.", 14, finalY);
+    doc.text("Customer Signature:", 14, finalY + 20);
+    doc.line(50, finalY + 20, pageWidth - 14, finalY + 20); // Signature line
+
+    doc.output('dataurlnewwindow');
+  };
+
   return (
     <>
       <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50" onClick={onClose}>
@@ -215,6 +290,8 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate }: Servic
                 {sortedStatusUpdates.map((update, index) => {
                   const statusInfo = statusOptions.find(s => s.value === update.status);
                   const isInformationUpdate = update.status === 'informationUpdated';
+                  const isPrintable = ['closed', 'same_day_replacement', 'rejected_for_service'].includes(update.status);
+
                   return (
                     <div key={update.id || index} className="flex items-start gap-4">
                       <div className="flex flex-col items-center">
@@ -228,6 +305,9 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate }: Servic
                             <p className="text-xs text-gray-400">{new Date(update.updatedAt).toLocaleString()}</p>
                             {!isInformationUpdate && update.id && (
                               <Button variant="ghost" size="icon" className="h-6 w-6 text-gray-400 hover:text-white hover:bg-gray-600" onClick={() => setEditingStatusUpdate(update)} title="Edit Status Details"><Pencil className="h-3 w-3" /></Button>
+                            )}
+                            {isPrintable && (
+                              <Button variant="ghost" size="icon" className="h-6 w-6 text-gray-400 hover:text-white hover:bg-gray-600" onClick={() => generateDeliveryChallanPDF(update)} title="Print Delivery Challan"><Printer className="h-3 w-3" /></Button>
                             )}
                           </div>
                         </div>
