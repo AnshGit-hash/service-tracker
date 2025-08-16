@@ -47,7 +47,6 @@ export function EditStatusUpdateModal({ companyId, serviceId, statusUpdate, onCl
     // State for specific forms
     const [serviceRequest, setServiceRequest] = useState<ServiceRequest | null>(null);
     const [parts, setParts] = useState<{ name: string, cost: string }[]>([{ name: '', cost: '' }]);
-    const [serviceCharge, setServiceCharge] = useState('0');
     const [replacements, setReplacements] = useState<Record<string, string>>({});
     const [rejectionReason, setRejectionReason] = useState("");
     const [handoverNotes, setHandoverNotes] = useState("");
@@ -66,7 +65,6 @@ export function EditStatusUpdateModal({ companyId, serviceId, statusUpdate, onCl
             if (status === 'closed') {
                 setHandoverNotes(existingDetails.handoverNotes || "");
                 setParts(existingDetails.partsAndServices || [{ name: '', cost: '' }]);
-                setServiceCharge(existingDetails.serviceCharge || '0');
             } else if (status === 'same_day_replacement') {
                 try {
                     const response = await fetch(`/api/employee/service-requests/${serviceId}`);
@@ -134,9 +132,8 @@ export function EditStatusUpdateModal({ companyId, serviceId, statusUpdate, onCl
 
     const totalAmount = useMemo(() => {
         const partsTotal = parts.reduce((sum, part) => sum + (Number(part.cost) || 0), 0);
-        const charge = Number(serviceCharge) || 0;
-        return (partsTotal + charge).toFixed(2);
-    }, [parts, serviceCharge]);
+        return (partsTotal).toFixed(2);
+    }, [parts]);
 
     const handlePartChange = (index: number, field: 'name' | 'cost', value: string) => {
         const newParts = [...parts];
@@ -169,7 +166,6 @@ export function EditStatusUpdateModal({ companyId, serviceId, statusUpdate, onCl
         if (statusUpdate.status === 'closed') {
             finalDetails.handoverNotes = handoverNotes;
             finalDetails.partsAndServices = parts.filter(p => p.name && p.cost);
-            finalDetails.serviceCharge = serviceCharge;
             finalDetails.totalAmount = totalAmount;
         } else if (statusUpdate.status === 'same_day_replacement') {
             finalDetails.replacements = Object.entries(replacements)
@@ -235,10 +231,6 @@ export function EditStatusUpdateModal({ companyId, serviceId, statusUpdate, onCl
                             </div>
                         ))}
                         <Button type="button" variant="outline" size="sm" className="w-full border-dashed" onClick={addPartField}><Plus className="h-4 w-4 mr-2" />Add Part</Button>
-                        <div className="flex justify-end items-center gap-4">
-                            <Label className="text-white">Service Charge</Label>
-                            <Input type="number" value={serviceCharge} onChange={(e) => setServiceCharge(e.target.value)} className="bg-gray-700 border-gray-600 w-32" />
-                        </div>
                         <div className="flex justify-end items-center gap-4 font-bold text-lg">
                             <Label className="text-white">Total Amount</Label>
                             <span className="text-green-400">Rs. {totalAmount}</span>
