@@ -146,8 +146,8 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate }: Servic
       ]],
       theme: 'grid',
       headStyles: {
-        fillColor: [220, 220, 220], // Lighter grey header
-        textColor: [0, 0, 0],         // Black header text
+        fillColor: [85, 85, 85], // Darker grey
+        textColor: [255, 255, 255],         // Black header text
       },
       styles: {
         lineColor: [0, 0, 0],         // Darker black borders
@@ -201,8 +201,8 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate }: Servic
         body: tableBody,
         theme: 'grid',
         headStyles: {
-          fillColor: [220, 220, 220], // Lighter grey header
-          textColor: [0, 0, 0],         // Black header text
+          fillColor: [85, 85, 85], // Darker grey
+          textColor: [255, 255, 255],       // Black header text
         },
         styles: {
           lineColor: [0, 0, 0],         // Darker black borders
