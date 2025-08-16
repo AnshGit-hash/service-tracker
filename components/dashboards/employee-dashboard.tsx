@@ -206,8 +206,8 @@ export function EmployeeDashboard() {
       startY: productsY,
       theme: 'grid',
       headStyles: {
-        fillColor: [220, 220, 220],
-        textColor: [0, 0, 0],
+        fillColor: [85, 85, 85], // Darker grey
+        textColor: [255, 255, 255],
         fontStyle: 'bold',
       },
       styles: {
