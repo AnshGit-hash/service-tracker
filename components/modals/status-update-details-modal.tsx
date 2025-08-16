@@ -72,7 +72,6 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
             let initialFields: string[] = [];
             let fetchedSuggestions = false;
 
-            // Fetch service request details if needed for replacements
             if (newStatus === 'same_day_replacement') {
                 try {
                     const response = await fetch(`/api/employee/service-requests/${serviceId}`);
@@ -85,7 +84,6 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
                 }
             }
 
-            // Fetch common details from the company record
             if (companyId) {
                 try {
                     const response = await fetch(`/api/firm-admin/companies/${companyId}/common-details`);
@@ -93,8 +91,17 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
                         const data = await response.json();
                         const statusSuggestions = data[newStatus] || {};
                         const suggestionKeys = Object.keys(statusSuggestions);
+
                         if (suggestionKeys.length > 0) {
-                            setSuggestions(statusSuggestions);
+                            // ## THE FIX IS HERE ##
+                            // This ensures that every value in the suggestions object is an array,
+                            // which prevents the `.map is not a function` error.
+                            const formattedSuggestions: Record<string, string[]> = {};
+                            for (const key in statusSuggestions) {
+                                const value = statusSuggestions[key];
+                                formattedSuggestions[key] = Array.isArray(value) ? value : [value];
+                            }
+                            setSuggestions(formattedSuggestions);
                             initialFields = suggestionKeys;
                             fetchedSuggestions = true;
                         }
@@ -200,13 +207,12 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
                 throw new Error(errorData.error || "Failed to update status.");
             }
 
-            // Save new details to company for future suggestions
             if (companyId && Object.keys(finalDetails).length > 0) {
                 fetch(`/api/firm-admin/companies/${companyId}/common-details`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ status: newStatus, details: finalDetails }),
-                }).catch(err => console.error("Could not save common details:", err)); // Non-critical error
+                }).catch(err => console.error("Could not save common details:", err));
             }
 
             toast({ title: "Success", description: "Service request has been updated." });
