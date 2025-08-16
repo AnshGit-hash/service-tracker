@@ -182,9 +182,8 @@ export function EmployeeDashboard() {
       styles: {
         fontSize: 9,
         cellPadding: 2,
-        // MODIFICATION: Added darker borders
-        lineColor: [41, 41, 41], // Dark grey for borders
-        lineWidth: 0.2,          // A slightly thicker line width
+        lineColor: [41, 41, 41],
+        lineWidth: 0.2,
       },
     });
 
@@ -206,25 +205,25 @@ export function EmployeeDashboard() {
       ),
       startY: productsY,
       theme: 'grid',
-      // MODIFICATION: Updated header style
       headStyles: {
-        fillColor: [220, 220, 220], // Light grey background
-        textColor: [0, 0, 0],       // Black text
+        fillColor: [220, 220, 220],
+        textColor: [0, 0, 0],
         fontStyle: 'bold',
       },
       styles: {
         fontSize: 8,
         cellPadding: 2,
         valign: 'middle',
-        // MODIFICATION: Added darker borders for consistency
-        lineColor: [41, 41, 41], // Dark grey for borders
-        lineWidth: 0.2,          // A slightly thicker line width
+        lineColor: [41, 41, 41],
+        lineWidth: 0.2,
       },
+      // MODIFICATION: Adjusted column widths
       columnStyles: {
-        0: { cellWidth: 8 },
-        4: { cellWidth: 15 },
-        5: { cellWidth: 35 },
-        6: { cellWidth: 'auto' }
+        0: { cellWidth: 8 },      // '#' column
+        3: { cellWidth: 22 },     // 'Purchase Date' column (reduced)
+        4: { cellWidth: 18 },     // 'Warranty' column (increased)
+        5: { cellWidth: 35 },     // 'Serial No.' column
+        6: { cellWidth: 'auto' }  // 'Problem Description' column
       }
     });
 
@@ -290,19 +289,29 @@ export function EmployeeDashboard() {
             <Card className="bg-gray-800 border-gray-700">
               <CardContent className="p-0">
                 <Table>
-                  <TableHeader><TableRow className="hover:bg-gray-700/50 border-gray-700"><TableHead className="text-white">RMA</TableHead><TableHead className="text-white">Requester</TableHead><TableHead className="text-white">Product</TableHead><TableHead className="text-white">Status</TableHead><TableHead className="text-white">Created</TableHead><TableHead className="text-white">Last Updated</TableHead><TableHead className="text-right text-white">Actions</TableHead></TableRow></TableHeader>
+                  <TableHeader>
+                    <TableRow className="hover:bg-gray-700/50 border-gray-700">
+                      <TableHead className="px-2 py-2 text-white">RMA</TableHead>
+                      <TableHead className="px-2 py-2 text-white">Requester</TableHead>
+                      <TableHead className="px-2 py-2 text-white">Product</TableHead>
+                      <TableHead className="px-2 py-2 text-white">Status</TableHead>
+                      <TableHead className="px-2 py-2 text-white">Created</TableHead>
+                      <TableHead className="px-2 py-2 text-white">Last Updated</TableHead>
+                      <TableHead className="px-2 py-2 text-right text-white">Actions</TableHead>
+                    </TableRow>
+                  </TableHeader>
                   <TableBody>
                     {filteredRequests.map(req => {
                       const isLocked = terminalStatuses.includes(req.status);
                       return (
                         <TableRow key={req.id} className="hover:bg-gray-700/50 border-gray-700">
-                          <TableCell className="font-medium text-gray-300">{req.rmaCode}</TableCell>
-                          <TableCell className="text-gray-300">{req.requesterInfo.name}</TableCell>
-                          <TableCell className="text-gray-300">{req.servicedProducts[0]?.productName}{req.servicedProducts.length > 1 ? ` (+${req.servicedProducts.length - 1})` : ''}</TableCell>
-                          <TableCell><Badge className={`${statusColors[req.status]} text-white`}>{statusLabels[req.status]}</Badge></TableCell>
-                          <TableCell className="text-gray-300">{new Date(req.createdAt).toLocaleDateString()}</TableCell>
-                          <TableCell className="text-gray-300">{new Date(req.updatedAt).toLocaleDateString()}</TableCell>
-                          <TableCell className="text-right space-x-2">
+                          <TableCell className="px-2 py-2 font-medium text-gray-300">{req.rmaCode}</TableCell>
+                          <TableCell className="px-2 py-2 text-gray-300">{req.requesterInfo.name}</TableCell>
+                          <TableCell className="px-2 py-2 text-gray-300">{req.servicedProducts[0]?.productName}{req.servicedProducts.length > 1 ? ` (+${req.servicedProducts.length - 1})` : ''}</TableCell>
+                          <TableCell className="px-2 py-2"><Badge className={`${statusColors[req.status]} text-white`}>{statusLabels[req.status]}</Badge></TableCell>
+                          <TableCell className="px-2 py-2 text-gray-300">{new Date(req.createdAt).toLocaleDateString()}</TableCell>
+                          <TableCell className="px-2 py-2 text-gray-300">{new Date(req.updatedAt).toLocaleDateString()}</TableCell>
+                          <TableCell className="px-2 py-2 text-right space-x-1">
                             <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => generateRMASlipPDF(req)}><Printer className="h-4 w-4" /></Button>
                             <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setViewingService(req)}><Eye className="h-4 w-4" /></Button>
                             <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setEditingService(req)} disabled={isLocked}><Edit className="h-4 w-4" /></Button>
