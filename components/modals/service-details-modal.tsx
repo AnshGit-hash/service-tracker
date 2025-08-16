@@ -14,6 +14,15 @@ import autoTable from 'jspdf-autotable'
 import JsBarcode from 'jsbarcode'
 
 // --- Interfaces ---
+// Added FirmDetails interface to be used in props
+interface FirmDetails {
+  name: string;
+  address: string;
+  email: string;
+  type: string;
+  phone: string;
+}
+
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
 
 interface StatusUpdate {
@@ -68,6 +77,7 @@ interface ServiceDetailsModalProps {
   service: ServiceRequest
   onClose: () => void
   onStatusUpdate: () => void
+  firmDetails: FirmDetails | null // Added firmDetails to props
 }
 
 // --- CONSTANTS ---
@@ -105,7 +115,7 @@ const ImageViewer = ({ src, onClose }: { src: string, onClose: () => void }) => 
   );
 };
 
-export function ServiceDetailsModal({ service, onClose, onStatusUpdate }: ServiceDetailsModalProps) {
+export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDetails }: ServiceDetailsModalProps) {
   const { user } = useAuth();
   const [selectedStatus, setSelectedStatus] = useState<ServiceStatus>(service.status)
   const [showImageViewer, setShowImageViewer] = useState(false)
@@ -121,22 +131,51 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate }: Servic
   }, [service.statusUpdates]);
 
   const generateDeliveryChallanPDF = (update: StatusUpdate) => {
+    if (!firmDetails) {
+      console.error("Firm details not available for PDF generation.");
+      // In a real app, you might show a user-friendly notification here.
+      return;
+    }
+
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
     const statusInfo = statusOptions.find(s => s.value === update.status);
+    let currentY = 20;
 
-    // Header
+    // --- Firm Header ---
     doc.setFontSize(20);
     doc.setFont('helvetica', 'bold');
-    doc.text("Delivery Challan", pageWidth / 2, 20, { align: 'center' });
+    doc.text(firmDetails.name, pageWidth / 2, currentY, { align: 'center' });
+    currentY += 8;
 
     doc.setFontSize(10);
-    doc.text(`RMA Code: ${service.rmaCode}`, 14, 30);
-    doc.text(`Date: ${new Date(update.updatedAt).toLocaleString()}`, pageWidth - 14, 30, { align: 'right' });
+    doc.setFont('helvetica', 'normal');
+    const addressLines = doc.splitTextToSize(firmDetails.address, pageWidth - 40);
+    doc.text(addressLines, pageWidth / 2, currentY, { align: 'center' });
+    currentY += (addressLines.length * 5);
 
-    // Requester & Product Details
+    doc.text(`Email: ${firmDetails.email} | Phone: ${firmDetails.phone}`, pageWidth / 2, currentY, { align: 'center' });
+    currentY += 5;
+    doc.setLineWidth(0.5);
+    doc.line(14, currentY, pageWidth - 14, currentY);
+    currentY += 10;
+
+    // --- Challan Title ---
+    doc.setFontSize(16);
+    doc.setFont('helvetica', 'bold');
+    doc.text("Delivery Challan", pageWidth / 2, currentY, { align: 'center' });
+    currentY += 10;
+
+    // --- RMA and Date ---
+    doc.setFontSize(10);
+    doc.setFont('helvetica', 'normal');
+    doc.text(`RMA Code: ${service.rmaCode}`, 14, currentY);
+    doc.text(`Date: ${new Date(update.updatedAt).toLocaleString()}`, pageWidth - 14, currentY, { align: 'right' });
+    currentY += 5;
+
+    // --- Requester & Product Details ---
     autoTable(doc, {
-      startY: 35,
+      startY: currentY,
       head: [['Customer Details', 'Product Details']],
       body: [[
         `Name: ${service.requesterInfo.name}\nPhone: ${service.requesterInfo.phone}\nAddress: ${service.requesterInfo.address}`,
@@ -146,18 +185,18 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate }: Servic
       ]],
       theme: 'grid',
       headStyles: {
-        fillColor: [85, 85, 85], // Darker grey
-        textColor: [255, 255, 255],         // Black header text
+        fillColor: [85, 85, 85],
+        textColor: [255, 255, 255],
       },
       styles: {
-        lineColor: [0, 0, 0],         // Darker black borders
+        lineColor: [0, 0, 0],
         lineWidth: 0.2,
       }
     });
 
     let finalY = (doc as any).lastAutoTable.finalY + 15;
 
-    // Dynamic Section based on Status
+    // --- Dynamic Section based on Status ---
     doc.setFontSize(14);
     doc.setFont('helvetica', 'bold');
     doc.text(`Final Status: ${statusInfo?.label || update.status}`, 14, finalY);
@@ -170,7 +209,6 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate }: Servic
         .filter(([key]) => !ignoredKeys.includes(key))
         .map(([key, value]) => {
           const formattedKey = key.replace(/([A-Z])/g, ' $1').replace(/^./, str => str.toUpperCase());
-
           if (key === 'partsAndServices' && Array.isArray(value)) {
             const partsText = value.map(p => `${p.name}: Rs. ${p.cost}`).join('\n');
             return ['Parts / Services', partsText];
@@ -201,11 +239,11 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate }: Servic
         body: tableBody,
         theme: 'grid',
         headStyles: {
-          fillColor: [85, 85, 85], // Darker grey
-          textColor: [255, 255, 255],       // Black header text
+          fillColor: [85, 85, 85],
+          textColor: [255, 255, 255],
         },
         styles: {
-          lineColor: [0, 0, 0],         // Darker black borders
+          lineColor: [0, 0, 0],
           lineWidth: 0.2,
         }
       });
@@ -214,7 +252,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate }: Servic
       finalY += 10;
     }
 
-    // Footer & Signature
+    // --- Footer & Signature ---
     doc.setFontSize(10);
     doc.text("Received the above mentioned product(s) in good condition.", 14, finalY);
     doc.text("Customer Signature:", 14, finalY + 20);

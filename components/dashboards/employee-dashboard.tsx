@@ -382,7 +382,14 @@ export function EmployeeDashboard() {
       {editingProduct && (<EditProductModal product={editingProduct} companies={companies} onClose={() => setEditingProduct(null)} onSubmit={() => { setEditingProduct(null); fetchProducts(); }} />)}
       {editingCompany && (<EditCompanyModal company={editingCompany} onClose={() => setEditingCompany(null)} onSubmit={() => { setEditingCompany(null); fetchCompanies(); }} />)}
       {editingService && (<EditServiceRequestModal service={editingService} onClose={() => setEditingService(null)} onSubmit={() => { setEditingService(null); fetchServiceRequests(); }} />)}
-      {viewingService && (<ServiceDetailsModal service={viewingService} onClose={() => setViewingService(null)} onStatusUpdate={() => { setViewingService(null); fetchServiceRequests(); }} />)}
+      {viewingService && (
+        <ServiceDetailsModal
+          firmDetails={firmDetails}
+          service={viewingService}
+          onClose={() => setViewingService(null)}
+          onStatusUpdate={() => { setViewingService(null); fetchServiceRequests(); }}
+        />
+      )}
       {showStatusGroup && selectedStatusGroup && (
         <StatusGroupModal
           statusLabel={selectedStatusGroup.label}
