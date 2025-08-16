@@ -136,13 +136,16 @@ export function EmployeeDashboard() {
   };
 
   const generateRMASlipPDF = (request: ServiceRequest) => {
+    // Ensure firm details are available before proceeding
     if (!firmDetails) {
-      console.error("Firm details not loaded yet.");
+      console.error("Firm details are not loaded yet.");
       return;
     }
+
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
 
+    // --- Sender's Information (Return Address) ---
     doc.setFontSize(10);
     doc.setFont('helvetica', 'bold');
     doc.text("Please return to:", 14, 15);
@@ -152,6 +155,7 @@ export function EmployeeDashboard() {
     doc.text(`Email: ${firmDetails.email}`, 14, 30);
     doc.text(`Phone: ${firmDetails.phone}`, 14, 35);
 
+    // --- RMA Barcode and Details ---
     const canvas = document.createElement('canvas');
     JsBarcode(canvas, request.rmaCode, { height: 40, displayValue: false });
     const barcodeDataUrl = canvas.toDataURL('image/png');
@@ -160,10 +164,12 @@ export function EmployeeDashboard() {
     doc.text(`RMA#: ${request.rmaCode}`, pageWidth - 14, 40, { align: 'right' });
     doc.text(`Date: ${new Date(request.createdAt).toLocaleDateString()}`, pageWidth - 14, 45, { align: 'right' });
 
+    // --- Main Title ---
     doc.setFontSize(18);
     doc.setFont('helvetica', 'bold');
     doc.text("Return Material Authorization Form", pageWidth / 2, 60, { align: 'center' });
 
+    // --- Customer Information Table ---
     autoTable(doc, {
       body: [
         ['Name', request.requesterInfo.name || 'N/A'],
@@ -171,11 +177,20 @@ export function EmployeeDashboard() {
         ['Phone Number', request.requesterInfo.phone || 'N/A'],
         ['Email Address', request.requesterInfo.email || 'N/A']
       ],
-      startY: 68, theme: 'grid', styles: { fontSize: 9, cellPadding: 2 },
+      startY: 68,
+      theme: 'grid',
+      styles: {
+        fontSize: 9,
+        cellPadding: 2,
+        // MODIFICATION: Added darker borders
+        lineColor: [41, 41, 41], // Dark grey for borders
+        lineWidth: 0.2,          // A slightly thicker line width
+      },
     });
 
     const productsY = (doc as any).lastAutoTable.finalY + 10;
 
+    // --- Product Details Table ---
     autoTable(doc, {
       head: [['#', 'Product', 'Model', 'Purchase Date', 'Warranty', 'Serial No.', 'Problem Description']],
       body: request.servicedProducts.flatMap((p, productIndex) =>
@@ -191,8 +206,20 @@ export function EmployeeDashboard() {
       ),
       startY: productsY,
       theme: 'grid',
-      headStyles: { fillColor: [41, 41, 41] },
-      styles: { fontSize: 8, cellPadding: 2, valign: 'middle' },
+      // MODIFICATION: Updated header style
+      headStyles: {
+        fillColor: [220, 220, 220], // Light grey background
+        textColor: [0, 0, 0],       // Black text
+        fontStyle: 'bold',
+      },
+      styles: {
+        fontSize: 8,
+        cellPadding: 2,
+        valign: 'middle',
+        // MODIFICATION: Added darker borders for consistency
+        lineColor: [41, 41, 41], // Dark grey for borders
+        lineWidth: 0.2,          // A slightly thicker line width
+      },
       columnStyles: {
         0: { cellWidth: 8 },
         4: { cellWidth: 15 },
@@ -201,6 +228,7 @@ export function EmployeeDashboard() {
       }
     });
 
+    // --- Open the PDF in a new window ---
     doc.output('dataurlnewwindow');
   };
 
