@@ -198,13 +198,16 @@ export function AdminDashboard() {
   };
 
   const generateRMASlipPDF = (request: ServiceRequest) => {
+    // Ensure firm details are available before proceeding
     if (!firmDetails) {
-      console.error("Firm details not loaded yet.");
+      console.error("Firm details are not loaded yet.");
       return;
     }
+
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
 
+    // --- Sender's Information (Return Address) ---
     doc.setFontSize(10);
     doc.setFont('helvetica', 'bold');
     doc.text("Please return to:", 14, 15);
@@ -214,6 +217,7 @@ export function AdminDashboard() {
     doc.text(`Email: ${firmDetails.email}`, 14, 30);
     doc.text(`Phone: ${firmDetails.phone}`, 14, 35);
 
+    // --- RMA Barcode and Details ---
     const canvas = document.createElement('canvas');
     JsBarcode(canvas, request.rmaCode, { height: 40, displayValue: false });
     const barcodeDataUrl = canvas.toDataURL('image/png');
@@ -222,10 +226,12 @@ export function AdminDashboard() {
     doc.text(`RMA#: ${request.rmaCode}`, pageWidth - 14, 40, { align: 'right' });
     doc.text(`Date: ${new Date(request.createdAt).toLocaleDateString()}`, pageWidth - 14, 45, { align: 'right' });
 
+    // --- Main Title ---
     doc.setFontSize(18);
     doc.setFont('helvetica', 'bold');
     doc.text("Return Material Authorization Form", pageWidth / 2, 60, { align: 'center' });
 
+    // --- Customer Information Table ---
     autoTable(doc, {
       body: [
         ['Name', request.requesterInfo.name || 'N/A'],
@@ -233,11 +239,19 @@ export function AdminDashboard() {
         ['Phone Number', request.requesterInfo.phone || 'N/A'],
         ['Email Address', request.requesterInfo.email || 'N/A']
       ],
-      startY: 68, theme: 'grid', styles: { fontSize: 9, cellPadding: 2 },
+      startY: 68,
+      theme: 'grid',
+      styles: {
+        fontSize: 9,
+        cellPadding: 2,
+        lineColor: [41, 41, 41],
+        lineWidth: 0.2,
+      },
     });
 
     const productsY = (doc as any).lastAutoTable.finalY + 10;
 
+    // --- Product Details Table ---
     autoTable(doc, {
       head: [['#', 'Product', 'Model', 'Purchase Date', 'Warranty', 'Serial No.', 'Problem Description']],
       body: request.servicedProducts.flatMap((p, productIndex) =>
@@ -253,16 +267,29 @@ export function AdminDashboard() {
       ),
       startY: productsY,
       theme: 'grid',
-      headStyles: { fillColor: [41, 41, 41] },
-      styles: { fontSize: 8, cellPadding: 2, valign: 'middle' },
+      headStyles: {
+        fillColor: [85, 85, 85], // Darker grey
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+      },
+      styles: {
+        fontSize: 8,
+        cellPadding: 2,
+        valign: 'middle',
+        lineColor: [41, 41, 41],
+        lineWidth: 0.2,
+      },
+      // MODIFICATION: Adjusted column widths
       columnStyles: {
-        0: { cellWidth: 8 },
-        4: { cellWidth: 15 },
-        5: { cellWidth: 35 },
-        6: { cellWidth: 'auto' }
+        0: { cellWidth: 8 },      // '#' column
+        3: { cellWidth: 22 },     // 'Purchase Date' column (reduced)
+        4: { cellWidth: 18 },     // 'Warranty' column (increased)
+        5: { cellWidth: 38 },     // 'Serial No.' column
+        6: { cellWidth: 'auto' }  // 'Problem Description' column
       }
     });
 
+    // --- Open the PDF in a new window ---
     doc.output('dataurlnewwindow');
   };
 

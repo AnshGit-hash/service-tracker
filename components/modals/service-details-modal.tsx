@@ -145,7 +145,14 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate }: Servic
         ).join('\n\n')
       ]],
       theme: 'grid',
-      headStyles: { fillColor: [41, 41, 41] }
+      headStyles: {
+        fillColor: [220, 220, 220], // Lighter grey header
+        textColor: [0, 0, 0],         // Black header text
+      },
+      styles: {
+        lineColor: [0, 0, 0],         // Darker black borders
+        lineWidth: 0.2,
+      }
     });
 
     let finalY = (doc as any).lastAutoTable.finalY + 15;
@@ -193,7 +200,14 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate }: Servic
         head: [['Description', 'Details']],
         body: tableBody,
         theme: 'grid',
-        headStyles: { fillColor: [41, 41, 41] }
+        headStyles: {
+          fillColor: [220, 220, 220], // Lighter grey header
+          textColor: [0, 0, 0],         // Black header text
+        },
+        styles: {
+          lineColor: [0, 0, 0],         // Darker black borders
+          lineWidth: 0.2,
+        }
       });
       finalY = (doc as any).lastAutoTable.finalY + 20;
     } else {

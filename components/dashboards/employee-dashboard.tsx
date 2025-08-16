@@ -222,7 +222,7 @@ export function EmployeeDashboard() {
         0: { cellWidth: 8 },      // '#' column
         3: { cellWidth: 22 },     // 'Purchase Date' column (reduced)
         4: { cellWidth: 18 },     // 'Warranty' column (increased)
-        5: { cellWidth: 35 },     // 'Serial No.' column
+        5: { cellWidth: 38 },     // 'Serial No.' column
         6: { cellWidth: 'auto' }  // 'Problem Description' column
       }
     });

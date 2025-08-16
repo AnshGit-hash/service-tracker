@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { X, Plus, Trash2, Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { Combobox } from "@/components/ui/combobox";
 import { Separator } from "@/components/ui/separator";
 
 // --- Interfaces ---
@@ -26,13 +27,19 @@ interface ServiceRequest {
 }
 
 interface EditStatusUpdateModalProps {
+    companyId: string | null;
     serviceId: string;
     statusUpdate: StatusUpdate;
     onClose: () => void;
     onSubmit: () => void;
 }
 
-export function EditStatusUpdateModal({ serviceId, statusUpdate, onClose, onSubmit }: EditStatusUpdateModalProps) {
+const createLabel = (key: string) => {
+    const result = key.replace(/([A-Z])/g, ' $1');
+    return result.charAt(0).toUpperCase() + result.slice(1);
+};
+
+export function EditStatusUpdateModal({ companyId, serviceId, statusUpdate, onClose, onSubmit }: EditStatusUpdateModalProps) {
     const { toast } = useToast();
     const [loading, setLoading] = useState(false);
     const [initialLoading, setInitialLoading] = useState(true);
@@ -44,53 +51,86 @@ export function EditStatusUpdateModal({ serviceId, statusUpdate, onClose, onSubm
     const [replacements, setReplacements] = useState<Record<string, string>>({});
     const [rejectionReason, setRejectionReason] = useState("");
     const [handoverNotes, setHandoverNotes] = useState("");
+
+    // State for generic forms
+    const [details, setDetails] = useState<Record<string, any>>({});
     const [customFields, setCustomFields] = useState<{ key: string, value: string }[]>([]);
+    const [suggestions, setSuggestions] = useState<Record<string, string[]>>({});
 
     useEffect(() => {
         const setupForm = async () => {
             setInitialLoading(true);
-            const { details, status } = statusUpdate;
+            const { details: existingDetails, status } = statusUpdate;
 
             // Pre-fill forms based on the status and existing details
             if (status === 'closed') {
-                setHandoverNotes(details.handoverNotes || "");
-                setParts(details.partsAndServices || [{ name: '', cost: '' }]);
-                setServiceCharge(details.serviceCharge || '0');
+                setHandoverNotes(existingDetails.handoverNotes || "");
+                setParts(existingDetails.partsAndServices || [{ name: '', cost: '' }]);
+                setServiceCharge(existingDetails.serviceCharge || '0');
             } else if (status === 'same_day_replacement') {
-                // Fetch the original request to get old serial numbers
                 try {
                     const response = await fetch(`/api/employee/service-requests/${serviceId}`);
                     if (!response.ok) throw new Error("Failed to load service request details.");
                     const data = await response.json();
                     setServiceRequest(data);
 
-                    // Pre-fill the replacements state from the details
                     const initialReplacements: Record<string, string> = {};
-                    if (details.replacements && Array.isArray(details.replacements)) {
-                        details.replacements.forEach((rep: { oldSerial: string, newSerial: string }) => {
+                    if (existingDetails.replacements && Array.isArray(existingDetails.replacements)) {
+                        existingDetails.replacements.forEach((rep: { oldSerial: string, newSerial: string }) => {
                             initialReplacements[rep.oldSerial] = rep.newSerial;
                         });
                     }
                     setReplacements(initialReplacements);
                 } catch (error) {
-                    console.error(error);
                     toast({ title: "Error", description: "Could not load request details for replacement editing.", variant: "destructive" });
                 }
             } else if (status === 'rejected_for_service') {
-                setRejectionReason(details.reason || "");
+                setRejectionReason(existingDetails.reason || "");
+            } else {
+                // Handle generic fields for other statuses
+                const standardFields = ["address", "engineerName", "billDetails", "finalEstimate"];
+                const standardDetails: Record<string, any> = {};
+                Object.entries(existingDetails).forEach(([key, value]) => {
+                    if (standardFields.includes(key)) {
+                        standardDetails[key] = value;
+                    }
+                });
+                setDetails(standardDetails);
             }
 
             // Separate any other details into custom fields
-            const primaryKeys = ['handoverNotes', 'partsAndServices', 'serviceCharge', 'totalAmount', 'replacements', 'reason', 'from', 'to', 'notes'];
-            const customDetails = Object.entries(details)
+            const primaryKeys = ['handoverNotes', 'partsAndServices', 'serviceCharge', 'totalAmount', 'replacements', 'reason', 'from', 'to', 'notes', 'address', 'engineerName', 'billDetails', 'finalEstimate'];
+            const customDetails = Object.entries(existingDetails)
                 .filter(([key]) => !primaryKeys.includes(key))
                 .map(([key, value]) => ({ key, value: String(value) }));
             setCustomFields(customDetails);
 
+            if (companyId) {
+                fetchCommonDetails(status);
+            }
             setInitialLoading(false);
         };
+
+        const fetchCommonDetails = async (status: ServiceStatus) => {
+            try {
+                const response = await fetch(`/api/firm-admin/companies/${companyId}/common-details`);
+                if (response.ok) {
+                    const data = await response.json();
+                    const statusSuggestions = data[status] || {};
+                    const formattedSuggestions: Record<string, string[]> = {};
+                    for (const key in statusSuggestions) {
+                        const value = statusSuggestions[key];
+                        formattedSuggestions[key] = Array.isArray(value) ? value : [String(value)];
+                    }
+                    setSuggestions(formattedSuggestions);
+                }
+            } catch (error) {
+                console.error("Failed to fetch suggestions:", error);
+            }
+        };
+
         setupForm();
-    }, [serviceId, statusUpdate, toast]);
+    }, [serviceId, statusUpdate, companyId, toast]);
 
     const totalAmount = useMemo(() => {
         const partsTotal = parts.reduce((sum, part) => sum + (Number(part.cost) || 0), 0);
@@ -109,7 +149,9 @@ export function EditStatusUpdateModal({ serviceId, statusUpdate, onClose, onSubm
     const handleReplacementChange = (oldSerial: string, newSerial: string) => {
         setReplacements(prev => ({ ...prev, [oldSerial]: newSerial }));
     };
-
+    const handleInputChange = (field: string, value: string) => {
+        setDetails(prev => ({ ...prev, [field]: value }));
+    };
     const addCustomField = () => setCustomFields([...customFields, { key: '', value: '' }]);
     const handleCustomFieldChange = (index: number, field: 'key' | 'value', value: string) => {
         const newFields = [...customFields];
@@ -122,7 +164,7 @@ export function EditStatusUpdateModal({ serviceId, statusUpdate, onClose, onSubm
         e.preventDefault();
         setLoading(true);
 
-        let finalDetails: Record<string, any> = {};
+        let finalDetails: Record<string, any> = { ...details };
 
         if (statusUpdate.status === 'closed') {
             finalDetails.handoverNotes = handoverNotes;
@@ -141,7 +183,6 @@ export function EditStatusUpdateModal({ serviceId, statusUpdate, onClose, onSubm
             if (field.key) { finalDetails[field.key] = field.value; }
         });
 
-        // Preserve original metadata
         if (statusUpdate.details.from) finalDetails.from = statusUpdate.details.from;
         if (statusUpdate.details.to) finalDetails.to = statusUpdate.details.to;
 
@@ -152,6 +193,15 @@ export function EditStatusUpdateModal({ serviceId, statusUpdate, onClose, onSubm
                 body: JSON.stringify({ details: finalDetails }),
             });
             if (!response.ok) throw new Error("Failed to update status details.");
+
+            if (companyId && Object.keys(finalDetails).length > 0) {
+                fetch(`/api/firm-admin/companies/${companyId}/common-details`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ status: statusUpdate.status, details: finalDetails }),
+                }).catch(err => console.error("Could not save common details:", err));
+            }
+
             toast({ title: "Success", description: "Status details have been updated." });
             onSubmit();
             onClose();
@@ -215,7 +265,33 @@ export function EditStatusUpdateModal({ serviceId, statusUpdate, onClose, onSubm
                     </div>
                 );
             default:
-                return <p className="text-gray-400 text-center">Manage custom details for this status update below.</p>;
+                const standardDetailKeys = Object.keys(details);
+                if (standardDetailKeys.length === 0) {
+                    return <p className="text-gray-400 text-center">No standard details to edit. Manage custom details below.</p>;
+                }
+                return standardDetailKeys.map(key => {
+                    const hasSuggestions = suggestions[key] && Array.isArray(suggestions[key]);
+                    if (hasSuggestions) {
+                        return (
+                            <div key={key} className="space-y-2">
+                                <Label htmlFor={key} className="text-white">{createLabel(key)} *</Label>
+                                <Combobox
+                                    value={details[key] || ""}
+                                    onChange={(value) => handleInputChange(key, value)}
+                                    options={(suggestions[key] || []).map(s => ({ value: s, label: s }))}
+                                    placeholder={`Type or select a ${createLabel(key).toLowerCase()}`}
+                                    emptyText={`No saved options. Type to add a new one.`}
+                                />
+                            </div>
+                        );
+                    }
+                    return (
+                        <div key={key} className="space-y-2">
+                            <Label htmlFor={key} className="text-white">{createLabel(key)} *</Label>
+                            <Input id={key} value={details[key] || ""} onChange={(e) => handleInputChange(key, e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
+                        </div>
+                    )
+                });
         }
     };
 
@@ -233,20 +309,31 @@ export function EditStatusUpdateModal({ serviceId, statusUpdate, onClose, onSubm
                 </CardHeader>
                 <CardContent>
                     <form onSubmit={handleSubmit} className="space-y-6">
-                        {renderFormContent()}
                         <div className="space-y-4">
-                            <div className="relative">
-                                <div className="absolute inset-0 flex items-center"><span className="w-full border-t border-gray-600"></span></div>
-                                <div className="relative flex justify-center text-xs uppercase"><span className="bg-gray-800 px-2 text-gray-400">Custom Details</span></div>
-                            </div>
+                            {renderFormContent()}
+                        </div>
+
+                        <div className="space-y-4">
+                            <h3 className="text-sm font-medium text-white border-b border-gray-700 pb-2">Custom Details</h3>
                             {customFields.map((field, index) => (
                                 <div key={index} className="flex items-end gap-2">
-                                    <div className="flex-1 space-y-2"><Label className="text-xs text-gray-400">Detail Name</Label><Input value={field.key} onChange={(e) => handleCustomFieldChange(index, 'key', e.target.value)} className="bg-gray-700 border-gray-600" /></div>
-                                    <div className="flex-1 space-y-2"><Label className="text-xs text-gray-400">Detail Value</Label><Input value={field.value} onChange={(e) => handleCustomFieldChange(index, 'value', e.target.value)} className="bg-gray-700 border-gray-600" /></div>
-                                    <Button type="button" variant="destructive" size="icon" onClick={() => removeCustomField(index)}><Trash2 className="h-4 w-4" /></Button>
+                                    <div className="flex-1 space-y-2">
+                                        <Label htmlFor={`custom-key-${index}`} className="text-white text-xs">Detail Name</Label>
+                                        <Input id={`custom-key-${index}`} value={field.key} onChange={(e) => handleCustomFieldChange(index, 'key', e.target.value)} placeholder="e.g., Part Replaced" className="bg-gray-700 border-gray-600 text-white" />
+                                    </div>
+                                    <div className="flex-1 space-y-2">
+                                        <Label htmlFor={`custom-value-${index}`} className="text-white text-xs">Detail Value</Label>
+                                        <Input id={`custom-value-${index}`} value={field.value} onChange={(e) => handleCustomFieldChange(index, 'value', e.target.value)} placeholder="e.g., Motherboard" className="bg-gray-700 border-gray-600 text-white" />
+                                    </div>
+                                    <Button type="button" variant="destructive" size="icon" onClick={() => removeCustomField(index)}>
+                                        <Trash2 className="h-4 w-4" />
+                                    </Button>
                                 </div>
                             ))}
-                            <Button type="button" variant="outline" className="w-full border-dashed" onClick={addCustomField}><Plus className="h-4 w-4 mr-2" />Add Custom Detail</Button>
+                            <Button type="button" variant="outline" className="w-full border-dashed border-gray-600 text-gray-400 hover:bg-gray-700 hover:text-white" onClick={addCustomField}>
+                                <Plus className="h-4 w-4 mr-2" />
+                                Add More Details
+                            </Button>
                         </div>
                         <div className="flex justify-end space-x-4 pt-4">
                             <Button type="button" variant="outline" onClick={onClose} className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">Cancel</Button>
@@ -258,5 +345,5 @@ export function EditStatusUpdateModal({ serviceId, statusUpdate, onClose, onSubm
                 </CardContent>
             </Card>
         </div>
-    );
+    )
 }

@@ -14,10 +14,6 @@ import { useToast } from "@/hooks/use-toast"
 import { Combobox } from "@/components/ui/combobox"
 import { ProductForm } from "@/components/modals/product-form"
 import { ServicedProductCard } from "@/components/modals/serviced-product-card"
-import jsPDF from "jspdf"
-import autoTable from 'jspdf-autotable'
-import JsBarcode from 'jsbarcode'
-
 // --- Interfaces ---
 interface Product { id: string; name: string; model: string; companyId: string; companyName: string; warranty: number; }
 interface Company { id: string; name: string; }
@@ -162,71 +158,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
     }
   };
 
-  const generateRMASlipPDF = (rmaCode: string, requester: Contact) => {
-    if (!firmDetails) {
-      toast({ title: "Error", description: "Firm details not loaded.", variant: "destructive" });
-      return;
-    }
-    const doc = new jsPDF();
-    const pageWidth = doc.internal.pageSize.getWidth();
 
-    doc.setFontSize(10);
-    doc.setFont('helvetica', 'bold');
-    doc.text("Please return to:", 14, 15);
-    doc.setFont('helvetica', 'normal');
-    doc.text(firmDetails.name, 14, 20);
-    doc.text(firmDetails.address, 14, 25);
-    doc.text(`Email: ${firmDetails.email}`, 14, 30);
-    doc.text(`Phone: ${firmDetails.phone}`, 14, 35);
-    const canvas = document.createElement('canvas');
-    JsBarcode(canvas, rmaCode, { height: 40, displayValue: false });
-    const barcodeDataUrl = canvas.toDataURL('image/png');
-    doc.addImage(barcodeDataUrl, 'PNG', pageWidth - 64, 15, 50, 20);
-    doc.setFontSize(10);
-    doc.text(`RMA#: ${rmaCode}`, pageWidth - 14, 40, { align: 'right' });
-    doc.text(`Date: ${new Date().toLocaleDateString()}`, pageWidth - 14, 45, { align: 'right' });
-    doc.setFontSize(18);
-    doc.setFont('helvetica', 'bold');
-    doc.text("Return Material Authorization Form", pageWidth / 2, 60, { align: 'center' });
-    autoTable(doc, {
-      body: [
-        ['Name', requester.name || 'N/A'],
-        ['Address', requester.address || 'N/A'],
-        ['Phone Number', requester.phone || 'N/A'],
-        ['Email Address', requester.email || 'N/A']
-      ],
-      startY: 68, theme: 'grid', styles: { fontSize: 9, cellPadding: 2 },
-    });
-
-    const productsY = (doc as any).lastAutoTable.finalY + 10;
-
-    autoTable(doc, {
-      head: [['#', 'Product', 'Model', 'Purchase Date', 'Warranty', 'Serial No.', 'Problem Description']],
-      body: servicedProducts.flatMap((p, productIndex) =>
-        p.items.map((item, itemIndex) => [
-          `${productIndex + 1}.${itemIndex + 1}`,
-          p.productName,
-          p.model,
-          item.purchaseDate ? new Date(item.purchaseDate).toLocaleDateString() : 'N/A',
-          item.inWarranty ? 'Yes' : 'No',
-          item.serialNumber || 'N/A',
-          item.problemDescription || 'N/A'
-        ])
-      ),
-      startY: productsY,
-      theme: 'grid',
-      headStyles: { fillColor: [41, 41, 41] },
-      styles: { fontSize: 8, cellPadding: 2, valign: 'middle' },
-      columnStyles: {
-        0: { cellWidth: 8 },
-        4: { cellWidth: 15 },
-        5: { cellWidth: 35 },
-        6: { cellWidth: 'auto' }
-      }
-    });
-
-    doc.output('dataurlnewwindow');
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -272,11 +204,6 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
       toast({
         title: "Service Request Created",
         description: `Request with RMA ${officialRmaCode} created.`,
-        action: (
-          <Button onClick={() => generateRMASlipPDF(officialRmaCode, finalContact)}>
-            <Printer className="h-4 w-4 mr-2" /> Print RMA Slip
-          </Button>
-        )
       });
     } catch (error: any) {
       toast({ title: "Error", description: error.message, variant: "destructive" });
