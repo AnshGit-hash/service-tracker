@@ -1,7 +1,7 @@
 import { Db, MongoClient } from 'mongodb';
 
-const MONGODB_URI = process.env.MONGODB_URI || "mongodb://admin:Dksgkp%40%23135%40%23@127.0.0.1:27017/smart-care?tls=true&authSource=admin&tlsAllowInvalidHostnames=true";
-const MONGODB_DB = process.env.MONGODB_DB || "smart-care";
+const MONGODB_URI = process.env.MONGODB_URI;
+const MONGODB_DB = process.env.MONGODB_DB;
 
 if (!MONGODB_URI) {
   throw new Error('Please define the MONGODB_URI environment variable inside .env.local');
