@@ -230,6 +230,16 @@ export function EmployeeDashboard() {
       styles: { fontSize: 8, cellPadding: 2, valign: 'middle', lineColor: [41, 41, 41], lineWidth: 0.2 },
     });
 
+    // --- CHANGE: Add disclaimer and signature lines after the table ---
+    let finalY = (doc as any).lastAutoTable.finalY + 10;
+
+    if (grandTotal > 0) {
+      doc.setFontSize(8);
+      doc.setFont('helvetica', 'italic');
+      doc.text("* This is just an estimate. Final service charge will be calculated based on the items used for the service.", 14, finalY);
+      finalY += 10;
+    }
+
     doc.output('dataurlnewwindow');
   };
 
