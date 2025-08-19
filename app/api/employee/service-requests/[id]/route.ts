@@ -55,6 +55,7 @@ export async function GET(request: NextRequest, context: { params: { id: string 
     }
 }
 
+// --- /api/employee/service-requests/[id]/route.ts ---
 export async function PUT(request: NextRequest, context: { params: { id: string } }) {
     const { decodedToken, error } = await verifyUser(request);
     if (error) { return error; }
@@ -90,21 +91,36 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
                 details: { ...body.details, from: existingRequest.status, to: body.status },
             };
         } else {
-            // --- CHANGE: Destructure the new overallServiceCharge ---
             const { contactId, servicedProducts, billReferenceNo, overallServiceCharge } = body;
-            
-            newLogEntry = {
-                _id: new ObjectId(),
-                status: "informationUpdated",
-                updatedAt: new Date(),
-                updatedByUserId: new ObjectId(userId as string),
-                details: { changes: "Service request details were updated." },
-            };
+            const changes: Record<string, any> = {};
+
+            // --- FIX: Re-implement detailed change tracking ---
+            if (existingRequest.billReferenceNo !== billReferenceNo) {
+                changes.billReferenceNo = { name: "Bill Reference No.", from: existingRequest.billReferenceNo, to: billReferenceNo };
+            }
+            if (existingRequest.overallServiceCharge !== overallServiceCharge) {
+                changes.overallServiceCharge = { name: "Overall Service Charge", from: existingRequest.overallServiceCharge, to: overallServiceCharge };
+            }
+
+            // Deep comparison for serviced products (this is simplified for clarity)
+            // A more robust solution might compare each item individually.
+            if (JSON.stringify(existingRequest.servicedProducts) !== JSON.stringify(servicedProducts)) {
+                 changes.servicedProducts = { name: "Serviced Products", changes: ["Product list or item details were updated."] };
+            }
+
+            if (Object.keys(changes).length > 0) {
+                newLogEntry = {
+                    _id: new ObjectId(),
+                    status: "informationUpdated",
+                    updatedAt: new Date(),
+                    updatedByUserId: new ObjectId(userId as string),
+                    details: { changes },
+                };
+            }
 
             updateOperation.$set = {
                 contactId: new ObjectId(contactId),
                 billReferenceNo,
-                // --- CHANGE: Save the new overallServiceCharge ---
                 overallServiceCharge: Number(overallServiceCharge) || 0,
                 servicedProducts: servicedProducts.map((p: ServicedProductFromClient) => ({
                     productId: new ObjectId(p.productId),

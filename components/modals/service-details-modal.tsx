@@ -1,3 +1,4 @@
+// --- /components/modals/service-details-modal.tsx ---
 "use client"
 import { useState, useMemo, useEffect } from "react"
 import { Button } from "@/components/ui/button"
@@ -13,7 +14,7 @@ import jsPDF from "jspdf"
 import autoTable from 'jspdf-autotable'
 import JsBarcode from 'jsbarcode'
 
-// --- Interfaces (Updated) ---
+// --- Interfaces ---
 interface FirmDetails {
   name: string;
   address: string;
@@ -71,7 +72,6 @@ interface ServiceRequest {
   createdAt: string;
   updatedAt: string;
   createdBy: string;
-  // --- CHANGE: Add overallServiceCharge to the interface ---
   overallServiceCharge?: number;
 }
 
@@ -342,7 +342,6 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
 
             {(service.billImage || service.billReferenceNo || service.overallServiceCharge) && (
               <><Separator className="bg-gray-600" /><div><h3 className="text-lg font-medium text-white mb-4">Attachments & Charges</h3><div className="bg-gray-700 p-4 rounded-lg space-y-4">{service.billReferenceNo && (<div className="flex items-center gap-2 text-gray-300"><FileText className="h-4 w-4 text-red-500" /><div><p className="text-sm text-gray-400">Bill Reference No.</p><p className="font-medium">{service.billReferenceNo}</p></div></div>)}
-                {/* --- CHANGE: Display the overall service charge --- */}
                 {service.overallServiceCharge && service.overallServiceCharge > 0 && (<div className="flex items-center gap-2 text-gray-300"><FileText className="h-4 w-4 text-red-500" /><div><p className="text-sm text-gray-400">Overall Service Charge</p><p className="font-medium">Rs. {service.overallServiceCharge.toFixed(2)}</p></div></div>)}
                 {service.billImage && (<Button variant="outline" className="border-gray-600 text-white hover:bg-gray-600 bg-transparent w-full" onClick={() => setShowImageViewer(true)}><FileImage className="h-4 w-4 mr-2" />View Uploaded Bill</Button>)}</div></div></>
             )}
@@ -383,27 +382,22 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                           </div>
                         </div>
                         <p className="text-sm text-gray-300 mt-1">Updated by: {update.updatedBy}</p>
+                        {/* --- FIX: Correctly render the detailed changes object --- */}
                         <div className="text-xs text-gray-400 mt-2 space-y-1">
-                          {update.details.changes ? (
-                            Object.values(update.details.changes).map((value: any, i: number) => {
-                              if (value.name === 'Serviced Products' && Array.isArray(value.changes)) {
-                                return (
-                                  <div key={i}>
-                                    <strong className="text-gray-300">{value.name}:</strong>
-                                    <ul className="list-disc pl-5 text-gray-300">
-                                      {value.changes.map((change: string, j: number) => <li key={j}>{change}</li>)}
-                                    </ul>
-                                  </div>
-                                );
-                              }
-                              return (
-                                <p key={i}>
-                                  <strong className="text-gray-300">{value.name}: </strong>
-                                  <span className="text-red-400 line-through"> {String(value.from)} </span> →
-                                  <span className="text-green-400"> {String(value.to)}</span>
-                                </p>
-                              );
-                            })
+                          {update.details.changes && typeof update.details.changes === 'object' ? (
+                            Object.values(update.details.changes).map((value: any, i: number) => (
+                              <p key={i}>
+                                <strong className="text-gray-300">{value.name}: </strong>
+                                {value.from !== undefined ? (
+                                  <>
+                                    <span className="text-red-400 line-through"> {String(value.from)} </span> →
+                                    <span className="text-green-400"> {String(value.to)}</span>
+                                  </>
+                                ) : (
+                                  <span className="text-gray-300">{value.changes.join(', ')}</span>
+                                )}
+                              </p>
+                            ))
                           ) : (
                             Object.entries(update.details).map(([key, value]) => {
                               if (key === 'from' || key === 'to') return null;
