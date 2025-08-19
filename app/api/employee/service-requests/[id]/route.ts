@@ -3,9 +3,25 @@ import { ObjectId } from "mongodb";
 import { verifyJwtToken } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/mongodb";
 
-// --- Interfaces ---
-interface ServicedItem { serialNumber: string; problemDescription: string; purchaseDate: Date | null; inWarranty: boolean; }
-interface ServicedProductFromClient { productId: string; productName: string; model: string; companyId: string; companyName: string; quantity: number; items: { serialNumber: string; problemDescription: string; purchaseDate: string; inWarranty: boolean; }[]; }
+// --- Interfaces (Updated) ---
+interface ServicedItemFromClient {
+    serialNumber: string;
+    problemDescription: string;
+    purchaseDate: string;
+    inWarranty: boolean;
+    // --- CHANGE: serviceCharge now comes from the client per item ---
+    serviceCharge: number; 
+}
+
+interface ServicedProductFromClient {
+    productId: string;
+    productName: string;
+    model: string;
+    companyId: string;
+    companyName: string;
+    quantity: number;
+    items: ServicedItemFromClient[];
+}
 
 // Helper to verify the user's token and role.
 async function verifyUser(request: NextRequest) {
@@ -18,7 +34,7 @@ async function verifyUser(request: NextRequest) {
     return { decodedToken, error: null };
 }
 
-// GET handler to fetch a single service request for editing.
+// GET handler (remains unchanged)
 export async function GET(request: NextRequest, context: { params: { id: string } }) {
     const { decodedToken, error } = await verifyUser(request);
     if (error) { return error; }
@@ -80,32 +96,14 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
             };
         } else {
             const { contactId, servicedProducts, billReferenceNo } = body;
-            const changes: Record<string, any> = {};
-
-            // Since requesterInfo is no longer on the service request, we don't log its changes here.
-            // That is handled by the PUT /api/firm-admin/contacts route.
             
-            const productChanges: string[] = [];
-            const oldProductsJSON = JSON.stringify(existingRequest.servicedProducts);
-            const newProductsJSON = JSON.stringify(servicedProducts);
-            
-            if(oldProductsJSON !== newProductsJSON){
-                productChanges.push(`Serviced product details were updated.`);
-            }
-
-            if (productChanges.length > 0) {
-                changes.servicedProducts = { name: 'Serviced Products', changes: productChanges };
-            }
-
-            if (Object.keys(changes).length > 0) {
-                newLogEntry = {
-                    _id: new ObjectId(),
-                    status: "informationUpdated",
-                    updatedAt: new Date(),
-                    updatedByUserId: new ObjectId(userId as string),
-                    details: { changes },
-                };
-            }
+            newLogEntry = {
+                _id: new ObjectId(),
+                status: "informationUpdated",
+                updatedAt: new Date(),
+                updatedByUserId: new ObjectId(userId as string),
+                details: { changes: "Service request details were updated." },
+            };
 
             updateOperation.$set = {
                 contactId: new ObjectId(contactId),
@@ -117,11 +115,13 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
                     companyId: new ObjectId(p.companyId),
                     companyName: p.companyName,
                     quantity: p.quantity,
+                    // --- CHANGE: Map over items and save the service charge for each ---
                     items: p.items.map(item => ({
                         serialNumber: item.serialNumber,
                         problemDescription: item.problemDescription,
                         purchaseDate: item.purchaseDate ? new Date(item.purchaseDate) : null,
                         inWarranty: item.inWarranty,
+                        serviceCharge: item.serviceCharge || 0, 
                     })),
                 })),
             };
@@ -136,7 +136,7 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
             await serviceRequestCollection.updateOne({ _id: new ObjectId(id as string) }, updateOperation);
         }
 
-        if (body.status && Object.keys(body.details).length > 0 && existingRequest.servicedProducts.length > 0) {
+        if (body.status && body.details && Object.keys(body.details).length > 0 && existingRequest.servicedProducts.length > 0) {
             const firstProductId = existingRequest.servicedProducts[0].productId;
             const product = await db.collection('products').findOne({ _id: firstProductId });
             if (product && product.companyId) {

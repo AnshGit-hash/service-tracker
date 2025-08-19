@@ -13,8 +13,7 @@ import jsPDF from "jspdf"
 import autoTable from 'jspdf-autotable'
 import JsBarcode from 'jsbarcode'
 
-// --- Interfaces ---
-// Added FirmDetails interface to be used in props
+// --- Interfaces (Updated) ---
 interface FirmDetails {
   name: string;
   address: string;
@@ -35,11 +34,13 @@ interface StatusUpdate {
   editedBy?: string;
 }
 
+// --- CHANGE: Added serviceCharge to ServicedItem ---
 interface ServicedItem {
   serialNumber: string;
   problemDescription: string;
   purchaseDate: string;
   inWarranty: boolean;
+  serviceCharge: number;
 }
 
 interface ServicedProduct {
@@ -77,10 +78,9 @@ interface ServiceDetailsModalProps {
   service: ServiceRequest
   onClose: () => void
   onStatusUpdate: () => void
-  firmDetails: FirmDetails | null // Added firmDetails to props
+  firmDetails: FirmDetails | null
 }
 
-// --- CONSTANTS ---
 const statusOptions: { value: ServiceStatus, label: string, color: string }[] = [
   { value: "in_for_service", label: "In for Service", color: "bg-blue-600" },
   { value: "gone_for_service", label: "Gone for Service", color: "bg-yellow-600" },
@@ -133,7 +133,6 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
   const generateDeliveryChallanPDF = (update: StatusUpdate) => {
     if (!firmDetails) {
       console.error("Firm details not available for PDF generation.");
-      // In a real app, you might show a user-friendly notification here.
       return;
     }
 
@@ -142,7 +141,6 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
     const statusInfo = statusOptions.find(s => s.value === update.status);
     let currentY = 20;
 
-    // --- Firm Header ---
     doc.setFontSize(20);
     doc.setFont('helvetica', 'bold');
     doc.text(firmDetails.name, pageWidth / 2, currentY, { align: 'center' });
@@ -160,20 +158,17 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
     doc.line(14, currentY, pageWidth - 14, currentY);
     currentY += 10;
 
-    // --- Challan Title ---
     doc.setFontSize(16);
     doc.setFont('helvetica', 'bold');
     doc.text("Delivery Challan", pageWidth / 2, currentY, { align: 'center' });
     currentY += 10;
 
-    // --- RMA and Date ---
     doc.setFontSize(10);
     doc.setFont('helvetica', 'normal');
     doc.text(`RMA Code: ${service.rmaCode}`, 14, currentY);
     doc.text(`Date: ${new Date(update.updatedAt).toLocaleString()}`, pageWidth - 14, currentY, { align: 'right' });
     currentY += 5;
 
-    // --- Requester & Product Details ---
     autoTable(doc, {
       startY: currentY,
       head: [['Customer Details', 'Product Details']],
@@ -196,7 +191,6 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
 
     let finalY = (doc as any).lastAutoTable.finalY + 15;
 
-    // --- Dynamic Section based on Status ---
     doc.setFontSize(14);
     doc.setFont('helvetica', 'bold');
     doc.text(`Final Status: ${statusInfo?.label || update.status}`, 14, finalY);
@@ -219,7 +213,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
           }
           if (key === 'totalAmount') {
             total = Number(value);
-            return null; // Will be handled separately
+            return null;
           }
           return [formattedKey, String(value)];
         }).filter(Boolean) as (string | number)[][];
@@ -252,7 +246,6 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
       finalY += 10;
     }
 
-    // --- Footer & Signature ---
     doc.setFontSize(10);
     doc.text("Received the above mentioned product(s) in good condition.", 14, finalY);
     doc.text("Customer Signature:", 14, finalY + 20);
@@ -334,6 +327,12 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                           <AlertCircle className="h-4 w-4 text-red-500 mt-1 flex-shrink-0" />
                           <p>{item.problemDescription || 'No description provided.'}</p>
                         </div>
+                        {/* --- CHANGE: Display service charge for the item --- */}
+                        {item.serviceCharge > 0 && (
+                          <div className="flex items-center gap-2 text-yellow-400 pt-2">
+                            <p className="font-semibold">Service Charge: ₹{item.serviceCharge.toFixed(2)}</p>
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>

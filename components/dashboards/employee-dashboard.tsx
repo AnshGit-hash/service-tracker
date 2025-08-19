@@ -23,12 +23,12 @@ import autoTable from 'jspdf-autotable'
 import JsBarcode from 'jsbarcode'
 
 // --- Interfaces ---
-interface Product { id: string; name: string; model: string; companyId: string; companyName: string; category: string; warranty: number; }
+interface Product { id: string; name: string; model: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
 interface FirmDetails { name: string; address: string; email: string; type: string; phone: string; }
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
 interface StatusUpdate { id: string; status: string; updatedAt: string; updatedBy: string; details: Record<string, any>; editedAt?: string; editedBy?: string; }
-interface ServicedItem { serialNumber: string; problemDescription: string; purchaseDate: string; inWarranty: boolean; }
+interface ServicedItem { serialNumber: string; problemDescription: string; purchaseDate: string; inWarranty: boolean; serviceCharge: number; }
 interface ServicedProduct { productId: string; productName: string; model: string; companyId: string; companyName: string; quantity: number; items: ServicedItem[]; }
 interface ServiceRequest {
   id: string;
@@ -136,7 +136,6 @@ export function EmployeeDashboard() {
   };
 
   const generateRMASlipPDF = (request: ServiceRequest) => {
-    // Ensure firm details are available before proceeding
     if (!firmDetails) {
       console.error("Firm details are not loaded yet.");
       return;
@@ -144,8 +143,8 @@ export function EmployeeDashboard() {
 
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
+    let totalServiceCharge = 0;
 
-    // --- Sender's Information (Return Address) ---
     doc.setFontSize(10);
     doc.setFont('helvetica', 'bold');
     doc.text("Please return to:", 14, 15);
@@ -155,7 +154,6 @@ export function EmployeeDashboard() {
     doc.text(`Email: ${firmDetails.email}`, 14, 30);
     doc.text(`Phone: ${firmDetails.phone}`, 14, 35);
 
-    // --- RMA Barcode and Details ---
     const canvas = document.createElement('canvas');
     JsBarcode(canvas, request.rmaCode, { height: 40, displayValue: false });
     const barcodeDataUrl = canvas.toDataURL('image/png');
@@ -164,12 +162,10 @@ export function EmployeeDashboard() {
     doc.text(`RMA#: ${request.rmaCode}`, pageWidth - 14, 40, { align: 'right' });
     doc.text(`Date: ${new Date(request.createdAt).toLocaleDateString()}`, pageWidth - 14, 45, { align: 'right' });
 
-    // --- Main Title ---
     doc.setFontSize(18);
     doc.setFont('helvetica', 'bold');
     doc.text("Return Material Authorization Form", pageWidth / 2, 60, { align: 'center' });
 
-    // --- Customer Information Table ---
     autoTable(doc, {
       body: [
         ['Name', request.requesterInfo.name || 'N/A'],
@@ -179,57 +175,45 @@ export function EmployeeDashboard() {
       ],
       startY: 68,
       theme: 'grid',
-      styles: {
-        fontSize: 9,
-        cellPadding: 2,
-        lineColor: [41, 41, 41],
-        lineWidth: 0.2,
-      },
+      styles: { fontSize: 9, cellPadding: 2, lineColor: [41, 41, 41], lineWidth: 0.2, },
     });
 
     const productsY = (doc as any).lastAutoTable.finalY + 10;
 
-    // --- Product Details Table ---
-    autoTable(doc, {
-      head: [['#', 'Product', 'Model', 'Purchase Date', 'Warranty', 'Serial No.', 'Problem Description']],
-      body: request.servicedProducts.flatMap((p, productIndex) =>
-        p.items.map((item, itemIndex) => [
-          `${productIndex + 1}.${itemIndex + 1}`,
+    const body = request.servicedProducts.flatMap((p) =>
+      p.items.map((item) => {
+        const charge = item.serviceCharge || 0;
+        totalServiceCharge += charge;
+        return [
           p.productName,
           p.model,
-          item.purchaseDate ? new Date(item.purchaseDate).toLocaleDateString() : 'N/A',
-          item.inWarranty ? 'Yes' : 'No',
           item.serialNumber || 'N/A',
-          item.problemDescription || 'N/A'
-        ])
-      ),
+          item.problemDescription || 'N/A',
+          item.inWarranty ? 'Yes' : 'No',
+          charge > 0 ? `Rs. ${charge.toFixed(2)}` : 'N/A'
+        ];
+      })
+    );
+
+    autoTable(doc, {
+      head: [['Product', 'Model', 'Serial No.', 'Problem', 'Warranty', 'Charge']],
+      body: body,
+      // --- FIX: Add the total as a footer row ---
+      foot: [[
+        { content: 'Total Service Charge:', colSpan: 5, styles: { halign: 'right', fontStyle: 'bold' } },
+        { content: `Rs. ${totalServiceCharge.toFixed(2)}`, styles: { halign: 'right', fontStyle: 'bold' } }
+      ]],
       startY: productsY,
       theme: 'grid',
-      headStyles: {
-        fillColor: [85, 85, 85], // Darker grey
-        textColor: [255, 255, 255],
-        fontStyle: 'bold',
-      },
-      styles: {
-        fontSize: 8,
-        cellPadding: 2,
-        valign: 'middle',
-        lineColor: [41, 41, 41],
-        lineWidth: 0.2,
-      },
-      // MODIFICATION: Adjusted column widths
-      columnStyles: {
-        0: { cellWidth: 8 },      // '#' column
-        3: { cellWidth: 22 },     // 'Purchase Date' column (reduced)
-        4: { cellWidth: 18 },     // 'Warranty' column (increased)
-        5: { cellWidth: 38 },     // 'Serial No.' column
-        6: { cellWidth: 'auto' }  // 'Problem Description' column
-      }
+      headStyles: { fillColor: [85, 85, 85], textColor: [255, 255, 255], fontStyle: 'bold' },
+      footStyles: { fillColor: [230, 230, 230], textColor: [0, 0, 0], fontStyle: 'bold' },
+      styles: { fontSize: 8, cellPadding: 2, valign: 'middle', lineColor: [41, 41, 41], lineWidth: 0.2 },
     });
 
-    // --- Open the PDF in a new window ---
     doc.output('dataurlnewwindow');
   };
+
+
 
   return (
     <div className="min-h-screen bg-gray-900">
@@ -344,6 +328,7 @@ export function EmployeeDashboard() {
                     <div className="flex justify-between items-center border-t border-gray-700 pt-3"><span className="text-gray-400">Company</span><span className="font-medium">{product.companyName}</span></div>
                     <div className="flex justify-between items-center"><span className="text-gray-400">Category</span><span className="font-medium">{product.category}</span></div>
                     <div className="flex justify-between items-center"><span className="text-gray-400">Warranty</span><span className="font-medium">{product.warranty} months</span></div>
+                    <div className="flex justify-between items-center"><span className="text-gray-400">Service Charge</span><span className="font-medium">₹{product.serviceCharge}</span></div>
                   </CardContent>
                 </Card>
               ))}

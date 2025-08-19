@@ -8,22 +8,26 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
-import { X, Upload, CheckCircle, Loader2, Printer } from "lucide-react"
+import { X, Upload, CheckCircle, Loader2 } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { useToast } from "@/hooks/use-toast"
 import { Combobox } from "@/components/ui/combobox"
 import { ProductForm } from "@/components/modals/product-form"
 import { ServicedProductCard } from "@/components/modals/serviced-product-card"
-// --- Interfaces ---
-interface Product { id: string; name: string; model: string; companyId: string; companyName: string; warranty: number; }
+
+// --- Interfaces (Updated) ---
+interface Product { id: string; name: string; model: string; companyId: string; companyName: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; }
 interface Contact { _id: string; name: string; phone: string; email: string; address: string; type: 'customer' | 'dealer'; }
 interface FirmDetails { name: string; address: string; email: string; type: string; phone: string; }
+
+// --- CHANGE: serviceCharge is now per item ---
 interface ServicedItem {
   serialNumber: string;
   problemDescription: string;
   purchaseDate: string;
   inWarranty: boolean;
+  serviceCharge: number;
 }
 interface ServicedProduct {
   clientId: string;
@@ -34,6 +38,8 @@ interface ServicedProduct {
   companyName: string;
   quantity: number;
   items: ServicedItem[];
+  // This is the base charge from the product, used for calculations
+  baseServiceCharge: number;
 }
 interface NewServicedProduct {
   productId: string;
@@ -43,6 +49,7 @@ interface NewServicedProduct {
   companyName: string;
   quantity: number;
   items: ServicedItem[];
+  baseServiceCharge: number;
 }
 
 interface CreateServiceRequestModalProps {
@@ -99,6 +106,14 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [onClose]);
+
+  // --- CHANGE: Calculate total service charge from individual items ---
+  const totalServiceCharge = useMemo(() => {
+    return servicedProducts.reduce((total, product) => {
+      const productTotal = product.items.reduce((itemTotal, item) => itemTotal + item.serviceCharge, 0);
+      return total + productTotal;
+    }, 0);
+  }, [servicedProducts]);
 
   const contactOptions = useMemo(() => {
     return allContacts.map(c => ({ value: c._id, label: `${c.name} - ${c.phone} (${c.type})` }));
@@ -158,8 +173,6 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
     }
   };
 
-
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
@@ -179,11 +192,14 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
         throw new Error("Please select or create a requester.");
       }
 
-      // ## THE FIX IS HERE: Send the simplified payload ##
       const requestData = {
-        requesterType: finalContact.type, // Use the type from the final contact object
-        contactId: finalContact._id, // Send the contact ID
-        servicedProducts: servicedProducts.map(({ clientId, ...rest }) => rest),
+        requesterType: finalContact.type,
+        contactId: finalContact._id,
+        // --- CHANGE: Send baseServiceCharge with the payload ---
+        servicedProducts: servicedProducts.map(({ clientId, ...rest }) => ({
+          ...rest,
+          serviceCharge: rest.baseServiceCharge // Pass the base charge for backend logic
+        })),
         billReferenceNo,
         billImageUrl,
       };
@@ -279,11 +295,17 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
               </div>
               <div className="space-y-4 p-4 border border-gray-700 rounded-lg">
                 <h3 className="text-lg font-medium text-white">Bill Details</h3>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
                   <div className="space-y-2">
                     <Label htmlFor="billReferenceNo" className="text-white">Bill Reference No. (Optional)</Label>
                     <Input id="billReferenceNo" value={billReferenceNo} onChange={(e) => setBillReferenceNo(e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
                   </div>
+                  {totalServiceCharge > 0 && (
+                    <div className="text-right">
+                      <p className="text-sm text-gray-400">Total Service Charge</p>
+                      <p className="text-xl font-bold text-white">₹{totalServiceCharge.toFixed(2)}</p>
+                    </div>
+                  )}
                   <div className="space-y-2 md:col-span-2">
                     <Label className="text-white">Upload Bill (Optional)</Label>
                     <div className="flex items-center space-x-2">

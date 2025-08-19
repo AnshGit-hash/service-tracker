@@ -1,3 +1,4 @@
+// --- /components/modals/edit-service-request-modal.tsx ---
 "use client"
 
 import type React from "react"
@@ -14,9 +15,8 @@ import { useAuth } from "@/components/auth-provider"
 import { useToast } from "@/hooks/use-toast"
 import { Combobox } from "@/components/ui/combobox"
 
-// --- Interfaces ---
 interface Product {
-    id: string; name: string; model: string; companyId: string; companyName: string;
+    id: string; name: string; model: string; companyId: string; companyName: string; serviceCharge: number;
 }
 
 interface ServicedItem {
@@ -24,6 +24,7 @@ interface ServicedItem {
     problemDescription: string;
     purchaseDate: string;
     inWarranty: boolean;
+    serviceCharge: number;
 }
 
 interface ServicedProduct {
@@ -35,6 +36,7 @@ interface ServicedProduct {
     companyName: string;
     quantity: number;
     items: ServicedItem[];
+    baseServiceCharge: number;
 }
 
 interface ServiceRequestForEdit {
@@ -45,7 +47,7 @@ interface ServiceRequestForEdit {
         phone?: string;
         address?: string;
         email?: string;
-        type: 'customer' | 'dealer'; // The type is now nested here
+        type: 'customer' | 'dealer';
     };
     servicedProducts: any[];
     billReferenceNo?: string | null;
@@ -73,28 +75,10 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
     });
 
     const [billReferenceNo, setBillReferenceNo] = useState(service.billReferenceNo || "");
-    const [selectedCompanyId, setSelectedCompanyId] = useState<string | null>(
-        service.servicedProducts.length > 0 ? service.servicedProducts[0].companyId : null
-    );
     const [loading, setLoading] = useState(false);
     const [comboboxKey, setComboboxKey] = useState(0);
 
-    const [servicedProducts, setServicedProducts] = useState<ServicedProduct[]>(() => {
-        if (!service.servicedProducts) return [];
-        return service.servicedProducts.map(p => ({
-            clientId: `product-${p.productId}-${Math.random()}`,
-            productId: p.productId,
-            productName: p.productName,
-            model: p.model,
-            companyId: p.companyId,
-            companyName: p.companyName,
-            quantity: p.items.length,
-            items: p.items.map((item: any) => ({
-                ...item,
-                purchaseDate: item.purchaseDate ? new Date(item.purchaseDate).toISOString().split('T')[0] : "",
-            }))
-        }));
-    });
+    const [servicedProducts, setServicedProducts] = useState<ServicedProduct[]>([]);
 
     useEffect(() => {
         const initialize = async () => {
@@ -102,16 +86,48 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                 const res = await fetch(`/api/firms/${user.firmId}`);
                 if (res.ok) setFirmType((await res.json()).type);
             }
-            fetchProducts();
+            const productsResponse = await fetch(`/api/firm-admin/products`);
+            if (productsResponse.ok) {
+                const productsData: Product[] = await productsResponse.json();
+                setAllProducts(productsData);
+
+                if (service.servicedProducts) {
+                    setServicedProducts(service.servicedProducts.map(p => {
+                        const productDetails = productsData.find((ap: Product) => ap.id === p.productId);
+                        return {
+                            clientId: `product-${p.productId}-${Math.random()}`,
+                            productId: p.productId,
+                            productName: p.productName,
+                            model: p.model,
+                            companyId: p.companyId,
+                            companyName: p.companyName,
+                            quantity: p.items.length,
+                            baseServiceCharge: productDetails?.serviceCharge || 0,
+                            items: p.items.map((item: any) => ({
+                                ...item,
+                                purchaseDate: item.purchaseDate ? new Date(item.purchaseDate).toISOString().split('T')[0] : "",
+                                serviceCharge: item.serviceCharge || 0
+                            }))
+                        };
+                    }));
+                }
+            }
         };
         initialize();
-    }, [user]);
+    }, [user, service.servicedProducts]);
 
     useEffect(() => {
         const handleKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
         document.addEventListener('keydown', handleKeyDown);
         return () => document.removeEventListener('keydown', handleKeyDown);
     }, [onClose]);
+
+    const totalServiceCharge = useMemo(() => {
+        return servicedProducts.reduce((total, product) => {
+            const productTotal = product.items.reduce((itemTotal, item) => itemTotal + item.serviceCharge, 0);
+            return total + productTotal;
+        }, 0);
+    }, [servicedProducts]);
 
     const isFormValid = useMemo(() => {
         if (!customerInfo.name.trim() || !customerInfo.phone.trim() || !customerInfo.address.trim()) return false;
@@ -121,11 +137,6 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
         }
         return true;
     }, [customerInfo, servicedProducts]);
-
-    const fetchProducts = async () => {
-        const response = await fetch(`/api/firm-admin/products`);
-        if (response.ok) setAllProducts(await response.json());
-    };
 
     const productOptions = useMemo(() => {
         const selectedProductIds = new Set(servicedProducts.map(p => p.productId));
@@ -138,7 +149,8 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
         setServicedProducts(prev => [...prev, {
             clientId: `product-${Date.now()}`, productId: product.id, productName: product.name, model: product.model,
             companyId: product.companyId, companyName: product.companyName, quantity: 1,
-            items: [{ serialNumber: '', problemDescription: '', purchaseDate: '', inWarranty: true }]
+            baseServiceCharge: product.serviceCharge,
+            items: [{ serialNumber: '', problemDescription: '', purchaseDate: '', inWarranty: true, serviceCharge: 0 }]
         }]);
         setComboboxKey(prev => prev + 1);
     };
@@ -150,7 +162,7 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                 const currentLength = p.items.length;
                 let newItems = [...p.items];
                 if (newQuantity > currentLength) {
-                    newItems.push(...Array(newQuantity - currentLength).fill({ serialNumber: '', problemDescription: '', purchaseDate: '', inWarranty: true }));
+                    newItems.push(...Array(newQuantity - currentLength).fill({ serialNumber: '', problemDescription: '', purchaseDate: '', inWarranty: true, serviceCharge: 0 }));
                 } else if (newQuantity < currentLength) {
                     newItems = newItems.slice(0, newQuantity);
                 }
@@ -161,14 +173,24 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
     };
 
     const handleItemChange = (clientId: string, itemIndex: number, field: keyof ServicedItem, value: string | boolean) => {
-        setServicedProducts(prev => prev.map(p => {
-            if (p.clientId === clientId) {
-                const newItems = [...p.items];
-                newItems[itemIndex] = { ...newItems[itemIndex], [field]: value };
-                return { ...p, items: newItems };
-            }
-            return p;
-        }));
+        setServicedProducts(currentProducts =>
+            currentProducts.map(p => {
+                if (p.clientId === clientId) {
+                    const newItems = p.items.map((item, index) => {
+                        if (index === itemIndex) {
+                            const updatedItem = { ...item, [field]: value };
+                            if (field === 'inWarranty') {
+                                updatedItem.serviceCharge = !value ? p.baseServiceCharge : 0;
+                            }
+                            return updatedItem;
+                        }
+                        return item;
+                    });
+                    return { ...p, items: newItems };
+                }
+                return p;
+            })
+        );
     };
 
     const handleRemoveProduct = (clientId: string) => {
@@ -199,7 +221,7 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
 
             const requestData = {
                 contactId: service.requesterInfo._id,
-                servicedProducts: servicedProducts.map(({ clientId, ...p }) => p),
+                servicedProducts: servicedProducts.map(({ clientId, baseServiceCharge, ...p }) => p),
                 billReferenceNo,
             };
             const response = await fetch(`/api/employee/service-requests/${service.id}`, {
@@ -277,7 +299,12 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                                             <Label className="text-white text-xs">Item Details *</Label>
                                             {product.items.map((item, index) => (
                                                 <div key={index} className="space-y-3 p-3 bg-gray-900/50 rounded-md border border-gray-700">
-                                                    <p className="text-sm font-semibold text-white">Item {index + 1}</p>
+                                                    <div className="flex justify-between items-center">
+                                                        <p className="text-sm font-semibold text-white">Item {index + 1}</p>
+                                                        {item.serviceCharge > 0 && (
+                                                            <p className="text-sm font-semibold text-yellow-400">Charge: ₹{item.serviceCharge}</p>
+                                                        )}
+                                                    </div>
                                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                                         <div className="space-y-2">
                                                             <Label className="text-white text-xs">Serial Number</Label>
@@ -306,9 +333,17 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
 
                         <div className="space-y-4 p-4 border border-gray-700 rounded-lg">
                             <h3 className="text-lg font-medium text-white">Bill Details</h3>
-                            <div className="space-y-2">
-                                <Label htmlFor="billReferenceNo-edit" className="text-white">Bill Reference No. (Optional)</Label>
-                                <Input id="billReferenceNo-edit" value={billReferenceNo} onChange={(e) => setBillReferenceNo(e.target.value)} className="bg-gray-800 border-gray-600 text-white" />
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
+                                <div className="space-y-2">
+                                    <Label htmlFor="billReferenceNo-edit" className="text-white">Bill Reference No. (Optional)</Label>
+                                    <Input id="billReferenceNo-edit" value={billReferenceNo} onChange={(e) => setBillReferenceNo(e.target.value)} className="bg-gray-800 border-gray-600 text-white" />
+                                </div>
+                                {totalServiceCharge > 0 && (
+                                    <div className="text-right">
+                                        <p className="text-sm text-gray-400">Total Service Charge</p>
+                                        <p className="text-xl font-bold text-white">₹{totalServiceCharge.toFixed(2)}</p>
+                                    </div>
+                                )}
                             </div>
                         </div>
 

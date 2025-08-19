@@ -6,7 +6,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { X, Eye, Edit, Download } from "lucide-react"
 import * as XLSX from "xlsx";
 
-// --- Interfaces (Updated to the new structure) ---
+// --- Interfaces (Updated) ---
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
 const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
 
@@ -15,6 +15,7 @@ interface ServicedItem {
     problemDescription: string;
     purchaseDate: string;
     inWarranty: boolean;
+    serviceCharge: number;
 }
 
 interface ServicedProduct {
@@ -83,6 +84,7 @@ export function StatusGroupModal({ statusLabel, requests, onClose, onViewDetails
         const headers = [
             "RMA Code", "Status", "Requester Type", "Requester Name", "Requester Phone",
             "Product Name", "Model", "Serial Number", "Problem", "Purchase Date", "In Warranty",
+            "Service Charge",
             "Created Date", "Last Updated", "Bill Reference No."
         ];
 
@@ -100,6 +102,7 @@ export function StatusGroupModal({ statusLabel, requests, onClose, onViewDetails
                     "Problem": item.problemDescription,
                     "Purchase Date": item.purchaseDate ? new Date(item.purchaseDate).toLocaleDateString() : 'N/A',
                     "In Warranty": item.inWarranty ? 'Yes' : 'No',
+                    "Service Charge": item.serviceCharge || 0,
                     "Created Date": new Date(req.createdAt).toLocaleString(),
                     "Last Updated": new Date(req.updatedAt).toLocaleString(),
                     "Bill Reference No.": req.billReferenceNo || 'N/A',
@@ -113,7 +116,7 @@ export function StatusGroupModal({ statusLabel, requests, onClose, onViewDetails
         worksheet['!cols'] = [
             { wch: 15 }, { wch: 20 }, { wch: 15 }, { wch: 25 }, { wch: 15 },
             { wch: 30 }, { wch: 25 }, { wch: 25 }, { wch: 40 }, { wch: 15 }, { wch: 12 },
-            { wch: 20 }, { wch: 20 }, { wch: 20 }
+            { wch: 15 }, { wch: 20 }, { wch: 20 }, { wch: 20 }
         ];
 
         XLSX.utils.book_append_sheet(workbook, worksheet, "Service Requests");

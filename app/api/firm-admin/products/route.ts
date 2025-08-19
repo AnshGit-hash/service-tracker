@@ -3,11 +3,6 @@ import { ObjectId } from "mongodb";
 import { verifyJwtToken } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/mongodb";
 
-/**
- * Middleware to verify the JWT from a cookie and extract firm admin details.
- * @param {NextRequest} request - The incoming Next.js request.
- * @returns {Promise<{decodedToken: any | null, error: NextResponse | null}>}
- */
 async function verifyFirmAdmin(request: NextRequest) {
   const tokenCookie = request.cookies.get("token");
   if (!tokenCookie) {
@@ -25,21 +20,15 @@ async function verifyFirmAdmin(request: NextRequest) {
     return { decodedToken: null, error: NextResponse.json({ error: "Firm information is missing from your profile." }, { status: 403 }) };
   }
 
-
-  return { decodedToken, error: null }; // Successful authorization
+  return { decodedToken, error: null };
 }
 
-
-/**
- * GET handler to fetch all products for the logged-in firm admin's firm.
- */
 export async function GET(request: NextRequest) {
   const { decodedToken, error } = await verifyFirmAdmin(request);
   if (error) {
     return error;
   }
 
-  // The verifyFirmAdmin function ensures firmId exists, so we can access it directly.
   const firmId = decodedToken.firmId;
 
   try {
@@ -47,7 +36,6 @@ export async function GET(request: NextRequest) {
 
     const products = await db.collection('products').aggregate([
       {
-        // FIX: Cast firmId to string to satisfy ObjectId constructor
         $match: { firmId: new ObjectId(firmId as string) }
       },
       {
@@ -70,7 +58,9 @@ export async function GET(request: NextRequest) {
           companyId: { $ifNull: [{ $toString: '$companyId' }, null] },
           companyName: { $ifNull: ['$companyDetails.name', 'N/A'] },
           firmId: { $toString: '$firmId' },
-          warranty: 12 // This is a placeholder, adjust as needed
+          warranty: 1,
+          // --- CHANGE: Include serviceCharge in the projection ---
+          serviceCharge: { $ifNull: ['$serviceCharge', 0] },
         }
       }
     ]).toArray();
@@ -88,20 +78,17 @@ export async function GET(request: NextRequest) {
   }
 }
 
-/**
- * POST handler to create a new product for the logged-in firm admin's firm.
- */
 export async function POST(request: NextRequest) {
   const { decodedToken, error } = await verifyFirmAdmin(request);
   if (error) {
     return error;
   }
 
-  // The verifyFirmAdmin function ensures firmId exists.
   const firmId = decodedToken.firmId;
 
   try {
-    const { name, modelNo, category, companyId, warranty } = await request.json();
+    // --- CHANGE: Destructure serviceCharge from the request body ---
+    const { name, modelNo, category, companyId, warranty, serviceCharge } = await request.json();
 
     if (!name || !modelNo || !category || !companyId) {
       return NextResponse.json({ error: "Name, model, category, and company are required." }, { status: 400 });
@@ -109,7 +96,6 @@ export async function POST(request: NextRequest) {
 
     const { db } = await connectToDatabase();
 
-    // FIX: Cast companyId to string before creating ObjectId
     const company = await db.collection('companies').findOne({ _id: new ObjectId(companyId as string) });
     if (!company) {
       return NextResponse.json({ error: "The selected company does not exist." }, { status: 404 });
@@ -120,7 +106,8 @@ export async function POST(request: NextRequest) {
       modelNo,
       category,
       warranty,
-      // FIX: Cast IDs to string before creating ObjectId
+      // --- CHANGE: Add serviceCharge to the new product document ---
+      serviceCharge: Number(serviceCharge) || 0,
       companyId: new ObjectId(companyId as string),
       firmId: new ObjectId(firmId as string),
       createdAt: new Date(),
@@ -129,13 +116,11 @@ export async function POST(request: NextRequest) {
     const productResult = await db.collection('products').insertOne(newProduct);
     const newProductId = productResult.insertedId;
 
-
     const createdProduct = {
       id: newProductId.toString(),
       ...newProduct,
       model: newProduct.modelNo,
       companyName: company.name,
-      warrantyPeriod: 12
     };
 
     return NextResponse.json(createdProduct, { status: 201 });

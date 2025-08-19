@@ -6,12 +6,10 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-// + Import Select components
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { X } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 
-// + Add Company interface
 interface Company {
     id: string
     name: string
@@ -23,13 +21,13 @@ interface Product {
     model: string
     category: string
     warranty: number
-    // + Add companyId to the Product interface
     companyId: string
+    // --- CHANGE: Add serviceCharge to the Product interface ---
+    serviceCharge: number;
 }
 
 interface EditProductModalProps {
     product: Product;
-    // + Pass the list of companies as a prop
     companies: Company[];
     onClose: () => void
     onSubmit: () => void
@@ -42,8 +40,9 @@ export function EditProductModal({ product, companies, onClose, onSubmit }: Edit
         modelNo: product.model,
         category: product.category,
         warranty: product.warranty,
-        // + Initialize companyId in the form state
         companyId: product.companyId,
+        // --- CHANGE: Initialize serviceCharge in the form state ---
+        serviceCharge: product.serviceCharge || 0,
     })
     const [loading, setLoading] = useState(false)
 
@@ -72,9 +71,10 @@ export function EditProductModal({ product, companies, onClose, onSubmit }: Edit
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
-                    // + The entire formData, including companyId, will be sent
                     ...formData,
                     warranty: Number(formData.warranty),
+                    // --- CHANGE: Ensure serviceCharge is sent as a number ---
+                    serviceCharge: Number(formData.serviceCharge),
                 }),
             })
 
@@ -108,7 +108,6 @@ export function EditProductModal({ product, companies, onClose, onSubmit }: Edit
                 </CardHeader>
                 <CardContent>
                     <form onSubmit={handleSubmit} className="space-y-4">
-                        {/* + Using a grid for better layout */}
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <div className="space-y-2">
                                 <Label htmlFor="name" className="text-white">Product Name *</Label>
@@ -125,28 +124,27 @@ export function EditProductModal({ product, companies, onClose, onSubmit }: Edit
                                 <Label htmlFor="category" className="text-white">Category *</Label>
                                 <Input id="category" value={formData.category} onChange={(e) => handleInputChange("category", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
                             </div>
-
-                            {/* + Add the Company Select dropdown */}
                             <div className="space-y-2">
                                 <Label htmlFor="companyId" className="text-white">Company *</Label>
                                 <Select value={formData.companyId} onValueChange={(value) => handleInputChange("companyId", value)}>
-                                    <SelectTrigger className="bg-gray-700 border-gray-600 text-white">
-                                        <SelectValue placeholder="Select company" />
-                                    </SelectTrigger>
+                                    <SelectTrigger className="bg-gray-700 border-gray-600 text-white"><SelectValue placeholder="Select company" /></SelectTrigger>
                                     <SelectContent className="bg-gray-800 border-gray-600">
-                                        {companies.map((company) => (
-                                            <SelectItem key={company.id} value={company.id} className="text-white hover:bg-gray-700">
-                                                {company.name}
-                                            </SelectItem>
-                                        ))}
+                                        {companies.map((company) => (<SelectItem key={company.id} value={company.id} className="text-white hover:bg-gray-700">{company.name}</SelectItem>))}
                                     </SelectContent>
                                 </Select>
                             </div>
                         </div>
 
-                        <div className="space-y-2">
-                            <Label htmlFor="warranty" className="text-white">Warranty (months)</Label>
-                            <Input id="warranty" type="number" value={formData.warranty} onChange={(e) => handleInputChange("warranty", e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div className="space-y-2">
+                                <Label htmlFor="warranty" className="text-white">Warranty (months)</Label>
+                                <Input id="warranty" type="number" value={formData.warranty} onChange={(e) => handleInputChange("warranty", e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
+                            </div>
+                            {/* --- CHANGE: Add Service Charge input field --- */}
+                            <div className="space-y-2">
+                                <Label htmlFor="serviceCharge" className="text-white">Service Charge (₹)</Label>
+                                <Input id="serviceCharge" type="number" value={formData.serviceCharge} onChange={(e) => handleInputChange("serviceCharge", e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
+                            </div>
                         </div>
 
                         <div className="flex justify-end space-x-4 pt-4">

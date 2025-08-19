@@ -27,11 +27,12 @@ export function CreateProductModal({ companies, onClose, onSubmit }: CreateProdu
   const { toast } = useToast()
   const [formData, setFormData] = useState({
     name: "",
-    // **FIXED HERE**: Changed 'model' to 'modelNo' to match the API
     modelNo: "",
     companyId: "",
     category: "",
     warranty: "",
+    // --- CHANGE: Add serviceCharge to form state ---
+    serviceCharge: "",
   })
   const [loading, setLoading] = useState(false)
 
@@ -45,11 +46,7 @@ export function CreateProductModal({ companies, onClose, onSubmit }: CreateProdu
         onClose();
       }
     };
-
-    // Add event listener when the modal is mounted
     document.addEventListener('keydown', handleKeyDown);
-
-    // Remove event listener when the modal is unmounted
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
     };
@@ -68,8 +65,9 @@ export function CreateProductModal({ companies, onClose, onSubmit }: CreateProdu
         body: JSON.stringify({
           ...formData,
           firmId: user?.firmId,
-          // Ensure these are parsed correctly, providing a default if empty
-          warrantyPeriod: formData.warranty ? Number.parseInt(formData.warranty) : 0,
+          warranty: formData.warranty ? Number.parseInt(formData.warranty) : 0,
+          // --- CHANGE: Ensure serviceCharge is sent as a number ---
+          serviceCharge: formData.serviceCharge ? Number.parseFloat(formData.serviceCharge) : 0,
         }),
       })
 
@@ -112,93 +110,46 @@ export function CreateProductModal({ companies, onClose, onSubmit }: CreateProdu
           <form onSubmit={handleSubmit} className="space-y-6">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label htmlFor="name" className="text-white">
-                  Product Name *
-                </Label>
-                <Input
-                  id="name"
-                  value={formData.name}
-                  onChange={(e) => handleInputChange("name", e.target.value)}
-                  className="bg-gray-700 border-gray-600 text-white"
-                  required
-                />
+                <Label htmlFor="name" className="text-white">Product Name *</Label>
+                <Input id="name" value={formData.name} onChange={(e) => handleInputChange("name", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
               </div>
               <div className="space-y-2">
-                {/* **FIXED HERE**: Changed label and input to use 'modelNo' */}
-                <Label htmlFor="modelNo" className="text-white">
-                  Model No. *
-                </Label>
-                <Input
-                  id="modelNo"
-                  value={formData.modelNo}
-                  onChange={(e) => handleInputChange("modelNo", e.target.value)}
-                  className="bg-gray-700 border-gray-600 text-white"
-                  required
-                />
+                <Label htmlFor="modelNo" className="text-white">Model No. *</Label>
+                <Input id="modelNo" value={formData.modelNo} onChange={(e) => handleInputChange("modelNo", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
               </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label htmlFor="companyId" className="text-white">
-                  Company *
-                </Label>
+                <Label htmlFor="companyId" className="text-white">Company *</Label>
                 <Select value={formData.companyId} onValueChange={(value) => handleInputChange("companyId", value)}>
-                  <SelectTrigger className="bg-gray-700 border-gray-600 text-white">
-                    <SelectValue placeholder="Select company" />
-                  </SelectTrigger>
+                  <SelectTrigger className="bg-gray-700 border-gray-600 text-white"><SelectValue placeholder="Select company" /></SelectTrigger>
                   <SelectContent className="bg-gray-800 border-gray-600">
-                    {companies.map((company) => (
-                      <SelectItem key={company.id} value={company.id}>
-                        {company.name}
-                      </SelectItem>
-                    ))}
+                    {companies.map((company) => (<SelectItem key={company.id} value={company.id}>{company.name}</SelectItem>))}
                   </SelectContent>
                 </Select>
               </div>
               <div className="space-y-2">
-                <Label htmlFor="category" className="text-white">
-                  Category *
-                </Label>
-                <Input
-                  id="category"
-                  value={formData.category}
-                  onChange={(e) => handleInputChange("category", e.target.value)}
-                  className="bg-gray-700 border-gray-600 text-white"
-                  placeholder="e.g., Smartphone, Laptop, Tablet"
-                  required
-                />
+                <Label htmlFor="category" className="text-white">Category *</Label>
+                <Input id="category" value={formData.category} onChange={(e) => handleInputChange("category", e.target.value)} className="bg-gray-700 border-gray-600 text-white" placeholder="e.g., Smartphone, Laptop" required />
               </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label htmlFor="warranty" className="text-white">
-                  Warranty Period (months) *
-                </Label>
-                <Input
-                  id="warranty"
-                  type="number"
-                  value={formData.warranty}
-                  onChange={(e) => handleInputChange("warranty", e.target.value)}
-                  className="bg-gray-700 border-gray-600 text-white"
-                  required
-                />
+                <Label htmlFor="warranty" className="text-white">Warranty Period (months) *</Label>
+                <Input id="warranty" type="number" value={formData.warranty} onChange={(e) => handleInputChange("warranty", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
+              </div>
+              {/* --- CHANGE: Add Service Charge input field --- */}
+              <div className="space-y-2">
+                <Label htmlFor="serviceCharge" className="text-white">Service Charge (₹)</Label>
+                <Input id="serviceCharge" type="number" value={formData.serviceCharge} onChange={(e) => handleInputChange("serviceCharge", e.target.value)} className="bg-gray-700 border-gray-600 text-white" placeholder="e.g., 500" />
               </div>
             </div>
 
             <div className="flex justify-end space-x-4 pt-4">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={onClose}
-                className="border-gray-600 text-white hover:bg-gray-700 bg-transparent"
-              >
-                Cancel
-              </Button>
-              <Button type="submit" disabled={loading} className="bg-red-600 hover:bg-red-700">
-                {loading ? "Creating..." : "Add Product"}
-              </Button>
+              <Button type="button" variant="outline" onClick={onClose} className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">Cancel</Button>
+              <Button type="submit" disabled={loading} className="bg-red-600 hover:bg-red-700">{loading ? "Creating..." : "Add Product"}</Button>
             </div>
           </form>
         </CardContent>

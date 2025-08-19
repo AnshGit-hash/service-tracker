@@ -19,9 +19,6 @@ async function verifyFirmAdmin(request: NextRequest) {
     return { decodedToken, error: null };
 }
 
-/**
- * PUT handler to update a product's details.
- */
 export async function PUT(request: NextRequest, { params }: { params: { id: string } }) {
     const { decodedToken, error } = await verifyFirmAdmin(request);
     if (error) {
@@ -32,36 +29,34 @@ export async function PUT(request: NextRequest, { params }: { params: { id: stri
     const firmId = decodedToken.firmId;
 
     try {
-        // + Accept companyId from the request body
-        const { name, modelNo, category, warranty, companyId } = await request.json();
+        // --- CHANGE: Accept serviceCharge from the request body ---
+        const { name, modelNo, category, warranty, companyId, serviceCharge } = await request.json();
 
-        // + Add companyId to the required fields validation
         if (!name || !modelNo || !category || !companyId) {
             return NextResponse.json({ error: "Product name, model, category, and company are required." }, { status: 400 });
         }
 
         const { db } = await connectToDatabase();
 
-        // + Optional: Verify the company exists
         const company = await db.collection('companies').findOne({ _id: new ObjectId(companyId) });
         if (!company) {
             return NextResponse.json({ error: "The selected company does not exist." }, { status: 404 });
         }
         
-        // + Create an update object to hold all fields to be set
         const updateData = {
             name,
             modelNo,
             category,
             warranty: warranty || 12,
-            companyId: new ObjectId(companyId), // + Add companyId to the update
+            // --- CHANGE: Add serviceCharge to the update object ---
+            serviceCharge: Number(serviceCharge) || 0,
+            companyId: new ObjectId(companyId),
         };
 
-        // Update the product document
         const productResult = await db.collection("products").updateOne(
             { _id: new ObjectId(id), firmId: new ObjectId(firmId as string) },
             {
-                $set: updateData, // + Use the update object
+                $set: updateData,
             }
         );
 

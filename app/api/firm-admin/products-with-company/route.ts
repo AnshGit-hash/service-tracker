@@ -3,7 +3,6 @@ import { ObjectId } from "mongodb";
 import { verifyJwtToken } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/mongodb";
 
-// A generic auth verification function
 async function verifyUser(request: NextRequest) {
     const tokenCookie = request.cookies.get("token");
     if (!tokenCookie) {
@@ -17,9 +16,6 @@ async function verifyUser(request: NextRequest) {
     return { decodedToken, error: null };
 }
 
-/**
- * POST handler to create a product, and optionally a new company if it doesn't exist.
- */
 export async function POST(request: NextRequest) {
     const { decodedToken, error } = await verifyUser(request);
     if (error) { return error; }
@@ -29,8 +25,8 @@ export async function POST(request: NextRequest) {
     try {
         const { productData, companyData } = await request.json();
 
-        // --- Validation ---
-        if (!productData || !productData.name || !productData.modelNo || !productData.category || !productData.warranty) {
+        // --- CHANGE: Add serviceCharge to validation ---
+        if (!productData || !productData.name || !productData.modelNo || !productData.category || !productData.warranty || productData.serviceCharge === undefined) {
             return NextResponse.json({ error: "Missing required product fields." }, { status: 400 });
         }
         if (!companyData || (!companyData.id && !companyData.name)) {
@@ -40,12 +36,9 @@ export async function POST(request: NextRequest) {
         const { db } = await connectToDatabase();
         let finalCompanyId: ObjectId;
 
-        // --- Handle Company ---
         if (companyData.id) {
-            // Use existing company
             finalCompanyId = new ObjectId(companyData.id);
         } else {
-            // Create a new company
             if (!companyData.name || !companyData.email || !companyData.contact || !companyData.address) {
                 return NextResponse.json({ error: "Missing required fields for new company." }, { status: 400 });
             }
@@ -62,12 +55,13 @@ export async function POST(request: NextRequest) {
             finalCompanyId = companyResult.insertedId;
         }
 
-        // --- Create Product ---
         const newProduct = {
             name: productData.name,
             modelNo: productData.modelNo,
             category: productData.category,
             warranty: Number(productData.warranty),
+            // --- CHANGE: Include serviceCharge when creating the product ---
+            serviceCharge: Number(productData.serviceCharge) || 0,
             companyId: finalCompanyId,
             firmId: new ObjectId(firmId as string),
             createdAt: new Date(),
@@ -75,7 +69,6 @@ export async function POST(request: NextRequest) {
 
         const productResult = await db.collection('products').insertOne(newProduct);
 
-        // **FIXED**: The 'companyId' is already part of the 'newProduct' object.
         const createdProduct = {
             id: productResult.insertedId.toString(),
             ...newProduct

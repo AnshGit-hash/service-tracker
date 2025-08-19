@@ -8,12 +8,14 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import { Trash2, Edit, Save, XCircle } from "lucide-react";
 
-// --- CHANGE 1: Update interfaces for the new data structure ---
+// --- Interfaces (Updated) ---
 interface ServicedItem {
     serialNumber: string;
     problemDescription: string;
     purchaseDate: string;
     inWarranty: boolean;
+    // --- CHANGE: serviceCharge is now per item ---
+    serviceCharge: number;
 }
 
 interface ServicedProduct {
@@ -24,7 +26,8 @@ interface ServicedProduct {
     companyId: string;
     companyName: string;
     quantity: number;
-    items: ServicedItem[]; // Main data structure change
+    items: ServicedItem[];
+    baseServiceCharge: number;
 }
 
 interface ServicedProductCardProps {
@@ -37,7 +40,6 @@ export function ServicedProductCard({ product, onUpdate, onRemove }: ServicedPro
     const [isEditing, setIsEditing] = useState(false);
     const [editState, setEditState] = useState(product);
 
-    // --- CHANGE 2: Update logic to manage the `items` array ---
     const handleQuantityChange = (qty: number) => {
         const newQuantity = Math.max(1, qty);
         const oldQuantity = editState.items.length;
@@ -49,7 +51,8 @@ export function ServicedProductCard({ product, onUpdate, onRemove }: ServicedPro
                 serialNumber: '',
                 problemDescription: '',
                 purchaseDate: '',
-                inWarranty: true
+                inWarranty: true,
+                serviceCharge: 0 // Default charge is 0
             });
             newItems.push(...blankItems);
         } else if (newQuantity < oldQuantity) {
@@ -60,7 +63,14 @@ export function ServicedProductCard({ product, onUpdate, onRemove }: ServicedPro
 
     const handleItemChange = (index: number, field: keyof ServicedItem, value: string | boolean) => {
         const newItems = [...editState.items];
-        newItems[index] = { ...newItems[index], [field]: value };
+        const updatedItem = { ...newItems[index], [field]: value };
+
+        // --- CHANGE: Update service charge based on warranty status ---
+        if (field === 'inWarranty') {
+            updatedItem.serviceCharge = !value ? editState.baseServiceCharge : 0;
+        }
+
+        newItems[index] = updatedItem;
         setEditState(prev => ({ ...prev, items: newItems }));
     };
 
@@ -74,7 +84,6 @@ export function ServicedProductCard({ product, onUpdate, onRemove }: ServicedPro
         setIsEditing(false);
     };
 
-    // Display mode when not editing
     if (!isEditing) {
         return (
             <div className="bg-gray-700/50 p-3 rounded-lg border border-gray-600">
@@ -83,13 +92,18 @@ export function ServicedProductCard({ product, onUpdate, onRemove }: ServicedPro
                         <p className="font-semibold text-white">{product.productName} - {product.model}</p>
                         <p className="text-sm text-gray-400">{product.companyName}</p>
                         <p className="text-xs text-gray-400 mt-2">Qty: {product.quantity}</p>
-                        {/* --- CHANGE 3: Display all details for each item --- */}
                         <div className="mt-2 space-y-2 text-xs">
                             {product.items.map((item, index) => (
                                 <div key={index} className="text-gray-300 border-t border-gray-600/50 pt-1">
                                     <p><span className="font-medium text-gray-200">SN:</span> {item.serialNumber || 'N/A'}</p>
                                     <p><span className="font-medium text-gray-200">Problem:</span> {item.problemDescription || 'No description'}</p>
-                                    <p><span className="font-medium text-gray-200">Purchased:</span> {item.purchaseDate || 'N/A'} (<span className={item.inWarranty ? 'text-green-400' : 'text-yellow-400'}>{item.inWarranty ? 'In Warranty' : 'Out of Warranty'}</span>)</p>
+                                    <p>
+                                        <span className="font-medium text-gray-200">Purchased:</span> {item.purchaseDate || 'N/A'} (<span className={item.inWarranty ? 'text-green-400' : 'text-yellow-400'}>{item.inWarranty ? 'In Warranty' : 'Out of Warranty'}</span>)
+                                        {/* --- CHANGE: Display service charge per item --- */}
+                                        {item.serviceCharge > 0 && (
+                                            <span className="text-yellow-400 ml-2">(Charge: ₹{item.serviceCharge})</span>
+                                        )}
+                                    </p>
                                 </div>
                             ))}
                         </div>
@@ -103,7 +117,6 @@ export function ServicedProductCard({ product, onUpdate, onRemove }: ServicedPro
         );
     }
 
-    // Edit mode
     return (
         <div className="bg-gray-700/80 p-4 rounded-lg border border-red-500 space-y-4">
             <div>
@@ -116,12 +129,16 @@ export function ServicedProductCard({ product, onUpdate, onRemove }: ServicedPro
                     <Input type="number" min="1" value={editState.quantity} onChange={(e) => handleQuantityChange(Number(e.target.value))} className="bg-gray-800 border-gray-600 text-white" required />
                 </div>
             </div>
-            {/* --- CHANGE 4: Render detailed inputs for each item in edit mode --- */}
             <div className="space-y-3">
                 <Label className="text-white text-xs">Item Details *</Label>
                 {editState.items.map((item, index) => (
                     <div key={index} className="space-y-3 p-3 bg-gray-900/50 rounded-md border border-gray-700">
-                        <p className="text-sm font-semibold text-white">Item {index + 1}</p>
+                        <div className="flex justify-between items-center">
+                            <p className="text-sm font-semibold text-white">Item {index + 1}</p>
+                            {item.serviceCharge > 0 && (
+                                <p className="text-sm font-semibold text-yellow-400">Charge: ₹{item.serviceCharge}</p>
+                            )}
+                        </div>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <div className="space-y-2">
                                 <Label htmlFor={`edit-serial-${index}`} className="text-white text-xs">Serial Number</Label>

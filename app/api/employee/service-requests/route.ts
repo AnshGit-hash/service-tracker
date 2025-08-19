@@ -29,6 +29,8 @@ export async function GET(request: NextRequest) {
 
     try {
         const { db } = await connectToDatabase();
+        // The aggregation pipeline remains the same as it already structures the data correctly.
+        // The `servicedProducts.items` array will now naturally contain the `serviceCharge` field.
         const requests = await db.collection('serviceRequests').aggregate([
             { $match: { firmId: new ObjectId(firmId as string) } },
             { $sort: { updatedAt: -1 } },
@@ -71,7 +73,7 @@ export async function GET(request: NextRequest) {
                                     companyId: { $toString: '$companyInfo._id' },
                                     companyName: '$companyInfo.name',
                                     quantity: '$servicedProducts.quantity',
-                                    items: '$servicedProducts.items'
+                                    items: '$servicedProducts.items' // This will include the serviceCharge per item
                                 }
                             }
                         }
@@ -153,11 +155,14 @@ export async function POST(request: NextRequest) {
                 companyId: new ObjectId(p.companyId),
                 companyName: p.companyName,
                 quantity: p.quantity,
+                // --- CHANGE: Map service charge to each item ---
                 items: p.items.map((item: any) => ({
                     serialNumber: item.serialNumber,
                     problemDescription: item.problemDescription,
                     purchaseDate: item.purchaseDate ? new Date(item.purchaseDate) : null,
                     inWarranty: item.inWarranty,
+                    // If the item is out of warranty, save the product's service charge; otherwise, save 0.
+                    serviceCharge: !item.inWarranty ? (p.serviceCharge || 0) : 0,
                 })),
             })),
             statusUpdates: [{
