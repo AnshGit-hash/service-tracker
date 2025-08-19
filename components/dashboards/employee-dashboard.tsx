@@ -192,7 +192,7 @@ export function EmployeeDashboard() {
           item.serialNumber || 'N/A',
           item.problemDescription || 'N/A',
           item.inWarranty ? 'Yes' : 'No',
-          charge > 0 ? `Rs. ${charge.toFixed(2)}` : 'N/A'
+          charge > 0 ? `Rs. ${charge.toFixed(2)}` : 'Rs. 0'
         ];
       })
     );
