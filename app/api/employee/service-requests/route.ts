@@ -29,8 +29,6 @@ export async function GET(request: NextRequest) {
 
     try {
         const { db } = await connectToDatabase();
-        // The aggregation pipeline remains the same as it already structures the data correctly.
-        // The `servicedProducts.items` array will now naturally contain the `serviceCharge` field.
         const requests = await db.collection('serviceRequests').aggregate([
             { $match: { firmId: new ObjectId(firmId as string) } },
             { $sort: { updatedAt: -1 } },
@@ -38,76 +36,36 @@ export async function GET(request: NextRequest) {
             { $unwind: { path: "$requesterInfo", preserveNullAndEmptyArrays: true } },
             { $lookup: { from: 'users', localField: 'createdByUserId', foreignField: '_id', as: 'creatorDetails' } },
             { $unwind: { path: "$creatorDetails", preserveNullAndEmptyArrays: true } },
-            { $unwind: { path: "$statusUpdates", preserveNullAndEmptyArrays: true } },
-            { $lookup: { from: 'users', localField: 'statusUpdates.updatedByUserId', foreignField: '_id', as: 'updaterDetails' } },
-            { $unwind: { path: "$updaterDetails", preserveNullAndEmptyArrays: true } },
-            { $lookup: { from: 'users', localField: 'statusUpdates.editedByUserId', foreignField: '_id', as: 'editorDetails' } },
-            { $unwind: { path: "$editorDetails", preserveNullAndEmptyArrays: true } },
-            { $unwind: { path: "$servicedProducts", preserveNullAndEmptyArrays: true } },
-            { $lookup: { from: 'products', localField: 'servicedProducts.productId', foreignField: '_id', as: 'productInfo' } },
-            { $unwind: { path: "$productInfo", preserveNullAndEmptyArrays: true } },
-            { $lookup: { from: 'companies', localField: 'productInfo.companyId', foreignField: '_id', as: 'companyInfo' } },
-            { $unwind: { path: "$companyInfo", preserveNullAndEmptyArrays: true } },
-            {
-                $group: {
-                    _id: '$_id',
-                    doc: { $first: '$$ROOT' },
-                    requesterInfo: { $first: '$requesterInfo' },
-                    creatorDetails: { $first: '$creatorDetails' },
-                    statusUpdates: {
-                        $addToSet: {
-                            _id: '$statusUpdates._id', status: '$statusUpdates.status', updatedAt: '$statusUpdates.updatedAt',
-                            updatedBy: { $ifNull: ['$updaterDetails.name', 'Unknown'] }, details: '$statusUpdates.details',
-                            editedAt: '$statusUpdates.editedAt', editedBy: { $ifNull: ['$editorDetails.name', null] }
-                        }
-                    },
-                    servicedProducts: {
-                        $addToSet: {
-                            $cond: {
-                                if: { $eq: [{ $type: "$servicedProducts" }, "missing"] },
-                                then: null,
-                                else: {
-                                    productId: { $toString: '$servicedProducts.productId' },
-                                    productName: '$productInfo.name',
-                                    model: '$productInfo.modelNo',
-                                    companyId: { $toString: '$companyInfo._id' },
-                                    companyName: '$companyInfo.name',
-                                    quantity: '$servicedProducts.quantity',
-                                    items: '$servicedProducts.items' // This will include the serviceCharge per item
-                                }
-                            }
-                        }
-                    }
-                }
-            },
             {
                 $project: {
                     _id: 0,
                     id: { $toString: '$_id' },
-                    rmaCode: '$doc.rmaCode',
+                    rmaCode: 1,
                     requesterInfo: 1,
-                    servicedProducts: {
-                        $filter: {
-                            input: "$servicedProducts",
-                            as: "item",
-                            cond: { $ne: ["$$item", null] }
-                        }
-                    },
-                    billReferenceNo: '$doc.billReferenceNo',
-                    billImage: '$doc.billImageUrl',
-                    status: '$doc.status',
+                    servicedProducts: 1,
+                    billReferenceNo: 1,
+                    billImage: "$billImageUrl",
+                    status: 1,
                     statusUpdates: {
                         $map: {
-                            input: '$statusUpdates', as: 'update', in: {
-                                id: { $toString: '$$update._id' }, status: '$$update.status', updatedAt: '$$update.updatedAt',
-                                updatedBy: '$$update.updatedBy', details: '$$update.details',
-                                editedAt: '$$update.editedAt', editedBy: '$$update.editedBy'
-                            }
+                           input: '$statusUpdates',
+                           as: 'update',
+                           in: {
+                              id: { $toString: '$$update._id' },
+                              status: '$$update.status',
+                              updatedAt: '$$update.updatedAt',
+                              updatedBy: '$$update.updatedBy',
+                              details: '$$update.details',
+                              editedAt: '$$update.editedAt',
+                              editedBy: '$$update.editedBy'
+                           }
                         }
-                    },
+                     },
                     createdBy: { $ifNull: ['$creatorDetails.name', 'Unknown'] },
-                    createdAt: '$doc.createdAt',
-                    updatedAt: '$doc.updatedAt',
+                    createdAt: 1,
+                    updatedAt: 1,
+                    // --- CHANGE: Fetch the new overallServiceCharge field ---
+                    overallServiceCharge: { $ifNull: ['$overallServiceCharge', 0] },
                 }
             }
         ]).toArray();
@@ -129,7 +87,8 @@ export async function POST(request: NextRequest) {
 
     try {
         const body = await request.json();
-        const { contactId, servicedProducts, billReferenceNo, billImageUrl } = body;
+        // --- CHANGE: Destructure the new overallServiceCharge ---
+        const { contactId, servicedProducts, billReferenceNo, billImageUrl, overallServiceCharge } = body;
 
         if (!contactId || !servicedProducts || servicedProducts.length === 0) {
             return NextResponse.json({ error: "Missing required fields (contactId, servicedProducts)." }, { status: 400 });
@@ -145,6 +104,8 @@ export async function POST(request: NextRequest) {
             status: 'in_for_service',
             billReferenceNo: billReferenceNo || null,
             billImageUrl: billImageUrl || null,
+            // --- CHANGE: Save the new overallServiceCharge ---
+            overallServiceCharge: Number(overallServiceCharge) || 0,
             createdByUserId: new ObjectId(userId as string),
             createdAt: new Date(),
             updatedAt: new Date(),
@@ -155,14 +116,12 @@ export async function POST(request: NextRequest) {
                 companyId: new ObjectId(p.companyId),
                 companyName: p.companyName,
                 quantity: p.quantity,
-                // --- CHANGE: Map service charge to each item ---
                 items: p.items.map((item: any) => ({
                     serialNumber: item.serialNumber,
                     problemDescription: item.problemDescription,
                     purchaseDate: item.purchaseDate ? new Date(item.purchaseDate) : null,
                     inWarranty: item.inWarranty,
-                    // If the item is out of warranty, save the product's service charge; otherwise, save 0.
-                    serviceCharge: !item.inWarranty ? (p.serviceCharge || 0) : 0,
+                    serviceCharge: !item.inWarranty ? (p.baseServiceCharge || 0) : 0,
                 })),
             })),
             statusUpdates: [{

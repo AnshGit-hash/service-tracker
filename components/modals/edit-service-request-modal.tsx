@@ -1,4 +1,3 @@
-// --- /components/modals/edit-service-request-modal.tsx ---
 "use client"
 
 import type React from "react"
@@ -15,6 +14,7 @@ import { useAuth } from "@/components/auth-provider"
 import { useToast } from "@/hooks/use-toast"
 import { Combobox } from "@/components/ui/combobox"
 
+// --- Interfaces (Updated) ---
 interface Product {
     id: string; name: string; model: string; companyId: string; companyName: string; serviceCharge: number;
 }
@@ -51,6 +51,8 @@ interface ServiceRequestForEdit {
     };
     servicedProducts: any[];
     billReferenceNo?: string | null;
+    // --- CHANGE: Add overallServiceCharge to the interface ---
+    overallServiceCharge?: number;
 }
 
 interface EditServiceRequestModalProps {
@@ -75,9 +77,10 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
     });
 
     const [billReferenceNo, setBillReferenceNo] = useState(service.billReferenceNo || "");
+    // --- CHANGE: Add state for the new overall service charge ---
+    const [overallServiceCharge, setOverallServiceCharge] = useState(service.overallServiceCharge?.toString() || "");
     const [loading, setLoading] = useState(false);
     const [comboboxKey, setComboboxKey] = useState(0);
-
     const [servicedProducts, setServicedProducts] = useState<ServicedProduct[]>([]);
 
     useEffect(() => {
@@ -122,12 +125,14 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
         return () => document.removeEventListener('keydown', handleKeyDown);
     }, [onClose]);
 
+    // --- CHANGE: Update total calculation to include both item charges and the overall charge ---
     const totalServiceCharge = useMemo(() => {
-        return servicedProducts.reduce((total, product) => {
+        const totalItemCharges = servicedProducts.reduce((total, product) => {
             const productTotal = product.items.reduce((itemTotal, item) => itemTotal + item.serviceCharge, 0);
             return total + productTotal;
         }, 0);
-    }, [servicedProducts]);
+        return totalItemCharges + (Number(overallServiceCharge) || 0);
+    }, [servicedProducts, overallServiceCharge]);
 
     const isFormValid = useMemo(() => {
         if (!customerInfo.name.trim() || !customerInfo.phone.trim() || !customerInfo.address.trim()) return false;
@@ -223,6 +228,8 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                 contactId: service.requesterInfo._id,
                 servicedProducts: servicedProducts.map(({ clientId, baseServiceCharge, ...p }) => p),
                 billReferenceNo,
+                // --- CHANGE: Send the new overallServiceCharge in the payload ---
+                overallServiceCharge: Number(overallServiceCharge) || 0,
             };
             const response = await fetch(`/api/employee/service-requests/${service.id}`, {
                 method: "PUT",
@@ -332,18 +339,21 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                         </div>
 
                         <div className="space-y-4 p-4 border border-gray-700 rounded-lg">
-                            <h3 className="text-lg font-medium text-white">Bill Details</h3>
+                            <h3 className="text-lg font-medium text-white">Bill & Charges</h3>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
                                 <div className="space-y-2">
                                     <Label htmlFor="billReferenceNo-edit" className="text-white">Bill Reference No. (Optional)</Label>
                                     <Input id="billReferenceNo-edit" value={billReferenceNo} onChange={(e) => setBillReferenceNo(e.target.value)} className="bg-gray-800 border-gray-600 text-white" />
                                 </div>
-                                {totalServiceCharge > 0 && (
-                                    <div className="text-right">
-                                        <p className="text-sm text-gray-400">Total Service Charge</p>
-                                        <p className="text-xl font-bold text-white">₹{totalServiceCharge.toFixed(2)}</p>
-                                    </div>
-                                )}
+                                {/* --- CHANGE: Add input for Overall Service Charge --- */}
+                                <div className="space-y-2">
+                                    <Label htmlFor="overallServiceCharge-edit" className="text-white">Overall Service Charge (Rs.)</Label>
+                                    <Input id="overallServiceCharge-edit" type="number" value={overallServiceCharge} onChange={(e) => setOverallServiceCharge(e.target.value)} className="bg-gray-800 border-gray-600 text-white" placeholder="e.g., 150" />
+                                </div>
+                                <div className="md:col-span-2 text-right">
+                                    <p className="text-sm text-gray-400">Grand Total (Items + Overall)</p>
+                                    <p className="text-2xl font-bold text-white">Rs. {totalServiceCharge.toFixed(2)}</p>
+                                </div>
                             </div>
                         </div>
 

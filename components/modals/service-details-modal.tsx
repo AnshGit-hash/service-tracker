@@ -34,7 +34,6 @@ interface StatusUpdate {
   editedBy?: string;
 }
 
-// --- CHANGE: Added serviceCharge to ServicedItem ---
 interface ServicedItem {
   serialNumber: string;
   problemDescription: string;
@@ -72,6 +71,8 @@ interface ServiceRequest {
   createdAt: string;
   updatedAt: string;
   createdBy: string;
+  // --- CHANGE: Add overallServiceCharge to the interface ---
+  overallServiceCharge?: number;
 }
 
 interface ServiceDetailsModalProps {
@@ -327,10 +328,9 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                           <AlertCircle className="h-4 w-4 text-red-500 mt-1 flex-shrink-0" />
                           <p>{item.problemDescription || 'No description provided.'}</p>
                         </div>
-                        {/* --- CHANGE: Display service charge for the item --- */}
                         {item.serviceCharge > 0 && (
                           <div className="flex items-center gap-2 text-yellow-400 pt-2">
-                            <p className="font-semibold">Service Charge: ₹{item.serviceCharge.toFixed(2)}</p>
+                            <p className="font-semibold">Item Service Charge: Rs. {item.serviceCharge.toFixed(2)}</p>
                           </div>
                         )}
                       </div>
@@ -340,8 +340,11 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
               </div>
             </div>
 
-            {(service.billImage || service.billReferenceNo) && (
-              <><Separator className="bg-gray-600" /><div><h3 className="text-lg font-medium text-white mb-4">Attachments & References</h3><div className="bg-gray-700 p-4 rounded-lg space-y-4">{service.billReferenceNo && (<div className="flex items-center gap-2 text-gray-300"><FileText className="h-4 w-4 text-red-500" /><div><p className="text-sm text-gray-400">Bill Reference No.</p><p className="font-medium">{service.billReferenceNo}</p></div></div>)}{service.billImage && (<Button variant="outline" className="border-gray-600 text-white hover:bg-gray-600 bg-transparent w-full" onClick={() => setShowImageViewer(true)}><FileImage className="h-4 w-4 mr-2" />View Uploaded Bill</Button>)}</div></div></>
+            {(service.billImage || service.billReferenceNo || service.overallServiceCharge) && (
+              <><Separator className="bg-gray-600" /><div><h3 className="text-lg font-medium text-white mb-4">Attachments & Charges</h3><div className="bg-gray-700 p-4 rounded-lg space-y-4">{service.billReferenceNo && (<div className="flex items-center gap-2 text-gray-300"><FileText className="h-4 w-4 text-red-500" /><div><p className="text-sm text-gray-400">Bill Reference No.</p><p className="font-medium">{service.billReferenceNo}</p></div></div>)}
+                {/* --- CHANGE: Display the overall service charge --- */}
+                {service.overallServiceCharge && service.overallServiceCharge > 0 && (<div className="flex items-center gap-2 text-gray-300"><FileText className="h-4 w-4 text-red-500" /><div><p className="text-sm text-gray-400">Overall Service Charge</p><p className="font-medium">Rs. {service.overallServiceCharge.toFixed(2)}</p></div></div>)}
+                {service.billImage && (<Button variant="outline" className="border-gray-600 text-white hover:bg-gray-600 bg-transparent w-full" onClick={() => setShowImageViewer(true)}><FileImage className="h-4 w-4 mr-2" />View Uploaded Bill</Button>)}</div></div></>
             )}
             <Separator className="bg-gray-600" />
             <div>

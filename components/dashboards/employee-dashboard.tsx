@@ -49,6 +49,7 @@ interface ServiceRequest {
   createdAt: string;
   updatedAt: string;
   createdBy: string;
+  overallServiceCharge?: number;
 }
 
 const statusLabels: Record<ServiceStatus, string> = { in_for_service: "In for Service", gone_for_service: "Gone for Service", in_house_repair: "In House Repair", same_day_replacement: "Same Day Replacement", back_from_service: "Back from Service", rejected_for_service: "Rejected for Service", closed: "Closed", };
@@ -143,7 +144,8 @@ export function EmployeeDashboard() {
 
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
-    let totalServiceCharge = 0;
+    let totalItemCharge = 0;
+    const overallCharge = request.overallServiceCharge || 0;
 
     doc.setFontSize(10);
     doc.setFont('helvetica', 'bold');
@@ -183,7 +185,7 @@ export function EmployeeDashboard() {
     const body = request.servicedProducts.flatMap((p) =>
       p.items.map((item) => {
         const charge = item.serviceCharge || 0;
-        totalServiceCharge += charge;
+        totalItemCharge += charge;
         return [
           p.productName,
           p.model,
@@ -195,18 +197,36 @@ export function EmployeeDashboard() {
       })
     );
 
+    const grandTotal = totalItemCharge + overallCharge;
+
+    const footer = [];
+    if (totalItemCharge > 0) {
+      footer.push([
+        { content: 'Total Item Charges:', colSpan: 5, styles: { halign: 'right' as const, fontStyle: 'bold' as const } },
+        { content: `Rs. ${totalItemCharge.toFixed(2)}`, styles: { halign: 'right' as const } }
+      ]);
+    }
+    if (overallCharge > 0) {
+      footer.push([
+        { content: 'Additional Service Charge:', colSpan: 5, styles: { halign: 'right' as const, fontStyle: 'bold' as const } },
+        { content: `Rs. ${overallCharge.toFixed(2)}`, styles: { halign: 'right' as const } }
+      ]);
+    }
+    if (grandTotal > 0) {
+      footer.push([
+        { content: 'Grand Total:', colSpan: 5, styles: { halign: 'right' as const, fontStyle: 'bold' as const } },
+        { content: `Rs. ${grandTotal.toFixed(2)}`, styles: { halign: 'right' as const, fontStyle: 'bold' as const } }
+      ]);
+    }
+
     autoTable(doc, {
       head: [['Product', 'Model', 'Serial No.', 'Problem', 'Warranty', 'Charge']],
       body: body,
-      // --- FIX: Add the total as a footer row ---
-      foot: [[
-        { content: 'Total Service Charge:', colSpan: 5, styles: { halign: 'right', fontStyle: 'bold' } },
-        { content: `Rs. ${totalServiceCharge.toFixed(2)}`, styles: { halign: 'right', fontStyle: 'bold' } }
-      ]],
+      foot: footer,
       startY: productsY,
       theme: 'grid',
-      headStyles: { fillColor: [85, 85, 85], textColor: [255, 255, 255], fontStyle: 'bold' },
-      footStyles: { fillColor: [230, 230, 230], textColor: [0, 0, 0], fontStyle: 'bold' },
+      headStyles: { fillColor: [85, 85, 85], textColor: [255, 255, 255], fontStyle: 'bold' as const },
+      footStyles: { fillColor: [230, 230, 230], textColor: [0, 0, 0] },
       styles: { fontSize: 8, cellPadding: 2, valign: 'middle', lineColor: [41, 41, 41], lineWidth: 0.2 },
     });
 

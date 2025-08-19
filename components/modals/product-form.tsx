@@ -114,7 +114,6 @@ const Combobox: React.FC<ComboboxProps> = ({ options, value, onChange, onUnmatch
 interface Product { id: string; name: string; model: string; companyId: string; companyName: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; }
 
-// --- CHANGE: serviceCharge is now per item ---
 interface ServicedItem {
     serialNumber: string;
     problemDescription: string;
@@ -245,9 +244,6 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
             if (isCreatingNewProduct) {
                 if (!newProductDetails.name) throw new Error("Product Name is required.");
 
-                let companyId: string;
-                let companyName: string;
-
                 if (isCreatingNewCompany) {
                     if (!newCompanyDetails.name) throw new Error("Company Name is required for a new company.");
                     const payload = { productData: newProductDetails, companyData: newCompanyDetails };
@@ -289,7 +285,6 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
         try {
             const finalProductData = await getFinalProductData();
 
-            // --- CHANGE: Add serviceCharge to each item based on warranty status ---
             const itemsWithCharge: ServicedItem[] = items.map(item => ({
                 ...item,
                 serviceCharge: !item.inWarranty ? finalProductData.serviceCharge : 0
@@ -379,7 +374,7 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
                                             <div className="space-y-2"><Label className="text-white text-xs">Company Email</Label><Input value={newCompanyDetails.email} onChange={e => setNewCompanyDetails(c => ({ ...c, email: e.target.value }))} placeholder="e.g., contact@company.com" type="email" className="bg-gray-700 border-gray-600" /></div>
                                             <div className="space-y-2"><Label className="text-white text-xs">Company Contact</Label><Input value={newCompanyDetails.contact} onChange={e => setNewCompanyDetails(c => ({ ...c, contact: e.target.value }))} placeholder="e.g., +91 1234567890" className="bg-gray-700 border-gray-600" /></div>
                                             <div className="space-y-2 md:col-span-2"><Label className="text-white text-xs">Company Address</Label><Input value={newCompanyDetails.address} onChange={e => setNewCompanyDetails(c => ({ ...c, address: e.target.value }))} placeholder="Company Address" className="bg-gray-700 border-gray-600" /></div>
-                                            <div className="space-y-2 md:col-span-2"><Label className="text-white text-xs">Company Website (Optional)</Label><Input value={newCompanyDetails.website} onChange={e => setNewCompanyDetails(c => ({ ...c, website: e.target.value }))} placeholder="e.g., https://company.com" type="url" className="bg-gray-700 border-gray-600" /></div>
+                                            <div className="space-y-2 md:col-span-2"><Label className="text-white text-xs">Company Website (Optional)</Label><Input value={newCompanyDetails.website} onChange={e => setNewCompanyDetails(c => ({ ...c, website: e.target.value }))} placeholder="e.g., [https://company.com](https://company.com)" type="url" className="bg-gray-700 border-gray-600" /></div>
                                         </>
                                     )}
                                 </div>

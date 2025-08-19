@@ -3,13 +3,11 @@ import { ObjectId } from "mongodb";
 import { verifyJwtToken } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/mongodb";
 
-// --- Interfaces (Updated) ---
 interface ServicedItemFromClient {
     serialNumber: string;
     problemDescription: string;
     purchaseDate: string;
     inWarranty: boolean;
-    // --- CHANGE: serviceCharge now comes from the client per item ---
     serviceCharge: number; 
 }
 
@@ -23,7 +21,6 @@ interface ServicedProductFromClient {
     items: ServicedItemFromClient[];
 }
 
-// Helper to verify the user's token and role.
 async function verifyUser(request: NextRequest) {
     const tokenCookie = request.cookies.get("token");
     if (!tokenCookie) { return { decodedToken: null, error: NextResponse.json({ error: "Authorization token not provided." }, { status: 401 }) }; }
@@ -34,7 +31,6 @@ async function verifyUser(request: NextRequest) {
     return { decodedToken, error: null };
 }
 
-// GET handler (remains unchanged)
 export async function GET(request: NextRequest, context: { params: { id: string } }) {
     const { decodedToken, error } = await verifyUser(request);
     if (error) { return error; }
@@ -59,7 +55,6 @@ export async function GET(request: NextRequest, context: { params: { id: string 
     }
 }
 
-// PUT handler to update an existing service request.
 export async function PUT(request: NextRequest, context: { params: { id: string } }) {
     const { decodedToken, error } = await verifyUser(request);
     if (error) { return error; }
@@ -95,7 +90,8 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
                 details: { ...body.details, from: existingRequest.status, to: body.status },
             };
         } else {
-            const { contactId, servicedProducts, billReferenceNo } = body;
+            // --- CHANGE: Destructure the new overallServiceCharge ---
+            const { contactId, servicedProducts, billReferenceNo, overallServiceCharge } = body;
             
             newLogEntry = {
                 _id: new ObjectId(),
@@ -108,6 +104,8 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
             updateOperation.$set = {
                 contactId: new ObjectId(contactId),
                 billReferenceNo,
+                // --- CHANGE: Save the new overallServiceCharge ---
+                overallServiceCharge: Number(overallServiceCharge) || 0,
                 servicedProducts: servicedProducts.map((p: ServicedProductFromClient) => ({
                     productId: new ObjectId(p.productId),
                     productName: p.productName,
@@ -115,7 +113,6 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
                     companyId: new ObjectId(p.companyId),
                     companyName: p.companyName,
                     quantity: p.quantity,
-                    // --- CHANGE: Map over items and save the service charge for each ---
                     items: p.items.map(item => ({
                         serialNumber: item.serialNumber,
                         problemDescription: item.problemDescription,
