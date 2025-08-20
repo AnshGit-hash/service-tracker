@@ -8,31 +8,31 @@ export function BrandsSection() {
             name: "CP Plus",
             description: "Leading Indian brand for CCTV cameras and surveillance systems.",
             specialties: ["CCTV Cameras", "NVR/DVR Systems", "Access Control"],
-            logo: "https://placehold.co/150x60/fef2f2/ef4444?text=CP+Plus&font=sans",
+            logo: "cp.jpg",
         },
         {
             name: "Hikvision",
             description: "World's leading provider of innovative video surveillance products.",
             specialties: ["IP Cameras", "NVR Systems", "Video Analytics"],
-            logo: "https://placehold.co/150x60/fef2f2/ef4444?text=Hikvision&font=sans",
+            logo: "hikvision.png",
         },
         {
             name: "Dahua Technology",
             description: "Global leader in video-centric smart IoT solutions and services.",
             specialties: ["IP Cameras", "Video Recorders", "Video Intercom"],
-            logo: "https://placehold.co/150x60/fef2f2/ef4444?text=Dahua&font=sans",
+            logo: "dahua.jpg",
         },
         {
             name: "Prama",
             description: "A trusted brand for comprehensive security and surveillance solutions.",
             specialties: ["CCTV Systems", "Security Solutions", "Access Control"],
-            logo: "https://placehold.co/150x60/fef2f2/ef4444?text=Prama&font=sans",
+            logo: "prama.jpg",
         },
         {
             name: "Zoel India",
             description: "An innovative provider of modern security and automation solutions.",
             specialties: ["Security Cameras", "Recording Systems", "Smart Security"],
-            logo: "https://placehold.co/150x60/fef2f2/ef4444?text=Zoel+India&font=sans",
+            logo: "zoel-logo.png",
         },
     ]
 
@@ -59,7 +59,7 @@ export function BrandsSection() {
                             <img
                                 src={brand.logo}
                                 alt={`${brand.name} logo`}
-                                className="max-h-10 object-contain"
+                                className="max-h-20 object-contain"
                             />
                         </div>
                     ))}
