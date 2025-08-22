@@ -109,12 +109,12 @@ export function CreateEmployeeModal({ onClose, onSubmit }: CreateEmployeeModalPr
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="email" className="text-white">
-                  Email *
+                <Label htmlFor="username" className="text-white">
+                  Username *
                 </Label>
                 <Input
-                  id="email"
-                  type="email"
+                  id="username"
+                  type="text"
                   value={formData.email}
                   onChange={(e) => handleInputChange("email", e.target.value)}
                   className="bg-gray-700 border-gray-600 text-white"

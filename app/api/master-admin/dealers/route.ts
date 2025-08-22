@@ -62,29 +62,33 @@ export async function POST(request: NextRequest) {
     }
 
     try {
-        const { name, email, password, phone, firmName, address, website } = await request.json();
+        // Destructure the new, separate fields from the request body
+        const {
+            adminName, adminEmail, adminPhone, password,
+            firmName, firmEmail, firmPhone, address, website
+        } = await request.json();
 
         // --- Validation ---
-        if (!name || !email || !password || !phone || !firmName) {
-            return NextResponse.json({ error: "Name, email, phone, password, and firm name are required." }, { status: 400 });
+        if (!adminName || !adminEmail || !password || !adminPhone || !firmName || !firmEmail || !firmPhone) {
+            return NextResponse.json({ error: "Admin details (name, email, phone, password) and Firm details (name, email, phone) are required." }, { status: 400 });
         }
 
         const { db } = await connectToDatabase();
 
-        // Check if user already exists
-        const existingUser = await db.collection('users').findOne({ email });
+        // Check if user (admin) already exists by their email
+        const existingUser = await db.collection('users').findOne({ email: adminEmail });
         if (existingUser) {
-            return NextResponse.json({ error: "A user with this email already exists." }, { status: 409 });
+            return NextResponse.json({ error: "A user with this admin email already exists." }, { status: 409 });
         }
 
         const hashedPassword = await bcrypt.hash(password, 10);
 
-        // 1. Create the user to get their ID
+        // 1. Create the user (admin) with admin details
         const userResult = await db.collection('users').insertOne({
-            name,
-            email,
+            name: adminName,
+            email: adminEmail,
             password: hashedPassword,
-            phone,
+            phone: adminPhone,
             role: 'dealer',
             status: 'active',
             firmId: null, // Placeholder
@@ -92,12 +96,12 @@ export async function POST(request: NextRequest) {
         });
         const newUserId = userResult.insertedId;
 
-        // 2. Create the firm
+        // 2. Create the firm with firm details
         const firmResult = await db.collection('firms').insertOne({
             name: firmName,
             address: address || "",
-            phone: phone,
-            email: email,
+            phone: firmPhone,
+            email: firmEmail,
             website: website || "",
             type: 'dealer',
             adminId: newUserId,
@@ -111,12 +115,11 @@ export async function POST(request: NextRequest) {
             { $set: { firmId: newFirmId } }
         );
 
-        // **FIXED**: Correctly create the response object without the unnecessary destructuring.
         const createdDealer = {
             id: newUserId.toString(),
-            name,
-            email,
-            phone,
+            name: adminName,
+            email: adminEmail,
+            phone: adminPhone,
             status: 'active',
             createdAt: new Date(),
         };

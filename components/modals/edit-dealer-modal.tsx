@@ -40,20 +40,20 @@ export function EditDealerModal({ dealer, onClose, onSubmit }: EditDealerModalPr
     }
 
     useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        onClose();
-      }
-    };
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                onClose();
+            }
+        };
 
-    // Add event listener when the modal is mounted
-    document.addEventListener('keydown', handleKeyDown);
+        // Add event listener when the modal is mounted
+        document.addEventListener('keydown', handleKeyDown);
 
-    // Remove event listener when the modal is unmounted
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [onClose]);
+        // Remove event listener when the modal is unmounted
+        return () => {
+            document.removeEventListener('keydown', handleKeyDown);
+        };
+    }, [onClose]);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
@@ -120,7 +120,7 @@ export function EditDealerModal({ dealer, onClose, onSubmit }: EditDealerModalPr
 
     return (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50" onClick={onClose}>
-            <Card className="w-full max-w-lg bg-gray-800 border-gray-700"  onClick={(e) => e.stopPropagation()}>
+            <Card className="w-full max-w-lg bg-gray-800 border-gray-700" onClick={(e) => e.stopPropagation()}>
                 <CardHeader>
                     <div className="flex justify-between items-center">
                         <div>
@@ -139,8 +139,8 @@ export function EditDealerModal({ dealer, onClose, onSubmit }: EditDealerModalPr
                             <Input id="name" value={formData.name} onChange={(e) => handleInputChange("name", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
                         </div>
                         <div className="space-y-2">
-                            <Label htmlFor="email" className="text-white">Email *</Label>
-                            <Input id="email" type="email" value={formData.email} onChange={(e) => handleInputChange("email", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
+                            <Label htmlFor="username" className="text-white">Username *</Label>
+                            <Input id="username" type="text" value={formData.email} onChange={(e) => handleInputChange("email", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
                         </div>
                         <div className="space-y-2">
                             <Label htmlFor="phone" className="text-white">Phone</Label>

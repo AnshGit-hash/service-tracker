@@ -116,8 +116,8 @@ export function EditCustomerModal({ customer, onClose, onSubmit }: EditCustomerM
                             <Input id="name" value={formData.name} onChange={(e) => handleInputChange("name", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
                         </div>
                         <div className="space-y-2">
-                            <Label htmlFor="email" className="text-white">Email *</Label>
-                            <Input id="email" type="email" value={formData.email} onChange={(e) => handleInputChange("email", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
+                            <Label htmlFor="username" className="text-white">Username *</Label>
+                            <Input id="username" type="text" value={formData.email} onChange={(e) => handleInputChange("email", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
                         </div>
                         <div className="space-y-2">
                             <Label htmlFor="phone" className="text-white">Phone</Label>

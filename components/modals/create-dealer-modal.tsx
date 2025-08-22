@@ -17,11 +17,15 @@ interface CreateDealerModalProps {
 export function CreateDealerModal({ onClose, onSubmit }: CreateDealerModalProps) {
     const { toast } = useToast()
     const [formData, setFormData] = useState({
-        name: "",
-        email: "",
-        phone: "",
+        // Admin details
+        adminName: "",
+        adminEmail: "",
+        adminPhone: "",
         password: "",
+        // Firm details
         firmName: "",
+        firmEmail: "",
+        firmPhone: "",
         address: "",
         website: "",
     })
@@ -38,10 +42,8 @@ export function CreateDealerModal({ onClose, onSubmit }: CreateDealerModalProps)
             }
         };
 
-        // Add event listener when the modal is mounted
         document.addEventListener('keydown', handleKeyDown);
 
-        // Remove event listener when the modal is unmounted
         return () => {
             document.removeEventListener('keydown', handleKeyDown);
         };
@@ -64,7 +66,7 @@ export function CreateDealerModal({ onClose, onSubmit }: CreateDealerModalProps)
                 onSubmit()
                 toast({
                     title: "Dealer Created",
-                    description: `Dealer account for ${formData.name} has been created successfully.`,
+                    description: `Dealer account for ${formData.adminName} has been created successfully.`,
                 })
             } else {
                 throw new Error(data.error || "Failed to create dealer")
@@ -96,42 +98,54 @@ export function CreateDealerModal({ onClose, onSubmit }: CreateDealerModalProps)
                 </CardHeader>
                 <CardContent>
                     <form onSubmit={handleSubmit} className="space-y-6">
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            <div className="space-y-2">
-                                <Label htmlFor="firmName" className="text-white">Firm Name *</Label>
-                                <Input id="firmName" value={formData.firmName} onChange={(e) => handleInputChange("firmName", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
-                            </div>
-                            <div className="space-y-2">
-                                <Label htmlFor="name" className="text-white">Dealer Name *</Label>
-                                <Input id="name" value={formData.name} onChange={(e) => handleInputChange("name", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
-                            </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            <div className="space-y-2">
-                                <Label htmlFor="email" className="text-white">Email *</Label>
-                                <Input id="email" type="email" value={formData.email} onChange={(e) => handleInputChange("email", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
-                            </div>
-                            <div className="space-y-2">
-                                <Label htmlFor="phone" className="text-white">Phone *</Label>
-                                <Input id="phone" value={formData.phone} onChange={(e) => handleInputChange("phone", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
-                            </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            <div className="space-y-2">
-                                <Label htmlFor="address" className="text-white">Firm Address</Label>
-                                <Input id="address" value={formData.address} onChange={(e) => handleInputChange("address", e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
-                            </div>
-                            <div className="space-y-2">
-                                <Label htmlFor="website" className="text-white">Firm Website</Label>
-                                <Input id="website" type="url" value={formData.website} onChange={(e) => handleInputChange("website", e.target.value)} className="bg-gray-700 border-gray-600 text-white" placeholder="https://example.com" />
+                        {/* Firm Details Section */}
+                        <div>
+                            <h3 className="text-lg font-medium text-white mb-4">Firm Details</h3>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div className="space-y-2">
+                                    <Label htmlFor="firmName" className="text-white">Firm Name *</Label>
+                                    <Input id="firmName" value={formData.firmName} onChange={(e) => handleInputChange("firmName", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
+                                </div>
+                                <div className="space-y-2">
+                                    <Label htmlFor="firmEmail" className="text-white">Firm Email *</Label>
+                                    <Input id="firmEmail" type="email" value={formData.firmEmail} onChange={(e) => handleInputChange("firmEmail", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
+                                </div>
+                                <div className="space-y-2">
+                                    <Label htmlFor="firmPhone" className="text-white">Firm Phone *</Label>
+                                    <Input id="firmPhone" value={formData.firmPhone} onChange={(e) => handleInputChange("firmPhone", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
+                                </div>
+                                <div className="space-y-2">
+                                    <Label htmlFor="address" className="text-white">Firm Address</Label>
+                                    <Input id="address" value={formData.address} onChange={(e) => handleInputChange("address", e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
+                                </div>
+                                <div className="space-y-2 md:col-span-2">
+                                    <Label htmlFor="website" className="text-white">Firm Website</Label>
+                                    <Input id="website" type="url" value={formData.website} onChange={(e) => handleInputChange("website", e.target.value)} className="bg-gray-700 border-gray-600 text-white" placeholder="https://example.com" />
+                                </div>
                             </div>
                         </div>
 
-                        <div className="space-y-2">
-                            <Label htmlFor="password" className="text-white">Password *</Label>
-                            <Input id="password" type="password" value={formData.password} onChange={(e) => handleInputChange("password", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
+                        {/* Admin Account Details Section */}
+                        <div>
+                            <h3 className="text-lg font-medium text-white mb-4">Admin Account Details</h3>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div className="space-y-2">
+                                    <Label htmlFor="adminName" className="text-white">Dealer Name *</Label>
+                                    <Input id="adminName" value={formData.adminName} onChange={(e) => handleInputChange("adminName", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
+                                </div>
+                                <div className="space-y-2">
+                                    <Label htmlFor="adminUsername" className="text-white">Admin Username *</Label>
+                                    <Input id="adminUsername" type="text" value={formData.adminEmail} onChange={(e) => handleInputChange("adminEmail", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
+                                </div>
+                                <div className="space-y-2">
+                                    <Label htmlFor="adminPhone" className="text-white">Admin Phone *</Label>
+                                    <Input id="adminPhone" value={formData.adminPhone} onChange={(e) => handleInputChange("adminPhone", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
+                                </div>
+                                <div className="space-y-2">
+                                    <Label htmlFor="password" className="text-white">Password *</Label>
+                                    <Input id="password" type="password" value={formData.password} onChange={(e) => handleInputChange("password", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
+                                </div>
+                            </div>
                         </div>
 
                         <div className="flex justify-end space-x-4 pt-4">

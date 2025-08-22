@@ -7,71 +7,73 @@ import { ObjectId } from "mongodb";
  * POST handler for public user registration (Dealers, Distributors, and Customers).
  */
 export async function POST(request: NextRequest) {
-    const { name, email, password, phone, role, firmName, address, website } = await request.json();
+    // Destructure all possible fields, including the new separate ones
+    const {
+        adminName, adminEmail, adminPhone, password, role,
+        firmName, firmEmail, firmPhone, address, website,
+        // Fallback for customer registration which might still use 'name', 'email', 'phone'
+        name, email, phone
+    } = await request.json();
 
     // --- Basic Input Validation ---
-    if (!name || !email || !password || !phone || !role) {
-        return NextResponse.json({ error: "Name, email, phone, password, and role are required." }, { status: 400 });
+    if (!role) {
+        return NextResponse.json({ error: "Role is required." }, { status: 400 });
     }
-
     if (!['dealer', 'customer', 'distributor'].includes(role)) {
         return NextResponse.json({ error: "Invalid role specified." }, { status: 400 });
     }
 
-    if ((role === 'dealer' || role === 'distributor') && !firmName) {
-        return NextResponse.json({ error: "Firm name is required for dealers and distributors." }, { status: 400 });
-    }
-
     try {
         const { db } = await connectToDatabase();
-
-        // --- Check for Existing User (Email or Phone) ---
-        // Since both email and phone are unique indexes, we can check for either in one query.
-        const existingUser = await db.collection('users').findOne({
-            $or: [{ email }, { phone }],
-        });
-
-        if (existingUser) {
-            if (existingUser.email === email) {
-                return NextResponse.json({ error: "A user with this email already exists." }, { status: 409 });
-            }
-            if (existingUser.phone === phone) {
-                return NextResponse.json({ error: "A user with this phone number already exists." }, { status: 409 });
-            }
-        }
-
         const hashedPassword = await bcrypt.hash(password, 10);
 
         if (role === 'dealer' || role === 'distributor') {
             // --- Dealer/Distributor Registration Flow ---
+            if (!adminName || !adminEmail || !password || !adminPhone || !firmName || !firmEmail || !firmPhone) {
+                return NextResponse.json({ error: "Admin details (name, email, phone, password) and Firm details (name, email, phone) are required." }, { status: 400 });
+            }
 
-            // 1. Create the user to get their ID
+            // Check for existing user by admin email or phone
+            const existingUser = await db.collection('users').findOne({
+                $or: [{ email: adminEmail }, { phone: adminPhone }],
+            });
+
+            if (existingUser) {
+                if (existingUser.email === adminEmail) {
+                    return NextResponse.json({ error: "A user with this admin email already exists." }, { status: 409 });
+                }
+                if (existingUser.phone === adminPhone) {
+                    return NextResponse.json({ error: "A user with this admin phone number already exists." }, { status: 409 });
+                }
+            }
+
+            // 1. Create the user with admin details
             const userResult = await db.collection('users').insertOne({
-                name,
-                email,
+                name: adminName,
+                email: adminEmail,
                 password: hashedPassword,
-                phone,
-                role, // 'dealer' or 'distributor'
-                status: 'active', // Or 'pending' if you want an approval flow
-                firmId: null, // Placeholder, will be updated next
+                phone: adminPhone,
+                role,
+                status: 'active',
+                firmId: null,
                 createdAt: new Date(),
             });
             const newUserId = userResult.insertedId;
 
-            // 2. Create the firm, linking it to the new user
+            // 2. Create the firm with firm details
             const firmResult = await db.collection('firms').insertOne({
                 name: firmName,
                 address: address || "",
-                phone: phone,
-                email: email,
+                phone: firmPhone,
+                email: firmEmail,
                 website: website || "",
-                type: role, // 'dealer' or 'distributor'
+                type: role,
                 adminId: newUserId,
                 createdAt: new Date(),
             });
             const newFirmId = firmResult.insertedId;
 
-            // 3. Update the user document with the new firm's ID
+            // 3. Update the user with the firm's ID
             await db.collection('users').updateOne(
                 { _id: newUserId },
                 { $set: { firmId: newFirmId } }
@@ -80,7 +82,18 @@ export async function POST(request: NextRequest) {
             return NextResponse.json({ message: `${role.charAt(0).toUpperCase() + role.slice(1)} account and firm created successfully!` }, { status: 201 });
 
         } else {
-            // --- Customer Registration Flow ---
+            // --- Customer Registration Flow (assuming it uses the simpler structure) ---
+            if (!name || !email || !password || !phone) {
+                return NextResponse.json({ error: "Name, email, phone, and password are required for customers." }, { status: 400 });
+            }
+            const existingUser = await db.collection('users').findOne({
+                $or: [{ email }, { phone }],
+            });
+
+            if (existingUser) {
+                return NextResponse.json({ error: "A user with this email or phone number already exists." }, { status: 409 });
+            }
+
             await db.collection('users').insertOne({
                 name,
                 email,
@@ -97,7 +110,6 @@ export async function POST(request: NextRequest) {
 
     } catch (error: any) {
         console.error("Registration failed:", error);
-        // Handle potential duplicate key errors from the database just in case
         if (error.code === 11000) {
             return NextResponse.json({ error: "A user with this email or phone number already exists." }, { status: 409 });
         }

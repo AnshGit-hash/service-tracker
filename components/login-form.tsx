@@ -8,32 +8,38 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useAuth } from "@/components/auth-provider"
 import { useToast } from "@/hooks/use-toast"
-import Link from "next/link"
+import { User, Users } from "lucide-react"
+
+// Define a type for the user choices returned by the API
+type UserChoice = {
+  id: string;
+  name: string;
+  email: string;
+  firmName: string;
+};
 
 export function LoginForm() {
   const [identifier, setIdentifier] = useState("")
   const [password, setPassword] = useState("")
   const [loading, setLoading] = useState(false)
+  const [choices, setChoices] = useState<UserChoice[] | null>(null);
   const { login } = useAuth()
   const { toast } = useToast()
 
-  /**
-   * Handles the form submission for logging in.
-   * It calls the login function from the auth context and displays a toast message
-   * based on the result.
-   * @param e - The form event.
-   */
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleInitialSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setLoading(true)
 
-    const success = await login(identifier, password)
+    const result = await login({ identifier, password })
 
-    if (success) {
+    if (result.success) {
       toast({
         title: "Login successful",
         description: "Welcome back to SmartCare Service Tracker.",
       })
+    } else if (result.action === 'select_user' && result.choices) {
+      // If ambiguity is detected, show the selection modal
+      setChoices(result.choices);
     } else {
       toast({
         title: "Login failed",
@@ -41,10 +47,71 @@ export function LoginForm() {
         variant: "destructive",
       })
     }
-
     setLoading(false)
   }
 
+  const handleUserSelection = async (selectedUserId: string) => {
+    setLoading(true);
+    setChoices(null); // Close the modal immediately
+
+    const result = await login({ identifier, password, selectedUserId });
+
+    if (result.success) {
+      toast({
+        title: "Login successful",
+        description: "Welcome back to SmartCare Service Tracker.",
+      });
+    } else {
+      toast({
+        title: "Login failed",
+        description: "An error occurred. Please try again.",
+        variant: "destructive",
+      });
+    }
+    setLoading(false);
+  }
+
+  // If choices are available, render the selection modal instead of the login form
+  if (choices) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-900 p-4">
+        <Card className="w-full max-w-md bg-gray-800 border-gray-700">
+          <CardHeader>
+            <CardTitle className="text-white text-center flex items-center justify-center gap-2">
+              <Users className="h-6 w-6" /> Select Your Account
+            </CardTitle>
+            <CardDescription className="text-center text-gray-400">
+              Multiple accounts were found with this phone number. Please choose the correct account to continue.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {choices.map((choice) => (
+              <button
+                key={choice.id}
+                onClick={() => handleUserSelection(choice.id)}
+                disabled={loading}
+                className="w-full text-left p-4 rounded-lg bg-gray-700 hover:bg-gray-600 border border-gray-600 focus:outline-none focus:ring-2 focus:ring-red-500 transition-colors disabled:opacity-50"
+              >
+                <p className="font-semibold text-white">{choice.name}</p>
+                <p className="text-sm text-gray-300">{choice.email}</p>
+                <p className="text-xs text-gray-400 mt-1">Firm: {choice.firmName}</p>
+              </button>
+            ))}
+            <Button
+              variant="outline"
+              onClick={() => setChoices(null)}
+              className="w-full border-gray-600 text-white hover:bg-gray-700 bg-transparent mt-4"
+              disabled={loading}
+            >
+              Back to Login
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
+  // Default login form
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-900 py-12 px-4 sm:px-6 lg:px-8">
       <Card className="w-full max-w-md bg-gray-800 border-gray-700">
@@ -55,15 +122,15 @@ export function LoginForm() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleInitialSubmit} className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="identifier" className="text-white">
-                Email or Phone Number
+                Username or Phone Number
               </Label>
               <Input
                 id="identifier"
-                type="text" // Changed from "email" to "text" to allow phone numbers
-                placeholder="your@email.com or 1234567890"
+                type="text"
+                placeholder="ansh or 1234567890"
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
                 className="bg-gray-700 border-gray-600 text-white placeholder:text-gray-400"
@@ -88,13 +155,6 @@ export function LoginForm() {
               {loading ? "Signing in..." : "Sign In"}
             </Button>
           </form>
-
-          <div className="mt-6 text-center text-sm text-gray-400">
-            Don't have an account?{" "}
-            <Link href="/register" className="font-medium text-red-500 hover:underline">
-              Create one
-            </Link>
-          </div>
         </CardContent>
       </Card>
     </div>

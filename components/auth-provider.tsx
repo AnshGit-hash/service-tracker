@@ -14,9 +14,17 @@ interface User {
   phone?: string;
 }
 
+// Define the structure for the login function's return value
+interface LoginResult {
+  success: boolean;
+  action?: 'select_user';
+  choices?: any[];
+}
+
+// Update the login function signature in the context type
 interface AuthContextType {
   user: User | null;
-  login: (identifier: string, password: string) => Promise<boolean>;
+  login: (payload: { identifier: string; password: string; selectedUserId?: string }) => Promise<LoginResult>;
   logout: () => void;
   loading: boolean;
 }
@@ -37,7 +45,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Auto-logout timeout reference
   useEffect(() => {
     const token = localStorage.getItem("auth_token");
     const userData = localStorage.getItem("user_data");
@@ -49,19 +56,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } else {
         try {
           setUser(JSON.parse(userData));
-
-          // schedule auto logout at exact expiry
           const decoded: { exp: number } = jwtDecode(token);
           const timeout = decoded.exp * 1000 - Date.now();
-
           timer = setTimeout(() => {
             logout();
-            alert("Your session has expired. Please log in again.");
+            // Using console.warn instead of alert for better user experience in modern apps
+            console.warn("Your session has expired. Please log in again.");
           }, timeout);
         } catch {
-          localStorage.removeItem("auth_token");
-          localStorage.removeItem("user_data");
-          setUser(null);
+          logout();
         }
       }
     }
@@ -74,41 +77,46 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-
-  /** Login */
-  const login = async (identifier: string, password: string): Promise<boolean> => {
+  const login = async (payload: { identifier: string; password: string; selectedUserId?: string }): Promise<LoginResult> => {
     try {
       const response = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ identifier, password }),
+        body: JSON.stringify(payload),
       });
 
+      const data = await response.json();
+
       if (response.ok) {
-        const data = await response.json();
+        // Case 1: Ambiguity detected, API returns choices
+        if (data.action === 'select_user') {
+          return { success: false, action: 'select_user', choices: data.choices };
+        }
 
-        setUser(data.user);
-        localStorage.setItem("auth_token", data.token);
-        localStorage.setItem("user_data", JSON.stringify(data.user));
+        // Case 2: Successful login, API returns token
+        if (data.token) {
+          setUser(data.user);
+          localStorage.setItem("auth_token", data.token);
+          localStorage.setItem("user_data", JSON.stringify(data.user));
 
-        // schedule auto logout immediately
-        const decoded: { exp: number } = jwtDecode(data.token);
-        const timeout = decoded.exp * 1000 - Date.now();
-        setTimeout(() => {
-          logout();
-          alert("Your session has expired. Please log in again.");
-        }, timeout);
+          const decoded: { exp: number } = jwtDecode(data.token);
+          const timeout = decoded.exp * 1000 - Date.now();
+          setTimeout(() => {
+            logout();
+            console.warn("Your session has expired. Please log in again.");
+          }, timeout);
 
-        return true;
+          return { success: true };
+        }
       }
-      return false;
+      // Case 3: Login failed for other reasons (e.g., invalid credentials)
+      return { success: false };
     } catch (error) {
       console.error("Login error:", error);
-      return false;
+      return { success: false };
     }
   };
 
-  /** Logout */
   const logout = () => {
     setUser(null);
     localStorage.removeItem("auth_token");
@@ -122,7 +130,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
-// Hook
 export function useAuth() {
   const context = useContext(AuthContext);
   if (context === undefined) {
