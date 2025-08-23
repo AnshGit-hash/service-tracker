@@ -51,7 +51,6 @@ interface ServiceRequestForEdit {
     };
     servicedProducts: any[];
     billReferenceNo?: string | null;
-    // --- CHANGE: Add overallServiceCharge to the interface ---
     overallServiceCharge?: number;
 }
 
@@ -77,7 +76,6 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
     });
 
     const [billReferenceNo, setBillReferenceNo] = useState(service.billReferenceNo || "");
-    // --- CHANGE: Add state for the new overall service charge ---
     const [overallServiceCharge, setOverallServiceCharge] = useState(service.overallServiceCharge?.toString() || "");
     const [loading, setLoading] = useState(false);
     const [comboboxKey, setComboboxKey] = useState(0);
@@ -125,7 +123,6 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
         return () => document.removeEventListener('keydown', handleKeyDown);
     }, [onClose]);
 
-    // --- CHANGE: Update total calculation to include both item charges and the overall charge ---
     const totalServiceCharge = useMemo(() => {
         const totalItemCharges = servicedProducts.reduce((total, product) => {
             const productTotal = product.items.reduce((itemTotal, item) => itemTotal + item.serviceCharge, 0);
@@ -210,6 +207,14 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
         }
         setLoading(true);
         try {
+            // --- CHANGE: Check if contact info was actually changed ---
+            const contactHasChanged =
+                customerInfo.name !== service.requesterInfo.name ||
+                customerInfo.phone !== service.requesterInfo.phone ||
+                customerInfo.address !== service.requesterInfo.address ||
+                customerInfo.email !== service.requesterInfo.email ||
+                requesterType !== service.requesterInfo.type;
+
             const contactUpdateData = {
                 contactId: service.requesterInfo._id,
                 ...customerInfo,
@@ -228,7 +233,6 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                 contactId: service.requesterInfo._id,
                 servicedProducts: servicedProducts.map(({ clientId, baseServiceCharge, ...p }) => p),
                 billReferenceNo,
-                // --- CHANGE: Send the new overallServiceCharge in the payload ---
                 overallServiceCharge: Number(overallServiceCharge) || 0,
             };
             const response = await fetch(`/api/employee/service-requests/${service.id}`, {
@@ -236,12 +240,29 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(requestData),
             });
-            if (response.ok) {
-                onSubmit();
-                toast({ title: "Success", description: "Service request and contact details updated." });
-            } else {
+            if (!response.ok) {
                 throw new Error("Failed to update service request");
             }
+
+            // --- CHANGE: Trigger background PDF update if contact changed ---
+            if (contactHasChanged) {
+                toast({
+                    title: "Updating PDFs...",
+                    description: "Contact info changed. Updating all related RMA slips in the background.",
+                });
+                // Fire-and-forget this request. No need to await it.
+                fetch('/api/employee/service-requests/bulk-update-pdfs', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        contactId: service.requesterInfo._id,
+                        currentServiceId: service.id
+                    }),
+                }).catch(err => console.error("Background PDF update failed:", err));
+            }
+
+            onSubmit();
+            toast({ title: "Success", description: "Service request and contact details updated." });
         } catch (error: any) {
             toast({ title: "Error", description: error.message, variant: "destructive" });
         } finally {
@@ -345,7 +366,6 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                                     <Label htmlFor="billReferenceNo-edit" className="text-white">Bill Reference No. (Optional)</Label>
                                     <Input id="billReferenceNo-edit" value={billReferenceNo} onChange={(e) => setBillReferenceNo(e.target.value)} className="bg-gray-800 border-gray-600 text-white" />
                                 </div>
-                                {/* --- CHANGE: Add input for Overall Service Charge --- */}
                                 <div className="space-y-2">
                                     <Label htmlFor="overallServiceCharge-edit" className="text-white">Overall Service Charge (Rs.)</Label>
                                     <Input id="overallServiceCharge-edit" type="number" value={overallServiceCharge} onChange={(e) => setOverallServiceCharge(e.target.value)} className="bg-gray-800 border-gray-600 text-white" placeholder="e.g., 150" />
