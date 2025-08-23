@@ -1,13 +1,46 @@
+// /api/employee/service-requests/[id]/status/[statusUpdateId]/route.ts
+
 import { type NextRequest, NextResponse } from "next/server";
 import { ObjectId } from "mongodb";
 import { verifyJwtToken } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/mongodb";
+import jsPDF from "jspdf";
+import autoTable from 'jspdf-autotable';
+import * as Minio from "minio";
 
-/**
- * Verifies the JWT token from the request cookies to authenticate the user.
- * @param {NextRequest} request - The incoming Next.js API request.
- * @returns {Promise<{decodedToken: any | null, error: NextResponse | null}>} - The decoded token or an error response.
- */
+// --- MinIO Client Setup ---
+const minioClient = new Minio.Client({
+    endPoint: '127.0.0.1',
+    port: 9000,
+    useSSL: false,
+    accessKey: 'minioadmin',
+    secretKey: 'minioadmin'
+});
+
+// Helper to upload a buffer to MinIO
+async function uploadPdfToMinio(buffer: Buffer, type: 'slips' | 'delivery-challans', rmaCode: string): Promise<string> {
+    const bucketName = 'smart-care';
+    const uniqueFilename = `${rmaCode}.pdf`;
+    const objectName = `${type}/${uniqueFilename}`;
+
+    await minioClient.putObject(bucketName, objectName, buffer, buffer.length, { 'Content-Type': 'application/pdf' });
+
+    const fileUrl = `http://127.0.0.1:9000/${bucketName}/${objectName}`;
+    return fileUrl;
+}
+
+// --- Interfaces and Constants ---
+const statusOptions = [
+    { value: "in_for_service", label: "In for Service" },
+    { value: "gone_for_service", label: "Gone for Service" },
+    { value: "in_house_repair", label: "In House Repair" },
+    { value: "same_day_replacement", label: "Same Day Replacement" },
+    { value: "back_from_service", label: "Back from Service" },
+    { value: "rejected_for_service", label: "Rejected for Service" },
+    { value: "closed", label: "Closed" },
+];
+
+
 async function verifyUser(request: NextRequest) {
     const tokenCookie = request.cookies.get("token");
     if (!tokenCookie) {
@@ -15,7 +48,7 @@ async function verifyUser(request: NextRequest) {
     }
     const token = tokenCookie.value;
     const decodedToken = await verifyJwtToken(token);
-    if (!decodedToken || (decodedToken.role !== 'distributor' && decodedToken.role !== 'employee'&& decodedToken.role !== 'dealer')) {
+    if (!decodedToken || (decodedToken.role !== 'distributor' && decodedToken.role !== 'employee' && decodedToken.role !== 'dealer')) {
         return { decodedToken: null, error: NextResponse.json({ error: "Access denied. You must be a firm administrator or employee." }, { status: 403 }) };
     }
     if (!decodedToken.firmId || !decodedToken.id) {
@@ -24,9 +57,6 @@ async function verifyUser(request: NextRequest) {
     return { decodedToken, error: null };
 }
 
-/**
- * PUT handler to edit the details of a specific status update within a service request.
- */
 export async function PUT(request: NextRequest, context: { params: { id: string, statusUpdateId: string } }) {
     const { decodedToken, error } = await verifyUser(request);
     if (error) { return error; }
@@ -35,7 +65,6 @@ export async function PUT(request: NextRequest, context: { params: { id: string,
     const firmId = decodedToken.firmId;
     const userId = decodedToken.id;
 
-    // **FIX**: Validate the statusUpdateId to prevent the BSONError crash.
     if (!statusUpdateId || !ObjectId.isValid(statusUpdateId)) {
         return NextResponse.json({ error: "Invalid or missing Status Update ID." }, { status: 400 });
     }
@@ -51,36 +80,169 @@ export async function PUT(request: NextRequest, context: { params: { id: string,
         const { db } = await connectToDatabase();
         const serviceRequestCollection = db.collection('serviceRequests');
 
-        // This query is now safe because statusUpdateId has been validated.
-        const updateResult = await serviceRequestCollection.updateOne(
-            {
-                _id: new ObjectId(serviceId),
-                firmId: new ObjectId(firmId as string),
-                "statusUpdates._id": new ObjectId(statusUpdateId)
-            },
-            {
-                $set: {
-                    "statusUpdates.$.details": details,
-                    "statusUpdates.$.editedAt": new Date(),
-                    "statusUpdates.$.editedByUserId": new ObjectId(userId as string),
-                }
+        // --- CHANGE: Fetch the request first to get its data for PDF generation ---
+        const existingRequest = await serviceRequestCollection.findOne({
+            _id: new ObjectId(serviceId),
+            firmId: new ObjectId(firmId as string),
+        });
+
+        if (!existingRequest) {
+            return NextResponse.json({ error: "Service request not found or you do not have permission to edit it." }, { status: 404 });
+        }
+
+        const statusUpdate = existingRequest.statusUpdates.find((su: any) => su._id.toString() === statusUpdateId);
+
+        if (!statusUpdate) {
+            return NextResponse.json({ error: "Status update not found within the service request." }, { status: 404 });
+        }
+
+        const updateOperation: any = {
+            $set: {
+                "statusUpdates.$.details": details,
+                "statusUpdates.$.editedAt": new Date(),
+                "statusUpdates.$.editedByUserId": new ObjectId(userId as string),
             }
+        };
+
+        // --- CHANGE: Regenerate Challan if a terminal status is being edited ---
+        const terminalStatuses = ["closed", "same_day_replacement", "rejected_for_service"];
+        if (terminalStatuses.includes(statusUpdate.status)) {
+            const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId as string) });
+            const contactDetails = await db.collection('contacts').findOne({ _id: existingRequest.contactId });
+
+            if (firmDetails && contactDetails) {
+                const doc = new jsPDF();
+                const pageWidth = doc.internal.pageSize.getWidth();
+                const statusInfo = statusOptions.find(s => s.value === statusUpdate.status);
+                let currentY = 20;
+
+                doc.setFontSize(20);
+                doc.setFont('helvetica', 'bold');
+                doc.text(firmDetails.name, pageWidth / 2, currentY, { align: 'center' });
+                currentY += 8;
+
+                doc.setFontSize(10);
+                doc.setFont('helvetica', 'normal');
+                const addressLines = doc.splitTextToSize(firmDetails.address, pageWidth - 40);
+                doc.text(addressLines, pageWidth / 2, currentY, { align: 'center' });
+                currentY += (addressLines.length * 5);
+
+                doc.text(`Email: ${firmDetails.email} | Phone: ${firmDetails.phone}`, pageWidth / 2, currentY, { align: 'center' });
+                currentY += 5;
+                doc.setLineWidth(0.5);
+                doc.line(14, currentY, pageWidth - 14, currentY);
+                currentY += 10;
+
+                doc.setFontSize(16);
+                doc.setFont('helvetica', 'bold');
+                doc.text("Delivery Challan", pageWidth / 2, currentY, { align: 'center' });
+                currentY += 10;
+
+                doc.setFontSize(10);
+                doc.setFont('helvetica', 'normal');
+                doc.text(`RMA Code: ${existingRequest.rmaCode}`, 14, currentY);
+                doc.text(`Date: ${new Date().toLocaleString()}`, pageWidth - 14, currentY, { align: 'right' });
+                currentY += 5;
+
+                autoTable(doc, {
+                    startY: currentY,
+                    head: [['Customer Details', 'Product Details']],
+                    body: [[
+                        `Name: ${contactDetails.name}\nPhone: ${contactDetails.phone}\nAddress: ${contactDetails.address}`,
+                        existingRequest.servicedProducts.map((p: any) =>
+                            `${p.productName} - ${p.model}\nSN: ${p.items.map((i: any) => i.serialNumber).join(', ')}`
+                        ).join('\n\n')
+                    ]],
+                    theme: 'grid',
+                    headStyles: { fillColor: [85, 85, 85], textColor: [255, 255, 255] },
+                    styles: { lineColor: [0, 0, 0], lineWidth: 0.2 }
+                });
+
+                let finalY = (doc as any).lastAutoTable.finalY + 15;
+
+                doc.setFontSize(14);
+                doc.setFont('helvetica', 'bold');
+                doc.text(`Final Status: ${statusInfo?.label || statusUpdate.status}`, 14, finalY);
+                finalY += 10;
+
+                const createDynamicRows = (details: Record<string, any>) => {
+                    const ignoredKeys = ['from', 'to', 'notes'];
+                    let total = 0;
+                    const rows = Object.entries(details)
+                        .filter(([key]) => !ignoredKeys.includes(key))
+                        .map(([key, value]) => {
+                            const formattedKey = key.replace(/([A-Z])/g, ' $1').replace(/^./, str => str.toUpperCase());
+                            if (key === 'partsAndServices' && Array.isArray(value)) {
+                                const partsText = value.map(p => `${p.name}: Rs. ${p.cost}`).join('\n');
+                                return ['Parts / Services', partsText];
+                            }
+                            if (key === 'replacements' && Array.isArray(value)) {
+                                const replacementText = value.map(r => `Old: ${r.oldSerial} -> New: ${r.newSerial}`).join('\n');
+                                return ['Replacements', replacementText];
+                            }
+                            if (key === 'totalAmount') {
+                                total = Number(value);
+                                return null;
+                            }
+                            return [formattedKey, String(value)];
+                        }).filter(Boolean) as (string | number)[][];
+
+                    if (total > 0) {
+                        rows.push(['Total Amount', `Rs. ${total.toFixed(2)}`]);
+                    }
+                    return rows;
+                };
+
+                const tableBody = createDynamicRows(details); // Use the new details from the request body
+
+                if (tableBody.length > 0) {
+                    autoTable(doc, {
+                        startY: finalY,
+                        head: [['Description', 'Details']],
+                        body: tableBody,
+                        theme: 'grid',
+                        headStyles: { fillColor: [85, 85, 85], textColor: [255, 255, 255] },
+                        styles: { lineColor: [0, 0, 0], lineWidth: 0.2 }
+                    });
+                    finalY = (doc as any).lastAutoTable.finalY + 20;
+                } else {
+                    finalY += 10;
+                }
+
+                doc.setFontSize(10);
+                doc.text("Received the above mentioned product(s) in good condition.", 14, finalY);
+                doc.text("Customer Signature:", 14, finalY + 20);
+                doc.line(50, finalY + 20, pageWidth - 14, finalY + 20);
+
+                const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
+                const newFinalChallanUrl = await uploadPdfToMinio(pdfBuffer, 'delivery-challans', existingRequest.rmaCode);
+                
+                // Add the new URL to the main document update, not just the status update
+                await serviceRequestCollection.updateOne(
+                    { _id: new ObjectId(serviceId) },
+                    { $set: { finalChallanUrl: newFinalChallanUrl } }
+                );
+            }
+        }
+
+        const updateResult = await serviceRequestCollection.updateOne(
+            { 
+                _id: new ObjectId(serviceId), 
+                "statusUpdates._id": new ObjectId(statusUpdateId) 
+            },
+            updateOperation
         );
 
         if (updateResult.matchedCount === 0) {
-            return NextResponse.json({ error: "Service request or status update not found, or you do not have permission to edit it." }, { status: 404 });
-        }
-        if (updateResult.modifiedCount === 0) {
-            return NextResponse.json({ message: "No changes were made to the status details." }, { status: 200 });
+            return NextResponse.json({ error: "Service request or status update not found." }, { status: 404 });
         }
 
         return NextResponse.json({ message: "Status update edited successfully." });
 
     } catch (err) {
         console.error("Failed to edit status update:", err);
-        // Add a general catch for any other potential errors
         if (err instanceof Error && err.name === 'BSONError') {
-             return NextResponse.json({ error: "An invalid ID format was encountered during the update." }, { status: 400 });
+            return NextResponse.json({ error: "An invalid ID format was encountered during the update." }, { status: 400 });
         }
         return NextResponse.json({ error: "An internal server error occurred." }, { status: 500 });
     }

@@ -1,4 +1,5 @@
-// --- /components/modals/service-details-modal.tsx ---
+// /components/modals/service-details-modal.tsx
+
 "use client"
 import { useState, useMemo, useEffect } from "react"
 import { Button } from "@/components/ui/button"
@@ -10,11 +11,8 @@ import { X, Calendar, Phone, MapPin, AlertCircle, FileImage, ZoomIn, ZoomOut, Ro
 import { StatusUpdateDetailsModal } from "./status-update-details-modal"
 import { EditStatusUpdateModal } from "./edit-status-update-modal"
 import { useAuth } from "@/components/auth-provider"
-import jsPDF from "jspdf"
-import autoTable from 'jspdf-autotable'
-import JsBarcode from 'jsbarcode'
 
-// --- Interfaces ---
+// --- Interfaces (Updated) ---
 interface FirmDetails {
   name: string;
   address: string;
@@ -73,6 +71,9 @@ interface ServiceRequest {
   updatedAt: string;
   createdBy: string;
   overallServiceCharge?: number;
+  // --- CHANGE: Add new URL fields ---
+  rmaSlipUrl?: string | null;
+  finalChallanUrl?: string | null;
 }
 
 interface ServiceDetailsModalProps {
@@ -130,130 +131,6 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
     if (!service.statusUpdates) return [];
     return [...service.statusUpdates].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
   }, [service.statusUpdates]);
-
-  const generateDeliveryChallanPDF = (update: StatusUpdate) => {
-    if (!firmDetails) {
-      console.error("Firm details not available for PDF generation.");
-      return;
-    }
-
-    const doc = new jsPDF();
-    const pageWidth = doc.internal.pageSize.getWidth();
-    const statusInfo = statusOptions.find(s => s.value === update.status);
-    let currentY = 20;
-
-    doc.setFontSize(20);
-    doc.setFont('helvetica', 'bold');
-    doc.text(firmDetails.name, pageWidth / 2, currentY, { align: 'center' });
-    currentY += 8;
-
-    doc.setFontSize(10);
-    doc.setFont('helvetica', 'normal');
-    const addressLines = doc.splitTextToSize(firmDetails.address, pageWidth - 40);
-    doc.text(addressLines, pageWidth / 2, currentY, { align: 'center' });
-    currentY += (addressLines.length * 5);
-
-    doc.text(`Email: ${firmDetails.email} | Phone: ${firmDetails.phone}`, pageWidth / 2, currentY, { align: 'center' });
-    currentY += 5;
-    doc.setLineWidth(0.5);
-    doc.line(14, currentY, pageWidth - 14, currentY);
-    currentY += 10;
-
-    doc.setFontSize(16);
-    doc.setFont('helvetica', 'bold');
-    doc.text("Delivery Challan", pageWidth / 2, currentY, { align: 'center' });
-    currentY += 10;
-
-    doc.setFontSize(10);
-    doc.setFont('helvetica', 'normal');
-    doc.text(`RMA Code: ${service.rmaCode}`, 14, currentY);
-    doc.text(`Date: ${new Date(update.updatedAt).toLocaleString()}`, pageWidth - 14, currentY, { align: 'right' });
-    currentY += 5;
-
-    autoTable(doc, {
-      startY: currentY,
-      head: [['Customer Details', 'Product Details']],
-      body: [[
-        `Name: ${service.requesterInfo.name}\nPhone: ${service.requesterInfo.phone}\nAddress: ${service.requesterInfo.address}`,
-        service.servicedProducts.map(p =>
-          `${p.productName} - ${p.model}\nSN: ${p.items.map(i => i.serialNumber).join(', ')}`
-        ).join('\n\n')
-      ]],
-      theme: 'grid',
-      headStyles: {
-        fillColor: [85, 85, 85],
-        textColor: [255, 255, 255],
-      },
-      styles: {
-        lineColor: [0, 0, 0],
-        lineWidth: 0.2,
-      }
-    });
-
-    let finalY = (doc as any).lastAutoTable.finalY + 15;
-
-    doc.setFontSize(14);
-    doc.setFont('helvetica', 'bold');
-    doc.text(`Final Status: ${statusInfo?.label || update.status}`, 14, finalY);
-    finalY += 10;
-
-    const createDynamicRows = (details: Record<string, any>) => {
-      const ignoredKeys = ['from', 'to', 'notes'];
-      let total = 0;
-      const rows = Object.entries(details)
-        .filter(([key]) => !ignoredKeys.includes(key))
-        .map(([key, value]) => {
-          const formattedKey = key.replace(/([A-Z])/g, ' $1').replace(/^./, str => str.toUpperCase());
-          if (key === 'partsAndServices' && Array.isArray(value)) {
-            const partsText = value.map(p => `${p.name}: Rs. ${p.cost}`).join('\n');
-            return ['Parts / Services', partsText];
-          }
-          if (key === 'replacements' && Array.isArray(value)) {
-            const replacementText = value.map(r => `Old: ${r.oldSerial} -> New: ${r.newSerial}`).join('\n');
-            return ['Replacements', replacementText];
-          }
-          if (key === 'totalAmount') {
-            total = Number(value);
-            return null;
-          }
-          return [formattedKey, String(value)];
-        }).filter(Boolean) as (string | number)[][];
-
-      if (total > 0) {
-        rows.push(['Total Amount', `Rs. ${total.toFixed(2)}`]);
-      }
-      return rows;
-    };
-
-    const tableBody = createDynamicRows(update.details);
-
-    if (tableBody.length > 0) {
-      autoTable(doc, {
-        startY: finalY,
-        head: [['Description', 'Details']],
-        body: tableBody,
-        theme: 'grid',
-        headStyles: {
-          fillColor: [85, 85, 85],
-          textColor: [255, 255, 255],
-        },
-        styles: {
-          lineColor: [0, 0, 0],
-          lineWidth: 0.2,
-        }
-      });
-      finalY = (doc as any).lastAutoTable.finalY + 20;
-    } else {
-      finalY += 10;
-    }
-
-    doc.setFontSize(10);
-    doc.text("Received the above mentioned product(s) in good condition.", 14, finalY);
-    doc.text("Customer Signature:", 14, finalY + 20);
-    doc.line(50, finalY + 20, pageWidth - 14, finalY + 20);
-
-    doc.output('dataurlnewwindow');
-  };
 
   return (
     <>
@@ -340,10 +217,17 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
               </div>
             </div>
 
-            {(service.billImage || service.billReferenceNo || service.overallServiceCharge) && (
-              <><Separator className="bg-gray-600" /><div><h3 className="text-lg font-medium text-white mb-4">Attachments & Charges</h3><div className="bg-gray-700 p-4 rounded-lg space-y-4">{service.billReferenceNo && (<div className="flex items-center gap-2 text-gray-300"><FileText className="h-4 w-4 text-red-500" /><div><p className="text-sm text-gray-400">Bill Reference No.</p><p className="font-medium">{service.billReferenceNo}</p></div></div>)}
+            {(service.billImage || service.billReferenceNo || service.overallServiceCharge || service.rmaSlipUrl || service.finalChallanUrl) && (
+              <><Separator className="bg-gray-600" /><div><h3 className="text-lg font-medium text-white mb-4">Attachments & Charges</h3><div className="bg-gray-700 p-4 rounded-lg space-y-4">
+                {service.billReferenceNo && (<div className="flex items-center gap-2 text-gray-300"><FileText className="h-4 w-4 text-red-500" /><div><p className="text-sm text-gray-400">Bill Reference No.</p><p className="font-medium">{service.billReferenceNo}</p></div></div>)}
                 {service.overallServiceCharge && service.overallServiceCharge > 0 && (<div className="flex items-center gap-2 text-gray-300"><FileText className="h-4 w-4 text-red-500" /><div><p className="text-sm text-gray-400">Overall Service Charge</p><p className="font-medium">Rs. {service.overallServiceCharge.toFixed(2)}</p></div></div>)}
-                {service.billImage && (<Button variant="outline" className="border-gray-600 text-white hover:bg-gray-600 bg-transparent w-full" onClick={() => setShowImageViewer(true)}><FileImage className="h-4 w-4 mr-2" />View Uploaded Bill</Button>)}</div></div></>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {service.billImage && (<Button asChild variant="outline" className="border-gray-600 text-white hover:bg-gray-600 bg-transparent w-full"><a href={service.billImage} target="_blank" rel="noopener noreferrer"><FileImage className="h-4 w-4 mr-2" />View Uploaded Bill</a></Button>)}
+                  {/* --- CHANGE: Add buttons to view slips --- */}
+                  {service.rmaSlipUrl && (<Button asChild variant="outline" className="border-gray-600 text-white hover:bg-gray-600 bg-transparent w-full"><a href={service.rmaSlipUrl} target="_blank" rel="noopener noreferrer"><Printer className="h-4 w-4 mr-2" />View RMA Slip</a></Button>)}
+                  {service.finalChallanUrl && (<Button asChild variant="outline" className="border-gray-600 text-white hover:bg-gray-600 bg-transparent w-full"><a href={service.finalChallanUrl} target="_blank" rel="noopener noreferrer"><Printer className="h-4 w-4 mr-2" />View Final Challan</a></Button>)}
+                </div>
+              </div></div></>
             )}
             <Separator className="bg-gray-600" />
             <div>
@@ -360,8 +244,6 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                 {sortedStatusUpdates.map((update, index) => {
                   const statusInfo = statusOptions.find(s => s.value === update.status);
                   const isInformationUpdate = update.status === 'informationUpdated';
-                  const isPrintable = ['closed', 'same_day_replacement', 'rejected_for_service'].includes(update.status);
-
                   return (
                     <div key={update.id || index} className="flex items-start gap-4">
                       <div className="flex flex-col items-center">
@@ -376,13 +258,9 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                             {!isInformationUpdate && update.id && (
                               <Button variant="ghost" size="icon" className="h-6 w-6 text-gray-400 hover:text-white hover:bg-gray-600" onClick={() => setEditingStatusUpdate(update)} title="Edit Status Details"><Pencil className="h-3 w-3" /></Button>
                             )}
-                            {isPrintable && (
-                              <Button variant="ghost" size="icon" className="h-6 w-6 text-gray-400 hover:text-white hover:bg-gray-600" onClick={() => generateDeliveryChallanPDF(update)} title="Print Delivery Challan"><Printer className="h-3 w-3" /></Button>
-                            )}
                           </div>
                         </div>
                         <p className="text-sm text-gray-300 mt-1">Updated by: {update.updatedBy}</p>
-                        {/* --- FIX: Correctly render the detailed changes object --- */}
                         <div className="text-xs text-gray-400 mt-2 space-y-1">
                           {update.details.changes && typeof update.details.changes === 'object' ? (
                             Object.values(update.details.changes).map((value: any, i: number) => (

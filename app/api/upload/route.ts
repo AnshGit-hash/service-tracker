@@ -1,7 +1,18 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { verifyJwtToken } from "@/lib/auth";
-import { writeFile, mkdir } from "fs/promises";
-import { join } from "path";
+import * as Minio from "minio";
+
+// --- MinIO Client Setup ---
+const minioClient = new Minio.Client({
+    endPoint: '127.0.0.1',
+    port: 9000,
+    useSSL: false,
+    accessKey: 'minioadmin',
+    secretKey: 'minioadmin'
+});
+
+// --- Allowed upload types ---
+const ALLOWED_TYPES = ['bills', 'slips', 'delivery-challans'];
 
 export async function POST(request: NextRequest) {
     const tokenCookie = request.cookies.get("token");
@@ -16,31 +27,38 @@ export async function POST(request: NextRequest) {
     try {
         const formData = await request.formData();
         const file = formData.get("file") as File | null;
+        const type = formData.get("type") as string | null;
 
         if (!file) {
             return NextResponse.json({ error: "No file was provided." }, { status: 400 });
         }
 
+        if (!type || !ALLOWED_TYPES.includes(type)) {
+            return NextResponse.json({ error: `Invalid type provided. Must be one of: ${ALLOWED_TYPES.join(', ')}` }, { status: 400 });
+        }
+
         const fileBuffer = await file.arrayBuffer();
         const buffer = Buffer.from(fileBuffer);
 
-        // **MODIFIED**: Create a subdirectory based on the file type (e.g., 'bills', 'slips')
-        const fileType = file.type.startsWith('image/') ? 'bills' : 'slips';
-        const uploadDir = join(process.cwd(), "public/uploads", fileType);
-        
-        // Ensure the directory exists
-        await mkdir(uploadDir, { recursive: true });
-
+        // --- MinIO Upload Logic ---
+        const bucketName = 'smart-care';
         const uniqueFilename = `${Date.now()}-${file.name.replace(/\s/g, "_")}`;
-        const path = join(uploadDir, uniqueFilename);
+        
+        // The object name now includes the type as a folder path
+        const objectName = `${type}/${uniqueFilename}`;
 
-        await writeFile(path, buffer);
+        const metaData = {
+            'Content-Type': file.type,
+        };
+        await minioClient.putObject(bucketName, objectName, buffer, buffer.length, metaData);
 
-        const fileUrl = `/uploads/${fileType}/${uniqueFilename}`;
+        // Construct the public URL
+        const fileUrl = `http://127.0.0.1:9000/${bucketName}/${objectName}`;
+
         return NextResponse.json({ success: true, fileUrl: fileUrl }, { status: 200 });
 
     } catch (error) {
-        console.error("File upload failed:", error);
+        console.error("File upload to MinIO failed:", error);
         return NextResponse.json({ error: "File upload failed." }, { status: 500 });
     }
 }

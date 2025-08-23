@@ -28,6 +28,7 @@ interface ServicedProduct {
     items: ServicedItem[];
 }
 
+// --- CHANGE: Updated ServiceRequest interface ---
 interface ServiceRequest {
     id: string;
     rmaCode: string;
@@ -48,6 +49,8 @@ interface ServiceRequest {
     updatedAt: string;
     createdBy: string;
     overallServiceCharge?: number;
+    rmaSlipUrl?: string | null;
+    finalChallanUrl?: string | null;
 }
 
 interface StatusUpdate {
@@ -82,13 +85,16 @@ export function StatusGroupModal({ statusLabel, requests, onClose, onViewDetails
     }, [onClose]);
 
     const handleExportXlsx = () => {
+        // --- CHANGE: Updated headers for export ---
         const headers = [
             "RMA Code", "Status", "Requester Type", "Requester Name", "Requester Phone",
             "Product Name", "Model", "Serial Number", "Problem", "Purchase Date", "In Warranty",
             "Item Service Charge", "Overall Service Charge",
-            "Created Date", "Last Updated", "Bill Reference No."
+            "Created Date", "Last Updated", "Bill Reference No.",
+            "RMA Slip URL", "Final Challan URL"
         ];
 
+        // --- CHANGE: Updated rows for export ---
         const rows = requests.flatMap(req =>
             req.servicedProducts.flatMap(p =>
                 p.items.map(item => ({
@@ -108,6 +114,8 @@ export function StatusGroupModal({ statusLabel, requests, onClose, onViewDetails
                     "Created Date": new Date(req.createdAt).toLocaleString(),
                     "Last Updated": new Date(req.updatedAt).toLocaleString(),
                     "Bill Reference No.": req.billReferenceNo || 'N/A',
+                    "RMA Slip URL": req.rmaSlipUrl || 'N/A',
+                    "Final Challan URL": req.finalChallanUrl || 'N/A',
                 }))
             )
         );
@@ -115,10 +123,12 @@ export function StatusGroupModal({ statusLabel, requests, onClose, onViewDetails
         const workbook = XLSX.utils.book_new();
         const worksheet = XLSX.utils.json_to_sheet(rows, { header: headers });
 
+        // --- CHANGE: Updated column widths for export ---
         worksheet['!cols'] = [
             { wch: 15 }, { wch: 20 }, { wch: 15 }, { wch: 25 }, { wch: 15 },
             { wch: 30 }, { wch: 25 }, { wch: 25 }, { wch: 40 }, { wch: 15 }, { wch: 12 },
-            { wch: 18 }, { wch: 20 }, { wch: 20 }, { wch: 20 }, { wch: 20 }
+            { wch: 18 }, { wch: 20 }, { wch: 20 }, { wch: 20 }, { wch: 20 },
+            { wch: 50 }, { wch: 50 }
         ];
 
         XLSX.utils.book_append_sheet(workbook, worksheet, "Service Requests");
