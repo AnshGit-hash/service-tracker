@@ -49,7 +49,7 @@ async function sendWhatsAppMessage(payload: any) {
 // Helper to upload a buffer to MinIO 
 async function uploadPdfToMinio(buffer: Buffer, type: 'slips' | 'delivery-challans', rmaCode: string): Promise<string> {
     const bucketName = 'smart-care';
-    const uniqueFilename = `${rmaCode}-${type}.pdf`;
+    const uniqueFilename = `${rmaCode}.pdf`;
     const objectName = `${type}/${uniqueFilename}`;
 
     await minioClient.putObject(bucketName, objectName, buffer, buffer.length, { 'Content-Type': 'application/pdf' });
