@@ -1,4 +1,4 @@
-// /api/employee/service-requests/route.ts
+// /api/employee/service-requests/route.ts 
 
 import { type NextRequest, NextResponse } from "next/server";
 import { ObjectId } from "mongodb";
@@ -8,10 +8,10 @@ import jsPDF from "jspdf";
 import autoTable from 'jspdf-autotable';
 import JsBarcode from 'jsbarcode';
 import * as Minio from "minio";
-// --- CHANGE: Import the canvas library ---
+// --- CHANGE: Import the canvas library --- 
 import { createCanvas } from 'canvas';
 
-// --- MinIO Client Setup ---
+// --- MinIO Client Setup --- 
 const minioClient = new Minio.Client({
     endPoint: '127.0.0.1',
     port: 9000,
@@ -20,7 +20,34 @@ const minioClient = new Minio.Client({
     secretKey: 'Dksgkp@#135@#'
 });
 
-// Helper to upload a buffer to MinIO
+// --- START: WHATSAPP HELPER FUNCTION ---
+async function sendWhatsAppMessage(payload: any) {
+    try {
+
+        let phoneNumber = String(payload.phoneNumber).replace(/\D/g, '');
+        // If it's a 10-digit number, prepend '91'
+        if (phoneNumber.length === 10) {
+            phoneNumber = '91' + phoneNumber;
+        }
+        payload.phoneNumber = phoneNumber;
+
+        await fetch("https://backend.chatmitra.com/api/client/send_template", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "Authorization": "Bearer 5a97802f1aa1d4a8aa6cce73bd426d29:94f42d60981ddb85d89cb7da408371679df8c677a3d361418a86b4a6a44359dfd0ea4a4ae5c670ac67e7177242b78cbf85f06323b3515b418bbc15cc9852e5ef42162d991ce440eaed52818b2b77ab88c63d351924398cad8b571e145ab28d302ea6dc281fb5807adc2940366434e9e76aae8790f5bb63008ce220c817c825f0881f81ccefe7da933da333076748160684492dca5d6a322e460ded330a44f7635976fcff7b49618f76861898250e811969279e53729b40fc09df8406517d6a4a"
+            },
+            body: JSON.stringify(payload)
+        });
+        console.log(`WhatsApp message sent for template: ${payload.templateName}`);
+    } catch (error) {
+        console.error("Failed to send WhatsApp message:", error);
+        // Do not block the main process if WhatsApp message fails
+    }
+}
+// --- END: WHATSAPP HELPER FUNCTION ---
+
+// Helper to upload a buffer to MinIO 
 async function uploadPdfToMinio(buffer: Buffer, type: 'slips' | 'delivery-challans', rmaCode: string): Promise<string> {
     const bucketName = 'smart-care';
     const uniqueFilename = `${rmaCode}.pdf`;
@@ -28,13 +55,13 @@ async function uploadPdfToMinio(buffer: Buffer, type: 'slips' | 'delivery-challa
 
     await minioClient.putObject(bucketName, objectName, buffer, buffer.length, { 'Content-Type': 'application/pdf' });
 
-    // IMPORTANT: This URL should match your public MinIO endpoint.
+    // IMPORTANT: This URL should match your public MinIO endpoint. 
     const fileUrl = `https://storage.ansh.ltd/${bucketName}/${objectName}`;
     return fileUrl;
 }
 
 
-// Verifies the user's JWT token and role.
+// Verifies the user's JWT token and role. 
 async function verifyUser(request: NextRequest) {
     const tokenCookie = request.cookies.get("token");
     if (!tokenCookie) {
@@ -134,7 +161,7 @@ export async function GET(request: NextRequest) {
                                 id: { $toString: '$$update._id' },
                                 status: '$$update.status',
                                 updatedAt: '$$update.updatedAt',
-                                // --- FIX: Removed duplicated code block ---
+                                // --- FIX: Removed duplicated code block --- 
                                 updatedBy: '$$update.updatedBy',
                                 details: '$$update.details',
                                 editedAt: '$$update.editedAt',
@@ -161,7 +188,7 @@ export async function GET(request: NextRequest) {
 }
 
 
-// Handles POST requests to create a new service request.
+// Handles POST requests to create a new service request. 
 export async function POST(request: NextRequest) {
     const { decodedToken, error } = await verifyUser(request);
     if (error) { return error; }
@@ -287,6 +314,49 @@ export async function POST(request: NextRequest) {
         };
 
         const result = await db.collection('serviceRequests').insertOne(newServiceRequest);
+
+        // --- START: SEND WHATSAPP MESSAGE ON CREATION ---
+        if (contactDetails && contactDetails.phone) {
+            const creationPayload = {
+                templateName: "service_request_creation",
+                language: "en",
+                phoneNumber: contactDetails.phone,
+                customer_name: contactDetails.name,
+                components: [
+                    {
+                        "type": "header",
+                        "parameters": [
+                            {
+                                "type": "document",
+                                "document": {
+                                    "link": rmaSlipUrl
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "type": "body",
+                        "parameters": [
+                            {
+                                "type": "text",
+                                "text": contactDetails.name
+                            },
+                            {
+                                "type": "text",
+                                "text": firmDetails.name
+                            },
+                            {
+                                "type": "text",
+                                "text": rmaCode
+                            }
+                        ]
+                    }
+                ]
+            };
+            await sendWhatsAppMessage(creationPayload);
+        }
+        // --- END: SEND WHATSAPP MESSAGE ON CREATION ---
+
         const createdRequest = { id: result.insertedId.toString(), rmaCode: newServiceRequest.rmaCode };
         return NextResponse.json(createdRequest, { status: 201 });
 

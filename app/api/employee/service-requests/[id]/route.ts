@@ -1,4 +1,4 @@
-// /api/employee/service-requests/[id]/route.ts
+// /api/employee/service-requests/[id]/route.ts 
 
 import { type NextRequest, NextResponse } from "next/server";
 import { ObjectId } from "mongodb";
@@ -11,7 +11,7 @@ import { createCanvas } from 'canvas';
 import JsBarcode from 'jsbarcode';
 
 
-// --- MinIO Client Setup ---
+// --- MinIO Client Setup --- 
 const minioClient = new Minio.Client({
     endPoint: '127.0.0.1',
     port: 9000,
@@ -20,7 +20,33 @@ const minioClient = new Minio.Client({
     secretKey: 'Dksgkp@#135@#'
 });
 
-// Helper to upload a buffer to MinIO
+// --- START: WHATSAPP HELPER FUNCTION ---
+async function sendWhatsAppMessage(payload: any) {
+    try {
+
+        let phoneNumber = String(payload.phoneNumber).replace(/\D/g, '');
+        // If it's a 10-digit number, prepend '91'
+        if (phoneNumber.length === 10) {
+            phoneNumber = '91' + phoneNumber;
+        }
+        payload.phoneNumber = phoneNumber;
+        await fetch("https://backend.chatmitra.com/api/client/send_template", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "Authorization": "Bearer 5a97802f1aa1d4a8aa6cce73bd426d29:94f42d60981ddb85d89cb7da408371679df8c677a3d361418a86b4a6a44359dfd0ea4a4ae5c670ac67e7177242b78cbf85f06323b3515b418bbc15cc9852e5ef42162d991ce440eaed52818b2b77ab88c63d351924398cad8b571e145ab28d302ea6dc281fb5807adc2940366434e9e76aae8790f5bb63008ce220c817c825f0881f81ccefe7da933da333076748160684492dca5d6a322e460ded330a44f7635976fcff7b49618f76861898250e811969279e53729b40fc09df8406517d6a4a"
+            },
+            body: JSON.stringify(payload)
+        });
+        console.log(`WhatsApp message sent for template: ${payload.templateName}`);
+    } catch (error) {
+        console.error("Failed to send WhatsApp message:", error);
+        // Do not block the main process if WhatsApp message fails
+    }
+}
+// --- END: WHATSAPP HELPER FUNCTION ---
+
+// Helper to upload a buffer to MinIO 
 async function uploadPdfToMinio(buffer: Buffer, type: 'slips' | 'delivery-challans', rmaCode: string): Promise<string> {
     const bucketName = 'smart-care';
     const uniqueFilename = `${rmaCode}-${type}.pdf`;
@@ -32,7 +58,7 @@ async function uploadPdfToMinio(buffer: Buffer, type: 'slips' | 'delivery-challa
     return fileUrl;
 }
 
-// --- Interfaces and Constants ---
+// --- Interfaces and Constants --- 
 interface ServicedItemFromClient {
     serialNumber: string;
     problemDescription: string;
@@ -49,7 +75,7 @@ interface ServicedProductFromClient {
     companyName: string;
     quantity: number;
     items: ServicedItemFromClient[];
-    baseServiceCharge: number; // For accurate charge calculation
+    baseServiceCharge: number; // For accurate charge calculation 
 }
 
 const statusOptions = [
@@ -62,7 +88,7 @@ const statusOptions = [
     { value: "closed", label: "Closed" },
 ];
 
-// --- Authentication ---
+// --- Authentication --- 
 async function verifyUser(request: NextRequest) {
     const tokenCookie = request.cookies.get("token");
     if (!tokenCookie) { return { decodedToken: null, error: NextResponse.json({ error: "Authorization token not provided." }, { status: 401 }) }; }
@@ -73,7 +99,7 @@ async function verifyUser(request: NextRequest) {
     return { decodedToken, error: null };
 }
 
-// --- Route Handlers ---
+// --- Route Handlers --- 
 export async function GET(request: NextRequest, context: { params: { id: string } }) {
     const { decodedToken, error } = await verifyUser(request);
     if (error) { return error; }
@@ -123,7 +149,7 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
         const updateOperation: any = { $set: {} };
         let newLogEntry: any = null;
 
-        if (body.status) { // This block handles STATUS updates
+        if (body.status) { // This block handles STATUS updates 
             updateOperation.$set.status = body.status;
             const statusUpdateDetails = { ...body.details, from: existingRequest.status, to: body.status };
             newLogEntry = {
@@ -135,9 +161,12 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
             };
 
             const terminalStatuses = ["closed", "same_day_replacement", "rejected_for_service"];
+
+            // Fetch contact details for sending WhatsApp messages
+            const contactDetails = await db.collection('contacts').findOne({ _id: existingRequest.contactId });
+
             if (terminalStatuses.includes(body.status)) {
                 const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId as string) });
-                const contactDetails = await db.collection('contacts').findOne({ _id: existingRequest.contactId });
 
                 if (firmDetails && contactDetails) {
                     const doc = new jsPDF();
@@ -246,9 +275,81 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
                     const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
                     const finalChallanUrl = await uploadPdfToMinio(pdfBuffer, 'delivery-challans', existingRequest.rmaCode);
                     updateOperation.$set.finalChallanUrl = finalChallanUrl;
+
+                    // --- START: SEND DELIVERY WHATSAPP MESSAGE ---
+                    if (contactDetails && contactDetails.phone) {
+                        const deliveryPayload = {
+                            templateName: "delivery",
+                            language: "en",
+                            phoneNumber: contactDetails.phone,
+                            customer_name: contactDetails.name,
+                            components: [
+                                {
+                                    "type": "header",
+                                    "parameters": [
+                                        {
+                                            "type": "document",
+                                            "document": {
+                                                "link": finalChallanUrl
+                                            }
+                                        }
+                                    ]
+                                },
+                                {
+                                    "type": "body",
+                                    "parameters": [
+                                        {
+                                            "type": "text",
+                                            "text": contactDetails.name
+                                        },
+                                        {
+                                            "type": "text",
+                                            "text": existingRequest.rmaCode
+                                        }
+                                    ]
+                                }
+                            ]
+                        };
+                        await sendWhatsAppMessage(deliveryPayload);
+                    }
+                    // --- END: SEND DELIVERY WHATSAPP MESSAGE ---
                 }
+            } else {
+                // --- START: SEND GENERIC UPDATE WHATSAPP MESSAGE ---
+                if (contactDetails && contactDetails.phone) {
+                    const statusInfo = statusOptions.find(s => s.value === body.status);
+                    const statusLabel = statusInfo ? statusInfo.label : body.status; // Fallback to value if label not found
+
+                    const updatePayload = {
+                        templateName: "service_request_update",
+                        language: "en",
+                        phoneNumber: contactDetails.phone,
+                        customer_name: contactDetails.name,
+                        components: [
+                            {
+                                "type": "body",
+                                "parameters": [
+                                    {
+                                        "type": "text",
+                                        "text": contactDetails.name
+                                    },
+                                    {
+                                        "type": "text",
+                                        "text": existingRequest.rmaCode
+                                    },
+                                    {
+                                        "type": "text",
+                                        "text": statusLabel
+                                    }
+                                ]
+                            }
+                        ]
+                    };
+                    await sendWhatsAppMessage(updatePayload);
+                }
+                // --- END: SEND GENERIC UPDATE WHATSAPP MESSAGE ---
             }
-        } else { // This block handles INFORMATION updates (from EditServiceRequestModal)
+        } else { // This block handles INFORMATION updates (from EditServiceRequestModal) 
             const { contactId, servicedProducts, billReferenceNo, overallServiceCharge } = body;
             const changes: Record<string, any> = {};
 
@@ -271,7 +372,7 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
                     details: { changes },
                 };
 
-                // --- CHANGE: Regenerate RMA Slip on information update ---
+                // --- CHANGE: Regenerate RMA Slip on information update --- 
                 const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId as string) });
                 const contactDetails = await db.collection('contacts').findOne({ _id: new ObjectId(contactId) });
 
@@ -347,7 +448,7 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
                     const newRmaSlipUrl = await uploadPdfToMinio(pdfBuffer, 'slips', existingRequest.rmaCode);
                     updateOperation.$set.rmaSlipUrl = newRmaSlipUrl;
                 }
-                // --- End of RMA Slip Regeneration ---
+                // --- End of RMA Slip Regeneration --- 
             }
 
             updateOperation.$set = {
