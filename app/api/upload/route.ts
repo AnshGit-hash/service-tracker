@@ -7,8 +7,8 @@ const minioClient = new Minio.Client({
     endPoint: '127.0.0.1',
     port: 9000,
     useSSL: false,
-    accessKey: 'minioadmin',
-    secretKey: 'minioadmin'
+    accessKey: 'smartcare',
+    secretKey: 'Dksgkp@#135@#'
 });
 
 // --- Allowed upload types ---
@@ -53,7 +53,7 @@ export async function POST(request: NextRequest) {
         await minioClient.putObject(bucketName, objectName, buffer, buffer.length, metaData);
 
         // Construct the public URL
-        const fileUrl = `http://127.0.0.1:9000/${bucketName}/${objectName}`;
+        const fileUrl = `https://storage.ansh.ltd/${bucketName}/${objectName}`;
 
         return NextResponse.json({ success: true, fileUrl: fileUrl }, { status: 200 });
 
