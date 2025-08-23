@@ -16,8 +16,8 @@ const minioClient = new Minio.Client({
     endPoint: '127.0.0.1',
     port: 9000,
     useSSL: false,
-    accessKey: 'minioadmin',
-    secretKey: 'minioadmin'
+    accessKey: 'smartcare',
+    secretKey: 'Dksgkp@#135@#'
 });
 
 // Helper to upload a buffer to MinIO
@@ -28,7 +28,7 @@ async function uploadPdfToMinio(buffer: Buffer, type: 'slips' | 'delivery-challa
 
     await minioClient.putObject(bucketName, objectName, buffer, buffer.length, { 'Content-Type': 'application/pdf' });
 
-    const fileUrl = `http://127.0.0.1:9000/${bucketName}/${objectName}`;
+    const fileUrl = `https://storage.ansh.ltd/${bucketName}/${objectName}`;
     return fileUrl;
 }
 
@@ -280,7 +280,7 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
                     const pageWidth = doc.internal.pageSize.getWidth();
                     let totalItemCharge = 0;
                     const overallChargeValue = Number(overallServiceCharge) || 0;
-                    
+
                     doc.setFontSize(10);
                     doc.setFont('helvetica', 'bold');
                     doc.text("Please return to:", 14, 15);
@@ -289,11 +289,11 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
                     doc.text(firmDetails.address, 14, 25);
                     doc.text(`Email: ${firmDetails.email}`, 14, 30);
                     doc.text(`Phone: ${firmDetails.phone}`, 14, 35);
-                    
+
                     const canvas = createCanvas(200, 200);
                     JsBarcode(canvas, existingRequest.rmaCode, { height: 40, displayValue: false });
                     const barcodeDataUrl = canvas.toDataURL('image/png');
-                    
+
                     doc.addImage(barcodeDataUrl, 'PNG', pageWidth - 64, 15, 50, 20);
                     doc.setFontSize(10);
                     doc.text(`RMA#: ${existingRequest.rmaCode}`, pageWidth - 14, 40, { align: 'right' });
@@ -301,7 +301,7 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
                     doc.setFontSize(18);
                     doc.setFont('helvetica', 'bold');
                     doc.text("Return Material Authorization Form", pageWidth / 2, 60, { align: 'center' });
-                    
+
                     autoTable(doc, {
                         body: [
                             ['Name', contactDetails.name || 'N/A'],
@@ -311,9 +311,9 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
                         ],
                         startY: 68, theme: 'grid', styles: { fontSize: 9, cellPadding: 2, lineColor: [41, 41, 41], lineWidth: 0.2, },
                     });
-                    
+
                     const productsY = (doc as any).lastAutoTable.finalY + 10;
-                    
+
                     const tableBody = servicedProducts.flatMap((p: ServicedProductFromClient) =>
                         p.items.map((item: ServicedItemFromClient) => {
                             const charge = item.serviceCharge || 0;
@@ -321,13 +321,13 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
                             return [p.productName, p.model, item.serialNumber || 'N/A', item.problemDescription || 'N/A', item.inWarranty ? 'Yes' : 'No', charge > 0 ? `Rs. ${charge.toFixed(2)}` : 'Rs. 0'];
                         })
                     );
-                    
+
                     const grandTotal = totalItemCharge + overallChargeValue;
                     const footer = [];
                     if (totalItemCharge > 0) footer.push([{ content: 'Total Item Charges:', colSpan: 5, styles: { halign: 'right' as const, fontStyle: 'bold' as const } }, { content: `Rs. ${totalItemCharge.toFixed(2)}`, styles: { halign: 'right' as const } }]);
                     if (overallChargeValue > 0) footer.push([{ content: 'Additional Service Charge:', colSpan: 5, styles: { halign: 'right' as const, fontStyle: 'bold' as const } }, { content: `Rs. ${overallChargeValue.toFixed(2)}`, styles: { halign: 'right' as const } }]);
                     if (grandTotal > 0) footer.push([{ content: 'Grand Total:', colSpan: 5, styles: { halign: 'right' as const, fontStyle: 'bold' as const } }, { content: `Rs. ${grandTotal.toFixed(2)}`, styles: { halign: 'right' as const, fontStyle: 'bold' as const } }]);
-                    
+
                     autoTable(doc, {
                         head: [['Product', 'Model', 'Serial No.', 'Problem', 'Warranty', 'Charge']],
                         body: tableBody, foot: footer, startY: productsY, theme: 'grid',
@@ -335,14 +335,14 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
                         footStyles: { fillColor: [230, 230, 230], textColor: [0, 0, 0] },
                         styles: { fontSize: 8, cellPadding: 2, valign: 'middle', lineColor: [41, 41, 41], lineWidth: 0.2 },
                     });
-                    
+
                     let finalY = (doc as any).lastAutoTable.finalY + 10;
                     if (grandTotal > 0) {
                         doc.setFontSize(8);
                         doc.setFont('helvetica', 'italic');
                         doc.text("* This is just an estimate. Final service charge will be calculated based on the items used for the service.", 14, finalY);
                     }
-                    
+
                     const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
                     const newRmaSlipUrl = await uploadPdfToMinio(pdfBuffer, 'slips', existingRequest.rmaCode);
                     updateOperation.$set.rmaSlipUrl = newRmaSlipUrl;

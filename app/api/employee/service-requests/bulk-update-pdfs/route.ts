@@ -15,8 +15,8 @@ const minioClient = new Minio.Client({
     endPoint: '127.0.0.1',
     port: 9000,
     useSSL: false,
-    accessKey: 'minioadmin',
-    secretKey: 'minioadmin'
+    accessKey: 'smartcare',
+    secretKey: 'Dksgkp@#135@#'
 });
 
 async function uploadPdfToMinio(buffer: Buffer, type: 'slips' | 'delivery-challans', rmaCode: string): Promise<string> {
@@ -24,7 +24,7 @@ async function uploadPdfToMinio(buffer: Buffer, type: 'slips' | 'delivery-challa
     const uniqueFilename = `${rmaCode}.pdf`;
     const objectName = `${type}/${uniqueFilename}`;
     await minioClient.putObject(bucketName, objectName, buffer, buffer.length, { 'Content-Type': 'application/pdf' });
-    return `http://127.0.0.1:9000/${bucketName}/${objectName}`;
+    return `https://storage.ansh.ltd/${bucketName}/${objectName}`;
 }
 
 // --- FIX: Added the missing statusOptions constant ---
@@ -41,9 +41,9 @@ const statusOptions = [
 // --- Reusable PDF Generation Helpers ---
 
 async function generateAndUploadRmaSlip(
-    db: any, 
-    firmDetails: any, 
-    contactDetails: any, 
+    db: any,
+    firmDetails: any,
+    contactDetails: any,
     serviceRequest: any
 ): Promise<string> {
     const doc = new jsPDF();
@@ -282,7 +282,7 @@ export async function POST(request: NextRequest) {
                     updatePayload.finalChallanUrl = newChallanUrl;
                 }
             }
-            
+
             return serviceRequestCollection.updateOne(
                 { _id: req._id },
                 { $set: updatePayload }

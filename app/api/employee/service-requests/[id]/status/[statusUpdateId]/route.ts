@@ -13,8 +13,8 @@ const minioClient = new Minio.Client({
     endPoint: '127.0.0.1',
     port: 9000,
     useSSL: false,
-    accessKey: 'minioadmin',
-    secretKey: 'minioadmin'
+    accessKey: 'smartcare',
+    secretKey: 'Dksgkp@#135@#'
 });
 
 // Helper to upload a buffer to MinIO
@@ -25,7 +25,7 @@ async function uploadPdfToMinio(buffer: Buffer, type: 'slips' | 'delivery-challa
 
     await minioClient.putObject(bucketName, objectName, buffer, buffer.length, { 'Content-Type': 'application/pdf' });
 
-    const fileUrl = `http://127.0.0.1:9000/${bucketName}/${objectName}`;
+    const fileUrl = `https://storage.ansh.ltd/${bucketName}/${objectName}`;
     return fileUrl;
 }
 
@@ -216,7 +216,7 @@ export async function PUT(request: NextRequest, context: { params: { id: string,
 
                 const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
                 const newFinalChallanUrl = await uploadPdfToMinio(pdfBuffer, 'delivery-challans', existingRequest.rmaCode);
-                
+
                 // Add the new URL to the main document update, not just the status update
                 await serviceRequestCollection.updateOne(
                     { _id: new ObjectId(serviceId) },
@@ -226,9 +226,9 @@ export async function PUT(request: NextRequest, context: { params: { id: string,
         }
 
         const updateResult = await serviceRequestCollection.updateOne(
-            { 
-                _id: new ObjectId(serviceId), 
-                "statusUpdates._id": new ObjectId(statusUpdateId) 
+            {
+                _id: new ObjectId(serviceId),
+                "statusUpdates._id": new ObjectId(statusUpdateId)
             },
             updateOperation
         );
