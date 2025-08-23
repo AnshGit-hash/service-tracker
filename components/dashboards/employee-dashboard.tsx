@@ -292,7 +292,6 @@ export function EmployeeDashboard() {
               </CardContent>
             </Card>
           </TabsContent>
-
           <TabsContent value="products" className="space-y-6">
             <div className="flex flex-col md:flex-row justify-between items-center gap-4">
               <h2 className="text-xl font-semibold text-white">Products</h2>
@@ -307,7 +306,19 @@ export function EmployeeDashboard() {
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               {filteredProducts.map((product) => (
                 <Card key={product.id} className="bg-gray-800 border-gray-700 text-white flex flex-col justify-between">
-                  {/* ... card content ... */}
+                  <CardHeader className="flex flex-row items-start justify-between pb-3">
+                    <div>
+                      <CardTitle className="text-base font-bold">{product.name}</CardTitle>
+                      <CardDescription className="text-xs text-gray-400 pt-1">{product.model}</CardDescription>
+                    </div>
+                    <Button variant="ghost" size="icon" className="text-gray-400 hover:text-white hover:bg-gray-700 -mt-2 -mr-2" onClick={() => setEditingProduct(product)}><Edit className="h-4 w-4" /></Button>
+                  </CardHeader>
+                  <CardContent className="text-sm space-y-3">
+                    <div className="flex justify-between items-center border-t border-gray-700 pt-3"><span className="text-gray-400">Company</span><span className="font-medium">{product.companyName}</span></div>
+                    <div className="flex justify-between items-center"><span className="text-gray-400">Category</span><span className="font-medium">{product.category}</span></div>
+                    <div className="flex justify-between items-center"><span className="text-gray-400">Warranty</span><span className="font-medium">{product.warranty} months</span></div>
+                    <div className="flex justify-between items-center"><span className="text-gray-400">Service Charge</span><span className="font-medium">₹{product.serviceCharge}</span></div>
+                  </CardContent>
                 </Card>
               ))}
             </div>
@@ -326,7 +337,18 @@ export function EmployeeDashboard() {
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               {filteredCompanies.map((company) => (
                 <Card key={company.id} className="bg-gray-800 border-gray-700 text-white">
-                  {/* ... card content ... */}
+                  <CardHeader className="flex flex-row items-start justify-between pb-3">
+                    <div>
+                      <CardTitle className="text-base font-bold">{company.name}</CardTitle>
+                      <CardDescription className="text-xs text-gray-400 pt-1">{company.email}</CardDescription>
+                    </div>
+                    <Button variant="ghost" size="icon" className="text-gray-400 hover:text-white hover:bg-gray-700 -mt-2 -mr-2" onClick={() => setEditingCompany(company)}><Edit className="h-4 w-4" /></Button>
+                  </CardHeader>
+                  <CardContent className="text-sm space-y-3">
+                    <div className="border-t border-gray-700 pt-3 space-y-1"><span className="text-gray-400 text-xs">Address</span><p className="font-medium leading-snug">{company.address}</p></div>
+                    <div className="flex justify-between items-center border-t border-gray-700 pt-3"><span className="text-gray-400">Contact</span><span className="font-mono">{company.contact}</span></div>
+                    {company.website && (<div className="flex justify-between items-center border-t border-gray-700 pt-3"><span className="text-gray-400">Website</span><a href={`https://${company.website.replace(/^(https?:\/\/)?/, '')}`} target="_blank" rel="noopener noreferrer" className="font-medium text-red-400 hover:underline">{company.website.replace(/^(https?:\/\/)?(www\.)?/, '')}</a></div>)}
+                  </CardContent>
                 </Card>
               ))}
             </div>
