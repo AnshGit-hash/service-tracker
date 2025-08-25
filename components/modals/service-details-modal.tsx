@@ -263,19 +263,28 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                         <p className="text-sm text-gray-300 mt-1">Updated by: {update.updatedBy}</p>
                         <div className="text-xs text-gray-400 mt-2 space-y-1">
                           {update.details.changes && typeof update.details.changes === 'object' ? (
-                            Object.values(update.details.changes).map((value: any, i: number) => (
-                              <p key={i}>
-                                <strong className="text-gray-300">{value.name}: </strong>
-                                {value.from !== undefined ? (
-                                  <>
-                                    <span className="text-red-400 line-through"> {String(value.from)} </span> →
-                                    <span className="text-green-400"> {String(value.to)}</span>
-                                  </>
-                                ) : (
-                                  <span className="text-gray-300">{value.changes.join(', ')}</span>
-                                )}
-                              </p>
-                            ))
+                            Object.entries(update.details.changes).map(([key, value]: [string, any], i: number) => {
+                              // Attempt to get a descriptive name, falling back to formatting the object key
+                              const displayName = value?.name || key.replace(/([A-Z])/g, ' $1').replace(/^./, str => str.toUpperCase());
+
+                              return (
+                                <p key={i}>
+                                  <strong className="text-gray-300">{displayName}: </strong>
+                                  {value?.from !== undefined ? (
+                                    // Handles changes like { from: 'old', to: 'new' }
+                                    <>
+                                      <span className="text-red-400 line-through"> {String(value.from)} </span> →
+                                      <span className="text-green-400"> {String(value.to)}</span>
+                                    </>
+                                  ) : (
+                                    // Handles both direct arrays and objects with a 'changes' array property safely
+                                    <span className="text-gray-300">
+                                      {(Array.isArray(value) ? value : value?.changes || []).join(', ')}
+                                    </span>
+                                  )}
+                                </p>
+                              );
+                            })
                           ) : (
                             Object.entries(update.details).map(([key, value]) => {
                               if (key === 'from' || key === 'to') return null;
