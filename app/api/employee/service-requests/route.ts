@@ -318,7 +318,7 @@ export async function POST(request: NextRequest) {
         // --- START: SEND WHATSAPP MESSAGE ON CREATION ---
         if (contactDetails && contactDetails.phone) {
             const creationPayload = {
-                templateName: "service_request_creation",
+                templateName: "rma_generation",
                 language: "en",
                 phoneNumber: contactDetails.phone,
                 customer_name: contactDetails.name,
