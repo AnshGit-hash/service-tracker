@@ -1,5 +1,3 @@
-// /api/employee/service-requests/[id]/status/[statusUpdateId]/route.ts
-
 import { type NextRequest, NextResponse } from "next/server";
 import { ObjectId } from "mongodb";
 import { verifyJwtToken } from "@/lib/auth";
@@ -16,6 +14,29 @@ const minioClient = new Minio.Client({
     accessKey: 'smartcare',
     secretKey: 'Dksgkp@#135@#'
 });
+
+// --- START: ADDED WHATSAPP HELPER FUNCTION ---
+async function sendWhatsAppMessage(payload: any) {
+    try {
+        let phoneNumber = String(payload.phoneNumber).replace(/\D/g, '');
+        if (phoneNumber.length === 10) {
+            phoneNumber = '91' + phoneNumber;
+        }
+        payload.phoneNumber = phoneNumber;
+        await fetch("https://backend.chatmitra.com/api/client/send_template", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "Authorization": "Bearer 5a97802f1aa1d4a8aa6cce73bd426d29:94f42d60981ddb85d89cb7da408371679df8c677a3d361418a86b4a6a44359dfd0ea4a4ae5c670ac67e7177242b78cbf85f06323b3515b418bbc15cc9852e5ef42162d991ce440eaed52818b2b77ab88c63d351924398cad8b571e145ab28d302ea6dc281fb5807adc2940366434e9e76aae8790f5bb63008ce220c817c825f0881f81ccefe7da933da333076748160684492dca5d6a322e460ded330a44f7635976fcff7b49618f76861898250e811969279e53729b40fc09df8406517d6a4a"
+            },
+            body: JSON.stringify(payload)
+        });
+        console.log(`WhatsApp message sent for template: ${payload.templateName}`);
+    } catch (error) {
+        console.error("Failed to send WhatsApp message:", error);
+    }
+}
+// --- END: ADDED WHATSAPP HELPER FUNCTION ---
 
 // Helper to upload a buffer to MinIO
 async function uploadPdfToMinio(buffer: Buffer, type: 'slips' | 'delivery-challans', rmaCode: string): Promise<string> {
@@ -222,6 +243,34 @@ export async function PUT(request: NextRequest, context: { params: { id: string,
                     { _id: new ObjectId(serviceId) },
                     { $set: { finalChallanUrl: newFinalChallanUrl } }
                 );
+
+                // --- START: ADDED WHATSAPP NOTIFICATION FOR UPDATED DELIVERY CHALLAN ---
+                if (contactDetails.phone) {
+                    const deliveryUpdatePayload = {
+                        templateName: "service_request_info_update_delivery",
+                        language: "en",
+                        phoneNumber: contactDetails.phone,
+                        customer_name: contactDetails.name,
+                        components: [
+                            {
+                                "type": "header",
+                                "parameters": [{
+                                    "type": "document",
+                                    "document": { "link": newFinalChallanUrl }
+                                }]
+                            },
+                            {
+                                "type": "body",
+                                "parameters": [
+                                    { "type": "text", "text": contactDetails.name },
+                                    { "type": "text", "text": existingRequest.rmaCode }
+                                ]
+                            }
+                        ]
+                    };
+                    await sendWhatsAppMessage(deliveryUpdatePayload);
+                }
+                // --- END: ADDED WHATSAPP NOTIFICATION FOR UPDATED DELIVERY CHALLAN ---
             }
         }
 
