@@ -64,6 +64,7 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
     const [replacements, setReplacements] = useState<Record<string, string>>({});
     const [rejectionReason, setRejectionReason] = useState("");
     const [handoverNotes, setHandoverNotes] = useState("");
+    const [closedAction, setClosedAction] = useState<'repaired' | 'replaced'>('repaired');
 
     useEffect(() => {
         const setupForm = async () => {
@@ -71,7 +72,9 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
             let initialFields: string[] = [];
             let fetchedSuggestions = false;
 
-            if (newStatus === 'same_day_replacement') {
+            // Fetch service request details if the status is 'same_day_replacement' OR 'closed'
+            // as the 'replaced' option under 'closed' needs the serial numbers.
+            if (newStatus === 'same_day_replacement' || newStatus === 'closed') {
                 try {
                     const response = await fetch(`/api/employee/service-requests/${serviceId}`);
                     if (!response.ok) throw new Error("Failed to load service request details.");
@@ -92,9 +95,6 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
                         const suggestionKeys = Object.keys(statusSuggestions);
 
                         if (suggestionKeys.length > 0) {
-                            // ## THE FIX IS HERE ##
-                            // This ensures that every value in the suggestions object is an array,
-                            // which prevents the `.map is not a function` error.
                             const formattedSuggestions: Record<string, string[]> = {};
                             for (const key in statusSuggestions) {
                                 const value = statusSuggestions[key];
@@ -179,8 +179,15 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
 
         if (newStatus === 'closed') {
             finalDetails.handoverNotes = handoverNotes;
-            finalDetails.partsAndServices = parts.filter(p => p.name && p.cost);
-            finalDetails.totalAmount = totalAmount;
+            finalDetails.resolution = closedAction; // Add resolution type to details
+            if (closedAction === 'repaired') {
+                finalDetails.partsAndServices = parts.filter(p => p.name && p.cost);
+                finalDetails.totalAmount = totalAmount;
+            } else { // 'replaced'
+                finalDetails.replacements = Object.entries(replacements)
+                    .filter(([_, newSn]) => newSn.trim() !== "")
+                    .map(([oldSn, newSn]) => ({ oldSerial: oldSn, newSerial: newSn }));
+            }
         } else if (newStatus === 'same_day_replacement') {
             finalDetails.replacements = Object.entries(replacements)
                 .filter(([_, newSn]) => newSn.trim() !== "")
@@ -232,23 +239,66 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
                 return (
                     <div className="space-y-4">
                         <div>
+                            <Label className="text-white mb-2 block">Resolution Type *</Label>
+                            <div className="flex gap-2">
+                                <Button
+                                    type="button"
+                                    variant={closedAction === 'repaired' ? 'secondary' : 'outline'}
+                                    onClick={() => setClosedAction('repaired')}
+                                    className={`flex-1 ${closedAction === 'repaired' ? 'bg-blue-600 text-white hover:bg-blue-700' : 'text-gray-300 border-gray-600 hover:bg-gray-700'}`}
+                                >
+                                    Repaired
+                                </Button>
+                                <Button
+                                    type="button"
+                                    variant={closedAction === 'replaced' ? 'secondary' : 'outline'}
+                                    onClick={() => setClosedAction('replaced')}
+                                    className={`flex-1 ${closedAction === 'replaced' ? 'bg-blue-600 text-white hover:bg-blue-700' : 'text-gray-300 border-gray-600 hover:bg-gray-700'}`}
+                                >
+                                    Replaced
+                                </Button>
+                            </div>
+                        </div>
+
+                        <Separator className="bg-gray-600" />
+
+                        <div>
                             <Label htmlFor="handoverNotes" className="text-white">Handover Notes *</Label>
                             <Textarea id="handoverNotes" value={handoverNotes} onChange={(e) => setHandoverNotes(e.target.value)} placeholder="e.g., Handed over to customer Ansh Singh." className="bg-gray-700 border-gray-600 text-white" required />
                         </div>
-                        <Separator className="bg-gray-600" />
-                        <Label className="text-white font-semibold">Parts & Service Charges (if any)</Label>
-                        {parts.map((part, index) => (
-                            <div key={index} className="flex items-end gap-2">
-                                <div className="flex-1 space-y-2"><Label className="text-xs text-gray-400">Part/Service Name</Label><Input value={part.name} onChange={(e) => handlePartChange(index, 'name', e.target.value)} placeholder="e.g., Motherboard" className="bg-gray-700 border-gray-600" /></div>
-                                <div className="w-1/3 space-y-2"><Label className="text-xs text-gray-400">Cost (Rs.)</Label><Input type="number" value={part.cost} onChange={(e) => handlePartChange(index, 'cost', e.target.value)} placeholder="e.g., 2000" className="bg-gray-700 border-gray-600" /></div>
-                                <Button type="button" variant="destructive" size="icon" onClick={() => removePartField(index)}><Trash2 className="h-4 w-4" /></Button>
-                            </div>
-                        ))}
-                        <Button type="button" variant="outline" size="sm" className="w-full border-dashed" onClick={addPartField}><Plus className="h-4 w-4 mr-2" />Add Part</Button>
-                        <div className="flex justify-end items-center gap-4 font-bold text-lg">
-                            <Label className="text-white">Total Amount</Label>
-                            <span className="text-green-400">Rs. {totalAmount}</span>
-                        </div>
+
+                        {closedAction === 'repaired' && (
+                            <>
+                                <Separator className="bg-gray-600" />
+                                <Label className="text-white font-semibold">Parts & Service Charges (if any)</Label>
+                                {parts.map((part, index) => (
+                                    <div key={index} className="flex items-end gap-2">
+                                        <div className="flex-1 space-y-2"><Label className="text-xs text-gray-400">Part/Service Name</Label><Input value={part.name} onChange={(e) => handlePartChange(index, 'name', e.target.value)} placeholder="e.g., Motherboard" className="bg-gray-700 border-gray-600" /></div>
+                                        <div className="w-1/3 space-y-2"><Label className="text-xs text-gray-400">Cost (Rs.)</Label><Input type="number" value={part.cost} onChange={(e) => handlePartChange(index, 'cost', e.target.value)} placeholder="e.g., 2000" className="bg-gray-700 border-gray-600" /></div>
+                                        <Button type="button" variant="destructive" size="icon" onClick={() => removePartField(index)}><Trash2 className="h-4 w-4" /></Button>
+                                    </div>
+                                ))}
+                                <Button type="button" variant="outline" size="sm" className="w-full border-dashed" onClick={addPartField}><Plus className="h-4 w-4 mr-2" />Add Part</Button>
+                                <div className="flex justify-end items-center gap-4 font-bold text-lg">
+                                    <Label className="text-white">Total Amount</Label>
+                                    <span className="text-green-400">Rs. {totalAmount}</span>
+                                </div>
+                            </>
+                        )}
+
+                        {closedAction === 'replaced' && (
+                            <>
+                                <Separator className="bg-gray-600" />
+                                <Label className="text-white font-semibold">Enter New Serial Number for Each Replaced Item</Label>
+                                {serviceRequest?.servicedProducts.flatMap(p => p.items).map((item, index) => (
+                                    <div key={index} className="space-y-2">
+                                        <Label className="text-xs text-gray-400">Old Serial No: <span className="font-mono text-gray-300">{item.serialNumber}</span></Label>
+                                        <Input onChange={(e) => handleReplacementChange(item.serialNumber, e.target.value)} placeholder="Enter new serial number" className="bg-gray-700 border-gray-600" required />
+                                    </div>
+                                ))}
+                                {!serviceRequest && <p className="text-sm text-yellow-400">Loading product details...</p>}
+                            </>
+                        )}
                     </div>
                 );
             case 'same_day_replacement':
