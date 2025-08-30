@@ -54,6 +54,7 @@ async function generateAndUploadRmaSlip(
 
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
     let totalItemCharge = 0;
     const overallChargeValue = Number(serviceRequest.overallServiceCharge) || 0;
 
@@ -130,6 +131,10 @@ async function generateAndUploadRmaSlip(
     // Signature for the customer
     doc.text("Customer Signature", pageWidth - 14, finalY + 15, { align: 'right' });
     doc.line(pageWidth - 80, finalY + 16, pageWidth - 14, finalY + 16);
+
+    doc.setFontSize(8);
+    doc.setTextColor(150); // Set text to gray
+    doc.text("Powered by Smart Care", pageWidth / 2, pageHeight - 10, { align: 'center' });
 
     const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
     return await uploadPdfToMinio(pdfBuffer, 'slips', serviceRequest.rmaCode);

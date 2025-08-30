@@ -134,6 +134,7 @@ export async function PUT(request: NextRequest, context: { params: { id: string,
             if (firmDetails && contactDetails) {
                 const doc = new jsPDF();
                 const pageWidth = doc.internal.pageSize.getWidth();
+                const pageHeight = doc.internal.pageSize.getHeight();
                 const statusInfo = statusOptions.find(s => s.value === statusUpdate.status);
                 let currentY = 20;
 
@@ -234,6 +235,10 @@ export async function PUT(request: NextRequest, context: { params: { id: string,
                 doc.text("Received the above mentioned product(s) in good condition.", 14, finalY);
                 doc.text("Customer Signature:", 14, finalY + 20);
                 doc.line(50, finalY + 20, pageWidth - 14, finalY + 20);
+
+                doc.setFontSize(8);
+                doc.setTextColor(150); // Set text to gray
+                doc.text("Powered by Smart Care", pageWidth / 2, pageHeight - 10, { align: 'center' });
 
                 const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
                 const newFinalChallanUrl = await uploadPdfToMinio(pdfBuffer, 'delivery-challans', existingRequest.rmaCode);
