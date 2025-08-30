@@ -65,32 +65,62 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
             return NextResponse.json({ error: "Invalid company ID provided." }, { status: 400 });
         }
 
-        // 1. Get the data from the request body
-        const { status, details } = await request.json();
-        if (!status || !details) {
+        const { status, details: newDetails } = await request.json();
+        if (!status || !newDetails) {
             return NextResponse.json({ error: "Status and details are required." }, { status: 400 });
         }
         
         const { db } = await connectToDatabase();
 
-        // 2. Create the update query using dot notation for nested objects
-        const updateQuery = {
-            $set: {
-                [`commonStatusDetails.${status}`]: details
-            }
-        };
-
-        // 3. Update the document in the database
-        const result = await db.collection("companies").updateOne(
+        const company = await db.collection("companies").findOne(
             { _id: new ObjectId(id) },
-            updateQuery
+            { projection: { commonStatusDetails: 1 } }
         );
 
-        if (result.matchedCount === 0) {
+        if (!company) {
             return NextResponse.json({ error: "Company not found." }, { status: 404 });
         }
 
-        // 4. Return a success response
+        // Start with a copy of the existing details object, or an empty one.
+        const commonDetails = company.commonStatusDetails || {};
+        
+        // Ensure the object for the current status exists.
+        if (!commonDetails[status]) {
+            commonDetails[status] = {};
+        }
+
+        // Iterate over the new details received from the client.
+        for (const key in newDetails) {
+            if (Object.prototype.hasOwnProperty.call(newDetails, key)) {
+                const newValue = newDetails[key];
+                const existingValue = commonDetails[status][key];
+
+                let finalArray: any[];
+
+                // Case 1: Nothing exists for this key yet. Create a new array.
+                if (existingValue === undefined) {
+                    finalArray = [newValue];
+                } 
+                // Case 2: An array already exists. Add the new value to it.
+                else if (Array.isArray(existingValue)) {
+                    finalArray = [...existingValue, newValue];
+                } 
+                // Case 3: A single value exists. Convert it to an array with both old and new values.
+                else {
+                    finalArray = [existingValue, newValue];
+                }
+
+                // Assign the newly constructed array back to our details object.
+                commonDetails[status][key] = finalArray;
+            }
+        }
+
+        // Overwrite the entire commonStatusDetails object in the database with the modified version.
+        await db.collection("companies").updateOne(
+            { _id: new ObjectId(id) },
+            { $set: { commonStatusDetails: commonDetails } }
+        );
+
         return NextResponse.json({ message: "Common details updated successfully." }, { status: 200 });
 
     } catch (err) {
@@ -98,3 +128,4 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
         return NextResponse.json({ error: "An internal server error occurred." }, { status: 500 });
     }
 }
+

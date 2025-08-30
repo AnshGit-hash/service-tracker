@@ -19,70 +19,78 @@ interface ComboboxProps {
 export function Combobox({ options, value, onChange, onUnmatchedSubmit, placeholder, emptyText }: ComboboxProps) {
     const [open, setOpen] = React.useState(false)
     const [inputValue, setInputValue] = React.useState("")
-    const [activeIndex, setActiveIndex] = React.useState(-1); // To track highlighted option
+    const [activeIndex, setActiveIndex] = React.useState(-1);
 
     React.useEffect(() => {
-        const selectedLabel = options.find(option => option.value === value)?.label || "";
-        setInputValue(selectedLabel);
+        const selectedOption = options.find(option => option.value === value);
+        // If there's a selected option, show its label. Otherwise, show the raw value (which might be a new entry).
+        setInputValue(selectedOption ? selectedOption.label : value);
     }, [value, options]);
 
-    const handleSelect = (optionValue: string) => {
-        onChange(optionValue);
+    const handleSelect = (selectedValue: string) => {
+        onChange(selectedValue);
         setOpen(false);
-    }
+    };
+
+    const handleCreateNew = () => {
+        if (inputValue.trim()) {
+            // If an onUnmatchedSubmit handler is provided, use it.
+            if (onUnmatchedSubmit) {
+                onUnmatchedSubmit(inputValue);
+            } else {
+                // Otherwise, just pass the raw input value up. This is the key fix.
+                onChange(inputValue);
+            }
+        }
+        setOpen(false);
+    };
 
     const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         setInputValue(e.target.value);
-        setActiveIndex(-1); // Reset active index on input change
+        setActiveIndex(-1);
         if (!open) setOpen(true);
-    }
+    };
 
     const filteredOptions = React.useMemo(() => {
         if (!inputValue) return options;
         const lowercasedInput = inputValue.toLowerCase();
+        // Don't filter if the input value exactly matches an option's label
+        if (options.some(option => option.label === inputValue)) {
+            return options;
+        }
         return options.filter(option =>
             option.label.toLowerCase().includes(lowercasedInput)
         );
     }, [inputValue, options]);
 
-    const handleCreateNew = () => {
-        if (inputValue.trim() && onUnmatchedSubmit) {
-            onUnmatchedSubmit(inputValue);
-            setOpen(false);
-        }
-    };
-
     const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
         if (e.key === 'ArrowDown') {
             e.preventDefault();
-            setActiveIndex((prevIndex) => {
-                const newIndex = prevIndex + 1;
-                // Loop back to the start if at the end
-                return newIndex >= filteredOptions.length ? 0 : newIndex;
-            });
+            setActiveIndex((prevIndex) => (prevIndex + 1) >= filteredOptions.length ? 0 : prevIndex + 1);
         } else if (e.key === 'ArrowUp') {
             e.preventDefault();
-            setActiveIndex((prevIndex) => {
-                const newIndex = prevIndex - 1;
-                // Loop to the end if at the start
-                return newIndex < 0 ? filteredOptions.length - 1 : newIndex;
-            });
+            setActiveIndex((prevIndex) => (prevIndex - 1) < 0 ? filteredOptions.length - 1 : prevIndex - 1);
         } else if (e.key === 'Enter') {
             e.preventDefault();
             if (activeIndex >= 0 && activeIndex < filteredOptions.length) {
-                // If an option is highlighted, select it
                 handleSelect(filteredOptions[activeIndex].value);
-            } else if (filteredOptions.length === 1) {
-                // If only one option is left, select it
-                handleSelect(filteredOptions[0].value);
-            } else if (filteredOptions.length === 0) {
-                // If no options, create a new one
+            } else {
                 handleCreateNew();
             }
         } else if (e.key === 'Escape') {
             setOpen(false);
         }
     };
+
+    const handleBlur = () => {
+        // When the user clicks away, we need to decide what the final value is.
+        // If the typed value doesn't match any option, treat it as a new value.
+        const perfectMatch = options.find(option => option.label === inputValue);
+        if (!perfectMatch) {
+            onChange(inputValue);
+        }
+        setOpen(false);
+    }
 
     return (
         <Popover open={open} onOpenChange={setOpen}>
@@ -92,9 +100,10 @@ export function Combobox({ options, value, onChange, onUnmatchedSubmit, placehol
                         value={inputValue}
                         onChange={handleInputChange}
                         onKeyDown={handleKeyDown}
+                        onBlur={handleBlur} // Handle clicking away
+                        onClick={() => setOpen(true)}
                         placeholder={placeholder}
                         className="w-full bg-gray-700 border-gray-600 text-white pr-10"
-                    // The onFocus handler was removed from here to fix the blinking issue
                     />
                     <Button
                         type="button"
@@ -120,7 +129,7 @@ export function Combobox({ options, value, onChange, onUnmatchedSubmit, placehol
                                 onClick={() => handleSelect(option.value)}
                                 className={cn(
                                     "relative flex cursor-pointer select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-gray-700",
-                                    index === activeIndex && "bg-gray-700" // Style for the active item
+                                    index === activeIndex && "bg-gray-700"
                                 )}
                             >
                                 <Check className={cn("mr-2 h-4 w-4", value === option.value ? "opacity-100" : "opacity-0")} />
@@ -143,3 +152,4 @@ export function Combobox({ options, value, onChange, onUnmatchedSubmit, placehol
         </Popover>
     )
 }
+

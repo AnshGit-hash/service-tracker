@@ -524,23 +524,6 @@ export async function PUT(request: NextRequest, context: { params: { id: string 
             await serviceRequestCollection.updateOne({ _id: new ObjectId(id as string) }, updateOperation);
         }
 
-        if (body.status && body.details && Object.keys(body.details).length > 0 && existingRequest.servicedProducts.length > 0) {
-            const firstProductId = existingRequest.servicedProducts[0].productId;
-            const product = await db.collection('products').findOne({ _id: firstProductId });
-            if (product && product.companyId) {
-                const companyUpdate: any = {};
-                for (const [key, value] of Object.entries(body.details)) {
-                    if (typeof value === 'string' && value.trim() !== '') {
-                        const fieldPath = `commonStatusDetails.${body.status}.${key}`;
-                        companyUpdate[fieldPath] = value;
-                    }
-                }
-                if (Object.keys(companyUpdate).length > 0) {
-                    await db.collection('companies').updateOne({ _id: product.companyId }, { $set: companyUpdate });
-                }
-            }
-        }
-
         return NextResponse.json({ message: "Update successful" });
 
     } catch (err) {
