@@ -95,23 +95,26 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
                 const newValue = newDetails[key];
                 const existingValue = commonDetails[status][key];
 
-                let finalArray: any[];
+                let combinedValues: any[];
 
-                // Case 1: Nothing exists for this key yet. Create a new array.
+                // Start with the existing values, ensuring it's an array
                 if (existingValue === undefined) {
-                    finalArray = [newValue];
-                } 
-                // Case 2: An array already exists. Add the new value to it.
-                else if (Array.isArray(existingValue)) {
-                    finalArray = [...existingValue, newValue];
-                } 
-                // Case 3: A single value exists. Convert it to an array with both old and new values.
-                else {
-                    finalArray = [existingValue, newValue];
+                    combinedValues = [];
+                } else if (Array.isArray(existingValue)) {
+                    combinedValues = [...existingValue];
+                } else {
+                    combinedValues = [existingValue];
                 }
 
-                // Assign the newly constructed array back to our details object.
-                commonDetails[status][key] = finalArray;
+                // Add the new value to our collection
+                combinedValues.push(newValue);
+
+                // Use a Set to create a new array with only unique values.
+                // This correctly handles all cases and prevents duplicates.
+                const finalUniqueArray = [...new Set(combinedValues)];
+
+                // Assign the unique array back to our details object.
+                commonDetails[status][key] = finalUniqueArray;
             }
         }
 
@@ -128,4 +131,3 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
         return NextResponse.json({ error: "An internal server error occurred." }, { status: 500 });
     }
 }
-
