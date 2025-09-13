@@ -244,6 +244,87 @@ export async function getServiceRequestsByFirm(firmId: string) {
     return requests;
 }
 
+
+export async function getServiceRequestById(serviceId: string, firmId: string): Promise<any | null> {
+    const { db } = await connectToDatabase();
+    const requests = await db.collection('serviceRequests').aggregate([
+        { $match: { _id: new ObjectId(serviceId), firmId: new ObjectId(firmId) } },
+        { $limit: 1 },
+        // The rest of the pipeline is identical to getServiceRequestsByFirm
+        { $lookup: { from: 'contacts', localField: 'contactId', foreignField: '_id', as: 'requesterInfo' } },
+        { $unwind: { path: "$requesterInfo", preserveNullAndEmptyArrays: true } },
+        { $lookup: { from: 'users', localField: 'createdByUserId', foreignField: '_id', as: 'creatorDetails' } },
+        { $unwind: { path: "$creatorDetails", preserveNullAndEmptyArrays: true } },
+        { $unwind: { path: "$statusUpdates", preserveNullAndEmptyArrays: true } },
+        { $lookup: { from: 'users', localField: 'statusUpdates.updatedByUserId', foreignField: '_id', as: 'updaterDetails' } },
+        { $unwind: { path: "$updaterDetails", preserveNullAndEmptyArrays: true } },
+        { $lookup: { from: 'users', localField: 'statusUpdates.editedByUserId', foreignField: '_id', as: 'editorDetails' } },
+        { $unwind: { path: "$editorDetails", preserveNullAndEmptyArrays: true } },
+        { $unwind: { path: "$servicedProducts", preserveNullAndEmptyArrays: true } },
+        { $lookup: { from: 'products', localField: 'servicedProducts.productId', foreignField: '_id', as: 'productInfo' } },
+        { $unwind: { path: "$productInfo", preserveNullAndEmptyArrays: true } },
+        { $lookup: { from: 'companies', localField: 'productInfo.companyId', foreignField: '_id', as: 'companyInfo' } },
+        { $unwind: { path: "$companyInfo", preserveNullAndEmptyArrays: true } },
+        {
+            $group: {
+                _id: '$_id',
+                doc: { $first: '$$ROOT' },
+                requesterInfo: { $first: '$requesterInfo' },
+                creatorDetails: { $first: '$creatorDetails' },
+                statusUpdates: {
+                    $addToSet: {
+                        _id: '$statusUpdates._id',
+                        status: '$statusUpdates.status',
+                        updatedAt: '$statusUpdates.updatedAt',
+                        updatedBy: { $ifNull: ['$updaterDetails.name', 'Unknown'] },
+                        details: '$statusUpdates.details',
+                        editedAt: '$statusUpdates.editedAt',
+                        editedBy: { $ifNull: ['$editorDetails.name', null] }
+                    }
+                },
+                servicedProducts: {
+                    $addToSet: {
+                        $cond: {
+                            if: { $eq: [{ $type: "$servicedProducts" }, "missing"] },
+                            then: null,
+                            else: {
+                                productId: { $toString: '$servicedProducts.productId' },
+                                productName: '$productInfo.name',
+                                model: '$productInfo.modelNo',
+                                companyId: { $toString: '$companyInfo._id' },
+                                companyName: '$companyInfo.name',
+                                quantity: '$servicedProducts.quantity',
+                                items: '$servicedProducts.items'
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        {
+            $project: {
+                _id: 0,
+                id: { $toString: '$_id' },
+                rmaCode: '$doc.rmaCode',
+                requesterInfo: 1,
+                servicedProducts: { $filter: { input: "$servicedProducts", as: "item", cond: { $ne: ["$$item", null] } } },
+                billReferenceNo: '$doc.billReferenceNo',
+                billImage: '$doc.billImageUrl',
+                status: '$doc.status',
+                statusUpdates: { $map: { input: '$statusUpdates', as: 'update', in: { id: { $toString: '$$update._id' }, status: '$$update.status', updatedAt: '$$update.updatedAt', updatedBy: '$$update.updatedBy', details: '$$update.details', editedAt: '$$update.editedAt', editedBy: '$$update.editedBy' } } },
+                createdBy: { $ifNull: ['$creatorDetails.name', 'Unknown'] },
+                createdAt: '$doc.createdAt',
+                updatedAt: '$doc.updatedAt',
+                overallServiceCharge: { $ifNull: ['$doc.overallServiceCharge', 0] },
+                rmaSlipUrl: '$doc.rmaSlipUrl',
+                finalChallanUrl: '$doc.finalChallanUrl'
+            }
+        }
+    ]).toArray();
+    
+    return requests.length > 0 ? requests[0] : null;
+}
+
 /**
  * Updates the status of a service request, generates documents, and sends notifications.
  */
