@@ -1,64 +1,26 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { ObjectId } from "mongodb";
-import { verifyJwtToken } from "@/lib/auth";
-import { connectToDatabase } from "@/lib/mongodb";
+import { withAuth } from "@/lib/handlers/api-handler";
+import { updateEmployeeDetails } from "@/lib/services/employee.service";
+import { DecodedToken } from "@/lib/models/user.model";
 
-async function verifyFirmAdmin(request: NextRequest) {
-  const tokenCookie = request.cookies.get("token");
-  if (!tokenCookie) {
-    return { decodedToken: null, error: NextResponse.json({ error: "Authorization token not provided." }, { status: 401 }) };
-  }
-  const token = tokenCookie.value;
-  const decodedToken = await verifyJwtToken(token);
-  if (!decodedToken || decodedToken.role !== 'distributor'&& decodedToken.role !== 'dealer') {
-    return { decodedToken: null, error: NextResponse.json({ error: "Access denied. You must be a firm administrator." }, { status: 403 }) };
-  }
-  if (!decodedToken.firmId) {
-    return { decodedToken: null, error: NextResponse.json({ error: "Firm information is missing from your profile." }, { status: 403 }) };
-  }
-  return { decodedToken, error: null };
-}
+const putHandler = async (request: NextRequest, token: DecodedToken, { params }: { params: { id: string } }) => {
+    try {
+        if (!token.firmId) {
+            return NextResponse.json({ error: "Firm information is missing from your profile." }, { status: 403 });
+        }
+        const { id } = params;
+        const body = await request.json();
 
-/**
- * PUT handler to update an employee's details.
- */
-export async function PUT(request: NextRequest, { params }: { params: { id: string } }) {
-  const { decodedToken, error } = await verifyFirmAdmin(request);
-  if (error) {
-    return error;
-  }
+        if (!body.name || !body.email) {
+            return NextResponse.json({ error: "Employee name and email are required." }, { status: 400 });
+        }
 
-  const { id } = params;
-  const firmId = decodedToken.firmId;
-
-  try {
-    const { name, email, phone } = await request.json();
-
-    if (!name || !email) {
-      return NextResponse.json({ error: "Employee name and email are required." }, { status: 400 });
+        await updateEmployeeDetails(id, token.firmId, body);
+        return NextResponse.json({ message: "Employee updated successfully." });
+    } catch (err) {
+        const errorMessage = err instanceof Error ? err.message : "An unknown error occurred";
+        return NextResponse.json({ error: errorMessage }, { status: 500 });
     }
+};
 
-    const { db } = await connectToDatabase();
-
-    const result = await db.collection("users").updateOne(
-      // Security: Ensure the employee being updated belongs to the admin's firm.
-      { _id: new ObjectId(id), firmId: new ObjectId(firmId as string), role: "employee" },
-      {
-        $set: {
-          name,
-          email,
-          phone: phone || "",
-        },
-      }
-    );
-
-    if (result.matchedCount === 0) {
-      return NextResponse.json({ error: "Employee not found or access denied." }, { status: 404 });
-    }
-
-    return NextResponse.json({ message: "Employee updated successfully." }, { status: 200 });
-  } catch (error) {
-    console.error("Failed to update employee:", error);
-    return NextResponse.json({ error: "An internal server error occurred." }, { status: 500 });
-  }
-}
+export const PUT = withAuth(putHandler, ['firmAdmin']);

@@ -259,7 +259,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
                 />
                 {(selectedContact || isCreatingNewContact) && (
                   <div className="space-y-4 pt-4">
-                    {firmDetails?.type === 'distributor' && isCreatingNewContact && (
+                    {firmDetails?.type === 'firmAdmin' && isCreatingNewContact && (
                       <RadioGroup
                         value={requesterType}
                         onValueChange={(v) => setRequesterType(v as 'customer' | 'dealer')}

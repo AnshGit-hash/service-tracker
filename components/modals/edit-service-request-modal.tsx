@@ -283,7 +283,7 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                     <form onSubmit={handleSubmit} className="space-y-6">
                         <div className="space-y-4 p-4 border border-gray-700 rounded-lg">
                             <h3 className="text-lg font-medium text-white">Requester Information</h3>
-                            {firmType === 'distributor' && (
+                            {firmType === 'firmAdmin' && (
                                 <RadioGroup
                                     value={requesterType}
                                     onValueChange={(v) => setRequesterType(v as 'customer' | 'dealer')}

@@ -16,15 +16,16 @@ interface FirmAdmin {
     email: string
     phone: string
     status: 'active' | 'inactive'
+    role: 'firmAdmin'
 }
 
-interface EditDistributorModalProps {
+interface EditFirmAdminModalProps {
     admin: FirmAdmin;
     onClose: () => void
     onSubmit: () => void
 }
 
-export function EditDistributorModal({ admin, onClose, onSubmit }: EditDistributorModalProps) {
+export function EditFirmAdminModal({ admin, onClose, onSubmit }: EditFirmAdminModalProps) {
     const { toast } = useToast()
     const [formData, setFormData] = useState({
         name: admin.name,
@@ -45,44 +46,25 @@ export function EditDistributorModal({ admin, onClose, onSubmit }: EditDistribut
 
         try {
             const apiCalls = [];
+            const apiEndpoint = 'admins';
 
-            // 1. Update user details (name, email, phone)
-            const userDetailsPayload = {
-                name: formData.name,
-                email: formData.email,
-                phone: formData.phone,
-            };
-            apiCalls.push(
-                fetch(`/api/master-admin/distributors/${admin.id}`, {
-                    method: "PUT",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(userDetailsPayload),
-                })
-            );
+            const userDetailsPayload = { name: formData.name, email: formData.email, phone: formData.phone };
+            apiCalls.push(fetch(`/api/master-admin/${apiEndpoint}/${admin.id}`, {
+                method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(userDetailsPayload),
+            }));
 
-            // 2. Update password ONLY if a new one is provided
             if (formData.password) {
-                apiCalls.push(
-                    fetch(`/api/master-admin/distributors/${admin.id}/password`, {
-                        method: "PUT",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ password: formData.password }),
-                    })
-                );
+                apiCalls.push(fetch(`/api/master-admin/${apiEndpoint}/${admin.id}/password`, {
+                    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: formData.password }),
+                }));
             }
 
-            // 3. Update status
-            apiCalls.push(
-                fetch(`/api/master-admin/distributors/${admin.id}/status`, {
-                    method: "PUT",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ status: formData.status }),
-                })
-            );
+            apiCalls.push(fetch(`/api/master-admin/${apiEndpoint}/${admin.id}/status`, {
+                method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: formData.status }),
+            }));
 
             const responses = await Promise.all(apiCalls);
 
-            // Check if any of the API calls failed
             for (const response of responses) {
                 if (!response.ok) {
                     const errorData = await response.json();
@@ -121,8 +103,8 @@ export function EditDistributorModal({ admin, onClose, onSubmit }: EditDistribut
                             <Input id="name" value={formData.name} onChange={(e) => handleInputChange("name", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
                         </div>
                         <div className="space-y-2">
-                            <Label htmlFor="username" className="text-white">Username *</Label>
-                            <Input id="username" type="text" value={formData.email} onChange={(e) => handleInputChange("email", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
+                            <Label htmlFor="email" className="text-white">Email *</Label>
+                            <Input id="email" type="email" value={formData.email} onChange={(e) => handleInputChange("email", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
                         </div>
                         <div className="space-y-2">
                             <Label htmlFor="phone" className="text-white">Phone</Label>

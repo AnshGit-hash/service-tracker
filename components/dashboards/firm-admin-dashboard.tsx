@@ -1,4 +1,4 @@
-// /components/dashboards/admin-dashboard.tsx
+// /components/dashboards/firm-admin-dashboard.tsx
 
 "use client"
 
@@ -91,7 +91,7 @@ function PrintSelectionModal({ service, onClose }: { service: ServiceRequest; on
 }
 
 
-export function AdminDashboard() {
+export function FirmAdminDashboard() {
   const { user, logout } = useAuth();
   const { toast } = useToast();
   const [firmDetails, setFirmDetails] = useState<FirmDetails | null>(null);
@@ -116,7 +116,6 @@ export function AdminDashboard() {
   const [viewingService, setViewingService] = useState<ServiceRequest | null>(null);
 
   const [printSelectionRequest, setPrintSelectionRequest] = useState<ServiceRequest | null>(null);
-  // --- CHANGE: State for temporary button loading ---
   const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
 
 
@@ -165,7 +164,6 @@ export function AdminDashboard() {
     return companies.filter(c => c.name.toLowerCase().includes(lowercasedFilter));
   }, [companies, companySearchTerm]);
 
-
   const fetchEmployees = async () => { try { const res = await fetch(`/api/firm-admin/employees`); if (res.ok) setEmployees(await res.json()) } catch (e) { console.error(e) } };
   const fetchProducts = async () => { try { const res = await fetch(`/api/firm-admin/products`); if (res.ok) setProducts(await res.json()) } catch (e) { console.error(e) } };
   const fetchCompanies = async () => { try { const res = await fetch(`/api/firm-admin/companies`); if (res.ok) setCompanies(await res.json()) } catch (e) { console.error(e) } };
@@ -211,7 +209,6 @@ export function AdminDashboard() {
     }
   };
 
-  // --- CHANGE: Handler for the temporary regenerate button ---
   const handleRegeneratePdfs = async (serviceId: string) => {
     setRegeneratingId(serviceId);
     try {
@@ -245,7 +242,7 @@ export function AdminDashboard() {
         <div className=" px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between items-center py-4">
             <div>
-              <h1 className="text-2xl font-bold text-white">Admin Dashboard</h1>
+              <h1 className="text-2xl font-bold text-white">Firm Admin Dashboard</h1>
               <p className="text-sm text-gray-300">{user?.firmName} - Welcome, {user?.name}</p>
             </div>
             <Button onClick={logout} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent"><LogOut className="h-4 w-4 mr-2" />Logout</Button>
@@ -471,3 +468,4 @@ export function AdminDashboard() {
     </div>
   )
 }
+

@@ -8,7 +8,7 @@ interface User {
   id: string;
   name: string;
   email: string;
-  role: "masterAdmin" | "distributor" | "employee" | "dealer" | "customer";
+  role: "masterAdmin" | "firmAdmin" | "employee" | "customer";
   firmId?: string;
   firmName?: string;
   phone?: string;

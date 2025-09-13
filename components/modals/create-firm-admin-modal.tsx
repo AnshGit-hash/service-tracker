@@ -9,25 +9,25 @@ import { Label } from "@/components/ui/label"
 import { X } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 
-interface CreateDistributorModalProps {
+interface CreateFirmAdminModalProps {
   onClose: () => void
   onSubmit: () => void
 }
 
-export function CreateDistributorModal({ onClose, onSubmit }: CreateDistributorModalProps) {
+export function CreateFirmAdminModal({ onClose, onSubmit }: CreateFirmAdminModalProps) {
   const { toast } = useToast()
   const [formData, setFormData] = useState({
-    // Admin details
     adminName: "",
     adminEmail: "",
     adminPhone: "",
     password: "",
-    // Firm details
     firmName: "",
     firmEmail: "",
     firmPhone: "",
     address: "",
     website: "",
+    // **MODIFIED**: Role is now hardcoded to 'distributor'
+    role: "firmAdmin",
   })
   const [loading, setLoading] = useState(false)
 
@@ -41,9 +41,7 @@ export function CreateDistributorModal({ onClose, onSubmit }: CreateDistributorM
         onClose();
       }
     };
-
     document.addEventListener('keydown', handleKeyDown);
-
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
     };
@@ -54,12 +52,10 @@ export function CreateDistributorModal({ onClose, onSubmit }: CreateDistributorM
     setLoading(true)
 
     try {
-      // We use the public registration route as it handles the logic for creating a user and a firm together.
       const response = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        // The body now contains separate details for the firm and the admin
-        body: JSON.stringify({ ...formData, role: 'distributor' }),
+        body: JSON.stringify(formData),
       })
 
       const data = await response.json();
@@ -67,16 +63,17 @@ export function CreateDistributorModal({ onClose, onSubmit }: CreateDistributorM
       if (response.ok) {
         onSubmit()
         toast({
-          title: "Distributor Created",
-          description: `Distributor account for ${formData.adminName} has been created successfully.`,
+          // **MODIFIED**: Updated success message.
+          title: "Firm Created",
+          description: `Firm account for ${formData.firmName} has been created successfully.`,
         })
       } else {
-        throw new Error(data.error || "Failed to create distributor")
+        throw new Error(data.error || "Failed to create firm")
       }
     } catch (error: any) {
       toast({
         title: "Error",
-        description: error.message || "Failed to create distributor account. Please try again.",
+        description: error.message || "Failed to create firm account. Please try again.",
         variant: "destructive",
       })
     } finally {
@@ -90,8 +87,9 @@ export function CreateDistributorModal({ onClose, onSubmit }: CreateDistributorM
         <CardHeader>
           <div className="flex justify-between items-center">
             <div>
-              <CardTitle className="text-white">Create Distributor</CardTitle>
-              <CardDescription className="text-gray-400">Create a new distributor and their associated firm</CardDescription>
+              {/* **MODIFIED**: Updated modal title. */}
+              <CardTitle className="text-white">Create Firm</CardTitle>
+              <CardDescription className="text-gray-400">Create a new firm and its administrator account</CardDescription>
             </div>
             <Button variant="ghost" size="sm" onClick={onClose} className="text-white hover:bg-gray-700">
               <X className="h-4 w-4" />
@@ -100,9 +98,9 @@ export function CreateDistributorModal({ onClose, onSubmit }: CreateDistributorM
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-6">
-            {/* Firm Details Section */}
             <div>
               <h3 className="text-lg font-medium text-white mb-4">Firm Details</h3>
+              {/* **REMOVED**: The RadioGroup for selecting firm type has been removed. */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="firmName" className="text-white">Firm Name *</Label>
@@ -127,17 +125,16 @@ export function CreateDistributorModal({ onClose, onSubmit }: CreateDistributorM
               </div>
             </div>
 
-            {/* Admin Account Details Section */}
             <div>
               <h3 className="text-lg font-medium text-white mb-4">Admin Account Details</h3>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <Label htmlFor="adminName" className="text-white">Distributor Name *</Label>
+                  <Label htmlFor="adminName" className="text-white">Admin Name *</Label>
                   <Input id="adminName" value={formData.adminName} onChange={(e) => handleInputChange("adminName", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="adminUsername" className="text-white">Admin Username *</Label>
-                  <Input id="adminUsername" type="text" value={formData.adminEmail} onChange={(e) => handleInputChange("adminEmail", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
+                  <Label htmlFor="adminEmail" className="text-white">Admin Email *</Label>
+                  <Input id="adminEmail" type="email" value={formData.adminEmail} onChange={(e) => handleInputChange("adminEmail", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="adminPhone" className="text-white">Admin Phone *</Label>
@@ -153,7 +150,7 @@ export function CreateDistributorModal({ onClose, onSubmit }: CreateDistributorM
             <div className="flex justify-end space-x-4 pt-4">
               <Button type="button" variant="outline" onClick={onClose} className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">Cancel</Button>
               <Button type="submit" disabled={loading} className="bg-red-600 hover:bg-red-700">
-                {loading ? "Creating..." : "Create Distributor"}
+                {loading ? "Creating..." : "Create Firm"}
               </Button>
             </div>
           </form>
