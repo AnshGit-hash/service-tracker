@@ -39,6 +39,7 @@ interface ServicedItem {
   purchaseDate: string;
   inWarranty: boolean;
   serviceCharge: number;
+  status: ServiceStatus;
 }
 
 interface ServicedProduct {
@@ -119,12 +120,11 @@ const ImageViewer = ({ src, onClose }: { src: string, onClose: () => void }) => 
 
 export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDetails }: ServiceDetailsModalProps) {
   const { user } = useAuth();
-  const [selectedStatus, setSelectedStatus] = useState<ServiceStatus>(service.status)
-  const [showImageViewer, setShowImageViewer] = useState(false)
-  const [showDetailsModal, setShowDetailsModal] = useState(false)
+  const [showImageViewer, setShowImageViewer] = useState(false);
+  const [showDetailsModal, setShowDetailsModal] = useState<{ item: ServicedItem, newStatus: ServiceStatus } | null>(null);
   const [editingStatusUpdate, setEditingStatusUpdate] = useState<StatusUpdate | null>(null);
 
-  const currentStatusInfo = statusOptions.find((s) => s.value === service.status)
+  const currentStatusInfo = statusOptions.find((s) => s.value === service.status);
   const companyId = service.servicedProducts?.[0]?.companyId || null;
 
   const sortedStatusUpdates = useMemo(() => {
@@ -148,19 +148,8 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
           <CardContent className="space-y-6">
             <div className="bg-gray-700 p-4 rounded-lg">
               <div className="flex items-center justify-between mb-4">
-                <h3 className="text-lg font-medium text-white">Current Status</h3>
+                <h3 className="text-lg font-medium text-white">Overall Status</h3>
                 <Badge className={`${currentStatusInfo?.color} text-white`}>{currentStatusInfo?.label}</Badge>
-              </div>
-              <div className="flex items-center gap-4">
-                <div className="flex-1">
-                  <Select value={selectedStatus} onValueChange={(value: ServiceStatus) => setSelectedStatus(value)} >
-                    <SelectTrigger className="bg-gray-600 border-gray-500 text-white"><SelectValue /></SelectTrigger>
-                    <SelectContent className="bg-gray-800 border-gray-600 text-white">
-                      {statusOptions.map((status) => (<SelectItem key={status.value} value={status.value}>{status.label}</SelectItem>))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <Button onClick={() => setShowDetailsModal(true)} className="bg-red-600 hover:bg-red-700" disabled={selectedStatus === service.status}>Update Status</Button>
               </div>
             </div>
 
@@ -185,33 +174,49 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                     <p className="font-semibold text-white">{product.productName} - {product.model}</p>
                     <p className="text-sm text-gray-400 mb-3">{product.companyName} (Qty: {product.quantity})</p>
 
-                    {product.items.map((item, itemIndex) => (
-                      <div key={itemIndex} className="space-y-2 border-t border-gray-600 pt-3 mt-3">
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-x-4 gap-y-2 text-sm">
-                          <div>
-                            <p className="text-gray-400">Serial Number</p>
-                            <Badge variant="outline" className="text-gray-300 border-gray-500">{item.serialNumber || 'N/A'}</Badge>
+                    {product.items.map((item, itemIndex) => {
+                      const itemStatusInfo = statusOptions.find(s => s.value === item.status);
+                      return (
+                        <div key={itemIndex} className="space-y-2 border-t border-gray-600 pt-3 mt-3">
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-x-4 gap-y-2 text-sm">
+                            <div>
+                              <p className="text-gray-400">Serial Number</p>
+                              <Badge variant="outline" className="text-gray-300 border-gray-500">{item.serialNumber || 'N/A'}</Badge>
+                            </div>
+                            <div>
+                              <p className="text-gray-400">Item Status</p>
+                              <Badge className={`${itemStatusInfo?.color} text-white`}>{itemStatusInfo?.label}</Badge>
+                            </div>
+                            <div>
+                              <p className="text-gray-400">Warranty</p>
+                              <Badge variant={item.inWarranty ? "default" : "secondary"}>{item.inWarranty ? "In Warranty" : "Out of Warranty"}</Badge>
+                            </div>
                           </div>
-                          <div>
-                            <p className="text-gray-400">Purchase Date</p>
-                            <p className="font-medium text-white">{item.purchaseDate ? new Date(item.purchaseDate).toLocaleDateString() : 'N/A'}</p>
+                          <div className="flex items-start gap-2 text-gray-300 leading-relaxed pt-2">
+                            <AlertCircle className="h-4 w-4 text-red-500 mt-1 flex-shrink-0" />
+                            <p>{item.problemDescription || 'No description provided.'}</p>
                           </div>
-                          <div>
-                            <p className="text-gray-400">Warranty</p>
-                            <Badge variant={item.inWarranty ? "default" : "secondary"}>{item.inWarranty ? "In Warranty" : "Out of Warranty"}</Badge>
+                          {item.serviceCharge > 0 && (
+                            <div className="flex items-center gap-2 text-yellow-400 pt-2">
+                              <p className="font-semibold">Item Service Charge: Rs. {item.serviceCharge.toFixed(2)}</p>
+                            </div>
+                          )}
+                          <div className="flex items-center gap-4 pt-2">
+                            <div className="flex-1">
+                              <Select
+                                value={item.status}
+                                onValueChange={(value: ServiceStatus) => setShowDetailsModal({ item, newStatus: value })}
+                              >
+                                <SelectTrigger className="bg-gray-600 border-gray-500 text-white"><SelectValue /></SelectTrigger>
+                                <SelectContent className="bg-gray-800 border-gray-600 text-white">
+                                  {statusOptions.map((status) => (<SelectItem key={status.value} value={status.value}>{status.label}</SelectItem>))}
+                                </SelectContent>
+                              </Select>
+                            </div>
                           </div>
                         </div>
-                        <div className="flex items-start gap-2 text-gray-300 leading-relaxed pt-2">
-                          <AlertCircle className="h-4 w-4 text-red-500 mt-1 flex-shrink-0" />
-                          <p>{item.problemDescription || 'No description provided.'}</p>
-                        </div>
-                        {item.serviceCharge > 0 && (
-                          <div className="flex items-center gap-2 text-yellow-400 pt-2">
-                            <p className="font-semibold">Item Service Charge: Rs. {item.serviceCharge.toFixed(2)}</p>
-                          </div>
-                        )}
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 ))}
               </div>
@@ -223,7 +228,6 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                 {service.overallServiceCharge && service.overallServiceCharge > 0 && (<div className="flex items-center gap-2 text-gray-300"><FileText className="h-4 w-4 text-red-500" /><div><p className="text-sm text-gray-400">Overall Service Charge</p><p className="font-medium">Rs. {service.overallServiceCharge.toFixed(2)}</p></div></div>)}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                   {service.billImage && (<Button asChild variant="outline" className="border-gray-600 text-white hover:bg-gray-600 bg-transparent w-full"><a href={service.billImage} target="_blank" rel="noopener noreferrer"><FileImage className="h-4 w-4 mr-2" />View Uploaded Bill</a></Button>)}
-                  {/* --- CHANGE: Add buttons to view slips --- */}
                   {service.rmaSlipUrl && (<Button asChild variant="outline" className="border-gray-600 text-white hover:bg-gray-600 bg-transparent w-full"><a href={service.rmaSlipUrl} target="_blank" rel="noopener noreferrer"><Printer className="h-4 w-4 mr-2" />View RMA Slip</a></Button>)}
                   {service.finalChallanUrl && (<Button asChild variant="outline" className="border-gray-600 text-white hover:bg-gray-600 bg-transparent w-full"><a href={service.finalChallanUrl} target="_blank" rel="noopener noreferrer"><Printer className="h-4 w-4 mr-2" />View Final Challan</a></Button>)}
                 </div>
@@ -264,20 +268,16 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                         <div className="text-xs text-gray-400 mt-2 space-y-1">
                           {update.details.changes && typeof update.details.changes === 'object' ? (
                             Object.entries(update.details.changes).map(([key, value]: [string, any], i: number) => {
-                              // Attempt to get a descriptive name, falling back to formatting the object key
                               const displayName = value?.name || key.replace(/([A-Z])/g, ' $1').replace(/^./, str => str.toUpperCase());
-
                               return (
                                 <p key={i}>
                                   <strong className="text-gray-300">{displayName}: </strong>
                                   {value?.from !== undefined ? (
-                                    // Handles changes like { from: 'old', to: 'new' }
                                     <>
                                       <span className="text-red-400 line-through"> {String(value.from)} </span> →
                                       <span className="text-green-400"> {String(value.to)}</span>
                                     </>
                                   ) : (
-                                    // Handles both direct arrays and objects with a 'changes' array property safely
                                     <span className="text-gray-300">
                                       {(Array.isArray(value) ? value : value?.changes || []).join(', ')}
                                     </span>
@@ -304,12 +304,21 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
       </div>
       {showImageViewer && service.billImage && (<ImageViewer src={service.billImage} onClose={() => setShowImageViewer(false)} />)}
       {showDetailsModal && (
-        <StatusUpdateDetailsModal serviceId={service.id} newStatus={selectedStatus} onClose={() => setShowDetailsModal(false)} companyId={companyId}
-          onSubmit={() => { setShowDetailsModal(false); onStatusUpdate(); }}
+        <StatusUpdateDetailsModal
+          serviceId={service.id}
+          serialNumber={showDetailsModal.item.serialNumber}
+          newStatus={showDetailsModal.newStatus}
+          onClose={() => setShowDetailsModal(null)}
+          companyId={companyId}
+          onSubmit={() => { setShowDetailsModal(null); onStatusUpdate(); }}
         />
       )}
       {editingStatusUpdate && (
-        <EditStatusUpdateModal companyId={companyId} serviceId={service.id} statusUpdate={editingStatusUpdate} onClose={() => setEditingStatusUpdate(null)}
+        <EditStatusUpdateModal
+          companyId={companyId}
+          serviceId={service.id}
+          statusUpdate={editingStatusUpdate}
+          onClose={() => setEditingStatusUpdate(null)}
           onSubmit={() => { setEditingStatusUpdate(null); onStatusUpdate(); }}
         />
       )}

@@ -31,6 +31,7 @@ interface ServiceRequest {
 interface StatusUpdateDetailsModalProps {
     companyId: string | null;
     serviceId: string;
+    serialNumber: string;
     newStatus: ServiceStatus;
     onClose: () => void;
     onSubmit: () => void;
@@ -51,17 +52,16 @@ const primaryFields: Partial<Record<ServiceStatus, string[]>> = {
 };
 
 
-export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onClose, onSubmit }: StatusUpdateDetailsModalProps) {
+export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, newStatus, onClose, onSubmit }: StatusUpdateDetailsModalProps) {
     const { toast } = useToast();
     const [details, setDetails] = useState<Record<string, any>>({});
     const [loading, setLoading] = useState(false);
     const [customFields, setCustomFields] = useState<{ key: string, value: string }[]>([]);
     const [suggestions, setSuggestions] = useState<Record<string, string[]>>({});
     const [visibleDefaultFields, setVisibleDefaultFields] = useState<string[]>([]);
-    const [serviceRequest, setServiceRequest] = useState<ServiceRequest | null>(null);
     const [initialLoading, setInitialLoading] = useState(true);
     const [parts, setParts] = useState<{ name: string, cost: string }[]>([{ name: '', cost: '' }]);
-    const [replacements, setReplacements] = useState<Record<string, string>>({});
+    const [replacements, setReplacements] = useState<Record<string, string>>({ [serialNumber]: '' });
     const [rejectionReason, setRejectionReason] = useState("");
     const [handoverNotes, setHandoverNotes] = useState("");
     const [closedAction, setClosedAction] = useState<'repaired' | 'replaced'>('repaired');
@@ -72,19 +72,6 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
             let initialFields: string[] = [];
             let fetchedSuggestions = false;
 
-            // Fetch service request details if the status is 'same_day_replacement' OR 'closed'
-            // as the 'replaced' option under 'closed' needs the serial numbers.
-            if (newStatus === 'same_day_replacement' || newStatus === 'closed') {
-                try {
-                    const response = await fetch(`/api/employee/service-requests/${serviceId}`);
-                    if (!response.ok) throw new Error("Failed to load service request details.");
-                    const data = await response.json();
-                    setServiceRequest(data);
-                } catch (error) {
-                    console.error(error);
-                    toast({ title: "Error", description: "Could not load request details for replacement.", variant: "destructive" });
-                }
-            }
 
             if (companyId) {
                 try {
@@ -184,14 +171,10 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
                 finalDetails.partsAndServices = parts.filter(p => p.name && p.cost);
                 finalDetails.totalAmount = totalAmount;
             } else { // 'replaced'
-                finalDetails.replacements = Object.entries(replacements)
-                    .filter(([_, newSn]) => newSn.trim() !== "")
-                    .map(([oldSn, newSn]) => ({ oldSerial: oldSn, newSerial: newSn }));
+                finalDetails.replacements = [{ oldSerial: serialNumber, newSerial: replacements[serialNumber] }];
             }
         } else if (newStatus === 'same_day_replacement') {
-            finalDetails.replacements = Object.entries(replacements)
-                .filter(([_, newSn]) => newSn.trim() !== "")
-                .map(([oldSn, newSn]) => ({ oldSerial: oldSn, newSerial: newSn }));
+            finalDetails.replacements = [{ oldSerial: serialNumber, newSerial: replacements[serialNumber] }];
         } else if (newStatus === 'rejected_for_service') {
             finalDetails.reason = rejectionReason;
         }
@@ -201,7 +184,7 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
         });
 
         try {
-            const response = await fetch(`/api/employee/service-requests/${serviceId}`, {
+            const response = await fetch(`/api/employee/service-requests/${serviceId}/items/${serialNumber}/status`, {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ status: newStatus, details: finalDetails }),
@@ -290,13 +273,10 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
                             <>
                                 <Separator className="bg-gray-600" />
                                 <Label className="text-white font-semibold">Enter New Serial Number for Each Replaced Item</Label>
-                                {serviceRequest?.servicedProducts.flatMap(p => p.items).map((item, index) => (
-                                    <div key={index} className="space-y-2">
-                                        <Label className="text-xs text-gray-400">Old Serial No: <span className="font-mono text-gray-300">{item.serialNumber}</span></Label>
-                                        <Input onChange={(e) => handleReplacementChange(item.serialNumber, e.target.value)} placeholder="Enter new serial number" className="bg-gray-700 border-gray-600" required />
-                                    </div>
-                                ))}
-                                {!serviceRequest && <p className="text-sm text-yellow-400">Loading product details...</p>}
+                                <div className="space-y-2">
+                                    <Label className="text-xs text-gray-400">Old Serial No: <span className="font-mono text-gray-300">{serialNumber}</span></Label>
+                                    <Input value={replacements[serialNumber]} onChange={(e) => handleReplacementChange(serialNumber, e.target.value)} placeholder="Enter new serial number" className="bg-gray-700 border-gray-600" required />
+                                </div>
                             </>
                         )}
                     </div>
@@ -305,12 +285,10 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, newStatus, onCl
                 return (
                     <div className="space-y-4">
                         <Label className="text-white font-semibold">Enter New Serial Number for Each Replaced Item</Label>
-                        {serviceRequest?.servicedProducts.flatMap(p => p.items).map((item, index) => (
-                            <div key={index} className="space-y-2">
-                                <Label className="text-xs text-gray-400">Old Serial No: <span className="font-mono text-gray-300">{item.serialNumber}</span></Label>
-                                <Input onChange={(e) => handleReplacementChange(item.serialNumber, e.target.value)} placeholder="Enter new serial number" className="bg-gray-700 border-gray-600" required />
-                            </div>
-                        ))}
+                        <div className="space-y-2">
+                            <Label className="text-xs text-gray-400">Old Serial No: <span className="font-mono text-gray-300">{serialNumber}</span></Label>
+                            <Input value={replacements[serialNumber]} onChange={(e) => handleReplacementChange(serialNumber, e.target.value)} placeholder="Enter new serial number" className="bg-gray-700 border-gray-600" required />
+                        </div>
                     </div>
                 );
             case 'rejected_for_service':

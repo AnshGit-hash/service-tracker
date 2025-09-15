@@ -97,7 +97,7 @@ export function EditStatusUpdateModal({ companyId, serviceId, statusUpdate, onCl
             }
 
             // Separate any other details into custom fields
-            const primaryKeys = ['handoverNotes', 'partsAndServices', 'serviceCharge', 'totalAmount', 'replacements', 'reason', 'from', 'to', 'notes', 'address', 'engineerName', 'billDetails', 'finalEstimate'];
+            const primaryKeys = ['handoverNotes', 'partsAndServices', 'serviceCharge', 'totalAmount', 'replacements', 'reason', 'from', 'to', 'notes', 'address', 'engineerName', 'billDetails', 'finalEstimate', 'item'];
             const customDetails = Object.entries(existingDetails)
                 .filter(([key]) => !primaryKeys.includes(key))
                 .map(([key, value]) => ({ key, value: String(value) }));
@@ -181,6 +181,7 @@ export function EditStatusUpdateModal({ companyId, serviceId, statusUpdate, onCl
 
         if (statusUpdate.details.from) finalDetails.from = statusUpdate.details.from;
         if (statusUpdate.details.to) finalDetails.to = statusUpdate.details.to;
+        if (statusUpdate.details.item) finalDetails.item = statusUpdate.details.item;
 
         try {
             const response = await fetch(`/api/employee/service-requests/${serviceId}/status/${statusUpdate.id}`, {

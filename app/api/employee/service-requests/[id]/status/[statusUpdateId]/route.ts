@@ -1,7 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
-// Assuming a new service function `editStatusUpdateDetails` is created in serviceRequest.service.ts
-// import { editStatusUpdateDetails } from "@/lib/services/serviceRequest.service"; 
+import { editStatusUpdateDetails } from "@/lib/services/serviceRequest.service"; 
 import { DecodedToken } from "@/lib/models/user.model";
 
 const putHandler = async (request: NextRequest, token: DecodedToken, { params }: { params: { id: string, statusUpdateId: string } }) => {
@@ -12,8 +11,7 @@ const putHandler = async (request: NextRequest, token: DecodedToken, { params }:
         const { id, statusUpdateId } = params;
         const { details } = await request.json();
         
-        // This logic would now be inside the `editStatusUpdateDetails` service function
-        // await editStatusUpdateDetails(id, statusUpdateId, token.firmId, token.id, details);
+        await editStatusUpdateDetails(id, statusUpdateId, token.firmId, token.id, details);
 
         return NextResponse.json({ message: "Status update edited successfully." });
     } catch (err) {

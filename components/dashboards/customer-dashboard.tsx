@@ -16,6 +16,7 @@ interface ServicedItem {
     problemDescription: string;
     purchaseDate: string;
     inWarranty: boolean;
+    status: ServiceStatus;
 }
 
 interface ServicedProduct {

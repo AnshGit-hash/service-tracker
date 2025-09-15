@@ -1,8 +1,49 @@
 import { connectToDatabase } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
-import { type ServiceRequest, type ServiceStatus, type StatusUpdate, type ServicedProduct } from "@/lib/models/serviceRequest.model";
+import { type ServiceRequest, type ServiceStatus, type StatusUpdate, type ServicedProduct, type ServicedItem } from "@/lib/models/serviceRequest.model";
 import { generateRmaSlip, generateDeliveryChallan, regeneratePdfsForRequest } from "@/lib/pdf-utils";
 import { sendWhatsAppMessage } from "@/lib/whatsapp-utils";
+
+/**
+ * Calculates the overall status of a service request based on the statuses of its items.
+ * @param servicedProducts - The array of serviced products in the request.
+ * @returns The calculated overall status.
+ */
+function calculateOverallStatus(servicedProducts: ServicedProduct[]): ServiceStatus {
+    const allItems = servicedProducts.flatMap(p => p.items);
+    if (allItems.length === 0) {
+        return 'in_for_service'; // Default status for an empty request
+    }
+
+    const statuses = allItems.map(item => item.status);
+
+    // --- Rule 1: Check for the Terminal Condition ---
+    // If ALL items are in a terminal state, the overall request is 'closed'.
+    const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
+    if (statuses.every(s => terminalStatuses.includes(s))) {
+        return 'closed';
+    }
+
+    // --- Rule 2: Check for Status Precedence ---
+    // This array defines the hierarchy from highest precedence to lowest.
+    // The function will return the first status it finds from this list.
+    const precedenceOrder: ServiceStatus[] = [
+        'in_house_repair',
+        'gone_for_service',
+    ];
+
+    for (const status of precedenceOrder) {
+        if (statuses.includes(status)) {
+            // As soon as we find the highest-ranking status present, we return it.
+            return status;
+        }
+    }
+
+    // --- Rule 3: Default Fallback Status ---
+    // If the request isn't closed and contains no higher-precedence statuses,
+    // the overall status is 'in_for_service' (as long as it's not closed).
+    return 'in_for_service';
+}
 
 /**
  * Creates a new service request, generates the RMA slip, and sends a notification.
@@ -30,7 +71,7 @@ export async function createServiceRequest(
     if (!firmDetails || !contactDetails || !userDetails) {
         throw new Error("Could not find firm, contact, or user details to process the request.");
     }
-    
+
     const rmaCode = `${new Date().getFullYear()}-${new ObjectId().toString().slice(-6).toUpperCase()}`;
 
     const newServiceRequest: Omit<ServiceRequest, '_id'> = {
@@ -59,6 +100,7 @@ export async function createServiceRequest(
                 purchaseDate: item.purchaseDate ? new Date(item.purchaseDate) : null,
                 inWarranty: item.inWarranty,
                 serviceCharge: item.serviceCharge || 0,
+                status: 'in_for_service', // Initial status for each item
             })),
         })),
         statusUpdates: [{
@@ -69,34 +111,154 @@ export async function createServiceRequest(
             details: { notes: 'Service request created.' }
         }],
     };
-    
+
     const rmaSlipUrl = await generateRmaSlip(db, firmDetails, contactDetails, newServiceRequest, userDetails.name);
 
     const finalRequestDoc = { ...newServiceRequest, rmaSlipUrl };
     const result = await db.collection('serviceRequests').insertOne(finalRequestDoc as any);
 
     try {
-        if (contactDetails.phone && rmaSlipUrl) {
-            await sendWhatsAppMessage({
-                templateName: "rma_generation",
-                language: "en",
-                phoneNumber: contactDetails.phone,
-                customer_name: contactDetails.name,
-                components: [
-                    { type: "header", parameters: [{ type: "document", document: { link: rmaSlipUrl } }] },
-                    { type: "body", parameters: [
-                        { type: "text", text: contactDetails.name },
-                        { type: "text", text: firmDetails.name },
-                        { type: "text", text: rmaCode }
-                    ]}
-                ]
-            });
-        }
+        // if (contactDetails.phone && rmaSlipUrl) {
+        //     await sendWhatsAppMessage({
+        //         templateName: "rma_generation",
+        //         language: "en",
+        //         phoneNumber: contactDetails.phone,
+        //         customer_name: contactDetails.name,
+        //         components: [
+        //             { type: "header", parameters: [{ type: "document", document: { link: rmaSlipUrl } }] },
+        //             { type: "body", parameters: [
+        //                 { type: "text", text: contactDetails.name },
+        //                 { type: "text", text: firmDetails.name },
+        //                 { type: "text", text: rmaCode }
+        //             ]}
+        //         ]
+        //     });
+        // }
     } catch (notificationError) {
         console.error(`Failed to send WhatsApp notification for RMA ${rmaCode}, but the service request was created successfully. Error:`, notificationError);
     }
 
     return { ...finalRequestDoc, _id: result.insertedId };
+}
+
+/**
+ * Updates the status of a specific item within a service request.
+ */
+export async function updateServiceRequestItemStatus(
+    serviceId: string,
+    serialNumber: string,
+    firmId: string,
+    userId: string,
+    newStatus: ServiceStatus,
+    details: Record<string, any>
+) {
+    const { db } = await connectToDatabase();
+    const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
+
+    const existingRequest = await serviceRequestCollection.findOne({
+        _id: new ObjectId(serviceId),
+        firmId: new ObjectId(firmId)
+    });
+    if (!existingRequest) {
+        throw new Error("Service request not found or access denied.");
+    }
+
+    let itemUpdated = false;
+    const updatedServicedProducts = existingRequest.servicedProducts.map(product => {
+        const updatedItems = product.items.map(item => {
+            if (item.serialNumber === serialNumber) {
+                itemUpdated = true;
+                return { ...item, status: newStatus };
+            }
+            return item;
+        });
+        return { ...product, items: updatedItems };
+    });
+
+    if (!itemUpdated) {
+        throw new Error("Item with the specified serial number not found in this service request.");
+    }
+
+    const overallStatus = calculateOverallStatus(updatedServicedProducts);
+
+    const newLogEntry: StatusUpdate = {
+        _id: new ObjectId(),
+        status: newStatus,
+        updatedAt: new Date(),
+        updatedByUserId: new ObjectId(userId),
+        details: {
+            ...details,
+            item: serialNumber,
+            from: existingRequest.servicedProducts.flatMap(p => p.items).find(i => i.serialNumber === serialNumber)?.status,
+            to: newStatus
+        },
+    };
+
+    const updateOperation: any = {
+        $set: {
+            status: overallStatus,
+            servicedProducts: updatedServicedProducts,
+            updatedAt: new Date()
+        },
+        $push: { statusUpdates: newLogEntry }
+    };
+
+    const contactDetails = await db.collection('contacts').findOne({ _id: existingRequest.contactId });
+
+    const terminalStatuses: ServiceStatus[] = ["closed", "same_day_replacement", "rejected_for_service"];
+    if (terminalStatuses.includes(newStatus)) {
+        const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
+        const userDetails = await db.collection('users').findOne({ _id: new ObjectId(userId) });
+        
+        if (firmDetails && contactDetails && userDetails) {
+            const challanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, { ...existingRequest, status: newStatus, statusUpdates: [...existingRequest.statusUpdates, newLogEntry] }, userDetails.name, [serialNumber]);
+            updateOperation.$set.finalChallanUrl = challanUrl;
+            
+            // if(challanUrl) {
+            //     await sendWhatsAppMessage({
+            //         templateName: "delivery",
+            //         language: "en",
+            //         phoneNumber: contactDetails.phone,
+            //         customer_name: contactDetails.name,
+            //         components: [
+            //             { type: "header", parameters: [{ type: "document", document: { link: challanUrl } }] },
+            //             { type: "body", parameters: [
+            //                 { type: "text", text: contactDetails.name },
+            //                 { type: "text", text: existingRequest.rmaCode }
+            //             ]}
+            //         ]
+            //     });
+            // }
+        }
+    } else {
+        if (contactDetails && contactDetails.phone) {
+            const statusText = updatedServicedProducts.flatMap(product => 
+                product.items.map(item => {
+                    const statusLabel = item.status.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+                    return `- ${product.productName} (${item.serialNumber}): *${statusLabel}*,`;
+                })
+            ).join('');
+            
+            await sendWhatsAppMessage({
+                templateName: "service_request_item_update",
+                language: "en",
+                phoneNumber: contactDetails.phone,
+                customer_name: contactDetails.name,
+                components: [
+                    { type: "body", parameters: [
+                        { type: "text", text: contactDetails.name },
+                        { type: "text", text: existingRequest.rmaCode },
+                        { type: "text", text: statusText }
+                    ]}
+                ]
+            });
+        }
+    }
+
+
+    await serviceRequestCollection.updateOne({ _id: new ObjectId(serviceId) }, updateOperation);
+
+    return true;
 }
 
 /**
@@ -116,7 +278,6 @@ export async function bulkUpdatePdfsForContact(contactId: string, firmId: string
     }).toArray();
 
     const updatePromises = otherRequests.map(async (req) => {
-        // --- FIX: Initialize an empty payload and only add properties if a URL is generated ---
         const updatePayload: { rmaSlipUrl?: string; finalChallanUrl?: string | null } = {};
 
         const newRmaSlipUrl = await regeneratePdfsForRequest(req, db, firmDetails, contactDetails, false);
@@ -132,13 +293,11 @@ export async function bulkUpdatePdfsForContact(contactId: string, firmId: string
             }
         }
 
-        // Only run the update operation if there is something to update
         if (Object.keys(updatePayload).length > 0) {
             return serviceRequestCollection.updateOne({ _id: req._id }, { $set: updatePayload });
         }
     });
 
-    // Filter out any undefined promises before running Promise.all
     await Promise.all(updatePromises.filter(p => p));
     return otherRequests.length;
 }
@@ -250,7 +409,6 @@ export async function getServiceRequestById(serviceId: string, firmId: string): 
     const requests = await db.collection('serviceRequests').aggregate([
         { $match: { _id: new ObjectId(serviceId), firmId: new ObjectId(firmId) } },
         { $limit: 1 },
-        // The rest of the pipeline is identical to getServiceRequestsByFirm
         { $lookup: { from: 'contacts', localField: 'contactId', foreignField: '_id', as: 'requesterInfo' } },
         { $unwind: { path: "$requesterInfo", preserveNullAndEmptyArrays: true } },
         { $lookup: { from: 'users', localField: 'createdByUserId', foreignField: '_id', as: 'creatorDetails' } },
@@ -326,83 +484,6 @@ export async function getServiceRequestById(serviceId: string, firmId: string): 
 }
 
 /**
- * Updates the status of a service request, generates documents, and sends notifications.
- */
-export async function updateServiceRequestStatus(
-    serviceId: string, firmId: string, userId: string, newStatus: ServiceStatus, details: Record<string, any>
-) {
-    const { db } = await connectToDatabase();
-    const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
-
-    const existingRequest = await serviceRequestCollection.findOne({
-        _id: new ObjectId(serviceId),
-        firmId: new ObjectId(firmId)
-    });
-    if (!existingRequest) throw new Error("Service request not found or access denied.");
-
-    const newLogEntry: StatusUpdate = {
-        _id: new ObjectId(),
-        status: newStatus,
-        updatedAt: new Date(),
-        updatedByUserId: new ObjectId(userId),
-        details: { ...details, from: existingRequest.status, to: newStatus },
-    };
-
-    const updateOperation: any = {
-        $set: { status: newStatus, updatedAt: new Date() },
-        $push: { statusUpdates: newLogEntry }
-    };
-    
-    const contactDetails = await db.collection('contacts').findOne({ _id: existingRequest.contactId });
-
-    const terminalStatuses: ServiceStatus[] = ["closed", "same_day_replacement", "rejected_for_service"];
-    if (terminalStatuses.includes(newStatus)) {
-        const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
-        const userDetails = await db.collection('users').findOne({ _id: new ObjectId(userId) });
-        
-        if (firmDetails && contactDetails && userDetails) {
-            const challanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, { ...existingRequest, status: newStatus, statusUpdates: [...existingRequest.statusUpdates, newLogEntry] }, userDetails.name);
-            updateOperation.$set.finalChallanUrl = challanUrl;
-            
-            if(challanUrl) {
-                await sendWhatsAppMessage({
-                    templateName: "delivery",
-                    language: "en",
-                    phoneNumber: contactDetails.phone,
-                    customer_name: contactDetails.name,
-                    components: [
-                        { type: "header", parameters: [{ type: "document", document: { link: challanUrl } }] },
-                        { type: "body", parameters: [
-                            { type: "text", text: contactDetails.name },
-                            { type: "text", text: existingRequest.rmaCode }
-                        ]}
-                    ]
-                });
-            }
-        }
-    } else {
-        if (contactDetails && contactDetails.phone) {
-            await sendWhatsAppMessage({
-                templateName: "service_request_update",
-                language: "en",
-                phoneNumber: contactDetails.phone,
-                customer_name: contactDetails.name,
-                components: [
-                    { type: "body", parameters: [
-                        { type: "text", text: contactDetails.name },
-                        { type: "text", text: existingRequest.rmaCode },
-                        { type: "text", text: newStatus.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()) }
-                    ]}
-                ]
-            });
-        }
-    }
-
-    await serviceRequestCollection.updateOne({ _id: new ObjectId(serviceId) }, updateOperation);
-    return true;
-}
-
-/**
  * Updates the informational details of a service request and regenerates the RMA slip.
  */
 export async function updateServiceRequestInfo(
@@ -448,10 +529,10 @@ export async function updateServiceRequestInfo(
             contactId: new ObjectId(contactId),
             billReferenceNo,
             overallServiceCharge: Number(overallServiceCharge) || 0,
-            servicedProducts: servicedProducts.map((p: ServicedProduct) => ({
-                ...p,
-                productId: new ObjectId(p.productId),
-                companyId: new ObjectId(p.companyId),
+            servicedProducts: servicedProducts.map((product: ServicedProduct) => ({
+                ...product,
+                productId: new ObjectId(product.productId),
+                companyId: new ObjectId(product.companyId),
             })),
             rmaSlipUrl: newRmaSlipUrl,
             updatedAt: new Date(),
@@ -539,11 +620,13 @@ export async function regeneratePdfs(serviceId: string, firmId: string): Promise
     
     let newFinalChallanUrl = request.finalChallanUrl;
     const terminalStatuses = ["closed", "rejected_for_service", "same_day_replacement"];
-    if (terminalStatuses.includes(request.status)) {
-        const lastUpdate = request.statusUpdates.find(upd => upd.status === request.status);
+    const itemsWithTerminalStatus = request.servicedProducts.flatMap(p => p.items).filter(i => terminalStatuses.includes(i.status));
+    
+    if (itemsWithTerminalStatus.length > 0) {
+        const lastUpdate = request.statusUpdates.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())[0];
         if (lastUpdate) {
             const updaterDetails = await db.collection('users').findOne({ _id: lastUpdate.updatedByUserId });
-            newFinalChallanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, request, updaterDetails?.name || 'N/A');
+            newFinalChallanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, request, updaterDetails?.name || 'N/A', itemsWithTerminalStatus.map(i => i.serialNumber));
         }
     }
     
@@ -554,4 +637,3 @@ export async function regeneratePdfs(serviceId: string, firmId: string): Promise
     
     return true;
 }
-

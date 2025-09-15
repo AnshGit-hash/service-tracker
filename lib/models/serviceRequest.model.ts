@@ -1,13 +1,13 @@
 import { ObjectId } from "mongodb";
 
 // Defines the possible statuses for a service request
-export type ServiceStatus = 
-    | "in_for_service" 
-    | "gone_for_service" 
-    | "in_house_repair" 
-    | "same_day_replacement" 
-    | "back_from_service" 
-    | "rejected_for_service" 
+export type ServiceStatus =
+    | "in_for_service"
+    | "gone_for_service"
+    | "in_house_repair"
+    | "same_day_replacement"
+    | "back_from_service"
+    | "rejected_for_service"
     | "closed";
 
 // Represents a single physical item within a serviced product group
@@ -17,6 +17,7 @@ export interface ServicedItem {
     purchaseDate: Date | null;
     inWarranty: boolean;
     serviceCharge: number;
+    status: ServiceStatus; // New status field for each item
 }
 
 // Represents a group of identical products being serviced

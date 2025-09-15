@@ -69,7 +69,6 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
   const [isCreatingNewContact, setIsCreatingNewContact] = useState(false);
   const [servicedProducts, setServicedProducts] = useState<ServicedProduct[]>([]);
   const [billReferenceNo, setBillReferenceNo] = useState("");
-  // --- CHANGE: Add state for the new overall service charge ---
   const [overallServiceCharge, setOverallServiceCharge] = useState("");
   const [billImageUrl, setBillImageUrl] = useState<string | null>(null);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
@@ -107,7 +106,6 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [onClose]);
 
-  // --- CHANGE: Update total calculation to include both item charges and the overall charge ---
   const totalServiceCharge = useMemo(() => {
     const totalItemCharges = servicedProducts.reduce((total, product) => {
       const productTotal = product.items.reduce((itemTotal, item) => itemTotal + item.serviceCharge, 0);
@@ -198,11 +196,11 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
         contactId: finalContact._id,
         servicedProducts: servicedProducts.map(({ clientId, ...rest }) => ({
           ...rest,
-          baseServiceCharge: rest.baseServiceCharge
+          baseServiceCharge: rest.baseServiceCharge,
+          items: rest.items.map(item => ({ ...item, status: 'in_for_service' }))
         })),
         billReferenceNo,
         billImageUrl,
-        // --- CHANGE: Send the new overallServiceCharge in the payload ---
         overallServiceCharge: Number(overallServiceCharge) || 0,
       };
 
@@ -302,7 +300,6 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
                     <Label htmlFor="billReferenceNo" className="text-white">Bill Reference No. (Optional)</Label>
                     <Input id="billReferenceNo" value={billReferenceNo} onChange={(e) => setBillReferenceNo(e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
                   </div>
-                  {/* --- CHANGE: Add input for Overall Service Charge --- */}
                   <div className="space-y-2">
                     <Label htmlFor="overallServiceCharge" className="text-white">Overall Service Charge (Rs.)</Label>
                     <Input id="overallServiceCharge" type="number" value={overallServiceCharge} onChange={(e) => setOverallServiceCharge(e.target.value)} className="bg-gray-700 border-gray-600 text-white" placeholder="e.g., 150" />
@@ -319,7 +316,6 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
                       <Input id="billImage" type="file" accept="image/*" onChange={handleFileChange} className="hidden" />
                     </div>
                   </div>
-                  {/* --- CHANGE: Display Grand Total --- */}
                   <div className="md:col-span-2 text-right">
                     <p className="text-sm text-gray-400">Grand Total (Items + Overall)</p>
                     <p className="text-2xl font-bold text-white">Rs. {totalServiceCharge.toFixed(2)}</p>
