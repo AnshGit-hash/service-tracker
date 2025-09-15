@@ -9,17 +9,41 @@ import { ServiceRequest } from "@/lib/models/serviceRequest.model";
 const minioClient = new Minio.Client({
     endPoint: process.env.MINIO_ENDPOINT || '127.0.0.1',
     port: parseInt(process.env.MINIO_PORT || '9000', 10),
-    useSSL: process.env.MINIO_USE_SSL === 'false',
+    useSSL: process.env.MINIO_USE_SSL === 'true',
     accessKey: process.env.MINIO_ACCESS_KEY || 'smartcare',
     secretKey: process.env.MINIO_SECRET_KEY || 'Dksgkp@#135@#'
 });
 
+const BUCKET_NAME = 'smart-care';
+// Use an environment variable for the public URL for flexibility
+const MINIO_PUBLIC_URL = process.env.MINIO_PUBLIC_URL || `https://storage.ansh.ltd`;
+
 async function uploadPdfToMinio(buffer: Buffer, type: 'slips' | 'delivery-challans', rmaCode: string): Promise<string> {
-    const bucketName = 'smart-care';
     const objectName = `${type}/${rmaCode}.pdf`;
-    await minioClient.putObject(bucketName, objectName, buffer, buffer.length, { 'Content-Type': 'application/pdf' });
-    return `https://storage.ansh.ltd/${bucketName}/${objectName}`;
+    await minioClient.putObject(BUCKET_NAME, objectName, buffer, buffer.length, { 'Content-Type': 'application/pdf' });
+    // Construct the URL based on the environment variable
+    return `${MINIO_PUBLIC_URL}/${BUCKET_NAME}/${objectName}`;
 }
+
+/**
+ * Deletes a PDF from MinIO storage based on its rmaCode and type.
+ * @param type - The folder/category of the file ('slips' or 'delivery-challans').
+ * @param rmaCode - The RMA code of the service request.
+ */
+export async function deletePdfFromMinio(type: 'slips' | 'delivery-challans', rmaCode: string): Promise<void> {
+    if (!rmaCode || !type) return;
+
+    try {
+        const objectName = `${type}/${rmaCode}.pdf`;
+        await minioClient.removeObject(BUCKET_NAME, objectName);
+        console.log(`Successfully deleted ${objectName} from MinIO.`);
+    } catch (error) {
+        console.error(`Failed to delete file ${type}/${rmaCode}.pdf from MinIO:`, error);
+        // We will log the error but not re-throw it to prevent the entire
+        // service request deletion from failing if a PDF is already gone.
+    }
+}
+
 
 const statusOptions = [
     { value: "closed", label: "Closed" },

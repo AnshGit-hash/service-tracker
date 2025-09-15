@@ -16,6 +16,7 @@ interface ServicedItem {
     purchaseDate: string;
     inWarranty: boolean;
     serviceCharge: number;
+    status: ServiceStatus; // Added the missing status property
 }
 
 interface ServicedProduct {
@@ -85,21 +86,20 @@ export function StatusGroupModal({ statusLabel, requests, onClose, onViewDetails
     }, [onClose]);
 
     const handleExportXlsx = () => {
-        // --- CHANGE: Updated headers for export ---
         const headers = [
-            "RMA Code", "Status", "Requester Type", "Requester Name", "Requester Phone",
+            "RMA Code", "Overall Status", "Item Status", "Requester Type", "Requester Name", "Requester Phone",
             "Product Name", "Model", "Serial Number", "Problem", "Purchase Date", "In Warranty",
             "Item Service Charge", "Overall Service Charge",
             "Created Date", "Last Updated", "Bill Reference No.",
             "RMA Slip URL", "Final Challan URL"
         ];
 
-        // --- CHANGE: Updated rows for export ---
         const rows = requests.flatMap(req =>
             req.servicedProducts.flatMap(p =>
                 p.items.map(item => ({
                     "RMA Code": req.rmaCode,
-                    "Status": req.status,
+                    "Overall Status": req.status,
+                    "Item Status": item.status, // Added item status to the export
                     "Requester Type": req.requesterInfo.type,
                     "Requester Name": req.requesterInfo.name || 'N/A',
                     "Requester Phone": req.requesterInfo.phone || 'N/A',
@@ -123,9 +123,8 @@ export function StatusGroupModal({ statusLabel, requests, onClose, onViewDetails
         const workbook = XLSX.utils.book_new();
         const worksheet = XLSX.utils.json_to_sheet(rows, { header: headers });
 
-        // --- CHANGE: Updated column widths for export ---
         worksheet['!cols'] = [
-            { wch: 15 }, { wch: 20 }, { wch: 15 }, { wch: 25 }, { wch: 15 },
+            { wch: 15 }, { wch: 20 }, { wch: 20 }, { wch: 15 }, { wch: 25 }, { wch: 15 },
             { wch: 30 }, { wch: 25 }, { wch: 25 }, { wch: 40 }, { wch: 15 }, { wch: 12 },
             { wch: 18 }, { wch: 20 }, { wch: 20 }, { wch: 20 }, { wch: 20 },
             { wch: 50 }, { wch: 50 }

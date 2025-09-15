@@ -1,11 +1,9 @@
-// /components/dashboards/firm-admin-dashboard.tsx
-
 "use client"
 
 import { useState, useEffect, useMemo } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Users, Package, Building2, Edit, Search, Eye, FileText, Printer, Download, X, RefreshCw } from "lucide-react"
+import { Plus, LogOut, Users, Package, Building2, Edit, Search, Eye, FileText, Printer, Download, X, RefreshCw, Trash2, ShieldAlert } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Input } from "@/components/ui/input"
@@ -23,6 +21,16 @@ import { ServiceDetailsModal } from "@/components/modals/service-details-modal"
 import { Badge } from "@/components/ui/badge"
 import * as XLSX from "xlsx";
 import { useToast } from "@/hooks/use-toast"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 
 
 // --- Interfaces ---
@@ -32,7 +40,7 @@ interface Company { id: string; name: string; address: string; contact: string; 
 interface FirmDetails { name: string; address: string; email: string; type: string; phone: string; }
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
 interface StatusUpdate { id: string; status: string; updatedAt: string; updatedBy: string; details: Record<string, any>; editedAt?: string; editedBy?: string; }
-interface ServicedItem { serialNumber: string; problemDescription: string; purchaseDate: string; inWarranty: boolean; serviceCharge: number; }
+interface ServicedItem { serialNumber: string; problemDescription: string; purchaseDate: string; inWarranty: boolean; serviceCharge: number; status: ServiceStatus; }
 interface ServicedProduct { productId: string; productName: string; model: string; companyId: string; companyName: string; quantity: number; items: ServicedItem[]; }
 interface ServiceRequest {
   id: string;
@@ -56,6 +64,13 @@ interface ServiceRequest {
   overallServiceCharge?: number;
   rmaSlipUrl?: string | null;
   finalChallanUrl?: string | null;
+}
+interface DeletionLog {
+  id: string;
+  rmaCode: string;
+  requesterName: string;
+  deletedAt: string;
+  deletedBy: string;
 }
 
 const statusLabels: Record<ServiceStatus, string> = { in_for_service: "In for Service", gone_for_service: "Gone for Service", in_house_repair: "In House Repair", same_day_replacement: "Same Day Replacement", back_from_service: "Back from Service", rejected_for_service: "Rejected for Service", closed: "Closed", };
@@ -99,6 +114,8 @@ export function FirmAdminDashboard() {
   const [products, setProducts] = useState<Product[]>([]);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>([]);
+  const [deletionLogs, setDeletionLogs] = useState<DeletionLog[]>([]);
+
 
   const [requestSearchTerm, setRequestSearchTerm] = useState("");
   const [productSearchTerm, setProductSearchTerm] = useState("");
@@ -114,6 +131,8 @@ export function FirmAdminDashboard() {
   const [editingCompany, setEditingCompany] = useState<Company | null>(null);
   const [editingService, setEditingService] = useState<ServiceRequest | null>(null);
   const [viewingService, setViewingService] = useState<ServiceRequest | null>(null);
+  const [requestToDelete, setRequestToDelete] = useState<ServiceRequest | null>(null);
+
 
   const [printSelectionRequest, setPrintSelectionRequest] = useState<ServiceRequest | null>(null);
   const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
@@ -126,6 +145,7 @@ export function FirmAdminDashboard() {
       fetchCompanies();
       fetchServiceRequests();
       fetchFirmDetails();
+      fetchDeletionLogs();
     }
   }, [user]);
 
@@ -184,6 +204,14 @@ export function FirmAdminDashboard() {
       if (res.ok) setFirmDetails(await res.json());
     } catch (e) { console.error("Failed to fetch firm details", e); }
   };
+  const fetchDeletionLogs = async () => {
+    try {
+      const res = await fetch('/api/firm-admin/deleted-logs');
+      if (res.ok) setDeletionLogs(await res.json());
+    } catch (e) {
+      console.error("Failed to fetch deletion logs", e);
+    }
+  }
 
   const handleExportXlsx = () => {
     const dataToExport = filteredRequests.length > 0 ? filteredRequests : serviceRequests;
@@ -235,6 +263,36 @@ export function FirmAdminDashboard() {
     }
   };
 
+  const handleDeleteRequest = async () => {
+    if (!requestToDelete) return;
+    try {
+      const response = await fetch(`/api/firm-admin/service-requests/${requestToDelete.id}`, {
+        method: 'DELETE'
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.error || "Failed to delete the request.");
+      }
+
+      toast({
+        title: "Success",
+        description: `Service request with RMA code ${requestToDelete.rmaCode} has been deleted.`
+      });
+
+      setRequestToDelete(null);
+      fetchServiceRequests();
+      fetchDeletionLogs();
+
+    } catch (error: any) {
+      toast({
+        title: "Error",
+        description: error.message,
+        variant: "destructive"
+      });
+    }
+  }
+
 
   return (
     <div className="min-h-screen bg-gray-900">
@@ -264,6 +322,7 @@ export function FirmAdminDashboard() {
             <TabsTrigger value="employees" className="data-[state=active]:bg-red-600">Employees</TabsTrigger>
             <TabsTrigger value="products" className="data-[state=active]:bg-red-600">Products</TabsTrigger>
             <TabsTrigger value="companies" className="data-[state=active]:bg-red-600">Companies</TabsTrigger>
+            <TabsTrigger value="deletion-log" className="data-[state=active]:bg-red-600">Deletion Log</TabsTrigger>
           </TabsList>
 
           <TabsContent value="requests" className="space-y-6">
@@ -326,6 +385,7 @@ export function FirmAdminDashboard() {
                               <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => handlePrintClick(req)} disabled={!req.rmaSlipUrl && !req.finalChallanUrl}><Printer className="h-4 w-4" /></Button>
                               <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setViewingService(req)}><Eye className="h-4 w-4" /></Button>
                               <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setEditingService(req)}><Edit className="h-4 w-4" /></Button>
+                              <Button size="sm" variant="destructive" onClick={() => setRequestToDelete(req)}><Trash2 className="h-4 w-4" /></Button>
                             </div>
                           </TableCell>
                         </TableRow>
@@ -444,6 +504,33 @@ export function FirmAdminDashboard() {
               ))}
             </div>
           </TabsContent>
+          <TabsContent value="deletion-log" className="space-y-6">
+            <h2 className="text-xl font-semibold text-white">Deletion Log</h2>
+            <Card className="bg-gray-800 border-gray-700">
+              <CardContent className="p-0">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="hover:bg-gray-700/50 border-gray-700">
+                      <TableHead className="text-white">RMA Code</TableHead>
+                      <TableHead className="text-white">Requester</TableHead>
+                      <TableHead className="text-white">Deleted By</TableHead>
+                      <TableHead className="text-white">Deleted At</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {deletionLogs.map(log => (
+                      <TableRow key={log.id} className="hover:bg-gray-700/50 border-gray-700">
+                        <TableCell className="font-medium text-gray-300">{log.rmaCode}</TableCell>
+                        <TableCell className="text-gray-300">{log.requesterName}</TableCell>
+                        <TableCell className="text-gray-300">{log.deletedBy}</TableCell>
+                        <TableCell className="text-gray-300">{new Date(log.deletedAt).toLocaleString()}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
+          </TabsContent>
         </Tabs>
       </main>
 
@@ -465,7 +552,22 @@ export function FirmAdminDashboard() {
           onStatusUpdate={() => { setViewingService(null); fetchServiceRequests(); }}
         />
       )}
+      {requestToDelete && (
+        <AlertDialog open={!!requestToDelete} onOpenChange={() => setRequestToDelete(null)}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle className="flex items-center"><ShieldAlert className="h-6 w-6 mr-2 text-red-500" />Are you absolutely sure?</AlertDialogTitle>
+              <AlertDialogDescription>
+                This action cannot be undone. This will permanently delete the service request with RMA code <span className="font-bold">{requestToDelete.rmaCode}</span> and move it to the deletion log.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction onClick={handleDeleteRequest} className="bg-red-600 hover:bg-red-700">Delete</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
     </div>
   )
 }
-

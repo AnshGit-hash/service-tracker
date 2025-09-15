@@ -5,7 +5,7 @@
 import { useState, useEffect, useMemo } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Edit, Search, Eye, Printer, X } from "lucide-react"
+import { Plus, LogOut, Edit, Search, Eye, Printer, X, Trash2, ShieldAlert } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Input } from "@/components/ui/input"
@@ -20,6 +20,17 @@ import { EditServiceRequestModal } from "@/components/modals/edit-service-reques
 import { ServiceDetailsModal } from "@/components/modals/service-details-modal"
 import { Badge } from "@/components/ui/badge"
 import { StatusGroupModal } from "../modals/status-group-modal"
+import { useToast } from "@/hooks/use-toast"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 
 // --- Interfaces ---
 interface Product { id: string; name: string; model: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
@@ -27,7 +38,7 @@ interface Company { id: string; name: string; address: string; contact: string; 
 interface FirmDetails { name: string; address: string; email: string; type: string; phone: string; }
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
 interface StatusUpdate { id: string; status: string; updatedAt: string; updatedBy: string; details: Record<string, any>; editedAt?: string; editedBy?: string; }
-interface ServicedItem { serialNumber: string; problemDescription: string; purchaseDate: string; inWarranty: boolean; serviceCharge: number; }
+interface ServicedItem { serialNumber: string; problemDescription: string; purchaseDate: string; inWarranty: boolean; serviceCharge: number; status: ServiceStatus; }
 interface ServicedProduct { productId: string; productName: string; model: string; companyId: string; companyName: string; quantity: number; items: ServicedItem[]; }
 interface ServiceRequest {
   id: string;
@@ -57,7 +68,6 @@ const statusLabels: Record<ServiceStatus, string> = { in_for_service: "In for Se
 const statusColors: Record<ServiceStatus, string> = { in_for_service: "bg-blue-600", gone_for_service: "bg-yellow-600", in_house_repair: "bg-purple-600", same_day_replacement: "bg-green-600", back_from_service: "bg-emerald-600", rejected_for_service: "bg-red-600", closed: "bg-gray-500", };
 const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
 
-// --- CHANGE: New Component for Print Selection ---
 function PrintSelectionModal({ service, onClose }: { service: ServiceRequest; onClose: () => void; }) {
   return (
     <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center p-4 z-[60]" onClick={onClose}>
@@ -88,12 +98,12 @@ function PrintSelectionModal({ service, onClose }: { service: ServiceRequest; on
 
 export function EmployeeDashboard() {
   const { user, logout } = useAuth();
+  const { toast } = useToast();
   const [firmDetails, setFirmDetails] = useState<FirmDetails | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>([]);
 
-  // --- CHANGE: State for new search terms ---
   const [requestSearchTerm, setRequestSearchTerm] = useState("");
   const [productSearchTerm, setProductSearchTerm] = useState("");
   const [companySearchTerm, setCompanySearchTerm] = useState("");
@@ -108,8 +118,9 @@ export function EmployeeDashboard() {
   const [viewingService, setViewingService] = useState<ServiceRequest | null>(null);
   const [showStatusGroup, setShowStatusGroup] = useState(false);
   const [selectedStatusGroup, setSelectedStatusGroup] = useState<{ label: string, requests: ServiceRequest[] } | null>(null);
+  const [requestToDelete, setRequestToDelete] = useState<ServiceRequest | null>(null);
 
-  // --- CHANGE: State for new print modal ---
+
   const [printSelectionRequest, setPrintSelectionRequest] = useState<ServiceRequest | null>(null);
 
   useEffect(() => {
@@ -121,7 +132,6 @@ export function EmployeeDashboard() {
     }
   }, [user]);
 
-  // --- CHANGE: Memoized filtered lists for performance ---
   const filteredRequests = useMemo(() => {
     let filtered = serviceRequests;
     if (requestSearchTerm) {
@@ -183,7 +193,6 @@ export function EmployeeDashboard() {
     setShowStatusGroup(true);
   };
 
-  // --- CHANGE: New handler for the print button ---
   const handlePrintClick = (request: ServiceRequest) => {
     const hasSlip = !!request.rmaSlipUrl;
     const hasChallan = !!request.finalChallanUrl;
@@ -191,13 +200,40 @@ export function EmployeeDashboard() {
     if (hasSlip && hasChallan) {
       setPrintSelectionRequest(request);
     } else if (hasSlip) {
-      // --- FIX: Add non-null assertion to satisfy TypeScript ---
       window.open(request.rmaSlipUrl!, '_blank');
     } else if (hasChallan) {
-      // --- FIX: Add non-null assertion to satisfy TypeScript ---
       window.open(request.finalChallanUrl!, '_blank');
     }
   };
+
+  const handleDeleteRequest = async () => {
+    if (!requestToDelete) return;
+    try {
+      const response = await fetch(`/api/employee/service-requests/${requestToDelete.id}`, {
+        method: 'DELETE'
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.error || "Failed to delete the request.");
+      }
+
+      toast({
+        title: "Success",
+        description: `Service request with RMA code ${requestToDelete.rmaCode} has been deleted.`
+      });
+
+      setRequestToDelete(null);
+      fetchServiceRequests();
+
+    } catch (error: any) {
+      toast({
+        title: "Error",
+        description: error.message,
+        variant: "destructive"
+      });
+    }
+  }
 
   return (
     <div className="min-h-screen bg-gray-900">
@@ -283,6 +319,7 @@ export function EmployeeDashboard() {
                             <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => handlePrintClick(req)} disabled={!req.rmaSlipUrl && !req.finalChallanUrl}><Printer className="h-4 w-4" /></Button>
                             <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setViewingService(req)}><Eye className="h-4 w-4" /></Button>
                             <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setEditingService(req)} disabled={isLocked}><Edit className="h-4 w-4" /></Button>
+                            <Button size="sm" variant="destructive" onClick={() => setRequestToDelete(req)}><Trash2 className="h-4 w-4" /></Button>
                           </TableCell>
                         </TableRow>
                       )
@@ -380,6 +417,22 @@ export function EmployeeDashboard() {
           onViewDetails={(req) => { setShowStatusGroup(false); setViewingService(req); }}
           onEditDetails={(req) => { setShowStatusGroup(false); setEditingService(req); }}
         />
+      )}
+      {requestToDelete && (
+        <AlertDialog open={!!requestToDelete} onOpenChange={() => setRequestToDelete(null)}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle className="flex items-center"><ShieldAlert className="h-6 w-6 mr-2 text-red-500" />Are you absolutely sure?</AlertDialogTitle>
+              <AlertDialogDescription>
+                This action cannot be undone. This will permanently delete the service request with RMA code <span className="font-bold">{requestToDelete.rmaCode}</span>.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction onClick={handleDeleteRequest} className="bg-red-600 hover:bg-red-700">Delete</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       )}
     </div>
   )

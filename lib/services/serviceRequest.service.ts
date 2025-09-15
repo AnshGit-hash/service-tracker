@@ -1,7 +1,7 @@
 import { connectToDatabase } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
 import { type ServiceRequest, type ServiceStatus, type StatusUpdate, type ServicedProduct, type ServicedItem } from "@/lib/models/serviceRequest.model";
-import { generateRmaSlip, generateDeliveryChallan, regeneratePdfsForRequest } from "@/lib/pdf-utils";
+import { generateRmaSlip, generateDeliveryChallan, regeneratePdfsForRequest, deletePdfFromMinio } from "@/lib/pdf-utils";
 import { sendWhatsAppMessage } from "@/lib/whatsapp-utils";
 
 /**
@@ -636,4 +636,71 @@ export async function regeneratePdfs(serviceId: string, firmId: string): Promise
     );
     
     return true;
+}
+
+/**
+ * Soft deletes a service request by moving it to the deletedServiceRequests collection
+ * and deletes associated files from MinIO.
+ * @param serviceId - The ID of the service request to delete.
+ * @param firmId - The ID of the firm for authorization.
+ * @param userId - The ID of the user performing the deletion.
+ */
+export async function deleteServiceRequest(serviceId: string, firmId: string, userId: string): Promise<boolean> {
+    const { db } = await connectToDatabase();
+    const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
+    const deletedServiceRequestCollection = db.collection('deletedServiceRequests');
+    const userDetails = await db.collection('users').findOne({ _id: new ObjectId(userId) });
+
+    const requestToDelete = await serviceRequestCollection.findOne({
+        _id: new ObjectId(serviceId),
+        firmId: new ObjectId(firmId)
+    });
+
+    if (!requestToDelete) {
+        throw new Error("Service request not found or you do not have permission to delete it.");
+    }
+
+    // Delete files from MinIO storage
+    if (requestToDelete.rmaSlipUrl) {
+        await deletePdfFromMinio('slips', requestToDelete.rmaCode);
+    }
+    if (requestToDelete.finalChallanUrl) {
+        await deletePdfFromMinio('delivery-challans', requestToDelete.rmaCode);
+    }
+
+    const deletedLog = {
+        ...requestToDelete,
+        deletedAt: new Date(),
+        deletedBy: userDetails?.name || 'Unknown User'
+    };
+
+    await deletedServiceRequestCollection.insertOne(deletedLog);
+    await serviceRequestCollection.deleteOne({ _id: new ObjectId(serviceId) });
+
+    return true;
+}
+
+/**
+ * Fetches all deleted service requests for a given firm.
+ * @param firmId - The ID of the firm.
+ */
+export async function getDeletedServiceRequestsByFirm(firmId: string) {
+    const { db } = await connectToDatabase();
+    const deletedRequests = await db.collection('deletedServiceRequests').aggregate([
+        { $match: { firmId: new ObjectId(firmId) } },
+        { $sort: { deletedAt: -1 } },
+        { $lookup: { from: 'contacts', localField: 'contactId', foreignField: '_id', as: 'requesterInfo' } },
+        { $unwind: "$requesterInfo" },
+        {
+            $project: {
+                _id: 0,
+                id: { $toString: '$_id' },
+                rmaCode: 1,
+                requesterName: '$requesterInfo.name',
+                deletedAt: 1,
+                deletedBy: 1
+            }
+        }
+    ]).toArray();
+    return deletedRequests;
 }
