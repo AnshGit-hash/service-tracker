@@ -82,7 +82,7 @@ export const generateRmaSlip = async (db: any, firmDetails: any, contactDetails:
     doc.setFontSize(18);
     doc.setFont('helvetica', 'bold');
     doc.text("Return Material Authorization Form", pageWidth / 2, 60, { align: 'center' });
-    
+
     autoTable(doc, {
         body: [
             ['Name', contactDetails.name || 'N/A'],
@@ -92,7 +92,7 @@ export const generateRmaSlip = async (db: any, firmDetails: any, contactDetails:
         ],
         startY: 68, theme: 'grid', styles: { fontSize: 9, cellPadding: 2, lineColor: [41, 41, 41], lineWidth: 0.2 },
     });
-    
+
     const productsY = (doc as any).lastAutoTable.finalY + 10;
     const tableBody = serviceRequest.servicedProducts.flatMap((p: any) =>
         p.items.map((item: any) => {
@@ -101,13 +101,13 @@ export const generateRmaSlip = async (db: any, firmDetails: any, contactDetails:
             return [p.productName, p.model, item.serialNumber || 'N/A', item.problemDescription || 'N/A', item.inWarranty ? 'Yes' : 'No', charge > 0 ? `Rs. ${charge.toFixed(2)}` : 'Rs. 0'];
         })
     );
-    
+
     const grandTotal = totalItemCharge + overallChargeValue;
     const footer = [];
     if (totalItemCharge > 0) footer.push([{ content: 'Total Item Charges:', colSpan: 5, styles: { halign: 'right' as const, fontStyle: 'bold' as const } }, { content: `Rs. ${totalItemCharge.toFixed(2)}`, styles: { halign: 'right' as const } }]);
     if (overallChargeValue > 0) footer.push([{ content: 'Additional Service Charge:', colSpan: 5, styles: { halign: 'right' as const, fontStyle: 'bold' as const } }, { content: `Rs. ${overallChargeValue.toFixed(2)}`, styles: { halign: 'right' as const } }]);
     if (grandTotal > 0) footer.push([{ content: 'Grand Total:', colSpan: 5, styles: { halign: 'right' as const, fontStyle: 'bold' as const } }, { content: `Rs. ${grandTotal.toFixed(2)}`, styles: { halign: 'right' as const, fontStyle: 'bold' as const } }]);
-    
+
     autoTable(doc, {
         head: [['Product', 'Model', 'Serial No.', 'Problem', 'Warranty', 'Charge']],
         body: tableBody, foot: footer, startY: productsY, theme: 'grid',
@@ -115,7 +115,7 @@ export const generateRmaSlip = async (db: any, firmDetails: any, contactDetails:
         footStyles: { fillColor: [230, 230, 230], textColor: [0, 0, 0] },
         styles: { fontSize: 8, cellPadding: 2, valign: 'middle', lineColor: [41, 41, 41], lineWidth: 0.2 },
     });
-    
+
     let finalY = (doc as any).lastAutoTable.finalY + 10;
     if (grandTotal > 0) {
         doc.setFontSize(8);
@@ -135,7 +135,7 @@ export const generateRmaSlip = async (db: any, firmDetails: any, contactDetails:
     doc.setFontSize(8);
     doc.setTextColor(150);
     doc.text("Powered by Smart Care", pageWidth / 2, pageHeight - 10, { align: 'center' });
-    
+
     const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
     return await uploadPdfToMinio(pdfBuffer, 'slips', serviceRequest.rmaCode);
 };
@@ -175,8 +175,8 @@ export const generateDeliveryChallan = async (db: any, firmDetails: any, contact
     currentY += 5;
 
     let productsForChallan = serviceRequest.servicedProducts;
-    if(itemsToInclude) {
-        productsForChallan = serviceRequest.servicedProducts.map((p: any) => ({...p, items: p.items.filter((i: any) => itemsToInclude.includes(i.serialNumber))})).filter((p: any) => p.items.length > 0);
+    if (itemsToInclude) {
+        productsForChallan = serviceRequest.servicedProducts.map((p: any) => ({ ...p, items: p.items.filter((i: any) => itemsToInclude.includes(i.serialNumber)) })).filter((p: any) => p.items.length > 0);
     }
     const statusInfo = statusOptions.find(s => s.value === productsForChallan[0].items[0].status);
 
@@ -246,7 +246,7 @@ export const generateDeliveryChallan = async (db: any, firmDetails: any, contact
     } else {
         finalY += 10;
     }
-    
+
     doc.setFontSize(10);
     doc.text("Received the above mentioned product(s) in good condition.", 14, finalY);
 

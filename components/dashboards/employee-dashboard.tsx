@@ -209,7 +209,7 @@ export function EmployeeDashboard() {
   const handleDeleteRequest = async () => {
     if (!requestToDelete) return;
     try {
-      const response = await fetch(`/api/employee/service-requests/${requestToDelete.id}`, {
+      const response = await fetch(`/api/firm-admin/service-requests/${requestToDelete.id}`, {
         method: 'DELETE'
       });
 
