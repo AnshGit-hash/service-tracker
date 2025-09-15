@@ -118,22 +118,22 @@ export async function createServiceRequest(
     const result = await db.collection('serviceRequests').insertOne(finalRequestDoc as any);
 
     try {
-        // if (contactDetails.phone && rmaSlipUrl) {
-        //     await sendWhatsAppMessage({
-        //         templateName: "rma_generation",
-        //         language: "en",
-        //         phoneNumber: contactDetails.phone,
-        //         customer_name: contactDetails.name,
-        //         components: [
-        //             { type: "header", parameters: [{ type: "document", document: { link: rmaSlipUrl } }] },
-        //             { type: "body", parameters: [
-        //                 { type: "text", text: contactDetails.name },
-        //                 { type: "text", text: firmDetails.name },
-        //                 { type: "text", text: rmaCode }
-        //             ]}
-        //         ]
-        //     });
-        // }
+        if (contactDetails.phone && rmaSlipUrl) {
+            await sendWhatsAppMessage({
+                templateName: "rma_generation",
+                language: "en",
+                phoneNumber: contactDetails.phone,
+                customer_name: contactDetails.name,
+                components: [
+                    { type: "header", parameters: [{ type: "document", document: { link: rmaSlipUrl } }] },
+                    { type: "body", parameters: [
+                        { type: "text", text: contactDetails.name },
+                        { type: "text", text: firmDetails.name },
+                        { type: "text", text: rmaCode }
+                    ]}
+                ]
+            });
+        }
     } catch (notificationError) {
         console.error(`Failed to send WhatsApp notification for RMA ${rmaCode}, but the service request was created successfully. Error:`, notificationError);
     }
@@ -214,21 +214,21 @@ export async function updateServiceRequestItemStatus(
             const challanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, { ...existingRequest, status: newStatus, statusUpdates: [...existingRequest.statusUpdates, newLogEntry] }, userDetails.name, [serialNumber]);
             updateOperation.$set.finalChallanUrl = challanUrl;
             
-            // if(challanUrl) {
-            //     await sendWhatsAppMessage({
-            //         templateName: "delivery",
-            //         language: "en",
-            //         phoneNumber: contactDetails.phone,
-            //         customer_name: contactDetails.name,
-            //         components: [
-            //             { type: "header", parameters: [{ type: "document", document: { link: challanUrl } }] },
-            //             { type: "body", parameters: [
-            //                 { type: "text", text: contactDetails.name },
-            //                 { type: "text", text: existingRequest.rmaCode }
-            //             ]}
-            //         ]
-            //     });
-            // }
+            if(challanUrl) {
+                await sendWhatsAppMessage({
+                    templateName: "delivery",
+                    language: "en",
+                    phoneNumber: contactDetails.phone,
+                    customer_name: contactDetails.name,
+                    components: [
+                        { type: "header", parameters: [{ type: "document", document: { link: challanUrl } }] },
+                        { type: "body", parameters: [
+                            { type: "text", text: contactDetails.name },
+                            { type: "text", text: existingRequest.rmaCode }
+                        ]}
+                    ]
+                });
+            }
         }
     } else {
         if (contactDetails && contactDetails.phone) {
