@@ -30,6 +30,7 @@ function calculateOverallStatus(servicedProducts: ServicedProduct[]): ServiceSta
     const precedenceOrder: ServiceStatus[] = [
         'in_house_repair',
         'gone_for_service',
+        'back_from_service'
     ];
 
     for (const status of precedenceOrder) {
@@ -126,11 +127,13 @@ export async function createServiceRequest(
                 customer_name: contactDetails.name,
                 components: [
                     { type: "header", parameters: [{ type: "document", document: { link: rmaSlipUrl } }] },
-                    { type: "body", parameters: [
-                        { type: "text", text: contactDetails.name },
-                        { type: "text", text: firmDetails.name },
-                        { type: "text", text: rmaCode }
-                    ]}
+                    {
+                        type: "body", parameters: [
+                            { type: "text", text: contactDetails.name },
+                            { type: "text", text: firmDetails.name },
+                            { type: "text", text: rmaCode }
+                        ]
+                    }
                 ]
             });
         }
@@ -209,12 +212,12 @@ export async function updateServiceRequestItemStatus(
     if (terminalStatuses.includes(newStatus)) {
         const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
         const userDetails = await db.collection('users').findOne({ _id: new ObjectId(userId) });
-        
+
         if (firmDetails && contactDetails && userDetails) {
             const challanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, { ...existingRequest, status: newStatus, statusUpdates: [...existingRequest.statusUpdates, newLogEntry] }, userDetails.name, [serialNumber]);
             updateOperation.$set.finalChallanUrl = challanUrl;
-            
-            if(challanUrl) {
+
+            if (challanUrl) {
                 await sendWhatsAppMessage({
                     templateName: "delivery",
                     language: "en",
@@ -222,34 +225,38 @@ export async function updateServiceRequestItemStatus(
                     customer_name: contactDetails.name,
                     components: [
                         { type: "header", parameters: [{ type: "document", document: { link: challanUrl } }] },
-                        { type: "body", parameters: [
-                            { type: "text", text: contactDetails.name },
-                            { type: "text", text: existingRequest.rmaCode }
-                        ]}
+                        {
+                            type: "body", parameters: [
+                                { type: "text", text: contactDetails.name },
+                                { type: "text", text: existingRequest.rmaCode }
+                            ]
+                        }
                     ]
                 });
             }
         }
     } else {
         if (contactDetails && contactDetails.phone) {
-            const statusText = updatedServicedProducts.flatMap(product => 
+            const statusText = updatedServicedProducts.flatMap(product =>
                 product.items.map(item => {
                     const statusLabel = item.status.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
                     return `- ${product.productName} (${item.serialNumber}): *${statusLabel}*,`;
                 })
             ).join('');
-            
+
             await sendWhatsAppMessage({
                 templateName: "service_request_item_update",
                 language: "en",
                 phoneNumber: contactDetails.phone,
                 customer_name: contactDetails.name,
                 components: [
-                    { type: "body", parameters: [
-                        { type: "text", text: contactDetails.name },
-                        { type: "text", text: existingRequest.rmaCode },
-                        { type: "text", text: statusText }
-                    ]}
+                    {
+                        type: "body", parameters: [
+                            { type: "text", text: contactDetails.name },
+                            { type: "text", text: existingRequest.rmaCode },
+                            { type: "text", text: statusText }
+                        ]
+                    }
                 ]
             });
         }
@@ -284,7 +291,7 @@ export async function bulkUpdatePdfsForContact(contactId: string, firmId: string
         if (newRmaSlipUrl) {
             updatePayload.rmaSlipUrl = newRmaSlipUrl;
         }
-        
+
         const terminalStatuses = ["closed", "rejected_for_service", "same_day_replacement"];
         if (terminalStatuses.includes(req.status)) {
             const newChallanUrl = await regeneratePdfsForRequest(req, db, firmDetails, contactDetails, true);
@@ -479,7 +486,7 @@ export async function getServiceRequestById(serviceId: string, firmId: string): 
             }
         }
     ]).toArray();
-    
+
     return requests.length > 0 ? requests[0] : null;
 }
 
@@ -497,7 +504,7 @@ export async function updateServiceRequestInfo(
         firmId: new ObjectId(firmId)
     });
     if (!existingRequest) throw new Error("Service request not found or access denied.");
-    
+
     const { contactId, servicedProducts, billReferenceNo, overallServiceCharge } = updateData;
 
     const newLogEntry: StatusUpdate = {
@@ -507,19 +514,19 @@ export async function updateServiceRequestInfo(
         updatedByUserId: new ObjectId(userId),
         details: { changes: "Service request details were updated." }, // Simplified log
     };
-    
+
     const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
     const contactDetails = await db.collection('contacts').findOne({ _id: new ObjectId(contactId) });
     const userDetails = await db.collection('users').findOne({ _id: existingRequest.createdByUserId });
-    
+
     if (!firmDetails || !contactDetails || !userDetails) {
         throw new Error("Could not find firm, contact, or user details for PDF regeneration.");
     }
-    
+
     const newRmaSlipUrl = await generateRmaSlip(
-        db, 
-        firmDetails, 
-        contactDetails, 
+        db,
+        firmDetails,
+        contactDetails,
         { ...existingRequest, servicedProducts, overallServiceCharge },
         userDetails.name
     );
@@ -541,7 +548,7 @@ export async function updateServiceRequestInfo(
     };
 
     await serviceRequestCollection.updateOne({ _id: new ObjectId(serviceId) }, updateOperation);
-    
+
     if (contactDetails.phone && newRmaSlipUrl) {
         await sendWhatsAppMessage({
             templateName: "service_request_info_update_rma",
@@ -550,14 +557,16 @@ export async function updateServiceRequestInfo(
             customer_name: contactDetails.name,
             components: [
                 { type: "header", parameters: [{ type: "document", document: { link: newRmaSlipUrl } }] },
-                { type: "body", parameters: [
-                    { type: "text", text: contactDetails.name },
-                    { type: "text", text: existingRequest.rmaCode }
-                ]}
+                {
+                    type: "body", parameters: [
+                        { type: "text", text: contactDetails.name },
+                        { type: "text", text: existingRequest.rmaCode }
+                    ]
+                }
             ]
         });
     }
-    
+
     return true;
 }
 
@@ -581,12 +590,12 @@ export async function editStatusUpdateDetails(
             "statusUpdates.$.editedByUserId": new ObjectId(userId),
         }
     };
-    
+
     const result = await serviceRequestCollection.updateOne(
-        { 
-            _id: new ObjectId(serviceId), 
-            firmId: new ObjectId(firmId), 
-            "statusUpdates._id": new ObjectId(statusUpdateId) 
+        {
+            _id: new ObjectId(serviceId),
+            firmId: new ObjectId(firmId),
+            "statusUpdates._id": new ObjectId(statusUpdateId)
         },
         updateOperation
     );
@@ -604,24 +613,24 @@ export async function editStatusUpdateDetails(
 export async function regeneratePdfs(serviceId: string, firmId: string): Promise<boolean> {
     const { db } = await connectToDatabase();
     const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
-    
+
     const request = await serviceRequestCollection.findOne({ _id: new ObjectId(serviceId), firmId: new ObjectId(firmId) });
     if (!request) throw new Error("Service request not found.");
 
     const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
     const contactDetails = await db.collection('contacts').findOne({ _id: request.contactId });
     const creatorDetails = await db.collection('users').findOne({ _id: request.createdByUserId });
-    
+
     if (!firmDetails || !contactDetails || !creatorDetails) {
         throw new Error("Could not find all necessary details for PDF regeneration.");
     }
-    
+
     const newRmaSlipUrl = await generateRmaSlip(db, firmDetails, contactDetails, request, creatorDetails.name);
-    
+
     let newFinalChallanUrl = request.finalChallanUrl;
     const terminalStatuses = ["closed", "rejected_for_service", "same_day_replacement"];
     const itemsWithTerminalStatus = request.servicedProducts.flatMap(p => p.items).filter(i => terminalStatuses.includes(i.status));
-    
+
     if (itemsWithTerminalStatus.length > 0) {
         const lastUpdate = request.statusUpdates.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())[0];
         if (lastUpdate) {
@@ -629,12 +638,12 @@ export async function regeneratePdfs(serviceId: string, firmId: string): Promise
             newFinalChallanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, request, updaterDetails?.name || 'N/A', itemsWithTerminalStatus.map(i => i.serialNumber));
         }
     }
-    
+
     await serviceRequestCollection.updateOne(
         { _id: new ObjectId(serviceId) },
         { $set: { rmaSlipUrl: newRmaSlipUrl, finalChallanUrl: newFinalChallanUrl } }
     );
-    
+
     return true;
 }
 
