@@ -18,6 +18,7 @@ export interface ServicedItem {
     inWarranty: boolean;
     serviceCharge: number;
     status: ServiceStatus; // New status field for each item
+    acceptedByServiceCenterId?: ObjectId;
 }
 
 // Represents a group of identical products being serviced
@@ -59,4 +60,5 @@ export interface ServiceRequest {
     updatedAt: Date;
     servicedProducts: ServicedProduct[];
     statusUpdates: StatusUpdate[];
+    serviceCenterStatusUpdates: StatusUpdate[]; // New field
 }

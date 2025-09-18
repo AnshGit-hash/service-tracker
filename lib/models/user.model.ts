@@ -7,7 +7,7 @@ export interface User {
     email: string;
     phone: string;
     password?: string; // Password is not always present in data sent to client
-    role: 'masterAdmin' | 'firmAdmin' | 'employee' | 'customer';
+    role: 'masterAdmin' | 'firmAdmin' | 'employee' | 'customer' | 'service-center';
     status: 'active' | 'inactive';
     firmId: ObjectId | null;
     createdAt: Date;
@@ -19,7 +19,7 @@ export interface DecodedToken {
     email: string;
     phone: string;
     name: string;
-    role: 'masterAdmin' | 'firmAdmin' | 'employee' | 'customer';
+    role: 'masterAdmin' | 'firmAdmin' | 'employee' | 'customer' | 'service-center';
     firmId: string | null;
     firmName: string | null;
     iat: number;

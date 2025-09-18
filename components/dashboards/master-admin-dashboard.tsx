@@ -3,12 +3,13 @@
 import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Building2, Users, Briefcase, Activity, Edit, UserCog } from "lucide-react"
+import { Plus, LogOut, Building2, Users, Briefcase, Activity, Edit, UserCog, Wrench } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { EditFirmModal } from "@/components/modals/edit-firm-modal"
 import { EditCustomerModal } from "@/components/modals/edit-customer-modal"
 import { CreateFirmAdminModal } from "@/components/modals/create-firm-admin-modal"
+import { CreateServiceCenterModal } from "@/components/modals/create-service-center-modal"
 import { Badge } from "@/components/ui/badge"
 import { EditFirmAdminModal } from "../modals/edit-firm-admin-modal"
 
@@ -23,6 +24,19 @@ interface Firm {
   registrationDate: string;
   status: "active" | "inactive";
   employeeCount: number;
+  adminName: string;
+}
+
+interface ServiceCenter {
+  id: string;
+  name: string;
+  address: string;
+  phone: string;
+  email: string;
+  website?: string;
+  type: string;
+  registrationDate: string;
+  status: "active" | "inactive";
   adminName: string;
 }
 
@@ -49,10 +63,12 @@ interface Customer {
 export function MasterAdminDashboard() {
   const { user, logout } = useAuth()
   const [firms, setFirms] = useState<Firm[]>([])
+  const [serviceCenters, setServiceCenters] = useState<ServiceCenter[]>([])
   const [firmAdmins, setFirmAdmins] = useState<FirmAdmin[]>([])
   const [customers, setCustomers] = useState<Customer[]>([])
 
   const [showCreateFirmAdmin, setShowCreateFirmAdmin] = useState(false)
+  const [showCreateServiceCenter, setShowCreateServiceCenter] = useState(false)
   const [editingFirm, setEditingFirm] = useState<Firm | null>(null);
   const [editingFirmAdmin, setEditingFirmAdmin] = useState<FirmAdmin | null>(null);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
@@ -63,6 +79,7 @@ export function MasterAdminDashboard() {
 
   const fetchAllData = () => {
     fetchFirms()
+    fetchServiceCenters()
     fetchFirmAdmins()
     fetchCustomers()
   }
@@ -73,6 +90,15 @@ export function MasterAdminDashboard() {
       if (response.ok) setFirms(await response.json())
     } catch (error) {
       console.error("Error fetching firms:", error)
+    }
+  }
+
+  const fetchServiceCenters = async () => {
+    try {
+      const response = await fetch("/api/master-admin/service-centers")
+      if (response.ok) setServiceCenters(await response.json())
+    } catch (error) {
+      console.error("Error fetching service centers:", error)
     }
   }
 
@@ -115,8 +141,9 @@ export function MasterAdminDashboard() {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-6 mb-8">
           <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Total Firms</CardTitle><Building2 className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{firms.length}</div></CardContent></Card>
+          <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Service Centers</CardTitle><Wrench className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{serviceCenters.length}</div></CardContent></Card>
           <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Total Admins</CardTitle><UserCog className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{firmAdmins.length}</div></CardContent></Card>
           <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Total Customers</CardTitle><Users className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{customers.length}</div></CardContent></Card>
           <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Total Employees</CardTitle><Users className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{totalEmployees}</div></CardContent></Card>
@@ -125,6 +152,7 @@ export function MasterAdminDashboard() {
         <Tabs defaultValue="firms" className="space-y-6">
           <TabsList className="bg-gray-800 border-gray-700">
             <TabsTrigger value="firms" className="data-[state=active]:bg-red-600">Firms</TabsTrigger>
+            <TabsTrigger value="service-centers" className="data-[state=active]:bg-red-600">Service Centers</TabsTrigger>
             <TabsTrigger value="firmAdmins" className="data-[state=active]:bg-red-600">Firm Admins</TabsTrigger>
             <TabsTrigger value="customers" className="data-[state=active]:bg-red-600">Customers</TabsTrigger>
           </TabsList>
@@ -156,6 +184,37 @@ export function MasterAdminDashboard() {
                   </CardContent>
                   <div className="p-4 pt-0">
                     <Button onClick={() => setEditingFirm(firm)} variant="outline" className="w-full border-gray-600 text-white hover:bg-gray-700 bg-transparent"><Edit className="h-4 w-4 mr-2" />Edit Firm</Button>
+                  </div>
+                </Card>
+              ))}
+            </div>
+          </TabsContent>
+
+          <TabsContent value="service-centers" className="space-y-6">
+            <div className="flex justify-between items-center">
+              <h2 className="text-xl font-semibold text-white">Registered Service Centers</h2>
+              <Button onClick={() => setShowCreateServiceCenter(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Service Center</Button>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {serviceCenters.map((sc) => (
+                <Card key={sc.id} className="bg-gray-800 border-gray-700 flex flex-col">
+                  <CardHeader>
+                    <div className="flex justify-between items-start">
+                      <div>
+                        <CardTitle className="text-white">{sc.name}</CardTitle>
+                        <CardDescription className="text-gray-400">{sc.email}</CardDescription>
+                      </div>
+                      <Badge variant={sc.status === "active" ? "default" : "secondary"} className={sc.status === "active" ? "bg-green-600" : "bg-gray-600"}>{sc.status}</Badge>
+                    </div>
+                  </CardHeader>
+                  <CardContent className="flex-grow space-y-2">
+                    <p className="text-sm text-gray-300"><strong>Admin:</strong> {sc.adminName}</p>
+                    <p className="text-sm text-gray-300"><strong>Contact:</strong> {sc.phone}</p>
+                    <p className="text-sm text-gray-300"><strong>Address:</strong> {sc.address}</p>
+                    <p className="text-xs text-gray-500 pt-2">Registered: {new Date(sc.registrationDate).toLocaleDateString()}</p>
+                  </CardContent>
+                  <div className="p-4 pt-0">
+                    <Button onClick={() => setEditingFirm(sc as any)} variant="outline" className="w-full border-gray-600 text-white hover:bg-gray-700 bg-transparent"><Edit className="h-4 w-4 mr-2" />Edit Service Center</Button>
                   </div>
                 </Card>
               ))}
@@ -225,7 +284,9 @@ export function MasterAdminDashboard() {
 
       {showCreateFirmAdmin && <CreateFirmAdminModal onClose={() => setShowCreateFirmAdmin(false)} onSubmit={() => { setShowCreateFirmAdmin(false); fetchAllData(); }} />}
 
-      {editingFirm && <EditFirmModal firm={editingFirm} onClose={() => setEditingFirm(null)} onSubmit={() => { setEditingFirm(null); fetchFirms(); }} />}
+      {showCreateServiceCenter && <CreateServiceCenterModal onClose={() => setShowCreateServiceCenter(false)} onSubmit={() => { setShowCreateServiceCenter(false); fetchAllData(); }} />}
+
+      {editingFirm && <EditFirmModal firm={editingFirm} onClose={() => setEditingFirm(null)} onSubmit={() => { setEditingFirm(null); fetchFirms(); fetchServiceCenters(); }} />}
 
       {editingFirmAdmin &&
         <EditFirmAdminModal admin={editingFirmAdmin} onClose={() => setEditingFirmAdmin(null)} onSubmit={() => { setEditingFirmAdmin(null); fetchFirmAdmins(); }} />

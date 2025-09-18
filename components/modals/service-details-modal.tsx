@@ -1,5 +1,3 @@
-// /components/modals/service-details-modal.tsx
-
 "use client"
 import { useState, useMemo, useEffect } from "react"
 import { Button } from "@/components/ui/button"
@@ -7,12 +5,12 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
-import { X, Calendar, Phone, MapPin, AlertCircle, FileImage, ZoomIn, ZoomOut, RotateCcw, History, User, FileText, Pencil, Building, Printer } from "lucide-react"
+import { X, Calendar, Phone, MapPin, AlertCircle, FileImage, ZoomIn, ZoomOut, RotateCcw, History, User, FileText, Pencil, Building, Printer, Wrench } from "lucide-react"
 import { StatusUpdateDetailsModal } from "./status-update-details-modal"
 import { EditStatusUpdateModal } from "./edit-status-update-modal"
 import { useAuth } from "@/components/auth-provider"
 
-// --- Interfaces (Updated) ---
+// --- Interfaces ---
 interface FirmDetails {
   name: string;
   address: string;
@@ -40,6 +38,7 @@ interface ServicedItem {
   inWarranty: boolean;
   serviceCharge: number;
   status: ServiceStatus;
+  serviceCenterStatus?: string; // New optional field
 }
 
 interface ServicedProduct {
@@ -55,7 +54,7 @@ interface ServicedProduct {
 interface ServiceRequest {
   id: string;
   rmaCode: string;
-  requesterInfo: {
+  requesterInfo?: { // Make requesterInfo optional to prevent crash
     _id: string;
     name?: string;
     phone?: string;
@@ -66,13 +65,13 @@ interface ServiceRequest {
   servicedProducts: ServicedProduct[];
   status: ServiceStatus;
   statusUpdates: StatusUpdate[];
+  serviceCenterStatusUpdates?: StatusUpdate[];
   billImage?: string | null;
   billReferenceNo?: string | null;
   createdAt: string;
   updatedAt: string;
   createdBy: string;
   overallServiceCharge?: number;
-  // --- CHANGE: Add new URL fields ---
   rmaSlipUrl?: string | null;
   finalChallanUrl?: string | null;
 }
@@ -93,6 +92,15 @@ const statusOptions: { value: ServiceStatus, label: string, color: string }[] = 
   { value: "rejected_for_service", label: "Rejected for Service", color: "bg-red-600" },
   { value: "closed", label: "Closed", color: "bg-gray-500" },
 ];
+
+const serviceCenterStatusColors: Record<string, string> = {
+  accepted: "bg-blue-600",
+  under_repair: "bg-purple-600",
+  awaiting_parts: "bg-yellow-600",
+  ready_for_pickup: "bg-emerald-600",
+  rejected: "bg-red-600",
+};
+
 
 const ImageViewer = ({ src, onClose }: { src: string, onClose: () => void }) => {
   const [scale, setScale] = useState(1);
@@ -132,6 +140,11 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
     return [...service.statusUpdates].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
   }, [service.statusUpdates]);
 
+  const sortedServiceCenterStatusUpdates = useMemo(() => {
+    if (!service.serviceCenterStatusUpdates) return [];
+    return [...service.serviceCenterStatusUpdates].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+  }, [service.serviceCenterStatusUpdates]);
+
   return (
     <>
       <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50" onClick={onClose}>
@@ -153,17 +166,20 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
               </div>
             </div>
 
-            <div>
-              <h3 className="text-lg font-medium text-white mb-4">Requester Information</h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="flex items-center gap-2 text-gray-300">
-                  {service.requesterInfo.type === 'dealer' ? <Building className="h-4 w-4 text-red-500" /> : <User className="h-4 w-4 text-red-500" />}
-                  <div><p className="text-sm text-gray-400">{service.requesterInfo.type === 'dealer' ? 'Dealer Name' : 'Customer Name'}</p><p className="font-medium">{service.requesterInfo.name}</p></div>
+            {/* Safely render Requester Info */}
+            {service.requesterInfo && (
+              <div>
+                <h3 className="text-lg font-medium text-white mb-4">Requester Information</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="flex items-center gap-2 text-gray-300">
+                    {service.requesterInfo.type === 'dealer' ? <Building className="h-4 w-4 text-red-500" /> : <User className="h-4 w-4 text-red-500" />}
+                    <div><p className="text-sm text-gray-400">{service.requesterInfo.type === 'dealer' ? 'Dealer Name' : 'Customer Name'}</p><p className="font-medium">{service.requesterInfo.name}</p></div>
+                  </div>
+                  <div className="flex items-center gap-2 text-gray-300"><Phone className="h-4 w-4 text-red-500" /><div><p className="text-sm text-gray-400">Phone</p><p className="font-medium">{service.requesterInfo.phone}</p></div></div>
+                  <div className="flex items-start gap-2 text-gray-300 md:col-span-2"><MapPin className="h-4 w-4 text-red-500 mt-1" /><div><p className="text-sm text-gray-400">Address</p><p className="font-medium">{service.requesterInfo.address}</p></div></div>
                 </div>
-                <div className="flex items-center gap-2 text-gray-300"><Phone className="h-4 w-4 text-red-500" /><div><p className="text-sm text-gray-400">Phone</p><p className="font-medium">{service.requesterInfo.phone}</p></div></div>
-                <div className="flex items-start gap-2 text-gray-300 md:col-span-2"><MapPin className="h-4 w-4 text-red-500 mt-1" /><div><p className="text-sm text-gray-400">Address</p><p className="font-medium">{service.requesterInfo.address}</p></div></div>
               </div>
-            </div>
+            )}
             <Separator className="bg-gray-600" />
 
             <div>
@@ -176,17 +192,27 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
 
                     {product.items.map((item, itemIndex) => {
                       const itemStatusInfo = statusOptions.find(s => s.value === item.status);
+                      const scStatusColor = serviceCenterStatusColors[item.serviceCenterStatus || ''] || 'bg-gray-500';
+
                       return (
                         <div key={itemIndex} className="space-y-2 border-t border-gray-600 pt-3 mt-3">
-                          <div className="grid grid-cols-1 md:grid-cols-3 gap-x-4 gap-y-2 text-sm">
+                          <div className="grid grid-cols-1 md:grid-cols-4 gap-x-4 gap-y-2 text-sm">
                             <div>
                               <p className="text-gray-400">Serial Number</p>
                               <Badge variant="outline" className="text-gray-300 border-gray-500">{item.serialNumber || 'N/A'}</Badge>
                             </div>
                             <div>
-                              <p className="text-gray-400">Item Status</p>
+                              <p className="text-gray-400">Firm Status</p>
                               <Badge className={`${itemStatusInfo?.color} text-white`}>{itemStatusInfo?.label}</Badge>
                             </div>
+                            {item.serviceCenterStatus && (
+                              <div>
+                                <p className="text-gray-400">Service Center Status</p>
+                                <Badge className={`${scStatusColor} text-white capitalize`}>
+                                  {item.serviceCenterStatus.replace(/_/g, ' ')}
+                                </Badge>
+                              </div>
+                            )}
                             <div>
                               <p className="text-gray-400">Warranty</p>
                               <Badge variant={item.inWarranty ? "default" : "secondary"}>{item.inWarranty ? "In Warranty" : "Out of Warranty"}</Badge>
@@ -243,7 +269,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
             </div>
             <Separator className="bg-gray-600" />
             <div>
-              <h3 className="text-lg font-medium text-white mb-4 flex items-center"><History className="h-5 w-5 mr-2 text-red-500" />Status History</h3>
+              <h3 className="text-lg font-medium text-white mb-4 flex items-center"><History className="h-5 w-5 mr-2 text-red-500" />Firm Status History</h3>
               <div className="space-y-4">
                 {sortedStatusUpdates.map((update, index) => {
                   const statusInfo = statusOptions.find(s => s.value === update.status);
@@ -299,6 +325,42 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                 })}
               </div>
             </div>
+
+            {service.serviceCenterStatusUpdates && service.serviceCenterStatusUpdates.length > 0 && (
+              <>
+                <Separator className="bg-gray-600" />
+                <div>
+                  <h3 className="text-lg font-medium text-white mb-4 flex items-center"><Wrench className="h-5 w-5 mr-2 text-red-500" />Service Center Status History</h3>
+                  <div className="space-y-4">
+                    {sortedServiceCenterStatusUpdates.map((update, index) => {
+                      const statusColor = serviceCenterStatusColors[update.status] || 'bg-gray-500';
+                      return (
+                        <div key={update.id || index} className="flex items-start gap-4">
+                          <div className="flex flex-col items-center">
+                            <div className={`w-8 h-8 rounded-full ${statusColor} flex items-center justify-center text-white font-bold`}>{sortedServiceCenterStatusUpdates.length - index}</div>
+                            {index < sortedServiceCenterStatusUpdates.length - 1 && <div className="w-0.5 h-12 bg-gray-600"></div>}
+                          </div>
+                          <div className="bg-gray-700 p-3 rounded-lg flex-1">
+                            <div className="flex justify-between items-center">
+                              <p className="font-semibold text-white capitalize">{update.status.replace(/_/g, ' ')}</p>
+                              <p className="text-xs text-gray-400">{new Date(update.updatedAt).toLocaleString()}</p>
+                            </div>
+                            <p className="text-sm text-gray-300 mt-1">Updated by: {update.updatedBy}</p>
+                            <div className="text-xs text-gray-400 mt-2 space-y-1">
+                              {Object.entries(update.details).map(([key, value]) => {
+                                if (key === 'from' || key === 'to' || key === 'item') return null;
+                                return <p key={key}><strong className="capitalize text-gray-300">{key.replace(/([A-Z])/g, ' $1')}:</strong> {String(value)}</p>
+                              })}
+                            </div>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              </>
+            )}
+
           </CardContent>
         </Card>
       </div>

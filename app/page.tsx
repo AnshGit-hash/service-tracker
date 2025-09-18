@@ -6,6 +6,7 @@ import { MasterAdminDashboard } from "@/components/dashboards/master-admin-dashb
 import { FirmAdminDashboard } from "@/components/dashboards/firm-admin-dashboard";
 import { EmployeeDashboard } from "@/components/dashboards/employee-dashboard";
 import { CustomerDashboard } from "@/components/dashboards/customer-dashboard";
+import { ServiceCenterDashboard } from "@/components/dashboards/service-center-dashboard"; // Import the new dashboard
 
 export default function Home() {
   const { user, loading } = useAuth();
@@ -31,6 +32,8 @@ export default function Home() {
       return <EmployeeDashboard />;
     case "customer":
       return <CustomerDashboard />;
+    case "service-center": // Add the new case
+      return <ServiceCenterDashboard />;
     default:
       return <LoginForm />;
   }

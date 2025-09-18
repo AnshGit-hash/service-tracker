@@ -7,6 +7,9 @@ export async function getAllFirms() {
     const { db } = await connectToDatabase();
     const firms = await db.collection('firms').aggregate([
         {
+            $match: { type: 'distributor' } // Only get distributors
+        },
+        {
             $lookup: {
                 from: 'users',
                 localField: '_id',
@@ -57,6 +60,47 @@ export async function getAllFirms() {
     
     return firms.map(firm => ({ id: firm._id, ...firm }));
 }
+
+export async function getAllServiceCenters() {
+    const { db } = await connectToDatabase();
+    const serviceCenters = await db.collection('firms').aggregate([
+        {
+            $match: { type: 'service-center' }
+        },
+        {
+            $lookup: {
+                from: 'users',
+                localField: 'adminId',
+                foreignField: '_id',
+                as: 'adminInfo'
+            }
+        },
+        {
+            $unwind: {
+                path: "$adminInfo",
+                preserveNullAndEmptyArrays: true
+            }
+        },
+        {
+            $project: {
+                _id: { $toString: '$_id' },
+                name: 1,
+                address: 1,
+                phone: 1,
+                email: 1,
+                website: 1,
+                type: 1,
+                adminId: { $ifNull: [{ $toString: '$adminId' }, null] },
+                adminName: { $ifNull: ['$adminInfo.name', 'N/A'] },
+                registrationDate: { $ifNull: ["$createdAt", new Date()] },
+                status: "$adminInfo.status"
+            }
+        }
+    ]).toArray();
+    
+    return serviceCenters.map(sc => ({ id: sc._id, ...sc }));
+}
+
 
 // --- UPDATE ---
 export async function updateFirm(firmId: string, updateData: any) {
@@ -145,4 +189,3 @@ export async function updateFirmAdminStatus(adminId: string, status: 'active' | 
     if (result.matchedCount === 0) throw new Error("Firm admin not found.");
     return true;
 }
-
