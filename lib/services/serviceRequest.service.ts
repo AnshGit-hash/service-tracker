@@ -345,7 +345,7 @@ export async function batchUpdateServiceRequestItemStatus(
         },
         $push: { statusUpdates: { $each: newLogEntries } }
     };
-
+    
     const contactDetails = await db.collection('contacts').findOne({ _id: existingRequest.contactId });
 
     if (anyTerminal) {
@@ -358,12 +358,26 @@ export async function batchUpdateServiceRequestItemStatus(
             updateOperation.$set.finalChallanUrl = challanUrl;
 
             if (challanUrl) {
-                await sendWhatsAppMessage({ /* ... delivery notification ... */ });
+                await sendWhatsAppMessage({
+                    templateName: "delivery",
+                    language: "en",
+                    phoneNumber: contactDetails.phone,
+                    customer_name: contactDetails.name,
+                    components: [
+                        { type: "header", parameters: [{ type: "document", document: { link: challanUrl } }] },
+                        {
+                            type: "body", parameters: [
+                                { type: "text", text: contactDetails.name },
+                                { type: "text", text: existingRequest.rmaCode }
+                            ]
+                        }
+                    ]
+                });
             }
         }
     } else {
         if (contactDetails && contactDetails.phone) {
-            const statusText = updatedServicedProducts.flatMap(product =>
+             const statusText = updatedServicedProducts.flatMap(product =>
                 product.items.map(item => {
                     const statusLabel = item.status.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
                     return `- ${product.productName} (${item.serialNumber}): *${statusLabel}*,`;
@@ -487,11 +501,11 @@ const buildFullServiceRequestPipeline = (matchStage: Record<string, any>) => [
                     $cond: [
                         { $ifNull: ['$doc.serviceCenterStatusUpdates', false] },
                         {
-                            _id: '$doc.serviceCenterStatusUpdates._id',
-                            status: '$doc.serviceCenterStatusUpdates.status',
-                            updatedAt: '$doc.serviceCenterStatusUpdates.updatedAt',
-                            updatedBy: '$scUpdaterDetails.name',
-                            details: '$doc.serviceCenterStatusUpdates.details',
+                           _id: '$doc.serviceCenterStatusUpdates._id',
+                           status: '$doc.serviceCenterStatusUpdates.status',
+                           updatedAt: '$doc.serviceCenterStatusUpdates.updatedAt',
+                           updatedBy: '$scUpdaterDetails.name',
+                           details: '$doc.serviceCenterStatusUpdates.details',
                         },
                         "$$REMOVE"
                     ]
@@ -803,11 +817,11 @@ export async function regenerateDeliveryChallanForTerminalItems(serviceId: strin
     const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
     const contactDetails = await db.collection('contacts').findOne({ _id: request.contactId });
     const creatorDetails = await db.collection('users').findOne({ _id: request.createdByUserId });
-
+    
     if (!firmDetails || !contactDetails || !creatorDetails) {
         throw new Error("Could not find all necessary details for PDF regeneration.");
     }
-
+    
     const terminalStatuses = ["closed", "rejected_for_service", "same_day_replacement"];
     const itemsWithTerminalStatus = request.servicedProducts.flatMap(p => p.items).filter(i => terminalStatuses.includes(i.status));
 
