@@ -136,6 +136,7 @@ export function FirmAdminDashboard() {
 
   const [printSelectionRequest, setPrintSelectionRequest] = useState<ServiceRequest | null>(null);
   const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
+  const [regeneratingChallanId, setRegeneratingChallanId] = useState<string | null>(null);
 
 
   useEffect(() => {
@@ -260,6 +261,32 @@ export function FirmAdminDashboard() {
       });
     } finally {
       setRegeneratingId(null);
+    }
+  };
+
+  const handleRegenerateChallan = async (serviceId: string) => {
+    setRegeneratingChallanId(serviceId);
+    try {
+      const response = await fetch(`/api/temp/regenerate-challans/${serviceId}`, {
+        method: 'POST',
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.error || 'Failed to regenerate challan.');
+      }
+      toast({
+        title: "Success",
+        description: result.message,
+      });
+      fetchServiceRequests();
+    } catch (error: any) {
+      toast({
+        title: "Error",
+        description: error.message,
+        variant: "destructive",
+      });
+    } finally {
+      setRegeneratingChallanId(null);
     }
   };
 
@@ -398,6 +425,9 @@ export function FirmAdminDashboard() {
                                 </Button>
                               )}
                               <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => handlePrintClick(req)} disabled={!req.rmaSlipUrl && !req.finalChallanUrl}><Printer className="h-4 w-4" /></Button>
+                              <Button size="sm" variant="outline" className="border-blue-600 text-blue-400 hover:bg-blue-600/20" onClick={() => handleRegenerateChallan(req.id)} disabled={regeneratingChallanId === req.id}>
+                                {regeneratingChallanId === req.id ? <RefreshCw className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />}
+                              </Button>
                               <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setViewingService(req)}><Eye className="h-4 w-4" /></Button>
                               <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setEditingService(req)}><Edit className="h-4 w-4" /></Button>
                               <Button size="sm" variant="destructive" onClick={() => setRequestToDelete(req)}><Trash2 className="h-4 w-4" /></Button>

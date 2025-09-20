@@ -15,35 +15,24 @@ const minioClient = new Minio.Client({
 });
 
 const BUCKET_NAME = 'smart-care';
-// Use an environment variable for the public URL for flexibility
 const MINIO_PUBLIC_URL = process.env.MINIO_PUBLIC_URL || `https://storage.ansh.ltd`;
 
 async function uploadPdfToMinio(buffer: Buffer, type: 'slips' | 'delivery-challans', rmaCode: string): Promise<string> {
     const objectName = `${type}/${rmaCode}.pdf`;
     await minioClient.putObject(BUCKET_NAME, objectName, buffer, buffer.length, { 'Content-Type': 'application/pdf' });
-    // Construct the URL based on the environment variable
     return `${MINIO_PUBLIC_URL}/${BUCKET_NAME}/${objectName}`;
 }
 
-/**
- * Deletes a PDF from MinIO storage based on its rmaCode and type.
- * @param type - The folder/category of the file ('slips' or 'delivery-challans').
- * @param rmaCode - The RMA code of the service request.
- */
 export async function deletePdfFromMinio(type: 'slips' | 'delivery-challans', rmaCode: string): Promise<void> {
     if (!rmaCode || !type) return;
-
     try {
         const objectName = `${type}/${rmaCode}.pdf`;
         await minioClient.removeObject(BUCKET_NAME, objectName);
         console.log(`Successfully deleted ${objectName} from MinIO.`);
     } catch (error) {
         console.error(`Failed to delete file ${type}/${rmaCode}.pdf from MinIO:`, error);
-        // We will log the error but not re-throw it to prevent the entire
-        // service request deletion from failing if a PDF is already gone.
     }
 }
-
 
 const statusOptions = [
     { value: "closed", label: "Closed" },
@@ -178,8 +167,6 @@ export const generateDeliveryChallan = async (db: any, firmDetails: any, contact
     if (itemsToInclude) {
         productsForChallan = serviceRequest.servicedProducts.map((p: any) => ({ ...p, items: p.items.filter((i: any) => itemsToInclude.includes(i.serialNumber)) })).filter((p: any) => p.items.length > 0);
     }
-    const statusInfo = statusOptions.find(s => s.value === productsForChallan[0].items[0].status);
-
 
     autoTable(doc, {
         startY: currentY,
@@ -195,62 +182,70 @@ export const generateDeliveryChallan = async (db: any, firmDetails: any, contact
         styles: { lineColor: [0, 0, 0], lineWidth: 0.2 }
     });
 
-    let finalY = (doc as any).lastAutoTable.finalY + 15;
+    let finalY = (doc as any).lastAutoTable.finalY + 10;
 
-    doc.setFontSize(14);
-    doc.setFont('helvetica', 'bold');
-    doc.text(`Final Status: ${statusInfo?.label || serviceRequest.status}`, 14, finalY);
-    finalY += 10;
-
-    const createDynamicRows = (details: Record<string, any>) => {
-        const ignoredKeys = ['from', 'to', 'notes', 'item'];
-        let total = 0;
-        const rows = Object.entries(details)
-            .filter(([key]) => !ignoredKeys.includes(key))
-            .map(([key, value]) => {
-                const formattedKey = key.replace(/([A-Z])/g, ' $1').replace(/^./, str => str.toUpperCase());
-                if (key === 'partsAndServices' && Array.isArray(value)) {
-                    const partsText = value.map(p => `${p.name}: Rs. ${p.cost}`).join('\n');
-                    return ['Parts / Services', partsText];
-                }
-                if (key === 'replacements' && Array.isArray(value)) {
-                    const replacementText = value.map(r => `Old: ${r.oldSerial} -> New: ${r.newSerial}`).join('\n');
-                    return ['Replacements', replacementText];
-                }
-                if (key === 'totalAmount') {
-                    total = Number(value);
-                    return null;
-                }
-                return [formattedKey, String(value)];
-            }).filter(Boolean) as (string | number)[][];
-
-        if (total > 0) {
-            rows.push(['Total Amount', `Rs. ${total.toFixed(2)}`]);
-        }
-        return rows;
-    };
-    
     const tableBody = [];
+    let totalCharge = 0;
+
     for (const serial of itemsToInclude ?? []) {
-        const lastUpdate = serviceRequest.statusUpdates.filter((upd: any) => upd.details.item === serial).pop();
+        const updatesForItem = serviceRequest.statusUpdates.filter((upd: any) => upd.details.item === serial);
+        updatesForItem.sort((a: any, b: any) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+        const lastUpdate = updatesForItem[0];
+
         if (lastUpdate) {
-            tableBody.push(...createDynamicRows(lastUpdate.details));
+            let detailsText = '';
+            const { details } = lastUpdate;
+            if (details.resolution) {
+                detailsText += `Resolution: ${details.resolution}\n`;
+            }
+            if (details.handoverNotes) {
+                detailsText += `Notes: ${details.handoverNotes}\n`;
+            }
+            if (details.partsAndServices && details.partsAndServices.length > 0) {
+                detailsText += `Parts: ${details.partsAndServices.map((p: any) => `${p.name} (Rs. ${p.cost})`).join(', ')}\n`;
+            }
+            if (details.replacements && details.replacements.length > 0) {
+                detailsText += `Replacements: ${details.replacements.map((r: any) => `${r.oldSerial} -> ${r.newSerial}`).join(', ')}\n`;
+            }
+            if (details.reason) {
+                detailsText += `Reason: ${details.reason}\n`;
+            }
+            if (details.totalAmount) {
+                totalCharge += Number(details.totalAmount);
+            }
+            tableBody.push([serial, detailsText.trim() || 'Status updated without details.']);
+        } else {
+            tableBody.push([serial, 'Details not available.']);
         }
     }
 
     if (tableBody.length > 0) {
+        doc.text("Resolution Details", 14, finalY);
+        finalY += 5;
         autoTable(doc, {
             startY: finalY,
-            head: [['Description', 'Details']],
+            head: [['Serial Number', 'Details']],
             body: tableBody,
             theme: 'grid',
             headStyles: { fillColor: [85, 85, 85], textColor: [255, 255, 255] },
-            styles: { lineColor: [0, 0, 0], lineWidth: 0.2 }
+            styles: { lineColor: [0, 0, 0], lineWidth: 0.2 },
+            columnStyles: {
+                1: { cellWidth: 120 }
+            }
         });
-        finalY = (doc as any).lastAutoTable.finalY + 20;
-    } else {
-        finalY += 10;
+        finalY = (doc as any).lastAutoTable.finalY;
     }
+
+    if (totalCharge > 0) {
+        autoTable(doc, {
+            startY: finalY + 2,
+            body: [[{ content: 'Total Charges:', styles: { halign: 'right', fontStyle: 'bold' } }, { content: `Rs. ${totalCharge.toFixed(2)}`, styles: { halign: 'right' } }]],
+            theme: 'grid',
+        });
+        finalY = (doc as any).lastAutoTable.finalY;
+    }
+
+    finalY += 20;
 
     doc.setFontSize(10);
     doc.text("Received the above mentioned product(s) in good condition.", 14, finalY);
