@@ -216,7 +216,25 @@ export function FirmAdminDashboard() {
 
   const handleExportXlsx = () => {
     const dataToExport = filteredRequests.length > 0 ? filteredRequests : serviceRequests;
-    const rows = dataToExport.flatMap(req => { /* ... existing export logic ... */ });
+    const rows = dataToExport.flatMap(req =>
+      req.servicedProducts.flatMap(p =>
+        p.items.map(item => ({
+          "RMA Code": req.rmaCode,
+          "Current Status": req.status,
+          "Requester Name": req.requesterInfo.name,
+          "Requester Phone": req.requesterInfo.phone,
+          "Product Name": p.productName,
+          "Model": p.model,
+          "Serial Number": item.serialNumber,
+          "Purchase Date": new Date(item.purchaseDate).toLocaleDateString(),
+          "In Warranty": item.inWarranty ? "Yes" : "No",
+          "Problem Description": item.problemDescription,
+          "Status History": req.statusUpdates.map(u => `${new Date(u.updatedAt).toLocaleString()}: ${u.status} by ${u.updatedBy}`).join("\n"),
+          "Created Date": new Date(req.createdAt).toLocaleString(),
+          "Last Updated": new Date(req.updatedAt).toLocaleString(),
+        }))
+      )
+    );
     const headers = ["RMA Code", "Current Status", "Requester Name", "Requester Phone", "Product Name", "Model", "Serial Number", "Purchase Date", "In Warranty", "Problem Description", "Status History", "Created Date", "Last Updated"];
     const worksheet = XLSX.utils.json_to_sheet(rows, { header: headers });
     worksheet['!cols'] = [{ wch: 15 }, { wch: 20 }, { wch: 25 }, { wch: 15 }, { wch: 30 }, { wch: 20 }, { wch: 25 }, { wch: 15 }, { wch: 12 }, { wch: 40 }, { wch: 50 }, { wch: 20 }, { wch: 20 },];

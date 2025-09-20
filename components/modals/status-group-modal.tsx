@@ -86,14 +86,6 @@ export function StatusGroupModal({ statusLabel, requests, onClose, onViewDetails
     }, [onClose]);
 
     const handleExportXlsx = () => {
-        const headers = [
-            "RMA Code", "Overall Status", "Item Status", "Requester Type", "Requester Name", "Requester Phone",
-            "Product Name", "Model", "Serial Number", "Problem", "Purchase Date", "In Warranty",
-            "Item Service Charge", "Overall Service Charge",
-            "Created Date", "Last Updated", "Bill Reference No.",
-            "RMA Slip URL", "Final Challan URL"
-        ];
-
         const rows = requests.flatMap(req =>
             req.servicedProducts.flatMap(p =>
                 p.items.map(item => ({
@@ -119,6 +111,14 @@ export function StatusGroupModal({ statusLabel, requests, onClose, onViewDetails
                 }))
             )
         );
+
+        const headers = [
+            "RMA Code", "Overall Status", "Item Status", "Requester Type", "Requester Name", "Requester Phone",
+            "Product Name", "Model", "Serial Number", "Problem", "Purchase Date", "In Warranty",
+            "Item Service Charge", "Overall Service Charge",
+            "Created Date", "Last Updated", "Bill Reference No.",
+            "RMA Slip URL", "Final Challan URL"
+        ];
 
         const workbook = XLSX.utils.book_new();
         const worksheet = XLSX.utils.json_to_sheet(rows, { header: headers });
