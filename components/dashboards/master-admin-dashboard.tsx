@@ -25,6 +25,7 @@ interface Firm {
   status: "active" | "inactive";
   employeeCount: number;
   adminName: string;
+  subscriptionTier: 'basic' | 'advanced';
 }
 
 interface ServiceCenter {
@@ -121,6 +122,21 @@ export function MasterAdminDashboard() {
     }
   }
 
+  const handleSubscriptionChange = async (firmId: string, newTier: 'basic' | 'advanced') => {
+    try {
+      const response = await fetch(`/api/master-admin/firms/${firmId}/subscription`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subscriptionTier: newTier }),
+      });
+      if (response.ok) {
+        fetchFirms();
+      }
+    } catch (error) {
+      console.error('Failed to update subscription', error);
+    }
+  };
+
   const totalEmployees = firms.reduce((sum, firm) => sum + firm.employeeCount, 0)
 
   return (
@@ -177,6 +193,17 @@ export function MasterAdminDashboard() {
                     <p className="text-sm text-gray-300"><strong>Owner:</strong> {firm.adminName}</p>
                     <p className="text-sm text-gray-300"><strong>Contact:</strong> {firm.phone}</p>
                     <p className="text-sm text-gray-300"><strong>Address:</strong> {firm.address}</p>
+                    <p className="text-sm text-gray-300">
+                      <strong>Subscription:</strong>
+                      <select
+                        value={firm.subscriptionTier}
+                        onChange={(e) => handleSubscriptionChange(firm.id, e.target.value as 'basic' | 'advanced')}
+                        className="ml-2 bg-gray-700 border-gray-600 text-white rounded"
+                      >
+                        <option value="basic">Basic</option>
+                        <option value="advanced">Advanced</option>
+                      </select>
+                    </p>
                     <div className="flex justify-between items-center pt-2">
                       <span className="text-gray-400">Employees: {firm.employeeCount}</span>
                     </div>

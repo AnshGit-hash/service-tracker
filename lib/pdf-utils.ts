@@ -229,9 +229,14 @@ export const generateDeliveryChallan = async (db: any, firmDetails: any, contact
         }
         return rows;
     };
-
-    const lastUpdate = serviceRequest.statusUpdates.find((upd: any) => upd.details.item === itemsToInclude?.[0]);
-    const tableBody = lastUpdate ? createDynamicRows(lastUpdate.details) : [];
+    
+    const tableBody = [];
+    for (const serial of itemsToInclude ?? []) {
+        const lastUpdate = serviceRequest.statusUpdates.filter((upd: any) => upd.details.item === serial).pop();
+        if (lastUpdate) {
+            tableBody.push(...createDynamicRows(lastUpdate.details));
+        }
+    }
 
     if (tableBody.length > 0) {
         autoTable(doc, {
@@ -275,7 +280,8 @@ export async function regeneratePdfsForRequest(
         const lastUpdate = serviceRequest.statusUpdates.find((upd: any) => upd.status === serviceRequest.status);
         if (!lastUpdate) return null;
         const updaterDetails = await db.collection('users').findOne({ _id: lastUpdate.updatedByUserId });
-        return await generateDeliveryChallan(db, firmDetails, contactDetails, serviceRequest, updaterDetails?.name || 'N/A');
+        const allTerminalItems = serviceRequest.servicedProducts.flatMap(p => p.items).filter(i => ["closed", "rejected_for_service", "same_day_replacement"].includes(i.status)).map(i => i.serialNumber);
+        return await generateDeliveryChallan(db, firmDetails, contactDetails, serviceRequest, updaterDetails?.name || 'N/A', allTerminalItems);
     } else {
         const creatorDetails = await db.collection('users').findOne({ _id: serviceRequest.createdByUserId });
         return await generateRmaSlip(db, firmDetails, contactDetails, serviceRequest, creatorDetails?.name || 'N/A');

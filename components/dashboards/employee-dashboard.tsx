@@ -35,7 +35,7 @@ import {
 // --- Interfaces ---
 interface Product { id: string; name: string; model: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
-interface FirmDetails { name: string; address: string; email: string; type: string; phone: string; }
+interface FirmDetails { name: string; address: string; email: string; type: string; phone: string; subscriptionTier: 'basic' | 'advanced'; subscriptionExpiryDate?: string; monthlyRequestCount?: number; }
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
 interface StatusUpdate { id: string; status: string; updatedAt: string; updatedBy: string; details: Record<string, any>; editedAt?: string; editedBy?: string; }
 interface ServicedItem { serialNumber: string; problemDescription: string; purchaseDate: string; inWarranty: boolean; serviceCharge: number; status: ServiceStatus; }
@@ -235,6 +235,11 @@ export function EmployeeDashboard() {
     }
   }
 
+  const requestLimit = firmDetails?.subscriptionTier === 'basic' ? 500 : 1000;
+  const isRequestLimitReached = useMemo(() => {
+    return (firmDetails?.monthlyRequestCount ?? 0) >= requestLimit;
+  }, [firmDetails, requestLimit]);
+
   return (
     <div className="min-h-screen bg-gray-900">
       <header className="bg-gray-800 shadow-sm border-b border-gray-700">
@@ -287,7 +292,7 @@ export function EmployeeDashboard() {
                     {Object.entries(statusLabels).map(([status, label]) => (<SelectItem key={status} value={status}>{label}</SelectItem>))}
                   </SelectContent>
                 </Select>
-                <Button onClick={() => setShowCreateRequest(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />New Request</Button>
+                <Button onClick={() => setShowCreateRequest(true)} className="bg-red-600 hover:bg-red-700" disabled={isRequestLimitReached}><Plus className="h-4 w-4 mr-2" />New Request</Button>
               </div>
             </div>
             <Card className="bg-gray-800 border-gray-700">

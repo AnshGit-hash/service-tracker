@@ -53,7 +53,8 @@ export async function getAllFirms() {
                 adminName: { $ifNull: ['$adminInfo.name', 'N/A'] },
                 employeeCount: 1,
                 registrationDate: { $ifNull: ["$createdAt", new Date()] },
-                status: { $literal: "active" } // Assuming a default status if not stored
+                status: { $literal: "active" }, // Assuming a default status if not stored
+                subscriptionTier: { $ifNull: ['$subscriptionTier', 'basic'] }
             }
         }
     ]).toArray();
@@ -113,19 +114,42 @@ export async function updateFirm(firmId: string, updateData: any) {
     return true;
 }
 
+export async function updateFirmSubscription(firmId: string, subscriptionTier: 'basic' | 'advanced') {
+    const { db } = await connectToDatabase();
+    const result = await db.collection("firms").updateOne(
+        { _id: new ObjectId(firmId) },
+        { $set: { subscriptionTier: subscriptionTier } }
+    );
+    if (result.matchedCount === 0) throw new Error("Firm not found.");
+    return true;
+}
+
 export async function getFirmDetails(firmId: string) {
     const { db } = await connectToDatabase();
     if (!ObjectId.isValid(firmId)) {
         throw new Error("Invalid firm ID format.");
     }
+
+    const startOfMonth = new Date();
+    startOfMonth.setDate(1);
+    startOfMonth.setHours(0, 0, 0, 0);
+
+    const endOfMonth = new Date(startOfMonth);
+    endOfMonth.setMonth(endOfMonth.getMonth() + 1);
+
+    const monthlyRequestCount = await db.collection('serviceRequests').countDocuments({
+        firmId: new ObjectId(firmId),
+        createdAt: { $gte: startOfMonth, $lt: endOfMonth },
+    });
+
     const firm = await db.collection('firms').findOne(
         { _id: new ObjectId(firmId) },
-        { projection: { name: 1, address: 1, email: 1, phone: 1, type: 1 } }
+        { projection: { name: 1, address: 1, email: 1, phone: 1, type: 1, subscriptionTier: 1, subscriptionExpiryDate: 1 } }
     );
     if (!firm) {
         throw new Error("Firm not found.");
     }
-    return firm;
+    return { ...firm, monthlyRequestCount };
 }
 
 // --- ADMIN MANAGEMENT ---

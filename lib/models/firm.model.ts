@@ -15,5 +15,7 @@ export interface Firm {
     // --- FIELDS FOR SUBSCRIPTION MODEL ---
     subscriptionTier: 'basic' | 'advanced';
     subscriptionStatus: 'active' | 'inactive' | 'trialing' | 'past_due';
-    // You can add more fields like subscriptionEndDate, stripeCustomerId, etc.
+    subscriptionExpiryDate?: Date;
+    monthlyRequestCount?: number;
+    // You can add more fields like stripeCustomerId, etc.
 }

@@ -31,13 +31,13 @@ export async function createEmployee(employeeData: Partial<User>, firmId: string
     const { db } = await connectToDatabase();
 
     // --- (Future) Subscription Check ---
-    // const firm = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
-    // if (firm.subscriptionTier === 'basic') {
-    //   const employeeCount = await db.collection('users').countDocuments({ firmId: new ObjectId(firmId), role: 'employee' });
-    //   if (employeeCount >= 5) { // Basic plan limit
-    //     throw new Error("You have reached the maximum number of employees for the Basic plan. Please upgrade.");
-    //   }
-    // }
+    const firm = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
+    if (firm?.subscriptionTier === 'basic') {
+      const employeeCount = await db.collection('users').countDocuments({ firmId: new ObjectId(firmId), role: 'employee' });
+      if (employeeCount >= 1) { // Basic plan limit
+        throw new Error("You have reached the maximum number of employees for the Basic plan. Please upgrade.");
+      }
+    }
     
     if (!employeeData.name || !employeeData.email || !employeeData.password) {
         throw new Error("Employee name, email, and password are required.");
@@ -128,4 +128,3 @@ export async function updateEmployeeStatus(employeeId: string, firmId: string, s
     }
     return result.modifiedCount > 0;
 }
-

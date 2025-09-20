@@ -9,6 +9,7 @@ import { X, Calendar, Phone, MapPin, AlertCircle, FileImage, ZoomIn, ZoomOut, Ro
 import { StatusUpdateDetailsModal } from "./status-update-details-modal"
 import { EditStatusUpdateModal } from "./edit-status-update-modal"
 import { useAuth } from "@/components/auth-provider"
+import { useToast } from "@/hooks/use-toast"
 
 // --- Interfaces ---
 interface FirmDetails {
@@ -83,6 +84,12 @@ interface ServiceDetailsModalProps {
   firmDetails: FirmDetails | null
 }
 
+interface PendingChange {
+  serialNumber: string;
+  newStatus: ServiceStatus;
+  details: Record<string, any>;
+}
+
 const statusOptions: { value: ServiceStatus, label: string, color: string }[] = [
   { value: "in_for_service", label: "In for Service", color: "bg-blue-600" },
   { value: "gone_for_service", label: "Gone for Service", color: "bg-yellow-600" },
@@ -128,9 +135,12 @@ const ImageViewer = ({ src, onClose }: { src: string, onClose: () => void }) => 
 
 export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDetails }: ServiceDetailsModalProps) {
   const { user } = useAuth();
+  const { toast } = useToast();
   const [showImageViewer, setShowImageViewer] = useState(false);
   const [showDetailsModal, setShowDetailsModal] = useState<{ item: ServicedItem, newStatus: ServiceStatus } | null>(null);
   const [editingStatusUpdate, setEditingStatusUpdate] = useState<StatusUpdate | null>(null);
+  const [pendingChanges, setPendingChanges] = useState<PendingChange[]>([]);
+  const [loading, setLoading] = useState(false);
 
   const currentStatusInfo = statusOptions.find((s) => s.value === service.status);
   const companyId = service.servicedProducts?.[0]?.companyId || null;
@@ -144,6 +154,39 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
     if (!service.serviceCenterStatusUpdates) return [];
     return [...service.serviceCenterStatusUpdates].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
   }, [service.serviceCenterStatusUpdates]);
+
+  const handleDetailsSubmit = (details: Record<string, any>) => {
+    if (showDetailsModal) {
+      setPendingChanges(prev => [...prev, {
+        serialNumber: showDetailsModal.item.serialNumber,
+        newStatus: showDetailsModal.newStatus,
+        details
+      }]);
+      setShowDetailsModal(null);
+    }
+  };
+
+  const handleBatchUpdate = async () => {
+    setLoading(true);
+    try {
+      const response = await fetch(`/api/employee/service-requests/${service.id}/batch-status-update`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(pendingChanges)
+      });
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.error || "Failed to update statuses.");
+      }
+      toast({ title: "Success", description: "All status changes have been saved." });
+      onStatusUpdate();
+      onClose();
+    } catch (error: any) {
+      toast({ title: "Error", description: error.message, variant: "destructive" });
+    } finally {
+      setLoading(false);
+    }
+  };
 
   return (
     <>
@@ -191,7 +234,9 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                     <p className="text-sm text-gray-400 mb-3">{product.companyName} (Qty: {product.quantity})</p>
 
                     {product.items.map((item, itemIndex) => {
-                      const itemStatusInfo = statusOptions.find(s => s.value === item.status);
+                      const pendingChange = pendingChanges.find(c => c.serialNumber === item.serialNumber);
+                      const displayStatus = pendingChange ? pendingChange.newStatus : item.status;
+                      const itemStatusInfo = statusOptions.find(s => s.value === displayStatus);
                       const scStatusColor = serviceCenterStatusColors[item.serviceCenterStatus || ''] || 'bg-gray-500';
 
                       return (
@@ -203,7 +248,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                             </div>
                             <div>
                               <p className="text-gray-400">Firm Status</p>
-                              <Badge className={`${itemStatusInfo?.color} text-white`}>{itemStatusInfo?.label}</Badge>
+                              <Badge className={`${itemStatusInfo?.color} text-white`}>{itemStatusInfo?.label} {pendingChange && '(Pending)'}</Badge>
                             </div>
                             {item.serviceCenterStatus && (
                               <div>
@@ -230,7 +275,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                           <div className="flex items-center gap-4 pt-2">
                             <div className="flex-1">
                               <Select
-                                value={item.status}
+                                value={displayStatus}
                                 onValueChange={(value: ServiceStatus) => setShowDetailsModal({ item, newStatus: value })}
                               >
                                 <SelectTrigger className="bg-gray-600 border-gray-500 text-white"><SelectValue /></SelectTrigger>
@@ -362,6 +407,16 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
             )}
 
           </CardContent>
+          {pendingChanges.length > 0 && (
+            <CardContent className="p-4 border-t border-gray-700 bg-gray-800 sticky bottom-0">
+              <div className="flex justify-between items-center">
+                <p className="text-sm font-medium text-white">{pendingChanges.length} pending change(s)</p>
+                <Button onClick={handleBatchUpdate} disabled={loading} className="bg-green-600 hover:bg-green-700">
+                  {loading ? "Saving..." : "Save All Changes"}
+                </Button>
+              </div>
+            </CardContent>
+          )}
         </Card>
       </div>
       {showImageViewer && service.billImage && (<ImageViewer src={service.billImage} onClose={() => setShowImageViewer(false)} />)}
@@ -372,7 +427,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
           newStatus={showDetailsModal.newStatus}
           onClose={() => setShowDetailsModal(null)}
           companyId={companyId}
-          onSubmit={() => { setShowDetailsModal(null); onStatusUpdate(); }}
+          onSubmit={handleDetailsSubmit}
         />
       )}
       {editingStatusUpdate && (

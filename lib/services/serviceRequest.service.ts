@@ -73,6 +73,14 @@ export async function createServiceRequest(
         throw new Error("Could not find firm, contact, or user details to process the request.");
     }
 
+    if (firmDetails.subscriptionTier === 'basic' && (firmDetails.monthlyRequestCount ?? 0) >= 500) {
+        throw new Error("You have reached the 500 service requests limit for the Basic plan this month.");
+    }
+
+    if (firmDetails.subscriptionTier === 'advanced' && (firmDetails.monthlyRequestCount ?? 0) >= 1000) {
+        throw new Error("You have reached the 1000 service requests limit for the Advanced plan this month.");
+    }
+
     const rmaCode = `${new Date().getFullYear()}-${new ObjectId().toString().slice(-6).toUpperCase()}`;
 
     const newServiceRequest: Omit<ServiceRequest, '_id'> = {
@@ -118,6 +126,11 @@ export async function createServiceRequest(
 
     const finalRequestDoc = { ...newServiceRequest, rmaSlipUrl };
     const result = await db.collection('serviceRequests').insertOne(finalRequestDoc as any);
+
+    await db.collection('firms').updateOne(
+        { _id: new ObjectId(firmId) },
+        { $inc: { monthlyRequestCount: 1 } }
+    );
 
     try {
         if (contactDetails.phone && rmaSlipUrl) {
@@ -215,7 +228,8 @@ export async function updateServiceRequestItemStatus(
         const userDetails = await db.collection('users').findOne({ _id: new ObjectId(userId) });
 
         if (firmDetails && contactDetails && userDetails) {
-            const challanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, { ...existingRequest, status: newStatus, statusUpdates: [...existingRequest.statusUpdates, newLogEntry] }, userDetails.name, [serialNumber]);
+            const allTerminalItems = updatedServicedProducts.flatMap(p => p.items).filter(i => terminalStatuses.includes(i.status)).map(i => i.serialNumber);
+            const challanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, { ...existingRequest, status: newStatus, statusUpdates: [...existingRequest.statusUpdates, newLogEntry] }, userDetails.name, allTerminalItems);
             updateOperation.$set.finalChallanUrl = challanUrl;
 
             if (challanUrl) {
@@ -268,6 +282,117 @@ export async function updateServiceRequestItemStatus(
 
     return true;
 }
+
+export async function batchUpdateServiceRequestItemStatus(
+    serviceId: string,
+    firmId: string,
+    userId: string,
+    updates: { serialNumber: string, newStatus: ServiceStatus, details: Record<string, any> }[]
+) {
+    const { db } = await connectToDatabase();
+    const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
+
+    const existingRequest = await serviceRequestCollection.findOne({
+        _id: new ObjectId(serviceId),
+        firmId: new ObjectId(firmId)
+    });
+    if (!existingRequest) {
+        throw new Error("Service request not found or access denied.");
+    }
+
+    const newLogEntries: StatusUpdate[] = [];
+    let updatedServicedProducts = existingRequest.servicedProducts;
+    let anyTerminal = false;
+
+    for (const update of updates) {
+        const { serialNumber, newStatus, details } = update;
+        let itemUpdated = false;
+
+        updatedServicedProducts = updatedServicedProducts.map(product => {
+            const updatedItems = product.items.map(item => {
+                if (item.serialNumber === serialNumber) {
+                    itemUpdated = true;
+                    const fromStatus = item.status;
+                    newLogEntries.push({
+                        _id: new ObjectId(),
+                        status: newStatus,
+                        updatedAt: new Date(),
+                        updatedByUserId: new ObjectId(userId),
+                        details: { ...details, item: serialNumber, from: fromStatus, to: newStatus },
+                    });
+                    return { ...item, status: newStatus };
+                }
+                return item;
+            });
+            return { ...product, items: updatedItems };
+        });
+
+        if (!itemUpdated) {
+            throw new Error(`Item with serial number ${serialNumber} not found.`);
+        }
+        if (["closed", "same_day_replacement", "rejected_for_service"].includes(newStatus)) {
+            anyTerminal = true;
+        }
+    }
+
+    const overallStatus = calculateOverallStatus(updatedServicedProducts);
+
+    const updateOperation: any = {
+        $set: {
+            status: overallStatus,
+            servicedProducts: updatedServicedProducts,
+            updatedAt: new Date()
+        },
+        $push: { statusUpdates: { $each: newLogEntries } }
+    };
+    
+    const contactDetails = await db.collection('contacts').findOne({ _id: existingRequest.contactId });
+
+    if (anyTerminal) {
+        const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
+        const userDetails = await db.collection('users').findOne({ _id: new ObjectId(userId) });
+
+        if (firmDetails && contactDetails && userDetails) {
+            const allTerminalItems = updatedServicedProducts.flatMap(p => p.items).filter(i => ["closed", "same_day_replacement", "rejected_for_service"].includes(i.status)).map(i => i.serialNumber);
+            const challanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, { ...existingRequest, servicedProducts: updatedServicedProducts, statusUpdates: [...existingRequest.statusUpdates, ...newLogEntries] }, userDetails.name, allTerminalItems);
+            updateOperation.$set.finalChallanUrl = challanUrl;
+
+            if (challanUrl) {
+                await sendWhatsAppMessage({ /* ... delivery notification ... */ });
+            }
+        }
+    } else {
+        if (contactDetails && contactDetails.phone) {
+             const statusText = updatedServicedProducts.flatMap(product =>
+                product.items.map(item => {
+                    const statusLabel = item.status.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+                    return `- ${product.productName} (${item.serialNumber}): *${statusLabel}*,`;
+                })
+            ).join('\n');
+
+            await sendWhatsAppMessage({
+                templateName: "service_request_item_update",
+                language: "en",
+                phoneNumber: contactDetails.phone,
+                customer_name: contactDetails.name,
+                components: [
+                    {
+                        type: "body", parameters: [
+                            { type: "text", text: contactDetails.name },
+                            { type: "text", text: existingRequest.rmaCode },
+                            { type: "text", text: statusText }
+                        ]
+                    }
+                ]
+            });
+        }
+    }
+
+    await serviceRequestCollection.updateOne({ _id: new ObjectId(serviceId) }, updateOperation);
+
+    return true;
+}
+
 
 /**
  * Bulk updates PDFs for all other service requests belonging to a specific contact.

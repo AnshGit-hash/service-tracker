@@ -13,6 +13,13 @@ async function createTokenAndUserPayload(user: any, db: any) {
         const firm = await db.collection('firms').findOne({ _id: user.firmId });
         if (firm) {
             firmName = firm.name;
+
+            // Subscription check
+            if (firm.subscriptionExpiryDate && new Date() > new Date(firm.subscriptionExpiryDate)) {
+                await db.collection('firms').updateOne({ _id: firm._id }, { $set: { subscriptionStatus: 'inactive' } });
+                await db.collection('users').updateMany({ firmId: firm._id }, { $set: { status: 'inactive' } });
+                throw new Error('Your subscription has expired. Please contact support.');
+            }
         }
     }
 

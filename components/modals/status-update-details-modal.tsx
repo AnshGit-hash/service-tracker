@@ -34,7 +34,7 @@ interface StatusUpdateDetailsModalProps {
     serialNumber: string;
     newStatus: ServiceStatus;
     onClose: () => void;
-    onSubmit: () => void;
+    onSubmit: (details: Record<string, any>) => void;
 }
 
 const createLabel = (key: string) => {
@@ -158,9 +158,8 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, n
     };
     const removeCustomField = (index: number) => setCustomFields(customFields.filter((_, i) => i !== index));
 
-    const handleSubmit = async (e: React.FormEvent) => {
+    const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
-        setLoading(true);
 
         let finalDetails: Record<string, any> = { ...details };
 
@@ -183,33 +182,8 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, n
             if (field.key) { finalDetails[field.key] = field.value; }
         });
 
-        try {
-            const response = await fetch(`/api/employee/service-requests/${serviceId}/items/${serialNumber}/status`, {
-                method: "PUT",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ status: newStatus, details: finalDetails }),
-            });
-            if (!response.ok) {
-                const errorData = await response.json();
-                throw new Error(errorData.error || "Failed to update status.");
-            }
-
-            if (companyId && Object.keys(finalDetails).length > 0) {
-                fetch(`/api/firm-admin/companies/${companyId}/common-details`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ status: newStatus, details: finalDetails }),
-                }).catch(err => console.error("Could not save common details:", err));
-            }
-
-            toast({ title: "Success", description: "Service request has been updated." });
-            onSubmit();
-            onClose();
-        } catch (error: any) {
-            toast({ title: "Error", description: error.message, variant: "destructive" });
-        } finally {
-            setLoading(false);
-        }
+        onSubmit(finalDetails);
+        onClose();
     };
 
     const renderFormContent = () => {
@@ -369,7 +343,7 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, n
                         <div className="flex justify-end space-x-4 pt-4">
                             <Button type="button" variant="outline" onClick={onClose} className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">Cancel</Button>
                             <Button type="submit" disabled={loading || initialLoading} className="bg-red-600 hover:bg-red-700">
-                                {loading ? "Submitting..." : "Submit Update"}
+                                {loading ? "Adding..." : "Add Details"}
                             </Button>
                         </div>
                     </form>

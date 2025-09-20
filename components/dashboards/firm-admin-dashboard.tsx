@@ -37,7 +37,7 @@ import {
 interface Employee { id: string; name: string; email: string; phone: string; role: string; status: "active" | "inactive"; createdAt: string; }
 interface Product { id: string; name: string; model: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
-interface FirmDetails { name: string; address: string; email: string; type: string; phone: string; }
+interface FirmDetails { name: string; address: string; email: string; type: string; phone: string; subscriptionTier: 'basic' | 'advanced'; subscriptionExpiryDate?: string; monthlyRequestCount?: number; }
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
 interface StatusUpdate { id: string; status: string; updatedAt: string; updatedBy: string; details: Record<string, any>; editedAt?: string; editedBy?: string; }
 interface ServicedItem { serialNumber: string; problemDescription: string; purchaseDate: string; inWarranty: boolean; serviceCharge: number; status: ServiceStatus; }
@@ -293,6 +293,15 @@ export function FirmAdminDashboard() {
     }
   }
 
+  const isEmployeeLimitReached = useMemo(() => {
+    return firmDetails?.subscriptionTier === 'basic' && employees.length >= 1;
+  }, [firmDetails, employees]);
+
+  const requestLimit = firmDetails?.subscriptionTier === 'basic' ? 500 : 1000;
+  const isRequestLimitReached = useMemo(() => {
+    return (firmDetails?.monthlyRequestCount ?? 0) >= requestLimit;
+  }, [firmDetails, requestLimit]);
+
 
   return (
     <div className="min-h-screen bg-gray-900">
@@ -309,10 +318,16 @@ export function FirmAdminDashboard() {
       </header>
 
       <main className=" px-4 sm:px-6 lg:px-8 py-8">
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
-          <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Service Requests</CardTitle><FileText className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{serviceRequests.length}</div><p className="text-xs text-gray-400">Total requests</p></CardContent></Card>
-          <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Employees</CardTitle><Users className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{employees.length}</div><p className="text-xs text-gray-400">Active employees</p></CardContent></Card>
-          <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Products</CardTitle><Package className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{products.length}</div><p className="text-xs text-gray-400">Serviceable products</p></CardContent></Card>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+          <Card className="bg-gray-800 border-gray-700">
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Subscription</CardTitle><FileText className="h-4 w-4 text-red-500" /></CardHeader>
+            <CardContent>
+              <div className="text-2xl font-bold text-white capitalize">{firmDetails?.subscriptionTier}</div>
+              {firmDetails?.subscriptionExpiryDate && <p className="text-xs text-gray-400">Expires on {new Date(firmDetails.subscriptionExpiryDate).toLocaleDateString()}</p>}
+            </CardContent>
+          </Card>
+          <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Employees</CardTitle><Users className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{employees.length} / {firmDetails?.subscriptionTier === 'basic' ? 1 : 'Unlimited'}</div><p className="text-xs text-gray-400">Active employees</p></CardContent></Card>
+          <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Service Requests</CardTitle><Package className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{firmDetails?.monthlyRequestCount ?? 0} / {requestLimit}</div><p className="text-xs text-gray-400">This month</p></CardContent></Card>
           <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Companies</CardTitle><Building2 className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{companies.length}</div><p className="text-xs text-gray-400">Partner companies</p></CardContent></Card>
         </div>
 
@@ -345,7 +360,7 @@ export function FirmAdminDashboard() {
                   <Download className="h-4 w-4 mr-2" />
                   Export
                 </Button>
-                <Button onClick={() => setShowCreateRequest(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />New Request</Button>
+                <Button onClick={() => setShowCreateRequest(true)} className="bg-red-600 hover:bg-red-700" disabled={isRequestLimitReached}><Plus className="h-4 w-4 mr-2" />New Request</Button>
               </div>
             </div>
             <Card className="bg-gray-800 border-gray-700">
@@ -400,7 +415,7 @@ export function FirmAdminDashboard() {
           <TabsContent value="employees" className="space-y-6">
             <div className="flex justify-between items-center">
               <h2 className="text-xl font-semibold text-white">Employees</h2>
-              <Button onClick={() => setShowCreateEmployee(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Employee</Button>
+              <Button onClick={() => setShowCreateEmployee(true)} className="bg-red-600 hover:bg-red-700" disabled={isEmployeeLimitReached}><Plus className="h-4 w-4 mr-2" />Add Employee</Button>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               {employees.map((employee) => (

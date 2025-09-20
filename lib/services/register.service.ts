@@ -36,11 +36,16 @@ export async function handleRegistration(registrationData: any) {
             firmId: null, createdAt: new Date(),
         });
         const newUserId = userResult.insertedId;
+        
+        const expiryDate = new Date();
+        expiryDate.setDate(expiryDate.getDate() + 30);
 
         const firmResult = await db.collection('firms').insertOne({
             name: firmName, address: address || "", phone: firmPhone,
             email: firmEmail, website: website || "", type: firmType,
             adminId: newUserId, createdAt: new Date(),
+            subscriptionTier: 'basic', subscriptionStatus: 'active', subscriptionExpiryDate: expiryDate,
+            monthlyRequestCount: 0,
         });
         const newFirmId = firmResult.insertedId;
 
