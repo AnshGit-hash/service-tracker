@@ -112,3 +112,67 @@ export async function updateProduct(productId: string, firmId: string, updateDat
     return true;
 }
 
+/**
+ * Creates a new product, and if necessary, a new company in a single operation.
+ * @param productData - The data for the new product.
+ * @param companyData - The data for the company (can be an existing ID or new company details).
+ * @param firmId - The ID of the firm creating the product.
+ * @returns The newly created product document.
+ */
+export async function createProductWithCompany(productData: any, companyData: any, firmId: string) {
+    const { db } = await connectToDatabase();
+
+    // --- Validation ---
+    if (!productData || !productData.name || !productData.modelNo || !productData.category || !productData.warranty || productData.serviceCharge === undefined) {
+        throw new Error("Missing required product fields: name, modelNo, category, warranty, serviceCharge.");
+    }
+    if (!companyData || (!companyData.id && !companyData.name)) {
+        throw new Error("Company information (either an ID or new company details) is required.");
+    }
+
+    let finalCompanyId: ObjectId;
+
+    if (companyData.id) {
+        // Use existing company
+        finalCompanyId = new ObjectId(companyData.id);
+        const existingCompany = await db.collection('companies').findOne({ _id: finalCompanyId, firmId: new ObjectId(firmId) });
+        if (!existingCompany) {
+            throw new Error("The selected company does not exist or does not belong to your firm.");
+        }
+    } else {
+        // Create a new company
+        if (!companyData.name || !companyData.email || !companyData.contact || !companyData.address) {
+            throw new Error("Missing required fields for new company: name, email, contact, address.");
+        }
+        const newCompany = {
+            name: companyData.name,
+            email: companyData.email,
+            contact: companyData.contact,
+            address: companyData.address,
+            website: companyData.website || "",
+            firmId: new ObjectId(firmId),
+            createdAt: new Date(),
+        };
+        const companyResult = await db.collection('companies').insertOne(newCompany);
+        finalCompanyId = companyResult.insertedId;
+    }
+
+    // --- Create the product ---
+    const newProduct = {
+        name: productData.name,
+        modelNo: productData.modelNo,
+        category: productData.category,
+        warranty: Number(productData.warranty),
+        serviceCharge: Number(productData.serviceCharge) || 0,
+        companyId: finalCompanyId,
+        firmId: new ObjectId(firmId),
+        createdAt: new Date(),
+    };
+
+    const productResult = await db.collection('products').insertOne(newProduct as any);
+    
+    return { 
+        id: productResult.insertedId.toString(), 
+        ...newProduct 
+    };
+}
