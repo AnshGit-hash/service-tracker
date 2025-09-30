@@ -14,9 +14,13 @@ import { useAuth } from "@/components/auth-provider"
 import { useToast } from "@/hooks/use-toast"
 import { Combobox } from "@/components/ui/combobox"
 
-// --- Interfaces (Updated) ---
+// --- Interfaces ---
 interface Product {
     id: string; name: string; model: string; companyId: string; companyName: string; serviceCharge: number;
+}
+
+interface Contact {
+    _id: string; name: string; phone: string; email: string; address: string; type: 'customer' | 'dealer';
 }
 
 interface ServicedItem {
@@ -66,14 +70,24 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
 
     const [firmType, setFirmType] = useState<string | null>(null);
     const [allProducts, setAllProducts] = useState<Product[]>([]);
+    const [allContacts, setAllContacts] = useState<Contact[]>([]);
 
-    const [requesterType, setRequesterType] = useState(service.requesterInfo.type);
-    const [customerInfo, setCustomerInfo] = useState({
+    const [requesterAction, setRequesterAction] = useState<'update' | 'change'>('update');
+
+    // State for 'update' action
+    const [originalContactInfo, setOriginalContactInfo] = useState({
         name: service.requesterInfo?.name || "",
         phone: service.requesterInfo?.phone || "",
         address: service.requesterInfo?.address || "",
         email: service.requesterInfo?.email || ""
     });
+    const [originalRequesterType, setOriginalRequesterType] = useState(service.requesterInfo.type);
+
+    // State for 'change' action
+    const [newContactInfo, setNewContactInfo] = useState({ name: "", phone: "", email: "", address: "" });
+    const [newRequesterType, setNewRequesterType] = useState<'customer' | 'dealer'>('customer');
+    const [selectedContact, setSelectedContact] = useState<Contact | null>(null);
+    const [isCreatingNewContact, setIsCreatingNewContact] = useState(false);
 
     const [billReferenceNo, setBillReferenceNo] = useState(service.billReferenceNo || "");
     const [overallServiceCharge, setOverallServiceCharge] = useState(service.overallServiceCharge?.toString() || "");
@@ -84,33 +98,35 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
     useEffect(() => {
         const initialize = async () => {
             if (user?.firmId) {
-                const res = await fetch(`/api/firms/${user.firmId}`);
-                if (res.ok) setFirmType((await res.json()).type);
-            }
-            const productsResponse = await fetch(`/api/firm-admin/products`);
-            if (productsResponse.ok) {
-                const productsData: Product[] = await productsResponse.json();
-                setAllProducts(productsData);
+                const [firmRes, productsRes, contactsRes] = await Promise.all([
+                    fetch(`/api/firms/${user.firmId}`),
+                    fetch(`/api/firm-admin/products`),
+                    fetch(`/api/firm-admin/contacts`)
+                ]);
 
-                if (service.servicedProducts) {
-                    setServicedProducts(service.servicedProducts.map(p => {
-                        const productDetails = productsData.find((ap: Product) => ap.id === p.productId);
-                        return {
-                            clientId: `product-${p.productId}-${Math.random()}`,
-                            productId: p.productId,
-                            productName: p.productName,
-                            model: p.model,
-                            companyId: p.companyId,
-                            companyName: p.companyName,
-                            quantity: p.items.length,
-                            baseServiceCharge: productDetails?.serviceCharge || 0,
-                            items: p.items.map((item: any) => ({
-                                ...item,
-                                purchaseDate: item.purchaseDate ? new Date(item.purchaseDate).toISOString().split('T')[0] : "",
-                                serviceCharge: item.serviceCharge || 0
-                            }))
-                        };
-                    }));
+                if (firmRes.ok) setFirmType((await firmRes.json()).type);
+                if (contactsRes.ok) setAllContacts(await contactsRes.json());
+                if (productsRes.ok) {
+                    const productsData: Product[] = await productsRes.json();
+                    setAllProducts(productsData);
+
+                    if (service.servicedProducts) {
+                        setServicedProducts(service.servicedProducts.map(p => {
+                            const productDetails = productsData.find((ap: Product) => ap.id === p.productId);
+                            return {
+                                clientId: `product-${p.productId}-${Math.random()}`,
+                                productId: p.productId, productName: p.productName, model: p.model,
+                                companyId: p.companyId, companyName: p.companyName,
+                                quantity: p.items.length,
+                                baseServiceCharge: productDetails?.serviceCharge || 0,
+                                items: p.items.map((item: any) => ({
+                                    ...item,
+                                    purchaseDate: item.purchaseDate ? new Date(item.purchaseDate).toISOString().split('T')[0] : "",
+                                    serviceCharge: item.serviceCharge || 0
+                                }))
+                            };
+                        }));
+                    }
                 }
             }
         };
@@ -123,22 +139,45 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
         return () => document.removeEventListener('keydown', handleKeyDown);
     }, [onClose]);
 
-    const totalServiceCharge = useMemo(() => {
-        const totalItemCharges = servicedProducts.reduce((total, product) => {
-            const productTotal = product.items.reduce((itemTotal, item) => itemTotal + item.serviceCharge, 0);
-            return total + productTotal;
-        }, 0);
-        return totalItemCharges + (Number(overallServiceCharge) || 0);
-    }, [servicedProducts, overallServiceCharge]);
+    const contactOptions = useMemo(() => {
+        return allContacts.map(c => ({ value: c._id, label: `${c.name} - ${c.phone} (${c.type})` }));
+    }, [allContacts]);
+
+    const handleContactSelect = (contactId: string) => {
+        const contact = allContacts.find(c => c._id === contactId);
+        if (contact) {
+            setSelectedContact(contact);
+            setIsCreatingNewContact(false);
+        }
+    };
+    const handleContactCreate = (inputValue: string) => {
+        setIsCreatingNewContact(true);
+        setSelectedContact(null);
+        setNewRequesterType('customer');
+        const parts = inputValue.split(/[-–—\s]+/);
+        if (parts.length > 1 && /\d/.test(parts[parts.length - 1])) {
+            setNewContactInfo({ name: parts.slice(0, -1).join(' '), phone: parts[parts.length - 1], email: "", address: "" });
+        } else {
+            setNewContactInfo({ name: inputValue, phone: "", email: "", address: "" });
+        }
+    };
 
     const isFormValid = useMemo(() => {
-        if (!customerInfo.name.trim() || !customerInfo.phone.trim() || !customerInfo.address.trim()) return false;
+        if (requesterAction === 'update') {
+            if (!originalContactInfo.name.trim() || !originalContactInfo.phone.trim()) return false;
+        } else { // 'change'
+            if (isCreatingNewContact) {
+                if (!newContactInfo.name.trim() || !newContactInfo.phone.trim()) return false;
+            } else if (!selectedContact) {
+                return false;
+            }
+        }
         if (servicedProducts.length === 0) return false;
         for (const product of servicedProducts) {
             if (product.items.some(item => !item.serialNumber.trim() || !item.problemDescription.trim() || !item.purchaseDate)) return false;
         }
         return true;
-    }, [customerInfo, servicedProducts]);
+    }, [requesterAction, originalContactInfo, selectedContact, isCreatingNewContact, newContactInfo, servicedProducts]);
 
     const productOptions = useMemo(() => {
         const selectedProductIds = new Set(servicedProducts.map(p => p.productId));
@@ -207,50 +246,67 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
         }
         setLoading(true);
         try {
-            // --- CHANGE: Check if contact info was actually changed ---
-            const contactHasChanged =
-                customerInfo.name !== service.requesterInfo.name ||
-                customerInfo.phone !== service.requesterInfo.phone ||
-                customerInfo.address !== service.requesterInfo.address ||
-                customerInfo.email !== service.requesterInfo.email ||
-                requesterType !== service.requesterInfo.type;
+            let finalContactId = service.requesterInfo._id;
+            let contactHasChanged = false;
 
-            const contactUpdateData = {
-                contactId: service.requesterInfo._id,
-                ...customerInfo,
-                type: requesterType,
-            };
-            const contactRes = await fetch('/api/firm-admin/contacts', {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(contactUpdateData),
-            });
-            if (!contactRes.ok) {
-                throw new Error("Failed to update contact in directory.");
+            if (requesterAction === 'update') {
+                contactHasChanged =
+                    originalContactInfo.name !== service.requesterInfo.name ||
+                    originalContactInfo.phone !== service.requesterInfo.phone ||
+                    originalContactInfo.address !== service.requesterInfo.address ||
+                    originalContactInfo.email !== service.requesterInfo.email ||
+                    originalRequesterType !== service.requesterInfo.type;
+
+                if (contactHasChanged) {
+                    const contactUpdateData = { contactId: service.requesterInfo._id, ...originalContactInfo, type: originalRequesterType };
+                    const contactRes = await fetch('/api/firm-admin/contacts', {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(contactUpdateData),
+                    });
+                    if (!contactRes.ok) throw new Error("Failed to update contact in directory.");
+                }
+            } else { // 'change' action
+                contactHasChanged = true; // Always true when changing the contact
+                if (isCreatingNewContact) {
+                    const res = await fetch('/api/firm-admin/contacts', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ ...newContactInfo, type: newRequesterType })
+                    });
+                    if (!res.ok) throw new Error('Failed to save new contact.');
+                    const newContact = await res.json();
+                    finalContactId = newContact._id;
+                } else if (selectedContact) {
+                    finalContactId = selectedContact._id;
+                } else {
+                    throw new Error("Please select or create a new requester to change to.");
+                }
             }
 
             const requestData = {
-                contactId: service.requesterInfo._id,
+                contactId: finalContactId,
                 servicedProducts: servicedProducts.map(({ clientId, baseServiceCharge, ...p }) => p),
                 billReferenceNo,
                 overallServiceCharge: Number(overallServiceCharge) || 0,
             };
+
             const response = await fetch(`/api/employee/service-requests/${service.id}`, {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(requestData),
             });
+
             if (!response.ok) {
-                throw new Error("Failed to update service request");
+                const errorData = await response.json();
+                throw new Error(errorData.error || "Failed to update service request");
             }
 
-            // --- CHANGE: Trigger background PDF update if contact changed ---
-            if (contactHasChanged) {
+            if (contactHasChanged && requesterAction === 'update') {
                 toast({
                     title: "Updating PDFs...",
                     description: "Contact info changed. Updating all related RMA slips in the background.",
                 });
-                // Fire-and-forget this request. No need to await it.
                 fetch('/api/employee/service-requests/bulk-update-pdfs', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -262,7 +318,7 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
             }
 
             onSubmit();
-            toast({ title: "Success", description: "Service request and contact details updated." });
+            toast({ title: "Success", description: "Service request updated." });
         } catch (error: any) {
             toast({ title: "Error", description: error.message, variant: "destructive" });
         } finally {
@@ -282,23 +338,57 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                 <CardContent>
                     <form onSubmit={handleSubmit} className="space-y-6">
                         <div className="space-y-4 p-4 border border-gray-700 rounded-lg">
-                            <h3 className="text-lg font-medium text-white">Requester Information</h3>
-                            {firmType === 'firmAdmin' && (
-                                <RadioGroup
-                                    value={requesterType}
-                                    onValueChange={(v) => setRequesterType(v as 'customer' | 'dealer')}
-                                    className="flex gap-4 mb-4"
-                                >
-                                    <div className="flex items-center space-x-2"><RadioGroupItem value="customer" id="r1-edit" /><Label htmlFor="r1-edit" className="text-white">Customer</Label></div>
-                                    <div className="flex items-center space-x-2"><RadioGroupItem value="dealer" id="r2-edit" /><Label htmlFor="r2-edit" className="text-white">Dealer</Label></div>
-                                </RadioGroup>
+                            <h3 className="text-lg font-medium text-white">Requester Action</h3>
+                            <RadioGroup value={requesterAction} onValueChange={(v) => setRequesterAction(v as 'update' | 'change')} className="flex gap-4">
+                                <div className="flex items-center space-x-2"><RadioGroupItem value="update" id="ra-update" /><Label htmlFor="ra-update" className="text-white">Update Current Contact</Label></div>
+                                <div className="flex items-center space-x-2"><RadioGroupItem value="change" id="ra-change" /><Label htmlFor="ra-change" className="text-white">Change Requester for This Request</Label></div>
+                            </RadioGroup>
+
+                            {requesterAction === 'update' && (
+                                <div className="space-y-4 pt-4 border-t border-gray-600">
+                                    {firmType === 'firmAdmin' && (
+                                        <RadioGroup value={originalRequesterType} onValueChange={(v) => setOriginalRequesterType(v as 'customer' | 'dealer')} className="flex gap-4 mb-4">
+                                            <div className="flex items-center space-x-2"><RadioGroupItem value="customer" id="r1-edit" /><Label htmlFor="r1-edit" className="text-white">Customer</Label></div>
+                                            <div className="flex items-center space-x-2"><RadioGroupItem value="dealer" id="r2-edit" /><Label htmlFor="r2-edit" className="text-white">Dealer</Label></div>
+                                        </RadioGroup>
+                                    )}
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                        <div className="space-y-2"><Label htmlFor="customerName-edit" className="text-white">Name *</Label><Input id="customerName-edit" value={originalContactInfo.name} onChange={(e) => setOriginalContactInfo(p => ({ ...p, name: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" required /></div>
+                                        <div className="space-y-2"><Label htmlFor="phone-edit" className="text-white">Phone *</Label><Input id="phone-edit" value={originalContactInfo.phone} onChange={(e) => setOriginalContactInfo(p => ({ ...p, phone: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" required /></div>
+                                        <div className="space-y-2"><Label htmlFor="email-edit" className="text-white">Email</Label><Input id="email-edit" type="email" value={originalContactInfo.email} onChange={(e) => setOriginalContactInfo(p => ({ ...p, email: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" /></div>
+                                        <div className="space-y-2 md:col-span-2"><Label htmlFor="address-edit" className="text-white">Address</Label><Textarea id="address-edit" value={originalContactInfo.address} onChange={(e) => setOriginalContactInfo(p => ({ ...p, address: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" rows={2} /></div>
+                                    </div>
+                                </div>
                             )}
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                <div className="space-y-2"><Label htmlFor="customerName-edit" className="text-white">Name *</Label><Input id="customerName-edit" value={customerInfo.name} onChange={(e) => setCustomerInfo(p => ({ ...p, name: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" required /></div>
-                                <div className="space-y-2"><Label htmlFor="phone-edit" className="text-white">Phone *</Label><Input id="phone-edit" value={customerInfo.phone} onChange={(e) => setCustomerInfo(p => ({ ...p, phone: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" required /></div>
-                                <div className="space-y-2"><Label htmlFor="email-edit" className="text-white">Email (Optional)</Label><Input id="email-edit" type="email" value={customerInfo.email} onChange={(e) => setCustomerInfo(p => ({ ...p, email: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" /></div>
-                                <div className="space-y-2 md:col-span-2"><Label htmlFor="address-edit" className="text-white">Address *</Label><Textarea id="address-edit" value={customerInfo.address} onChange={(e) => setCustomerInfo(p => ({ ...p, address: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" rows={2} required /></div>
-                            </div>
+
+                            {requesterAction === 'change' && (
+                                <div className="space-y-4 pt-4 border-t border-gray-600">
+                                    <Combobox
+                                        value={selectedContact?._id || ""}
+                                        onChange={handleContactSelect}
+                                        onUnmatchedSubmit={handleContactCreate}
+                                        options={contactOptions}
+                                        placeholder="Search for a contact to switch to..."
+                                        emptyText="No contact found. Type to create a new one."
+                                    />
+                                    {isCreatingNewContact && (
+                                        <div className="space-y-4 pt-4">
+                                            {firmType === 'firmAdmin' && (
+                                                <RadioGroup value={newRequesterType} onValueChange={(v) => setNewRequesterType(v as 'customer' | 'dealer')} className="flex gap-4">
+                                                    <div className="flex items-center space-x-2"><RadioGroupItem value="customer" id="r1-new" /><Label htmlFor="r1-new" className="text-white">Customer</Label></div>
+                                                    <div className="flex items-center space-x-2"><RadioGroupItem value="dealer" id="r2-new" /><Label htmlFor="r2-new" className="text-white">Dealer</Label></div>
+                                                </RadioGroup>
+                                            )}
+                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                                <div className="space-y-2"><Label className="text-white">Name *</Label><Input value={newContactInfo.name} onChange={(e) => setNewContactInfo(p => ({ ...p, name: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" required /></div>
+                                                <div className="space-y-2"><Label className="text-white">Phone *</Label><Input value={newContactInfo.phone} onChange={(e) => setNewContactInfo(p => ({ ...p, phone: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" required /></div>
+                                                <div className="space-y-2"><Label className="text-white">Email</Label><Input type="email" value={newContactInfo.email} onChange={(e) => setNewContactInfo(p => ({ ...p, email: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" /></div>
+                                                <div className="space-y-2 md:col-span-2"><Label className="text-white">Address</Label><Textarea value={newContactInfo.address} onChange={(e) => setNewContactInfo(p => ({ ...p, address: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" rows={2} /></div>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
                         </div>
 
                         <div className="space-y-4 p-4 border border-gray-700 rounded-lg">
@@ -369,10 +459,6 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                                 <div className="space-y-2">
                                     <Label htmlFor="overallServiceCharge-edit" className="text-white">Overall Service Charge (Rs.)</Label>
                                     <Input id="overallServiceCharge-edit" type="number" value={overallServiceCharge} onChange={(e) => setOverallServiceCharge(e.target.value)} className="bg-gray-800 border-gray-600 text-white" placeholder="e.g., 150" />
-                                </div>
-                                <div className="md:col-span-2 text-right">
-                                    <p className="text-sm text-gray-400">Grand Total (Items + Overall)</p>
-                                    <p className="text-2xl font-bold text-white">Rs. {totalServiceCharge.toFixed(2)}</p>
                                 </div>
                             </div>
                         </div>
