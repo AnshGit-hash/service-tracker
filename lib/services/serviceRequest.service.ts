@@ -257,7 +257,7 @@ export async function updateServiceRequestItemStatus(
                     const statusLabel = item.status.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
                     return `- ${product.productName} (${item.serialNumber}): *${statusLabel}*,`;
                 })
-            ).join('');
+            ).join('\n');
 
             await sendWhatsAppMessage({
                 templateName: "service_request_item_update",
@@ -345,7 +345,7 @@ export async function batchUpdateServiceRequestItemStatus(
         },
         $push: { statusUpdates: { $each: newLogEntries } }
     };
-    
+
     const contactDetails = await db.collection('contacts').findOne({ _id: existingRequest.contactId });
 
     if (anyTerminal) {
@@ -375,30 +375,51 @@ export async function batchUpdateServiceRequestItemStatus(
                 });
             }
         }
-    } else {
-        if (contactDetails && contactDetails.phone) {
-             const statusText = updatedServicedProducts.flatMap(product =>
-                product.items.map(item => {
-                    const statusLabel = item.status.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-                    return `- ${product.productName} (${item.serialNumber}): *${statusLabel}*,`;
-                })
-            ).join('\n');
+    }
 
-            await sendWhatsAppMessage({
-                templateName: "service_request_item_update",
-                language: "en",
-                phoneNumber: contactDetails.phone,
-                customer_name: contactDetails.name,
-                components: [
-                    {
-                        type: "body", parameters: [
-                            { type: "text", text: contactDetails.name },
-                            { type: "text", text: existingRequest.rmaCode },
-                            { type: "text", text: statusText }
+    // This block is updated to send individual messages
+    if (!anyTerminal && contactDetails && contactDetails.phone) {
+        // Loop through each individual update that was processed
+        for (const update of updates) {
+            const { serialNumber, newStatus } = update;
+
+            // Find the full product details for the current item
+            let productForItem;
+            for (const p of updatedServicedProducts) {
+                if (p.items.some(i => i.serialNumber === serialNumber)) {
+                    productForItem = p;
+                    break;
+                }
+            }
+
+            if (productForItem) {
+                const statusLabel = newStatus.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+                // Create the status text for just THIS ONE item
+                const singleItemStatusText = `- ${productForItem.productName} (${serialNumber}): *${statusLabel}*`;
+
+                // Send a separate message for this single item update
+                try {
+                    await sendWhatsAppMessage({
+                        templateName: "service_request_item_update",
+                        language: "en",
+                        phoneNumber: contactDetails.phone,
+                        customer_name: contactDetails.name,
+                        components: [
+                            {
+                                type: "body",
+                                parameters: [
+                                    { type: "text", text: contactDetails.name },
+                                    { type: "text", text: existingRequest.rmaCode },
+                                    { type: "text", text: singleItemStatusText }
+                                ]
+                            }
                         ]
-                    }
-                ]
-            });
+                    });
+                } catch (error) {
+                    console.error(`Failed to send WhatsApp notification for item ${serialNumber}:`, error);
+                    // Continue the loop even if one message fails
+                }
+            }
         }
     }
 
@@ -406,7 +427,6 @@ export async function batchUpdateServiceRequestItemStatus(
 
     return true;
 }
-
 
 /**
  * Bulk updates PDFs for all other service requests belonging to a specific contact.
