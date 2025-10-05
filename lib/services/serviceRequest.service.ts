@@ -252,28 +252,28 @@ export async function updateServiceRequestItemStatus(
         }
     } else {
         if (contactDetails && contactDetails.phone) {
-            const statusText = updatedServicedProducts.flatMap(product =>
-                product.items.map(item => {
-                    const statusLabel = item.status.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-                    return `- ${product.productName} (${item.serialNumber}): *${statusLabel}*,`;
-                })
-            );
+            const productForItem = updatedServicedProducts.find(p => p.items.some(i => i.serialNumber === serialNumber));
 
-            await sendWhatsAppMessage({
-                templateName: "service_request_item_update",
-                language: "en",
-                phoneNumber: contactDetails.phone,
-                customer_name: contactDetails.name,
-                components: [
-                    {
-                        type: "body", parameters: [
-                            { type: "text", text: contactDetails.name },
-                            { type: "text", text: existingRequest.rmaCode },
-                            { type: "text", text: statusText }
-                        ]
-                    }
-                ]
-            });
+            if (productForItem) {
+                const statusLabel = newStatus.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+                const statusText = `- ${productForItem.productName} (${serialNumber}): *${statusLabel}*`;
+
+                await sendWhatsAppMessage({
+                    templateName: "service_request_item_update",
+                    language: "en",
+                    phoneNumber: contactDetails.phone,
+                    customer_name: contactDetails.name,
+                    components: [
+                        {
+                            type: "body", parameters: [
+                                { type: "text", text: contactDetails.name },
+                                { type: "text", text: existingRequest.rmaCode },
+                                { type: "text", text: statusText }
+                            ]
+                        }
+                    ]
+                });
+            }
         }
     }
 
@@ -377,51 +377,43 @@ export async function batchUpdateServiceRequestItemStatus(
         }
     }
 
-    // This block is updated to send individual messages
     if (!anyTerminal && contactDetails && contactDetails.phone) {
-        // Loop through each individual update that was processed
-        for (const update of updates) {
+        const statusTexts = updates.map(update => {
             const { serialNumber, newStatus } = update;
-
-            // Find the full product details for the current item
-            let productForItem;
-            for (const p of updatedServicedProducts) {
-                if (p.items.some(i => i.serialNumber === serialNumber)) {
-                    productForItem = p;
-                    break;
-                }
-            }
+            const productForItem = updatedServicedProducts.find(p => p.items.some(i => i.serialNumber === serialNumber));
 
             if (productForItem) {
                 const statusLabel = newStatus.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-                // Create the status text for just THIS ONE item
-                const singleItemStatusText = `- ${productForItem.productName} (${serialNumber}): *${statusLabel}*`;
+                return `- ${productForItem.productName} (${serialNumber}): *${statusLabel}*`;
+            }
+            return null;
+        }).filter((text): text is string => text !== null);
 
-                // Send a separate message for this single item update
-                try {
-                    await sendWhatsAppMessage({
-                        templateName: "service_request_item_update",
-                        language: "en",
-                        phoneNumber: contactDetails.phone,
-                        customer_name: contactDetails.name,
-                        components: [
-                            {
-                                type: "body",
-                                parameters: [
-                                    { type: "text", text: contactDetails.name },
-                                    { type: "text", text: existingRequest.rmaCode },
-                                    { type: "text", text: singleItemStatusText }
-                                ]
-                            }
-                        ]
-                    });
-                } catch (error) {
-                    console.error(`Failed to send WhatsApp notification for item ${serialNumber}:`, error);
-                    // Continue the loop even if one message fails
-                }
+        if (statusTexts.length > 0) {
+            const combinedStatusText = statusTexts.join(', ');
+            try {
+                await sendWhatsAppMessage({
+                    templateName: "service_request_item_update",
+                    language: "en",
+                    phoneNumber: contactDetails.phone,
+                    customer_name: contactDetails.name,
+                    components: [
+                        {
+                            type: "body",
+                            parameters: [
+                                { type: "text", text: contactDetails.name },
+                                { type: "text", text: existingRequest.rmaCode },
+                                { type: "text", text: combinedStatusText }
+                            ]
+                        }
+                    ]
+                });
+            } catch (error) {
+                console.error(`Failed to send combined WhatsApp notification:`, error);
             }
         }
     }
+
 
     await serviceRequestCollection.updateOne({ _id: new ObjectId(serviceId) }, updateOperation);
 
