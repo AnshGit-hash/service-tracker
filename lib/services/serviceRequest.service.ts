@@ -390,36 +390,40 @@ export async function batchUpdateServiceRequestItemStatus(
         }).filter((text): text is string => text !== null);
 
         if (statusTexts.length > 0) {
-            const combinedStatusText = statusTexts.join(', ');
-            try {
-                await sendWhatsAppMessage({
-                    templateName: "service_request_item_update",
-                    language: "en",
-                    phoneNumber: contactDetails.phone,
-                    customer_name: contactDetails.name,
-                    components: [
-                        {
-                            type: "body",
-                            parameters: [
-                                { type: "text", text: contactDetails.name },
-                                { type: "text", text: existingRequest.rmaCode },
-                                { type: "text", text: combinedStatusText }
-                            ]
-                        }
-                    ]
-                });
-            } catch (error) {
-                console.error(`Failed to send combined WhatsApp notification:`, error);
+            const chunkSize = 10;
+            for (let i = 0; i < statusTexts.length; i += chunkSize) {
+                const chunk = statusTexts.slice(i, i + chunkSize);
+                // Using ', ' as a separator to avoid newlines which might invalidate the message.
+                const combinedStatusText = chunk.join(', '); 
+                
+                try {
+                    await sendWhatsAppMessage({
+                        templateName: "service_request_item_update",
+                        language: "en",
+                        phoneNumber: contactDetails.phone,
+                        customer_name: contactDetails.name,
+                        components: [
+                            {
+                                type: "body",
+                                parameters: [
+                                    { type: "text", text: contactDetails.name },
+                                    { type: "text", text: existingRequest.rmaCode },
+                                    { type: "text", text: combinedStatusText }
+                                ]
+                            }
+                        ]
+                    });
+                } catch (error) {
+                    console.error(`Failed to send WhatsApp notification for chunk starting at index ${i}:`, error);
+                }
             }
         }
     }
-
 
     await serviceRequestCollection.updateOne({ _id: new ObjectId(serviceId) }, updateOperation);
 
     return true;
 }
-
 /**
  * Bulk updates PDFs for all other service requests belonging to a specific contact.
  */
