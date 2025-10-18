@@ -923,3 +923,133 @@ export async function getDeletedServiceRequestsByFirm(firmId: string) {
     ]).toArray();
     return deletedRequests;
 }
+
+
+export async function resendWhatsAppNotification(
+    serviceId: string,
+    firmId: string,
+    userId: string // ID of the user triggering the resend
+): Promise<boolean> {
+    const { db } = await connectToDatabase();
+    const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
+
+    const existingRequest = await serviceRequestCollection.findOne({
+        _id: new ObjectId(serviceId),
+        firmId: new ObjectId(firmId)
+    });
+    if (!existingRequest) {
+        throw new Error("Service request not found or access denied.");
+    }
+
+    const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
+    const contactDetails = await db.collection('contacts').findOne({ _id: existingRequest.contactId });
+
+    if (!firmDetails || !contactDetails) {
+        throw new Error("Could not find firm or contact details.");
+    }
+
+    if (!contactDetails.phone) {
+        throw new Error("Requester does not have a phone number.");
+    }
+
+    // Find the most recent status update
+    const sortedUpdates = [...existingRequest.statusUpdates].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+    const latestUpdate = sortedUpdates[0];
+
+    if (!latestUpdate) {
+        throw new Error("No status updates found for this request.");
+    }
+
+    try {
+        // Determine which message to send based on the latest status
+        if (latestUpdate.status === 'in_for_service' && existingRequest.rmaSlipUrl) {
+            // Initial creation message
+            await sendWhatsAppMessage({
+                templateName: "rma_generation",
+                language: "en",
+                phoneNumber: contactDetails.phone,
+                customer_name: contactDetails.name,
+                components: [
+                    { type: "header", parameters: [{ type: "document", document: { link: existingRequest.rmaSlipUrl } }] },
+                    {
+                        type: "body", parameters: [
+                            { type: "text", text: contactDetails.name },
+                            { type: "text", text: firmDetails.name },
+                            { type: "text", text: existingRequest.rmaCode }
+                        ]
+                    }
+                ]
+            });
+        } else if (latestUpdate.status === 'informationUpdated' && existingRequest.rmaSlipUrl) {
+             // Info updated message
+            await sendWhatsAppMessage({
+                templateName: "service_request_info_update_rma",
+                language: "en",
+                phoneNumber: contactDetails.phone,
+                customer_name: contactDetails.name,
+                components: [
+                    { type: "header", parameters: [{ type: "document", document: { link: existingRequest.rmaSlipUrl } }] },
+                    {
+                        type: "body", parameters: [
+                            { type: "text", text: contactDetails.name },
+                            { type: "text", text: existingRequest.rmaCode }
+                        ]
+                    }
+                ]
+            });
+        } else if (["closed", "same_day_replacement", "rejected_for_service"].includes(latestUpdate.status) && existingRequest.finalChallanUrl) {
+             // Delivery/Closure message
+            await sendWhatsAppMessage({
+                templateName: "delivery",
+                language: "en",
+                phoneNumber: contactDetails.phone,
+                customer_name: contactDetails.name,
+                components: [
+                    { type: "header", parameters: [{ type: "document", document: { link: existingRequest.finalChallanUrl } }] },
+                    {
+                        type: "body", parameters: [
+                            { type: "text", text: contactDetails.name },
+                            { type: "text", text: existingRequest.rmaCode }
+                        ]
+                    }
+                ]
+            });
+        } else if (latestUpdate.details.item && latestUpdate.status !== 'in_for_service' && latestUpdate.status !== 'informationUpdated') {
+            // Item status update message
+            const serialNumber = latestUpdate.details.item;
+            const productForItem = existingRequest.servicedProducts.find(p => p.items.some(i => i.serialNumber === serialNumber));
+
+            if (productForItem) {
+                 const statusLabel = latestUpdate.status.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase());
+                 const statusText = `- ${productForItem.productName} (${serialNumber}): *${statusLabel}*`;
+
+                 await sendWhatsAppMessage({
+                     templateName: "service_request_item_update",
+                     language: "en",
+                     phoneNumber: contactDetails.phone,
+                     customer_name: contactDetails.name,
+                     components: [
+                         {
+                             type: "body", parameters: [
+                                 { type: "text", text: contactDetails.name },
+                                 { type: "text", text: existingRequest.rmaCode },
+                                 { type: "text", text: statusText }
+                             ]
+                         }
+                     ]
+                 });
+             } else {
+                 throw new Error("Could not find product details for the latest item update.");
+             }
+        } else {
+             throw new Error(`Cannot determine appropriate notification to resend for status: ${latestUpdate.status}`);
+        }
+        return true;
+    } catch (notificationError) {
+         console.error(`Failed to resend WhatsApp notification for RMA ${existingRequest.rmaCode}. Error:`, notificationError);
+         if (notificationError instanceof Error) {
+             throw notificationError; // Re-throw the specific error
+         }
+         throw new Error("Failed to send WhatsApp notification due to an unexpected error.");
+    }
+}

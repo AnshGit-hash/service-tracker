@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Users, Package, Building2, Edit, Search, Eye, FileText, Printer, Download, X, RefreshCw, Trash2, ShieldAlert } from "lucide-react"
+import { Plus, LogOut, Users, Package, Building2, Edit, Search, Eye, FileText, Printer, Download, X, RefreshCw, Trash2, ShieldAlert, MessageSquare } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Input } from "@/components/ui/input"
@@ -122,6 +122,7 @@ export function FirmAdminDashboard() {
   const [companySearchTerm, setCompanySearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
 
+  const [resendingMessageId, setResendingMessageId] = useState<string | null>(null);
   const [showCreateEmployee, setShowCreateEmployee] = useState(false);
   const [showCreateProduct, setShowCreateProduct] = useState(false);
   const [showCreateCompany, setShowCreateCompany] = useState(false);
@@ -135,8 +136,6 @@ export function FirmAdminDashboard() {
 
 
   const [printSelectionRequest, setPrintSelectionRequest] = useState<ServiceRequest | null>(null);
-  const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
-  const [regeneratingChallanId, setRegeneratingChallanId] = useState<string | null>(null);
 
 
   useEffect(() => {
@@ -214,6 +213,30 @@ export function FirmAdminDashboard() {
     }
   }
 
+  const handleResendMessage = async (serviceId: string, rmaCode: string) => {
+    setResendingMessageId(serviceId);
+    try {
+      const response = await fetch(`/api/employee/service-requests/${serviceId}/resend-notification`, {
+        method: 'POST',
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.error || `Failed to resend notification for RMA ${rmaCode}.`);
+      }
+      toast({
+        title: "Success",
+        description: `WhatsApp notification for RMA ${rmaCode} has been queued for resending.`,
+      });
+    } catch (error: any) {
+      toast({
+        title: "Error Resending Message",
+        description: error.message,
+        variant: "destructive",
+      });
+    } finally {
+      setResendingMessageId(null);
+    }
+  };
   const handleExportXlsx = () => {
     const dataToExport = filteredRequests.length > 0 ? filteredRequests : serviceRequests;
     const rows = dataToExport.flatMap(req =>
@@ -256,57 +279,6 @@ export function FirmAdminDashboard() {
     }
   };
 
-  const handleRegeneratePdfs = async (serviceId: string) => {
-    setRegeneratingId(serviceId);
-    try {
-      const response = await fetch(`/api/temp/regenerate-pdfs/${serviceId}`, {
-        method: 'POST',
-      });
-      const result = await response.json();
-      if (!response.ok) {
-        throw new Error(result.error || 'Failed to regenerate documents.');
-      }
-      toast({
-        title: "Success",
-        description: "Documents have been regenerated and URLs updated.",
-      });
-      fetchServiceRequests(); // Refresh the list to hide the button
-    } catch (error: any) {
-      toast({
-        title: "Error",
-        description: error.message,
-        variant: "destructive",
-      });
-    } finally {
-      setRegeneratingId(null);
-    }
-  };
-
-  const handleRegenerateChallan = async (serviceId: string) => {
-    setRegeneratingChallanId(serviceId);
-    try {
-      const response = await fetch(`/api/temp/regenerate-challans/${serviceId}`, {
-        method: 'POST',
-      });
-      const result = await response.json();
-      if (!response.ok) {
-        throw new Error(result.error || 'Failed to regenerate challan.');
-      }
-      toast({
-        title: "Success",
-        description: result.message,
-      });
-      fetchServiceRequests();
-    } catch (error: any) {
-      toast({
-        title: "Error",
-        description: error.message,
-        variant: "destructive",
-      });
-    } finally {
-      setRegeneratingChallanId(null);
-    }
-  };
 
   const handleDeleteRequest = async () => {
     if (!requestToDelete) return;
@@ -437,14 +409,19 @@ export function FirmAdminDashboard() {
                           <TableCell className="text-gray-300 py-2 px-4 whitespace-nowrap">{new Date(req.createdAt).toLocaleDateString()}</TableCell>
                           <TableCell className="py-2 px-4">
                             <div className="flex items-center justify-end space-x-2">
-                              {needsRegeneration && (
-                                <Button size="sm" variant="outline" className="border-yellow-600 text-yellow-400 hover:bg-yellow-600/20" onClick={() => handleRegeneratePdfs(req.id)} disabled={regeneratingId === req.id}>
-                                  {regeneratingId === req.id ? <RefreshCw className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-                                </Button>
-                              )}
                               <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => handlePrintClick(req)} disabled={!req.rmaSlipUrl && !req.finalChallanUrl}><Printer className="h-4 w-4" /></Button>
-                              <Button size="sm" variant="outline" className="border-blue-600 text-blue-400 hover:bg-blue-600/20" onClick={() => handleRegenerateChallan(req.id)} disabled={regeneratingChallanId === req.id}>
-                                {regeneratingChallanId === req.id ? <RefreshCw className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />}
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="border-blue-600 text-blue-400 hover:bg-blue-600/20"
+                                onClick={() => handleResendMessage(req.id, req.rmaCode)}
+                                disabled={resendingMessageId === req.id || !req.requesterInfo?.phone} // Disable if no phone
+                                title={!req.requesterInfo?.phone ? "No phone number for requester" : "Resend Latest WhatsApp Notification"}
+                              >
+                                {resendingMessageId === req.id
+                                  ? <RefreshCw className="h-4 w-4 animate-spin" /> // Show loading spinner
+                                  : <MessageSquare className="h-4 w-4" /> // Show message icon
+                                }
                               </Button>
                               <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setViewingService(req)}><Eye className="h-4 w-4" /></Button>
                               <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setEditingService(req)}><Edit className="h-4 w-4" /></Button>

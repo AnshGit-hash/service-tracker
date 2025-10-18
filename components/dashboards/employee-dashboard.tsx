@@ -5,7 +5,7 @@
 import { useState, useEffect, useMemo } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Edit, Search, Eye, Printer, X, Trash2, ShieldAlert } from "lucide-react"
+import { Plus, LogOut, Edit, Search, Eye, Printer, X, Trash2, ShieldAlert, MessageSquare, RefreshCw } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Input } from "@/components/ui/input"
@@ -103,7 +103,7 @@ export function EmployeeDashboard() {
   const [products, setProducts] = useState<Product[]>([]);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>([]);
-
+  const [resendingMessageId, setResendingMessageId] = useState<string | null>(null);
   const [requestSearchTerm, setRequestSearchTerm] = useState("");
   const [productSearchTerm, setProductSearchTerm] = useState("");
   const [companySearchTerm, setCompanySearchTerm] = useState("");
@@ -191,6 +191,31 @@ export function EmployeeDashboard() {
     const requestsForStatus = serviceRequests.filter(req => req.status === status);
     setSelectedStatusGroup({ label, requests: requestsForStatus });
     setShowStatusGroup(true);
+  };
+
+  const handleResendMessage = async (serviceId: string, rmaCode: string) => {
+    setResendingMessageId(serviceId);
+    try {
+      const response = await fetch(`/api/employee/service-requests/${serviceId}/resend-notification`, {
+        method: 'POST',
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.error || `Failed to resend notification for RMA ${rmaCode}.`);
+      }
+      toast({
+        title: "Success",
+        description: `WhatsApp notification for RMA ${rmaCode} has been queued for resending.`,
+      });
+    } catch (error: any) {
+      toast({
+        title: "Error Resending Message",
+        description: error.message,
+        variant: "destructive",
+      });
+    } finally {
+      setResendingMessageId(null);
+    }
   };
 
   const handlePrintClick = (request: ServiceRequest) => {
@@ -321,6 +346,19 @@ export function EmployeeDashboard() {
                           <TableCell className="px-2 py-2 text-gray-300">{new Date(req.createdAt).toLocaleDateString()}</TableCell>
                           <TableCell className="px-2 py-2 text-gray-300">{new Date(req.updatedAt).toLocaleDateString()}</TableCell>
                           <TableCell className="px-2 py-2 text-right space-x-1">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="border-blue-600 text-blue-400 hover:bg-blue-600/20"
+                              onClick={() => handleResendMessage(req.id, req.rmaCode)}
+                              disabled={resendingMessageId === req.id || !req.requesterInfo?.phone} // Disable if no phone
+                              title={!req.requesterInfo?.phone ? "No phone number for requester" : "Resend Latest WhatsApp Notification"}
+                            >
+                              {resendingMessageId === req.id
+                                ? <RefreshCw className="h-4 w-4 animate-spin" /> // Show loading spinner
+                                : <MessageSquare className="h-4 w-4" /> // Show message icon
+                              }
+                            </Button>
                             <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => handlePrintClick(req)} disabled={!req.rmaSlipUrl && !req.finalChallanUrl}><Printer className="h-4 w-4" /></Button>
                             <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setViewingService(req)}><Eye className="h-4 w-4" /></Button>
                             <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setEditingService(req)} disabled={isLocked}><Edit className="h-4 w-4" /></Button>
