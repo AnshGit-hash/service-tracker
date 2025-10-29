@@ -74,12 +74,12 @@ export async function createServiceRequest(
         throw new Error("Could not find firm, contact, or user details to process the request.");
     }
 
-    if (firmDetails.subscriptionTier === 'basic' && (firmDetails.monthlyRequestCount ?? 0) >= 500) {
-        throw new Error("You have reached the 500 service requests limit for the Basic plan this month.");
+    if (firmDetails.subscriptionTier === 'basic' && (firmDetails.monthlyRequestCount ?? 0) >= 100) {
+        throw new Error("You have reached the 100 service requests limit for the Basic plan this month.");
     }
 
-    if (firmDetails.subscriptionTier === 'advanced' && (firmDetails.monthlyRequestCount ?? 0) >= 1000) {
-        throw new Error("You have reached the 1000 service requests limit for the Advanced plan this month.");
+    if (firmDetails.subscriptionTier === 'advanced' && (firmDetails.monthlyRequestCount ?? 0) >= 200) {
+        throw new Error("You have reached the 200 service requests limit for the Advanced plan this month.");
     }
 
     const rmaCode = `${new Date().getFullYear()}-${new ObjectId().toString().slice(-6).toUpperCase()}`;

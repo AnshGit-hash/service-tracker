@@ -34,9 +34,13 @@ export async function createEmployee(employeeData: Partial<User>, firmId: string
     const firm = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
     if (firm?.subscriptionTier === 'basic') {
       const employeeCount = await db.collection('users').countDocuments({ firmId: new ObjectId(firmId), role: 'employee' });
-      if (employeeCount >= 1) { // Basic plan limit
-        throw new Error("You have reached the maximum number of employees for the Basic plan. Please upgrade.");
-      }
+      if (firm.subscriptionTier === 'basic' && employeeCount >= 2) {
+        throw new Error("Basic plan supports only 2 employees. Please upgrade your plan.");
+    }
+    // --- CHANGE: Added Advanced plan employee limit of 5 ---
+    if (firm.subscriptionTier === 'advanced' && employeeCount >= 5) {
+        throw new Error("Advanced plan supports only 5 employees. Please upgrade your plan.");
+    }
     }
     
     if (!employeeData.name || !employeeData.email || !employeeData.password) {

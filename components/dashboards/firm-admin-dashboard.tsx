@@ -315,7 +315,7 @@ export function FirmAdminDashboard() {
     return firmDetails?.subscriptionTier === 'basic' && employees.length >= 1;
   }, [firmDetails, employees]);
 
-  const requestLimit = firmDetails?.subscriptionTier === 'basic' ? 500 : 1000;
+  const requestLimit = firmDetails?.subscriptionTier === 'basic' ? 100 : 200;
   const isRequestLimitReached = useMemo(() => {
     return (firmDetails?.monthlyRequestCount ?? 0) >= requestLimit;
   }, [firmDetails, requestLimit]);
@@ -344,7 +344,7 @@ export function FirmAdminDashboard() {
               {firmDetails?.subscriptionExpiryDate && <p className="text-xs text-gray-400">Expires on {new Date(firmDetails.subscriptionExpiryDate).toLocaleDateString()}</p>}
             </CardContent>
           </Card>
-          <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Employees</CardTitle><Users className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{employees.length} / {firmDetails?.subscriptionTier === 'basic' ? 1 : 'Unlimited'}</div><p className="text-xs text-gray-400">Active employees</p></CardContent></Card>
+          <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Employees</CardTitle><Users className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{employees.length} / {firmDetails?.subscriptionTier === 'basic' ? 2 : 5}</div><p className="text-xs text-gray-400">Active employees</p></CardContent></Card>
           <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Service Requests</CardTitle><Package className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{firmDetails?.monthlyRequestCount ?? 0} / {requestLimit}</div><p className="text-xs text-gray-400">This month</p></CardContent></Card>
           <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Companies</CardTitle><Building2 className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{companies.length}</div><p className="text-xs text-gray-400">Partner companies</p></CardContent></Card>
         </div>
