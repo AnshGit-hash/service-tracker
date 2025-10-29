@@ -18,7 +18,7 @@ interface Company {
 interface Product {
     id: string
     name: string
-    model: string
+    modelNo: string
     category: string
     warranty: number
     companyId: string
@@ -37,7 +37,7 @@ export function EditProductModal({ product, companies, onClose, onSubmit }: Edit
     const { toast } = useToast()
     const [formData, setFormData] = useState({
         name: product.name,
-        modelNo: product.model,
+        modelNo: product.modelNo,
         category: product.category,
         warranty: product.warranty,
         companyId: product.companyId,

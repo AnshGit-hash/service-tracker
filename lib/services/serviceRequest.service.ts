@@ -100,7 +100,7 @@ export async function createServiceRequest(
         servicedProducts: servicedProducts.map((p: any) => ({
             productId: new ObjectId(p.productId),
             productName: p.productName,
-            model: p.model,
+            modelNo: p.modelNo, // <-- FIX: Changed from 'model'
             companyId: new ObjectId(p.companyId),
             companyName: p.companyName,
             quantity: p.quantity,
@@ -571,42 +571,46 @@ const buildFullServiceRequestPipeline = (matchStage: Record<string, any>) => [
                         "$$REMOVE"
                     ]
                 }
-            }
+            },
+            // --- FIX: Carry forward the servicedProducts from the doc ---
+            servicedProducts: { $first: '$doc.servicedProducts' } 
         }
     },
-    // Unwind products to join details
-    { $unwind: { path: "$doc.servicedProducts", preserveNullAndEmptyArrays: true } },
-    { $lookup: { from: 'products', localField: 'doc.servicedProducts.productId', foreignField: '_id', as: 'productInfo' } },
-    { $unwind: { path: "$productInfo", preserveNullAndEmptyArrays: true } },
-    { $lookup: { from: 'companies', localField: 'productInfo.companyId', foreignField: '_id', as: 'companyInfo' } },
-    { $unwind: { path: "$companyInfo", preserveNullAndEmptyArrays: true } },
-    {
-        $group: {
-            _id: '$_id',
-            doc: { $first: '$doc' },
-            requesterInfo: { $first: '$requesterInfo' },
-            creatorDetails: { $first: '$creatorDetails' },
-            statusUpdates: { $first: '$statusUpdates' },
-            serviceCenterStatusUpdates: { $first: '$serviceCenterStatusUpdates' },
-            servicedProducts: {
-                $push: {
-                    $cond: [
-                        { $ifNull: ['$doc.servicedProducts', false] },
-                        {
-                            productId: '$doc.servicedProducts.productId',
-                            productName: '$productInfo.name',
-                            model: '$productInfo.modelNo',
-                            companyId: '$companyInfo._id',
-                            companyName: '$companyInfo.name',
-                            quantity: '$doc.servicedProducts.quantity',
-                            items: '$doc.servicedProducts.items'
-                        },
-                        "$$REMOVE"
-                    ]
-                }
-            }
-        }
-    },
+    // --- FIX: This block is removed as it was causing the read-bug by re-joining product info ---
+    // { $unwind: { path: "$doc.servicedProducts", preserveNullAndEmptyArrays: true } },
+    // { $lookup: { from: 'products', localField: 'doc.servicedProducts.productId', foreignField: '_id', as: 'productInfo' } },
+    // { $unwind: { path: "$productInfo", preserveNullAndEmptyArrays: true } },
+    // { $lookup: { from: 'companies', localField: 'productInfo.companyId', foreignField: '_id', as: 'companyInfo' } },
+    // { $unwind: { path: "$companyInfo", preserveNullAndEmptyArrays: true } },
+    // {
+    //     $group: {
+    //         _id: '$_id',
+    //         doc: { $first: '$doc' },
+    //         requesterInfo: { $first: '$requesterInfo' },
+    //         creatorDetails: { $first: '$creatorDetails' },
+    //         statusUpdates: { $first: '$statusUpdates' },
+    //         serviceCenterStatusUpdates: { $first: '$serviceCenterStatusUpdates' },
+    //         servicedProducts: {
+    //             $push: {
+    //                 $cond: [
+    //                     { $ifNull: ['$doc.servicedProducts', false] },
+    //                     {
+    //                         productId: '$doc.servicedProducts.productId',
+    //                         productName: '$productInfo.name',
+    //                         model: '$productInfo.modelNo',
+    //                         companyId: '$companyInfo._id',
+    //                         companyName: '$companyInfo.name',
+    //                         quantity: '$doc.servicedProducts.quantity',
+    //                         items: '$doc.servicedProducts.items'
+    //                     },
+    //                     "$$REMOVE"
+    //                 ]
+    //             }
+    //         }
+    //     }
+    // },
+    // --- End of removed block ---
+
     // Final Projection
     {
         $project: {
@@ -616,14 +620,14 @@ const buildFullServiceRequestPipeline = (matchStage: Record<string, any>) => [
             requesterInfo: 1,
             servicedProducts: {
                 $map: {
-                    input: "$servicedProducts",
+                    input: "$servicedProducts", // This now reads the field from the previous stage
                     as: "p",
                     in: {
                         productId: { $toString: '$$p.productId' },
-                        productName: '$$p.productName',
-                        model: '$$p.model',
+                        productName: '$$p.productName', // Reads from the stored document
+                        modelNo: '$$p.modelNo', // <-- FIX: Reads the correct, migrated field
                         companyId: { $toString: '$$p.companyId' },
-                        companyName: '$$p.companyName',
+                        companyName: '$$p.companyName', // Reads from the stored document
                         quantity: '$$p.quantity',
                         items: {
                             $map: {

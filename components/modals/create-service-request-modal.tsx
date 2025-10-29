@@ -16,7 +16,7 @@ import { ProductForm } from "@/components/modals/product-form"
 import { ServicedProductCard } from "@/components/modals/serviced-product-card"
 
 // --- Interfaces (Updated) ---
-interface Product { id: string; name: string; model: string; companyId: string; companyName: string; warranty: number; serviceCharge: number; }
+interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; }
 interface Contact { _id: string; name: string; phone: string; email: string; address: string; type: 'customer' | 'dealer'; }
 interface FirmDetails { name: string; address: string; email: string; type: string; phone: string; }
@@ -32,7 +32,7 @@ interface ServicedProduct {
   clientId: string;
   productId: string;
   productName: string;
-  model: string;
+  modelNo: string;
   companyId: string;
   companyName: string;
   quantity: number;
@@ -42,7 +42,7 @@ interface ServicedProduct {
 interface NewServicedProduct {
   productId: string;
   productName: string;
-  model: string;
+  modelNo: string;
   companyId: string;
   companyName: string;
   quantity: number;

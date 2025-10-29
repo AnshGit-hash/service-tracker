@@ -22,7 +22,7 @@ interface ServicedProduct {
     clientId: string;
     productId: string;
     productName: string;
-    model: string;
+    modelNo: string;
     companyId: string;
     companyName: string;
     quantity: number;
@@ -89,7 +89,7 @@ export function ServicedProductCard({ product, onUpdate, onRemove }: ServicedPro
             <div className="bg-gray-700/50 p-3 rounded-lg border border-gray-600">
                 <div className="flex justify-between items-start">
                     <div>
-                        <p className="font-semibold text-white">{product.productName} - {product.model}</p>
+                        <p className="font-semibold text-white">{product.productName} - {product.modelNo}</p>
                         <p className="text-sm text-gray-400">{product.companyName}</p>
                         <p className="text-xs text-gray-400 mt-2">Qty: {product.quantity}</p>
                         <div className="mt-2 space-y-2 text-xs">
@@ -120,7 +120,7 @@ export function ServicedProductCard({ product, onUpdate, onRemove }: ServicedPro
     return (
         <div className="bg-gray-700/80 p-4 rounded-lg border border-red-500 space-y-4">
             <div>
-                <p className="font-semibold text-white">{product.productName} - {product.model}</p>
+                <p className="font-semibold text-white">{product.productName} - {product.modelNo}</p>
                 <p className="text-sm text-gray-400">{product.companyName}</p>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

@@ -12,7 +12,7 @@ type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" |
 
 interface ServicedProduct {
     productName: string;
-    model: string;
+    modelNo: string;
 }
 
 interface ServiceRequest {
