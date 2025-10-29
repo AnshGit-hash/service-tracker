@@ -1,18 +1,21 @@
+// components/dashboards/master-admin-dashboard.tsx
 "use client"
 
 import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Building2, Users, Briefcase, Activity, Edit, UserCog, Wrench } from "lucide-react"
+import { Plus, LogOut, Building2, Users, Briefcase, Activity, Edit, UserCog, Wrench, Calendar as CalendarIcon } from "lucide-react" // Import CalendarIcon
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { EditFirmModal } from "@/components/modals/edit-firm-modal"
+import { EditFirmModal } from "@/components/modals/edit-firm-modal" // Keep if used for general edits
 import { EditCustomerModal } from "@/components/modals/edit-customer-modal"
 import { CreateFirmAdminModal } from "@/components/modals/create-firm-admin-modal"
 import { CreateServiceCenterModal } from "@/components/modals/create-service-center-modal"
 import { Badge } from "@/components/ui/badge"
 import { EditFirmAdminModal } from "../modals/edit-firm-admin-modal"
+import { ManageSubscriptionModal } from "@/components/modals/manage-subscription-modal" // Import the new modal
 
+// Updated Firm interface
 interface Firm {
   id: string;
   name: string;
@@ -22,12 +25,14 @@ interface Firm {
   website?: string;
   type: string;
   registrationDate: string;
-  status: "active" | "inactive";
   employeeCount: number;
   adminName: string;
   subscriptionTier: 'basic' | 'advanced';
+  subscriptionStatus: 'active' | 'inactive' | 'trialing' | 'past_due'; // Use Firm model status types
+  subscriptionExpiryDate?: string; // Comes as string/null from API
 }
 
+// Updated ServiceCenter interface
 interface ServiceCenter {
   id: string;
   name: string;
@@ -37,8 +42,11 @@ interface ServiceCenter {
   website?: string;
   type: string;
   registrationDate: string;
-  status: "active" | "inactive";
+  status: "active" | "inactive"; // Admin status
   adminName: string;
+  subscriptionTier: 'basic' | 'advanced';
+  subscriptionStatus: 'active' | 'inactive' | 'trialing' | 'past_due';
+  subscriptionExpiryDate?: string;
 }
 
 interface FirmAdmin {
@@ -70,7 +78,8 @@ export function MasterAdminDashboard() {
 
   const [showCreateFirmAdmin, setShowCreateFirmAdmin] = useState(false)
   const [showCreateServiceCenter, setShowCreateServiceCenter] = useState(false)
-  const [editingFirm, setEditingFirm] = useState<Firm | null>(null);
+  const [editingFirm, setEditingFirm] = useState<Firm | null>(null); // Keep if general edit is needed
+  const [managingSubscriptionFirm, setManagingSubscriptionFirm] = useState<Firm | ServiceCenter | null>(null); // State for the new modal
   const [editingFirmAdmin, setEditingFirmAdmin] = useState<FirmAdmin | null>(null);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
 
@@ -89,6 +98,7 @@ export function MasterAdminDashboard() {
     try {
       const response = await fetch("/api/master-admin/firms")
       if (response.ok) setFirms(await response.json())
+      else console.error("Failed to fetch firms:", response.statusText);
     } catch (error) {
       console.error("Error fetching firms:", error)
     }
@@ -98,6 +108,7 @@ export function MasterAdminDashboard() {
     try {
       const response = await fetch("/api/master-admin/service-centers")
       if (response.ok) setServiceCenters(await response.json())
+      else console.error("Failed to fetch service centers:", response.statusText);
     } catch (error) {
       console.error("Error fetching service centers:", error)
     }
@@ -106,8 +117,12 @@ export function MasterAdminDashboard() {
   const fetchFirmAdmins = async () => {
     try {
       const response = await fetch("/api/master-admin/admins");
-      const data = await response.json();
-      setFirmAdmins(data.sort((a: FirmAdmin, b: FirmAdmin) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()));
+      if(response.ok) {
+        const data = await response.json();
+        setFirmAdmins(data.sort((a: FirmAdmin, b: FirmAdmin) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()));
+      } else {
+        console.error("Failed to fetch firm admins:", response.statusText);
+      }
     } catch (error) {
       console.error("Error fetching firm admins:", error)
     }
@@ -117,25 +132,13 @@ export function MasterAdminDashboard() {
     try {
       const response = await fetch("/api/master-admin/customers")
       if (response.ok) setCustomers(await response.json())
+      else console.error("Failed to fetch customers:", response.statusText);
     } catch (error) {
       console.error("Error fetching customers:", error)
     }
   }
 
-  const handleSubscriptionChange = async (firmId: string, newTier: 'basic' | 'advanced') => {
-    try {
-      const response = await fetch(`/api/master-admin/firms/${firmId}/subscription`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ subscriptionTier: newTier }),
-      });
-      if (response.ok) {
-        fetchFirms();
-      }
-    } catch (error) {
-      console.error('Failed to update subscription', error);
-    }
-  };
+  // Removed handleSubscriptionChange as modal handles API call
 
   const totalEmployees = firms.reduce((sum, firm) => sum + firm.employeeCount, 0)
 
@@ -176,6 +179,8 @@ export function MasterAdminDashboard() {
           <TabsContent value="firms" className="space-y-6">
             <div className="flex justify-between items-center">
               <h2 className="text-xl font-semibold text-white">Registered Firms</h2>
+              {/* Add Firm button now redirects to Firm Admins tab */}
+               <Button onClick={() => setShowCreateFirmAdmin(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Firm</Button>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {firms.map((firm) => (
@@ -193,25 +198,45 @@ export function MasterAdminDashboard() {
                     <p className="text-sm text-gray-300"><strong>Owner:</strong> {firm.adminName}</p>
                     <p className="text-sm text-gray-300"><strong>Contact:</strong> {firm.phone}</p>
                     <p className="text-sm text-gray-300"><strong>Address:</strong> {firm.address}</p>
-                    <p className="text-sm text-gray-300">
-                      <strong>Subscription:</strong>
-                      <select
-                        value={firm.subscriptionTier}
-                        onChange={(e) => handleSubscriptionChange(firm.id, e.target.value as 'basic' | 'advanced')}
-                        className="ml-2 bg-gray-700 border-gray-600 text-white rounded"
-                      >
-                        <option value="basic">Basic</option>
-                        <option value="advanced">Advanced</option>
-                      </select>
-                    </p>
+                     {/* --- Subscription Display Block --- */}
+                    <div className="space-y-1 pt-2 border-t border-gray-700/50 mt-2">
+                        <div className="flex items-center justify-between">
+                            <span className="text-sm text-gray-400">Subscription:</span>
+                            <Badge
+                                variant={firm.subscriptionStatus === 'active' ? 'default' : firm.subscriptionStatus === 'inactive' ? 'destructive' : 'secondary'}
+                                className={`capitalize ${firm.subscriptionStatus === 'active' ? 'bg-green-600' : firm.subscriptionStatus === 'inactive' ? 'bg-red-600' : 'bg-yellow-600'}`}
+                            >
+                                {firm.subscriptionStatus}
+                            </Badge>
+                        </div>
+                        <div className="flex items-center justify-between">
+                            <span className="text-sm text-gray-400">Tier:</span>
+                            <span className="text-sm font-medium text-white capitalize">{firm.subscriptionTier}</span>
+                        </div>
+                        {firm.subscriptionExpiryDate && (
+                            <div className="flex items-center justify-between">
+                                <span className="text-sm text-gray-400">Expires:</span>
+                                <span className="text-sm font-medium text-white">
+                                    {new Date(firm.subscriptionExpiryDate).toLocaleDateString()}
+                                </span>
+                            </div>
+                        )}
+                    </div>
+                     {/* --- END Subscription Display Block --- */}
                     <div className="flex justify-between items-center pt-2">
                       <span className="text-gray-400">Employees: {firm.employeeCount}</span>
                     </div>
                     <p className="text-xs text-gray-500 pt-2">Registered: {new Date(firm.registrationDate).toLocaleDateString()}</p>
                   </CardContent>
-                  <div className="p-4 pt-0">
-                    <Button onClick={() => setEditingFirm(firm)} variant="outline" className="w-full border-gray-600 text-white hover:bg-gray-700 bg-transparent"><Edit className="h-4 w-4 mr-2" />Edit Firm</Button>
-                  </div>
+                   <div className="p-4 pt-0 flex gap-2">
+                     <Button onClick={() => setManagingSubscriptionFirm(firm)} variant="outline" className="flex-1 border-yellow-600 text-yellow-400 hover:bg-yellow-600/20 bg-transparent">
+                         <CalendarIcon className="h-4 w-4 mr-2" />Manage Subscription
+                     </Button>
+                     {/* Optional: Add a separate Edit button for other details if needed */}
+                      <Button onClick={() => setEditingFirm(firm)} variant="outline" className="flex-1 border-gray-600 text-white hover:bg-gray-700 bg-transparent">
+                         <Edit className="h-4 w-4 mr-2" />Edit Details
+                     </Button> 
+                   </div>
                 </Card>
               ))}
             </div>
@@ -231,6 +256,7 @@ export function MasterAdminDashboard() {
                         <CardTitle className="text-white">{sc.name}</CardTitle>
                         <CardDescription className="text-gray-400">{sc.email}</CardDescription>
                       </div>
+                      {/* Display Admin Status Here */}
                       <Badge variant={sc.status === "active" ? "default" : "secondary"} className={sc.status === "active" ? "bg-green-600" : "bg-gray-600"}>{sc.status}</Badge>
                     </div>
                   </CardHeader>
@@ -238,10 +264,39 @@ export function MasterAdminDashboard() {
                     <p className="text-sm text-gray-300"><strong>Admin:</strong> {sc.adminName}</p>
                     <p className="text-sm text-gray-300"><strong>Contact:</strong> {sc.phone}</p>
                     <p className="text-sm text-gray-300"><strong>Address:</strong> {sc.address}</p>
+                     {/* --- Subscription Display Block --- */}
+                     <div className="space-y-1 pt-2 border-t border-gray-700/50 mt-2">
+                        <div className="flex items-center justify-between">
+                            <span className="text-sm text-gray-400">Subscription:</span>
+                            <Badge
+                                variant={sc.subscriptionStatus === 'active' ? 'default' : sc.subscriptionStatus === 'inactive' ? 'destructive' : 'secondary'}
+                                className={`capitalize ${sc.subscriptionStatus === 'active' ? 'bg-green-600' : sc.subscriptionStatus === 'inactive' ? 'bg-red-600' : 'bg-yellow-600'}`}
+                            >
+                                {sc.subscriptionStatus}
+                            </Badge>
+                        </div>
+                        <div className="flex items-center justify-between">
+                            <span className="text-sm text-gray-400">Tier:</span>
+                            <span className="text-sm font-medium text-white capitalize">{sc.subscriptionTier}</span>
+                        </div>
+                        {sc.subscriptionExpiryDate && (
+                            <div className="flex items-center justify-between">
+                                <span className="text-sm text-gray-400">Expires:</span>
+                                <span className="text-sm font-medium text-white">
+                                    {new Date(sc.subscriptionExpiryDate).toLocaleDateString()}
+                                </span>
+                            </div>
+                        )}
+                    </div>
+                    {/* --- END Subscription Display Block --- */}
                     <p className="text-xs text-gray-500 pt-2">Registered: {new Date(sc.registrationDate).toLocaleDateString()}</p>
                   </CardContent>
                   <div className="p-4 pt-0">
-                    <Button onClick={() => setEditingFirm(sc as any)} variant="outline" className="w-full border-gray-600 text-white hover:bg-gray-700 bg-transparent"><Edit className="h-4 w-4 mr-2" />Edit Service Center</Button>
+                    <Button onClick={() => setManagingSubscriptionFirm(sc)} variant="outline" className="w-full border-yellow-600 text-yellow-400 hover:bg-yellow-600/20 bg-transparent">
+                        <CalendarIcon className="h-4 w-4 mr-2" />Manage Subscription
+                    </Button>
+                     {/* Optional: Add separate edit button if needed */}
+                     {/* <Button onClick={() => setEditingFirm(sc as any)} variant="outline" className="w-full border-gray-600 text-white hover:bg-gray-700 bg-transparent mt-2"><Edit className="h-4 w-4 mr-2" />Edit Details</Button> */}
                   </div>
                 </Card>
               ))}
@@ -251,7 +306,8 @@ export function MasterAdminDashboard() {
           <TabsContent value="firmAdmins" className="space-y-6">
             <div className="flex justify-between items-center">
               <h2 className="text-xl font-semibold text-white">Firm Administrators</h2>
-              <Button onClick={() => setShowCreateFirmAdmin(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Firm</Button>
+              {/* Add Firm Admin button redirects */}
+               <Button onClick={() => setShowCreateFirmAdmin(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Firm Admin</Button>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {firmAdmins.map((admin) => (
@@ -309,11 +365,23 @@ export function MasterAdminDashboard() {
         </Tabs>
       </main>
 
+      {/* Modals */}
       {showCreateFirmAdmin && <CreateFirmAdminModal onClose={() => setShowCreateFirmAdmin(false)} onSubmit={() => { setShowCreateFirmAdmin(false); fetchAllData(); }} />}
-
       {showCreateServiceCenter && <CreateServiceCenterModal onClose={() => setShowCreateServiceCenter(false)} onSubmit={() => { setShowCreateServiceCenter(false); fetchAllData(); }} />}
 
-      {editingFirm && <EditFirmModal firm={editingFirm} onClose={() => setEditingFirm(null)} onSubmit={() => { setEditingFirm(null); fetchFirms(); fetchServiceCenters(); }} />}
+      {/* Render the new subscription modal */}
+      {managingSubscriptionFirm && (
+        <ManageSubscriptionModal
+          firm={managingSubscriptionFirm}
+          onClose={() => setManagingSubscriptionFirm(null)}
+          onSubmit={() => {
+            fetchAllData(); // Refresh lists after subscription update
+          }}
+        />
+      )}
+
+      {/* Keep EditFirmModal if needed for general firm edits */}
+       {editingFirm && <EditFirmModal firm={editingFirm} onClose={() => setEditingFirm(null)} onSubmit={() => { setEditingFirm(null); fetchFirms(); fetchServiceCenters(); }} />} 
 
       {editingFirmAdmin &&
         <EditFirmAdminModal admin={editingFirmAdmin} onClose={() => setEditingFirmAdmin(null)} onSubmit={() => { setEditingFirmAdmin(null); fetchFirmAdmins(); }} />

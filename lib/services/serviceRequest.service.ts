@@ -1,3 +1,4 @@
+// lib/services/serviceRequest.service.ts
 import { connectToDatabase } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
 import { type ServiceRequest, type ServiceStatus, type StatusUpdate, type ServicedProduct, type ServicedItem } from "@/lib/models/serviceRequest.model";
@@ -95,7 +96,7 @@ export async function createServiceRequest(
         finalChallanUrl: null,
         createdByUserId: new ObjectId(userId),
         createdAt: new Date(),
-        updatedAt: new Date(),
+        updatedAt: new Date(), // Set initial updatedAt
         servicedProducts: servicedProducts.map((p: any) => ({
             productId: new ObjectId(p.productId),
             productName: p.productName,
@@ -115,12 +116,15 @@ export async function createServiceRequest(
         statusUpdates: [{
             _id: new ObjectId(),
             status: 'in_for_service',
-            updatedAt: new Date(),
+            updatedAt: new Date(), // Match main document's updatedAt
             updatedByUserId: new ObjectId(userId),
             details: { notes: 'Service request created.' }
         }],
         serviceCenterStatusUpdates: [],
     };
+
+    // Use the updatedAt timestamp from the new request object for consistency
+    newServiceRequest.updatedAt = newServiceRequest.statusUpdates[0].updatedAt;
 
     const rmaSlipUrl = await generateRmaSlip(db, firmDetails, contactDetails, newServiceRequest, userDetails.name);
 
@@ -197,11 +201,12 @@ export async function updateServiceRequestItemStatus(
     }
 
     const overallStatus = calculateOverallStatus(updatedServicedProducts);
+    const updateTime = new Date(); // Use a single timestamp
 
     const newLogEntry: StatusUpdate = {
         _id: new ObjectId(),
         status: newStatus,
-        updatedAt: new Date(),
+        updatedAt: updateTime, // Use consistent time
         updatedByUserId: new ObjectId(userId),
         details: {
             ...details,
@@ -215,7 +220,7 @@ export async function updateServiceRequestItemStatus(
         $set: {
             status: overallStatus,
             servicedProducts: updatedServicedProducts,
-            updatedAt: new Date()
+            updatedAt: updateTime // Update main doc time
         },
         $push: { statusUpdates: newLogEntry }
     };
@@ -232,22 +237,26 @@ export async function updateServiceRequestItemStatus(
             const challanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, { ...existingRequest, status: newStatus, statusUpdates: [...existingRequest.statusUpdates, newLogEntry] }, userDetails.name, allTerminalItems);
             updateOperation.$set.finalChallanUrl = challanUrl;
 
-            if (challanUrl) {
-                await sendWhatsAppMessage({
-                    templateName: "delivery",
-                    language: "en",
-                    phoneNumber: contactDetails.phone,
-                    customer_name: contactDetails.name,
-                    components: [
-                        { type: "header", parameters: [{ type: "document", document: { link: challanUrl } }] },
-                        {
-                            type: "body", parameters: [
-                                { type: "text", text: contactDetails.name },
-                                { type: "text", text: existingRequest.rmaCode }
-                            ]
-                        }
-                    ]
-                });
+            if (challanUrl && contactDetails.phone) {
+                try {
+                     await sendWhatsAppMessage({
+                        templateName: "delivery",
+                        language: "en",
+                        phoneNumber: contactDetails.phone,
+                        customer_name: contactDetails.name,
+                        components: [
+                            { type: "header", parameters: [{ type: "document", document: { link: challanUrl } }] },
+                            {
+                                type: "body", parameters: [
+                                    { type: "text", text: contactDetails.name },
+                                    { type: "text", text: existingRequest.rmaCode }
+                                ]
+                            }
+                        ]
+                    });
+                } catch (notificationError) {
+                    console.error(`Failed to send delivery notification for RMA ${existingRequest.rmaCode}. Error:`, notificationError);
+                }
             }
         }
     } else {
@@ -258,21 +267,25 @@ export async function updateServiceRequestItemStatus(
                 const statusLabel = newStatus.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
                 const statusText = `- ${productForItem.productName} (${serialNumber}): *${statusLabel}*`;
 
-                await sendWhatsAppMessage({
-                    templateName: "service_request_item_update",
-                    language: "en",
-                    phoneNumber: contactDetails.phone,
-                    customer_name: contactDetails.name,
-                    components: [
-                        {
-                            type: "body", parameters: [
-                                { type: "text", text: contactDetails.name },
-                                { type: "text", text: existingRequest.rmaCode },
-                                { type: "text", text: statusText }
-                            ]
-                        }
-                    ]
-                });
+                 try {
+                    await sendWhatsAppMessage({
+                        templateName: "service_request_item_update",
+                        language: "en",
+                        phoneNumber: contactDetails.phone,
+                        customer_name: contactDetails.name,
+                        components: [
+                            {
+                                type: "body", parameters: [
+                                    { type: "text", text: contactDetails.name },
+                                    { type: "text", text: existingRequest.rmaCode },
+                                    { type: "text", text: statusText }
+                                ]
+                            }
+                        ]
+                    });
+                } catch (notificationError) {
+                     console.error(`Failed to send item status update notification for RMA ${existingRequest.rmaCode}, Item ${serialNumber}. Error:`, notificationError);
+                }
             }
         }
     }
@@ -303,6 +316,7 @@ export async function batchUpdateServiceRequestItemStatus(
     const newLogEntries: StatusUpdate[] = [];
     let updatedServicedProducts = existingRequest.servicedProducts;
     let anyTerminal = false;
+    const updateTime = new Date(); // Use a single timestamp for the batch
 
     for (const update of updates) {
         const { serialNumber, newStatus, details } = update;
@@ -316,7 +330,7 @@ export async function batchUpdateServiceRequestItemStatus(
                     newLogEntries.push({
                         _id: new ObjectId(),
                         status: newStatus,
-                        updatedAt: new Date(),
+                        updatedAt: updateTime, // Use consistent time
                         updatedByUserId: new ObjectId(userId),
                         details: { ...details, item: serialNumber, from: fromStatus, to: newStatus },
                     });
@@ -341,7 +355,7 @@ export async function batchUpdateServiceRequestItemStatus(
         $set: {
             status: overallStatus,
             servicedProducts: updatedServicedProducts,
-            updatedAt: new Date()
+            updatedAt: updateTime // Update main doc time
         },
         $push: { statusUpdates: { $each: newLogEntries } }
     };
@@ -357,26 +371,31 @@ export async function batchUpdateServiceRequestItemStatus(
             const challanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, { ...existingRequest, servicedProducts: updatedServicedProducts, statusUpdates: [...existingRequest.statusUpdates, ...newLogEntries] }, userDetails.name, allTerminalItems);
             updateOperation.$set.finalChallanUrl = challanUrl;
 
-            if (challanUrl) {
-                await sendWhatsAppMessage({
-                    templateName: "delivery",
-                    language: "en",
-                    phoneNumber: contactDetails.phone,
-                    customer_name: contactDetails.name,
-                    components: [
-                        { type: "header", parameters: [{ type: "document", document: { link: challanUrl } }] },
-                        {
-                            type: "body", parameters: [
-                                { type: "text", text: contactDetails.name },
-                                { type: "text", text: existingRequest.rmaCode }
-                            ]
-                        }
-                    ]
-                });
+            if (challanUrl && contactDetails.phone) {
+                 try {
+                    await sendWhatsAppMessage({
+                        templateName: "delivery",
+                        language: "en",
+                        phoneNumber: contactDetails.phone,
+                        customer_name: contactDetails.name,
+                        components: [
+                            { type: "header", parameters: [{ type: "document", document: { link: challanUrl } }] },
+                            {
+                                type: "body", parameters: [
+                                    { type: "text", text: contactDetails.name },
+                                    { type: "text", text: existingRequest.rmaCode }
+                                ]
+                            }
+                        ]
+                    });
+                } catch (notificationError) {
+                    console.error(`Failed to send batch delivery notification for RMA ${existingRequest.rmaCode}. Error:`, notificationError);
+                }
             }
         }
     }
 
+    // Send batch item update notification only if *no* terminal status was included
     if (!anyTerminal && contactDetails && contactDetails.phone) {
         const statusTexts = updates.map(update => {
             const { serialNumber, newStatus } = update;
@@ -390,32 +409,27 @@ export async function batchUpdateServiceRequestItemStatus(
         }).filter((text): text is string => text !== null);
 
         if (statusTexts.length > 0) {
-            const chunkSize = 10;
-            for (let i = 0; i < statusTexts.length; i += chunkSize) {
-                const chunk = statusTexts.slice(i, i + chunkSize);
-                // Using ', ' as a separator to avoid newlines which might invalidate the message.
-                const combinedStatusText = chunk.join(', '); 
-                
-                try {
-                    await sendWhatsAppMessage({
-                        templateName: "service_request_item_update",
-                        language: "en",
-                        phoneNumber: contactDetails.phone,
-                        customer_name: contactDetails.name,
-                        components: [
-                            {
-                                type: "body",
-                                parameters: [
-                                    { type: "text", text: contactDetails.name },
-                                    { type: "text", text: existingRequest.rmaCode },
-                                    { type: "text", text: combinedStatusText }
-                                ]
-                            }
-                        ]
-                    });
-                } catch (error) {
-                    console.error(`Failed to send WhatsApp notification for chunk starting at index ${i}:`, error);
-                }
+            // Using ', ' as a separator to avoid newlines which might invalidate the message.
+            const combinedStatusText = statusTexts.join(', ');
+            try {
+                await sendWhatsAppMessage({
+                    templateName: "service_request_item_update",
+                    language: "en",
+                    phoneNumber: contactDetails.phone,
+                    customer_name: contactDetails.name,
+                    components: [
+                        {
+                            type: "body",
+                            parameters: [
+                                { type: "text", text: contactDetails.name },
+                                { type: "text", text: existingRequest.rmaCode },
+                                { type: "text", text: combinedStatusText }
+                            ]
+                        }
+                    ]
+                });
+            } catch (error) {
+                console.error(`Failed to send batch WhatsApp notification for RMA ${existingRequest.rmaCode}:`, error);
             }
         }
     }
@@ -494,6 +508,37 @@ const buildFullServiceRequestPipeline = (matchStage: Record<string, any>) => [
                             updatedAt: '$statusUpdates.updatedAt',
                             updatedBy: '$updaterDetails.name',
                             details: '$statusUpdates.details',
+                            editedAt: '$statusUpdates.editedAt', // Include edit info
+                            editedByUserId: '$statusUpdates.editedByUserId'
+                        },
+                        "$$REMOVE"
+                    ]
+                }
+            }
+        }
+    },
+     // --- Populate editedBy name for statusUpdates ---
+    { $unwind: { path: "$statusUpdates", preserveNullAndEmptyArrays: true } },
+    { $lookup: { from: 'users', localField: 'statusUpdates.editedByUserId', foreignField: '_id', as: 'editorDetails' } },
+    { $unwind: { path: "$editorDetails", preserveNullAndEmptyArrays: true } },
+    {
+        $group: {
+            _id: '$_id',
+            doc: { $first: '$doc' },
+            requesterInfo: { $first: '$requesterInfo' },
+            creatorDetails: { $first: '$creatorDetails' },
+            statusUpdates: {
+                $push: {
+                    $cond: [
+                        { $ifNull: ['$statusUpdates', false] },
+                        {
+                            id: { $toString: '$statusUpdates._id' },
+                            status: '$statusUpdates.status',
+                            updatedAt: '$statusUpdates.updatedAt',
+                            updatedBy: '$statusUpdates.updatedBy',
+                            details: '$statusUpdates.details',
+                            editedAt: '$statusUpdates.editedAt',
+                            editedBy: { $ifNull: ['$editorDetails.name', null] }
                         },
                         "$$REMOVE"
                     ]
@@ -614,17 +659,7 @@ const buildFullServiceRequestPipeline = (matchStage: Record<string, any>) => [
             billReferenceNo: '$doc.billReferenceNo',
             billImage: '$doc.billImageUrl',
             status: '$doc.status',
-            statusUpdates: {
-                $map: {
-                    input: '$statusUpdates', as: 'update', in: {
-                        id: { $toString: '$$update._id' },
-                        status: '$$update.status',
-                        updatedAt: '$$update.updatedAt',
-                        updatedBy: '$$update.updatedBy',
-                        details: '$$update.details'
-                    }
-                }
-            },
+            statusUpdates: '$statusUpdates', // Already formatted in previous group stage
             serviceCenterStatusUpdates: {
                 $map: {
                     input: '$serviceCenterStatusUpdates', as: 'update', in: {
@@ -683,10 +718,12 @@ export async function updateServiceRequestInfo(
 
     const { contactId, servicedProducts, billReferenceNo, overallServiceCharge } = updateData;
 
+    const updateTime = new Date(); // Use a single timestamp
+
     const newLogEntry: StatusUpdate = {
         _id: new ObjectId(),
         status: "informationUpdated",
-        updatedAt: new Date(),
+        updatedAt: updateTime, // Use consistent time
         updatedByUserId: new ObjectId(userId),
         details: { changes: "Service request details were updated." }, // Simplified log
     };
@@ -716,9 +753,10 @@ export async function updateServiceRequestInfo(
                 ...product,
                 productId: new ObjectId(product.productId),
                 companyId: new ObjectId(product.companyId),
+                items: product.items.map(item => ({...item, purchaseDate: item.purchaseDate ? new Date(item.purchaseDate) : null}))
             })),
             rmaSlipUrl: newRmaSlipUrl,
-            updatedAt: new Date(),
+            updatedAt: updateTime, // Update main doc time
         },
         $push: { statusUpdates: newLogEntry }
     };
@@ -726,21 +764,25 @@ export async function updateServiceRequestInfo(
     await serviceRequestCollection.updateOne({ _id: new ObjectId(serviceId) }, updateOperation);
 
     if (contactDetails.phone && newRmaSlipUrl) {
-        await sendWhatsAppMessage({
-            templateName: "service_request_info_update_rma",
-            language: "en",
-            phoneNumber: contactDetails.phone,
-            customer_name: contactDetails.name,
-            components: [
-                { type: "header", parameters: [{ type: "document", document: { link: newRmaSlipUrl } }] },
-                {
-                    type: "body", parameters: [
-                        { type: "text", text: contactDetails.name },
-                        { type: "text", text: existingRequest.rmaCode }
-                    ]
-                }
-            ]
-        });
+        try {
+            await sendWhatsAppMessage({
+                templateName: "service_request_info_update_rma",
+                language: "en",
+                phoneNumber: contactDetails.phone,
+                customer_name: contactDetails.name,
+                components: [
+                    { type: "header", parameters: [{ type: "document", document: { link: newRmaSlipUrl } }] },
+                    {
+                        type: "body", parameters: [
+                            { type: "text", text: contactDetails.name },
+                            { type: "text", text: existingRequest.rmaCode }
+                        ]
+                    }
+                ]
+            });
+        } catch (notificationError) {
+             console.error(`Failed to send info update notification for RMA ${existingRequest.rmaCode}. Error:`, notificationError);
+        }
     }
 
     return true;
@@ -924,7 +966,7 @@ export async function getDeletedServiceRequestsByFirm(firmId: string) {
     return deletedRequests;
 }
 
-
+// --- MODIFIED FUNCTION ---
 export async function resendWhatsAppNotification(
     serviceId: string,
     firmId: string,
@@ -952,18 +994,69 @@ export async function resendWhatsAppNotification(
         throw new Error("Requester does not have a phone number.");
     }
 
-    // Find the most recent status update
-    const sortedUpdates = [...existingRequest.statusUpdates].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-    const latestUpdate = sortedUpdates[0];
+    // --- NEW LOGIC: Identify updates from the last action ---
+    const lastUpdateTime = existingRequest.updatedAt;
+    const lastUpdates = existingRequest.statusUpdates.filter(
+        upd => upd.updatedAt.getTime() === lastUpdateTime.getTime()
+    );
 
-    if (!latestUpdate) {
-        throw new Error("No status updates found for this request.");
+    if (lastUpdates.length === 0) {
+        // Fallback: If no match (shouldn't happen often), find the absolute latest update
+        const sortedUpdates = [...existingRequest.statusUpdates].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+        if (sortedUpdates.length > 0) {
+            lastUpdates.push(sortedUpdates[0]);
+        } else {
+             throw new Error("No status updates found for this request.");
+        }
     }
+    // --- END NEW LOGIC ---
+
+    const firstOfLastUpdates = lastUpdates[0]; // Use the first update to determine the general type
 
     try {
-        // Determine which message to send based on the latest status
-        if (latestUpdate.status === 'in_for_service' && existingRequest.rmaSlipUrl) {
-            // Initial creation message
+        // Check if the last action was a batch item status update
+        const isBatchItemUpdate = lastUpdates.length > 1 &&
+                                  lastUpdates.every(upd => upd.details.item &&
+                                  upd.status !== 'in_for_service' &&
+                                  upd.status !== 'informationUpdated');
+
+        if (isBatchItemUpdate) {
+            // --- NEW LOGIC: Handle batch item update resend ---
+            const statusTexts = lastUpdates.map(update => {
+                const serialNumber = update.details.item;
+                const productForItem = existingRequest.servicedProducts.find(p => p.items.some(i => i.serialNumber === serialNumber));
+                if (productForItem) {
+                    const statusLabel = update.status.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase());
+                    return `- ${productForItem.productName} (${serialNumber}): *${statusLabel}*`;
+                }
+                return null;
+            }).filter((text): text is string => text !== null);
+
+            if (statusTexts.length > 0) {
+                const combinedStatusText = statusTexts.join(', ');
+                await sendWhatsAppMessage({
+                    templateName: "service_request_item_update",
+                    language: "en",
+                    phoneNumber: contactDetails.phone,
+                    customer_name: contactDetails.name,
+                    components: [
+                        {
+                            type: "body",
+                            parameters: [
+                                { type: "text", text: contactDetails.name },
+                                { type: "text", text: existingRequest.rmaCode },
+                                { type: "text", text: combinedStatusText }
+                            ]
+                        }
+                    ]
+                });
+            } else {
+                throw new Error("Could not construct batch item update message details.");
+            }
+            // --- END NEW LOGIC ---
+
+        } else if (firstOfLastUpdates.status === 'in_for_service' && existingRequest.rmaSlipUrl) {
+            // Initial creation message (could be triggered by info update if it's the very first action)
             await sendWhatsAppMessage({
                 templateName: "rma_generation",
                 language: "en",
@@ -980,7 +1073,7 @@ export async function resendWhatsAppNotification(
                     }
                 ]
             });
-        } else if (latestUpdate.status === 'informationUpdated' && existingRequest.rmaSlipUrl) {
+        } else if (firstOfLastUpdates.status === 'informationUpdated' && existingRequest.rmaSlipUrl) {
              // Info updated message
             await sendWhatsAppMessage({
                 templateName: "service_request_info_update_rma",
@@ -997,7 +1090,7 @@ export async function resendWhatsAppNotification(
                     }
                 ]
             });
-        } else if (["closed", "same_day_replacement", "rejected_for_service"].includes(latestUpdate.status) && existingRequest.finalChallanUrl) {
+        } else if (["closed", "same_day_replacement", "rejected_for_service"].includes(firstOfLastUpdates.status) && existingRequest.finalChallanUrl) {
              // Delivery/Closure message
             await sendWhatsAppMessage({
                 templateName: "delivery",
@@ -1014,13 +1107,13 @@ export async function resendWhatsAppNotification(
                     }
                 ]
             });
-        } else if (latestUpdate.details.item && latestUpdate.status !== 'in_for_service' && latestUpdate.status !== 'informationUpdated') {
-            // Item status update message
-            const serialNumber = latestUpdate.details.item;
+        } else if (firstOfLastUpdates.details.item && firstOfLastUpdates.status !== 'in_for_service' && firstOfLastUpdates.status !== 'informationUpdated') {
+            // Single item status update message
+            const serialNumber = firstOfLastUpdates.details.item;
             const productForItem = existingRequest.servicedProducts.find(p => p.items.some(i => i.serialNumber === serialNumber));
 
             if (productForItem) {
-                 const statusLabel = latestUpdate.status.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase());
+                 const statusLabel = firstOfLastUpdates.status.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase());
                  const statusText = `- ${productForItem.productName} (${serialNumber}): *${statusLabel}*`;
 
                  await sendWhatsAppMessage({
@@ -1042,7 +1135,8 @@ export async function resendWhatsAppNotification(
                  throw new Error("Could not find product details for the latest item update.");
              }
         } else {
-             throw new Error(`Cannot determine appropriate notification to resend for status: ${latestUpdate.status}`);
+             // Fallback if none of the specific conditions match (e.g., unexpected status)
+             throw new Error(`Cannot determine appropriate notification to resend for the last update action (status: ${firstOfLastUpdates.status}).`);
         }
         return true;
     } catch (notificationError) {

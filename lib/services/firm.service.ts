@@ -1,6 +1,8 @@
+// lib/services/firm.service.ts
 import { connectToDatabase } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
 import bcrypt from "bcrypt";
+import { Firm } from "@/lib/models/firm.model"; // Import the Firm model
 
 // --- READ ---
 export async function getAllFirms() {
@@ -28,38 +30,54 @@ export async function getAllFirms() {
         {
             $unwind: {
                 path: "$adminInfo",
-                preserveNullAndEmptyArrays: true
+                preserveNullAndEmptyArrays: true // Keep firms even if admin user is missing
             }
         },
         {
             $addFields: {
                 employeeCount: {
                     $size: {
-                        $filter: { input: '$users', as: 'user', cond: { $eq: ['$$user.role', 'employee'] } }
+                        // Ensure 'users' is an array before filtering
+                        $filter: { input: { $ifNull: ['$users', []] }, as: 'user', cond: { $eq: ['$$user.role', 'employee'] } }
                     }
                 }
             }
         },
         {
             $project: {
-                _id: { $toString: '$_id' },
+                // Keep _id as ObjectId until the very end if possible, or handle potential errors
+                _id: 1, // Keep ObjectId for now
                 name: 1,
                 address: 1,
                 phone: 1,
                 email: 1,
                 website: 1,
                 type: 1,
-                adminId: { $ifNull: [{ $toString: '$adminId' }, null] },
+                adminId: 1, // Keep as ObjectId or null
                 adminName: { $ifNull: ['$adminInfo.name', 'N/A'] },
                 employeeCount: 1,
                 registrationDate: { $ifNull: ["$createdAt", new Date()] },
-                status: { $literal: "active" }, // Assuming a default status if not stored
-                subscriptionTier: { $ifNull: ['$subscriptionTier', 'basic'] }
+                subscriptionTier: { $ifNull: ['$subscriptionTier', 'basic'] },
+                subscriptionStatus: {
+                     $cond: {
+                         // Check if expiryDate exists and is in the past
+                         if: { $and: [ "$subscriptionExpiryDate", { $gt: [ new Date(), "$subscriptionExpiryDate" ] } ] },
+                         then: "inactive",
+                         // Otherwise, use stored status or default to active
+                         else: { $ifNull: ['$subscriptionStatus', 'active'] }
+                     }
+                 },
+                subscriptionExpiryDate: '$subscriptionExpiryDate'
             }
         }
     ]).toArray();
-    
-    return firms.map(firm => ({ id: firm._id, ...firm }));
+
+    // Convert ObjectId to string safely at the application level
+    return firms.map(firm => ({
+        ...firm,
+        id: firm._id.toString(), // Convert _id here
+        adminId: firm.adminId ? firm.adminId.toString() : null // Convert adminId here if it exists
+    }));
 }
 
 export async function getAllServiceCenters() {
@@ -79,50 +97,110 @@ export async function getAllServiceCenters() {
         {
             $unwind: {
                 path: "$adminInfo",
-                preserveNullAndEmptyArrays: true
+                preserveNullAndEmptyArrays: true // Keep centers even if admin user is missing
             }
         },
         {
             $project: {
-                _id: { $toString: '$_id' },
+                 // Keep _id as ObjectId until the very end if possible
+                _id: 1, // Keep ObjectId for now
                 name: 1,
                 address: 1,
                 phone: 1,
                 email: 1,
                 website: 1,
                 type: 1,
-                adminId: { $ifNull: [{ $toString: '$adminId' }, null] },
+                adminId: 1, // Keep as ObjectId or null
                 adminName: { $ifNull: ['$adminInfo.name', 'N/A'] },
                 registrationDate: { $ifNull: ["$createdAt", new Date()] },
-                status: "$adminInfo.status"
+                 // Use adminInfo status if available, otherwise check subscription
+                status: { $ifNull: ['$adminInfo.status', 'inactive'] }, // Show admin status primarily
+                subscriptionTier: { $ifNull: ['$subscriptionTier', 'basic'] },
+                 subscriptionStatus: {
+                     $cond: {
+                          // Check if expiryDate exists and is in the past
+                         if: { $and: [ "$subscriptionExpiryDate", { $gt: [ new Date(), "$subscriptionExpiryDate" ] } ] },
+                         then: "inactive",
+                         // Otherwise, use stored status or default to active
+                         else: { $ifNull: ['$subscriptionStatus', 'active'] }
+                     }
+                 },
+                subscriptionExpiryDate: '$subscriptionExpiryDate'
             }
         }
     ]).toArray();
-    
-    return serviceCenters.map(sc => ({ id: sc._id, ...sc }));
+
+     // Convert ObjectId to string safely at the application level
+    return serviceCenters.map(sc => ({
+        ...sc,
+        id: sc._id.toString(), // Convert _id here
+        adminId: sc.adminId ? sc.adminId.toString() : null // Convert adminId here if it exists
+    }));
 }
 
 
 // --- UPDATE ---
 export async function updateFirm(firmId: string, updateData: any) {
     const { db } = await connectToDatabase();
+    // Exclude subscription fields from general update
+    const { subscriptionTier, subscriptionExpiryDate, subscriptionStatus, ...restUpdateData } = updateData;
+
+    // Validate firmId before converting
+    if (!ObjectId.isValid(firmId)) {
+        throw new Error("Invalid Firm ID format provided for update.");
+    }
+
     const result = await db.collection("firms").updateOne(
         { _id: new ObjectId(firmId) },
-        { $set: updateData }
+        { $set: restUpdateData }
     );
     if (result.matchedCount === 0) throw new Error("Firm not found.");
     return true;
 }
 
-export async function updateFirmSubscription(firmId: string, subscriptionTier: 'basic' | 'advanced') {
+// --- MODIFIED: Renamed and updated function to handle both tier and expiry ---
+export async function updateFirmSubscriptionDetails(firmId: string, subscriptionTier: 'basic' | 'advanced', subscriptionExpiryDate: Date | null) {
     const { db } = await connectToDatabase();
-    const result = await db.collection("firms").updateOne(
+
+     // Validate firmId before converting
+    if (!ObjectId.isValid(firmId)) {
+        throw new Error("Invalid Firm ID format provided for subscription update.");
+    }
+
+    let subscriptionStatus: Firm['subscriptionStatus'] = 'active'; // Default to active
+    // Check if expiry date is provided AND if it's in the past
+    if (subscriptionExpiryDate && new Date() > subscriptionExpiryDate) {
+        subscriptionStatus = 'inactive';
+    }
+
+    // --- FIX: Assign undefined instead of null to match the type 'Date | undefined' ---
+    const updatePayload: Partial<Firm> = {
+        subscriptionTier,
+        subscriptionExpiryDate: subscriptionExpiryDate ?? undefined, // Use nullish coalescing for clarity
+        subscriptionStatus
+    };
+    // --- END FIX ---
+
+
+    const result = await db.collection<Firm>("firms").updateOne(
         { _id: new ObjectId(firmId) },
-        { $set: { subscriptionTier: subscriptionTier } }
+        // Using $set allows storing null if the type/schema permits.
+        // If you want to REMOVE the field when expiryDate is null, use $unset.
+        { $set: updatePayload }
     );
+
     if (result.matchedCount === 0) throw new Error("Firm not found.");
+
+    // Update associated users' status based on the new subscription status
+    const newStatus = subscriptionStatus === 'active' ? 'active' : 'inactive';
+    await db.collection('users').updateMany(
+        { firmId: new ObjectId(firmId) },
+        { $set: { status: newStatus } }
+    );
+
     return true;
 }
+
 
 export async function getFirmDetails(firmId: string) {
     const { db } = await connectToDatabase();
@@ -168,7 +246,7 @@ export async function getAllFirmAdmins() {
         { $unwind: { path: "$firmDetails", preserveNullAndEmptyArrays: true } },
         {
             $project: {
-                id: { $toString: '$_id' },
+                id: { $toString: '$_id' }, // Convert _id here
                 _id: 0,
                 name: 1,
                 email: 1,
@@ -185,9 +263,17 @@ export async function getAllFirmAdmins() {
 
 export async function updateFirmAdmin(adminId: string, updateData: any) {
     const { db } = await connectToDatabase();
+     // Exclude status from general update if present
+    const { status, ...restUpdateData } = updateData;
+
+     // Validate adminId
+    if (!ObjectId.isValid(adminId)) {
+        throw new Error("Invalid Admin ID format provided for update.");
+    }
+
     const result = await db.collection("users").updateOne(
         { _id: new ObjectId(adminId), role: "firmAdmin" },
-        { $set: updateData }
+        { $set: restUpdateData }
     );
     if (result.matchedCount === 0) throw new Error("Firm admin not found.");
     return true;
@@ -195,6 +281,12 @@ export async function updateFirmAdmin(adminId: string, updateData: any) {
 
 export async function updateFirmAdminPassword(adminId: string, password: string) {
     const { db } = await connectToDatabase();
+
+     // Validate adminId
+    if (!ObjectId.isValid(adminId)) {
+        throw new Error("Invalid Admin ID format provided for password update.");
+    }
+
     const hashedPassword = await bcrypt.hash(password, 10);
     const result = await db.collection("users").updateOne(
         { _id: new ObjectId(adminId), role: "firmAdmin" },
@@ -206,10 +298,60 @@ export async function updateFirmAdminPassword(adminId: string, password: string)
 
 export async function updateFirmAdminStatus(adminId: string, status: 'active' | 'inactive') {
     const { db } = await connectToDatabase();
+
+     // Validate adminId
+    if (!ObjectId.isValid(adminId)) {
+        throw new Error("Invalid Admin ID format provided for status update.");
+    }
+
     const result = await db.collection("users").updateOne(
         { _id: new ObjectId(adminId), role: "firmAdmin" },
         { $set: { status } }
     );
     if (result.matchedCount === 0) throw new Error("Firm admin not found.");
+
+    // Also update associated firm status if necessary
+    const adminUser = await db.collection('users').findOne({ _id: new ObjectId(adminId) });
+    if (adminUser?.firmId) {
+         // Validate firmId before using it
+        if (!ObjectId.isValid(adminUser.firmId)) {
+             console.error(`Admin user ${adminId} has an invalid firmId: ${adminUser.firmId}`);
+             // Decide how to handle this - maybe just skip the firm update or throw an error
+             // For now, let's skip updating the firm/employees if the firmId is invalid
+        } else {
+            // Find the firm to check its current subscription status
+            const firm = await db.collection('firms').findOne({ _id: adminUser.firmId });
+
+            // Only update firm/employee status if the firm exists
+            if (firm) {
+                // Update firm's subscriptionStatus *only if* the admin is being activated
+                // and the subscription isn't already inactive due to expiry
+                if (status === 'active' && firm.subscriptionStatus !== 'inactive') {
+                    await db.collection('firms').updateOne(
+                        { _id: adminUser.firmId },
+                        { $set: { subscriptionStatus: 'active' } }
+                    );
+                    // Reactivate employees only if admin is active AND subscription is active
+                    await db.collection('users').updateMany(
+                        { firmId: adminUser.firmId, role: 'employee' },
+                        { $set: { status: 'active' } }
+                    );
+                }
+                // If admin is becoming inactive, deactivate firm and employees regardless of subscription
+                else if (status === 'inactive') {
+                     await db.collection('firms').updateOne(
+                        { _id: adminUser.firmId },
+                        { $set: { subscriptionStatus: 'inactive' } } // Mark firm as inactive too
+                    );
+                    await db.collection('users').updateMany(
+                        { firmId: adminUser.firmId }, // Deactivate *all* users of the firm
+                        { $set: { status: 'inactive' } }
+                    );
+                }
+            }
+        }
+    }
+
+
     return true;
 }

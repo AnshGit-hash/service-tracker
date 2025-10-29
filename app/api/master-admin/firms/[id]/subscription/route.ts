@@ -1,22 +1,36 @@
+// app/api/master-admin/firms/[id]/subscription/route.ts
 import { type NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
-import { updateFirmSubscription } from "@/lib/services/firm.service";
+// --- MODIFIED: Import the updated function ---
+import { updateFirmSubscriptionDetails } from "@/lib/services/firm.service";
 import { DecodedToken } from "@/lib/models/user.model";
 
 const putHandler = async (request: NextRequest, token: DecodedToken, { params }: { params: { id: string } }) => {
     try {
         const { id } = params;
-        const { subscriptionTier } = await request.json();
+        // --- MODIFIED: Expect expiry date ---
+        const { subscriptionTier, subscriptionExpiryDate } = await request.json();
 
         if (!subscriptionTier || !['basic', 'advanced'].includes(subscriptionTier)) {
             return NextResponse.json({ error: "A valid subscription tier ('basic' or 'advanced') is required." }, { status: 400 });
         }
 
-        await updateFirmSubscription(id, subscriptionTier);
-        return NextResponse.json({ message: "Firm subscription updated successfully." });
+        // --- MODIFIED: Validate and parse expiry date ---
+        let expiryDate: Date | null = null;
+        if (subscriptionExpiryDate) {
+            expiryDate = new Date(subscriptionExpiryDate);
+            if (isNaN(expiryDate.getTime())) {
+                return NextResponse.json({ error: "Invalid subscription expiry date format." }, { status: 400 });
+            }
+        }
+        // --- END MODIFICATION ---
+
+        // --- MODIFIED: Call the updated service function ---
+        await updateFirmSubscriptionDetails(id, subscriptionTier, expiryDate);
+        return NextResponse.json({ message: "Firm subscription details updated successfully." });
     } catch (err) {
         const errorMessage = err instanceof Error ? err.message : "An unknown error occurred";
-        console.error("Failed to update firm subscription:", err);
+        console.error("Failed to update firm subscription details:", err);
         return NextResponse.json({ error: errorMessage }, { status: 500 });
     }
 };
