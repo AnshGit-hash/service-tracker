@@ -111,7 +111,7 @@ const Combobox: React.FC<ComboboxProps> = ({ options, value, onChange, onUnmatch
 
 
 // --- Interfaces (Updated) ---
-interface Product { id: string; name: string; model: string; companyId: string; companyName: string; warranty: number; serviceCharge: number; }
+interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; }
 
 interface ServicedItem {
@@ -124,7 +124,7 @@ interface ServicedItem {
 interface NewServicedProduct {
     productId: string;
     productName: string;
-    model: string;
+    modelNo: string;
     companyId: string;
     companyName: string;
     quantity: number;
@@ -154,7 +154,7 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
     ]);
     const [isLoading, setIsLoading] = useState(false);
 
-    const productOptions = useMemo(() => allProducts.map(p => ({ value: p.id, label: `${p.model} (${p.name})` })), [allProducts]);
+    const productOptions = useMemo(() => allProducts.map(p => ({ value: p.id, label: `${p.modelNo} (${p.name})` })), [allProducts]);
     const companyOptions = useMemo(() => allCompanies.map(c => ({ value: c.id, label: c.name })), [allCompanies]);
 
     const handleProductSelect = (productId: string) => {
@@ -165,7 +165,7 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
         }
     };
     const handleProductCreate = (modelNo: string) => {
-        const existingProduct = allProducts.find(p => p.model.toLowerCase() === modelNo.toLowerCase());
+        const existingProduct = allProducts.find(p => p.modelNo.toLowerCase() === modelNo.toLowerCase());
         if (existingProduct) {
             toast({
                 title: "Product Exists",
@@ -293,7 +293,7 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
             onProductAdd({
                 productId: finalProductData.id,
                 productName: finalProductData.name,
-                model: finalProductData.model,
+                modelNo: finalProductData.modelNo,
                 companyId: finalProductData.companyId,
                 companyName: finalProductData.companyName,
                 quantity,
@@ -336,7 +336,7 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
                             </div>
                             <div className="space-y-2">
                                 <Label className="text-white text-xs">Model No.</Label>
-                                <Input value={selectedProduct?.model || newProductDetails.modelNo} onChange={(e) => setNewProductDetails(p => ({ ...p, modelNo: e.target.value }))} placeholder="Model No." className="bg-gray-700 border-gray-600" disabled={!!selectedProduct} />
+                                <Input value={selectedProduct?.modelNo || newProductDetails.modelNo} onChange={(e) => setNewProductDetails(p => ({ ...p, modelNo: e.target.value }))} placeholder="Model No." className="bg-gray-700 border-gray-600" disabled={!!selectedProduct} />
                             </div>
                             {isCreatingNewProduct && (
                                 <>

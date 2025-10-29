@@ -22,7 +22,7 @@ interface ServicedItem {
 interface ServicedProduct {
     productId: string;
     productName: string;
-    model: string;
+    modelNo: string;
     companyId: string;
     companyName: string;
     quantity: number;
@@ -96,7 +96,7 @@ export function StatusGroupModal({ statusLabel, requests, onClose, onViewDetails
                     "Requester Name": req.requesterInfo.name || 'N/A',
                     "Requester Phone": req.requesterInfo.phone || 'N/A',
                     "Product Name": p.productName,
-                    "Model": p.model,
+                    "Model": p.modelNo,
                     "Serial Number": item.serialNumber,
                     "Problem": item.problemDescription,
                     "Purchase Date": item.purchaseDate ? new Date(item.purchaseDate).toLocaleDateString() : 'N/A',

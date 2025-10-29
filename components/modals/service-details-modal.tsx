@@ -45,7 +45,7 @@ interface ServicedItem {
 interface ServicedProduct {
   productId: string;
   productName: string;
-  model: string;
+  modelNo: string;
   companyId: string;
   companyName: string;
   quantity: number;
@@ -230,7 +230,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
               <div className="space-y-4">
                 {service.servicedProducts.map((product, index) => (
                   <div key={index} className="bg-gray-700/50 p-4 rounded-lg border border-gray-600">
-                    <p className="font-semibold text-white">{product.productName} - {product.model}</p>
+                    <p className="font-semibold text-white">{product.productName} - {product.modelNo}</p>
                     <p className="text-sm text-gray-400 mb-3">{product.companyName} (Qty: {product.quantity})</p>
 
                     {product.items.map((item, itemIndex) => {

@@ -1,17 +1,15 @@
 // components/modals/manage-subscription-modal.tsx
 "use client"
 
-import React, { useState } from "react";
-import { format } from "date-fns";
-import { Calendar as CalendarIcon, X } from "lucide-react";
+import React, { useState, useEffect } from "react";
+// Removed Popover, Calendar, CalendarIcon, format, cn imports
+import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
+import { Input } from "@/components/ui/input"; // Import Input
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Calendar } from "@/components/ui/calendar";
 import { useToast } from "@/hooks/use-toast";
-import { cn } from "@/lib/utils";
 
 interface FirmOrServiceCenter {
     id: string;
@@ -26,22 +24,59 @@ interface ManageSubscriptionModalProps {
     onSubmit: () => void; // Callback after successful submission
 }
 
+// Helper to format Date to YYYY-MM-DD for input value
+const formatDateForInput = (date: Date | undefined): string => {
+    if (!date) return "";
+    // Adjust for timezone offset before formatting to prevent date shifts
+    const adjustedDate = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+    return adjustedDate.toISOString().split('T')[0];
+};
+
 export function ManageSubscriptionModal({ firm, onClose, onSubmit }: ManageSubscriptionModalProps) {
     const { toast } = useToast();
     const [tier, setTier] = useState<'basic' | 'advanced'>(firm.subscriptionTier);
-    const [expiryDate, setExpiryDate] = useState<Date | undefined>(
-        firm.subscriptionExpiryDate ? new Date(firm.subscriptionExpiryDate) : undefined
+    // --- Store expiry date as YYYY-MM-DD string ---
+    const [expiryDateString, setExpiryDateString] = useState<string>(
+        firm.subscriptionExpiryDate ? formatDateForInput(new Date(firm.subscriptionExpiryDate)) : ""
     );
     const [loading, setLoading] = useState(false);
+
+    // --- Add useEffect for Esc key close ---
+    useEffect(() => {
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                onClose();
+            }
+        };
+        document.addEventListener('keydown', handleKeyDown);
+        return () => {
+            document.removeEventListener('keydown', handleKeyDown);
+        };
+    }, [onClose]);
+    // --- End useEffect ---
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         setLoading(true);
 
         try {
+            // --- Convert string back to Date/null for API ---
+            let expiryDateISO: string | null = null;
+            if (expiryDateString) {
+                // Parse the YYYY-MM-DD string as UTC to avoid timezone issues when converting back
+                const dateParts = expiryDateString.split('-').map(Number);
+                if (dateParts.length === 3) {
+                     // Construct date in UTC
+                    expiryDateISO = new Date(Date.UTC(dateParts[0], dateParts[1] - 1, dateParts[2])).toISOString();
+                } else {
+                    throw new Error("Invalid date format entered.");
+                }
+            }
+            // --- End conversion ---
+
             const payload = {
                 subscriptionTier: tier,
-                subscriptionExpiryDate: expiryDate ? expiryDate.toISOString() : null,
+                subscriptionExpiryDate: expiryDateISO, // Send ISO string or null
             };
 
             const response = await fetch(`/api/master-admin/firms/${firm.id}/subscription`, {
@@ -94,40 +129,19 @@ export function ManageSubscriptionModal({ firm, onClose, onSubmit }: ManageSubsc
                             </Select>
                         </div>
 
+                        {/* --- Replaced Popover with Input type="date" --- */}
                         <div className="space-y-2">
                             <Label htmlFor="expiryDate" className="text-white">Subscription Expiry Date</Label>
-                            <Popover>
-                                <PopoverTrigger asChild>
-                                    <Button
-                                        variant={"outline"}
-                                        className={cn(
-                                            "w-full justify-start text-left font-normal bg-gray-700 border-gray-600 text-white hover:bg-gray-600 hover:text-white",
-                                            !expiryDate && "text-gray-400"
-                                        )}
-                                    >
-                                        <CalendarIcon className="mr-2 h-4 w-4" />
-                                        {expiryDate ? format(expiryDate, "PPP") : <span>Pick a date</span>}
-                                    </Button>
-                                </PopoverTrigger>
-                                {/* --- FIX: Apply width constraint --- */}
-                                <PopoverContent
-                                    className="w-auto p-0 bg-gray-800 border-gray-700"
-                                    style={{ width: "var(--radix-popover-trigger-width)" }} // Use trigger width
-                                    align="start"
-                                >
-                                {/* --- END FIX --- */}
-                                    <Calendar
-                                        mode="single"
-                                        selected={expiryDate}
-                                        onSelect={setExpiryDate}
-                                        initialFocus
-                                        className="text-white" // Base text color
-                                        // classNames can be used here for finer overrides if needed
-                                    />
-                                </PopoverContent>
-                            </Popover>
-                             <p className="text-xs text-gray-400">Leave blank for no expiry.</p>
+                            <Input
+                                id="expiryDate"
+                                type="date"
+                                value={expiryDateString}
+                                onChange={(e) => setExpiryDateString(e.target.value)}
+                                className="bg-gray-700 border-gray-600 text-white"
+                            />
+                            <p className="text-xs text-gray-400">Leave blank for no expiry.</p>
                         </div>
+                        {/* --- End Replacement --- */}
 
                         <div className="flex justify-end space-x-4 pt-4">
                             <Button type="button" variant="outline" onClick={onClose} className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">Cancel</Button>

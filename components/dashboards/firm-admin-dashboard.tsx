@@ -21,6 +21,7 @@ import { ServiceDetailsModal } from "@/components/modals/service-details-modal"
 import { Badge } from "@/components/ui/badge"
 import * as XLSX from "xlsx";
 import { useToast } from "@/hooks/use-toast"
+import { StockView } from "@/components/stock-view";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -35,13 +36,13 @@ import {
 
 // --- Interfaces ---
 interface Employee { id: string; name: string; email: string; phone: string; role: string; status: "active" | "inactive"; createdAt: string; }
-interface Product { id: string; name: string; model: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
+interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
 interface FirmDetails { name: string; address: string; email: string; type: string; phone: string; subscriptionTier: 'basic' | 'advanced'; subscriptionExpiryDate?: string; monthlyRequestCount?: number; }
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
 interface StatusUpdate { id: string; status: string; updatedAt: string; updatedBy: string; details: Record<string, any>; editedAt?: string; editedBy?: string; }
 interface ServicedItem { serialNumber: string; problemDescription: string; purchaseDate: string; inWarranty: boolean; serviceCharge: number; status: ServiceStatus; }
-interface ServicedProduct { productId: string; productName: string; model: string; companyId: string; companyName: string; quantity: number; items: ServicedItem[]; }
+interface ServicedProduct { productId: string; productName: string; modelNo: string; companyId: string; companyName: string; quantity: number; items: ServicedItem[]; }
 interface ServiceRequest {
   id: string;
   rmaCode: string;
@@ -157,7 +158,7 @@ export function FirmAdminDashboard() {
         const matchesRma = request.rmaCode?.toLowerCase().includes(lowercasedFilter);
         const matchesPhone = request.requesterInfo?.phone?.toLowerCase().includes(lowercasedFilter);
         const matchesName = request.requesterInfo?.name?.toLowerCase().includes(lowercasedFilter);
-        const matchesModel = request.servicedProducts?.some(p => p.model?.toLowerCase().includes(lowercasedFilter));
+        const matchesModel = request.servicedProducts?.some(p => p.modelNo?.toLowerCase().includes(lowercasedFilter));
         const matchesProductName = request.servicedProducts?.some(p => p.productName?.toLowerCase().includes(lowercasedFilter));
         const matchesSerial = request.servicedProducts?.some(p => p.items?.some(item => item.serialNumber?.toLowerCase().includes(lowercasedFilter)));
         return matchesRma || matchesPhone || matchesModel || matchesSerial || matchesName || matchesProductName;
@@ -174,7 +175,7 @@ export function FirmAdminDashboard() {
     const lowercasedFilter = productSearchTerm.toLowerCase().trim();
     return products.filter(p =>
       p.name.toLowerCase().includes(lowercasedFilter) ||
-      p.model.toLowerCase().includes(lowercasedFilter)
+      p.modelNo.toLowerCase().includes(lowercasedFilter)
     );
   }, [products, productSearchTerm]);
 
@@ -247,7 +248,7 @@ export function FirmAdminDashboard() {
           "Requester Name": req.requesterInfo.name,
           "Requester Phone": req.requesterInfo.phone,
           "Product Name": p.productName,
-          "Model": p.model,
+          "Model": p.modelNo,
           "Serial Number": item.serialNumber,
           "Purchase Date": new Date(item.purchaseDate).toLocaleDateString(),
           "In Warranty": item.inWarranty ? "Yes" : "No",
@@ -354,6 +355,7 @@ export function FirmAdminDashboard() {
             <TabsTrigger value="employees" className="data-[state=active]:bg-red-600">Employees</TabsTrigger>
             <TabsTrigger value="products" className="data-[state=active]:bg-red-600">Products</TabsTrigger>
             <TabsTrigger value="companies" className="data-[state=active]:bg-red-600">Companies</TabsTrigger>
+            <TabsTrigger value="stock" className="data-[state=active]:bg-red-600">Stock</TabsTrigger>
             <TabsTrigger value="deletion-log" className="data-[state=active]:bg-red-600">Deletion Log</TabsTrigger>
           </TabsList>
 
@@ -500,7 +502,7 @@ export function FirmAdminDashboard() {
                   <CardHeader className="flex flex-row items-start justify-between pb-3">
                     <div>
                       <CardTitle className="text-base font-bold">{product.name}</CardTitle>
-                      <CardDescription className="text-xs text-gray-400 pt-1">{product.model}</CardDescription>
+                      <CardDescription className="text-xs text-gray-400 pt-1">{product.modelNo}</CardDescription>
                     </div>
                     <Button variant="ghost" size="icon" className="text-gray-400 hover:text-white hover:bg-gray-700 -mt-2 -mr-2" onClick={() => setEditingProduct(product)}><Edit className="h-4 w-4" /></Button>
                   </CardHeader>
@@ -543,6 +545,9 @@ export function FirmAdminDashboard() {
                 </Card>
               ))}
             </div>
+          </TabsContent>
+          <TabsContent value="stock" className="space-y-6">
+            <StockView />
           </TabsContent>
           <TabsContent value="deletion-log" className="space-y-6">
             <h2 className="text-xl font-semibold text-white">Deletion Log</h2>
