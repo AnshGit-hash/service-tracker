@@ -19,7 +19,7 @@ export async function getProductsByFirm(firmId: string) {
           _id: 0,
           id: { $toString: '$_id' },
           name: 1,
-          model: '$modelNo',
+          modelNo: '$modelNo',
           category: 1,
           companyId: { $ifNull: [{ $toString: '$companyId' }, null] },
           companyName: { $ifNull: ['$companyDetails.name', 'N/A'] },
