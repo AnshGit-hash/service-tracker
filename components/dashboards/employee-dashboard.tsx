@@ -261,7 +261,7 @@ export function EmployeeDashboard() {
     }
   }
 
-  const requestLimit = firmDetails?.subscriptionTier === 'basic' ? 500 : 1000;
+  const requestLimit = firmDetails?.subscriptionTier === 'basic' ? 100 : 200;
   const isRequestLimitReached = useMemo(() => {
     return (firmDetails?.monthlyRequestCount ?? 0) >= requestLimit;
   }, [firmDetails, requestLimit]);
