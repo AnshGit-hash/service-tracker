@@ -4,6 +4,8 @@ import { ObjectId } from "mongodb";
 import { type ServiceRequest, type ServiceStatus, type StatusUpdate, type ServicedProduct, type ServicedItem } from "@/lib/models/serviceRequest.model";
 import { generateRmaSlip, generateDeliveryChallan, regeneratePdfsForRequest, deletePdfFromMinio } from "@/lib/pdf-utils";
 import { sendWhatsAppMessage } from "@/lib/whatsapp-utils";
+// --- IMPORT THE STOCK SERVICE ---
+import { markReplacementStockAsUsed } from "./replacementStock.service";
 
 /**
  * Calculates the overall status of a service request based on the statuses of its items.
@@ -184,6 +186,26 @@ export async function updateServiceRequestItemStatus(
         throw new Error("Service request not found or access denied.");
     }
 
+    // --- NEW LOGIC: Handle Replacement from Stock ---
+    if (details.replacementStockId) {
+        try {
+            const stockItem = await markReplacementStockAsUsed(
+                details.replacementStockId,
+                firmId,
+                serviceId,
+                serialNumber
+            );
+            if (!stockItem) {
+                throw new Error("Selected replacement stock item could not be used or was not found.");
+            }
+            // Overwrite/set details.replacements to ensure it's correct
+            details.replacements = [{ oldSerial: serialNumber, newSerial: stockItem.serialNumber }];
+        } catch (stockError: any) {
+            throw new Error(`Failed to use replacement stock: ${stockError.message}`);
+        }
+    }
+    // --- END NEW LOGIC ---
+
     let itemUpdated = false;
     const updatedServicedProducts = existingRequest.servicedProducts.map(product => {
         const updatedItems = product.items.map(item => {
@@ -321,6 +343,26 @@ export async function batchUpdateServiceRequestItemStatus(
     for (const update of updates) {
         const { serialNumber, newStatus, details } = update;
         let itemUpdated = false;
+
+        // --- NEW LOGIC: Handle Replacement from Stock in Batch ---
+        if (details.replacementStockId) {
+            try {
+                const stockItem = await markReplacementStockAsUsed(
+                    details.replacementStockId,
+                    firmId,
+                    serviceId,
+                    serialNumber
+                );
+                if (!stockItem) {
+                    throw new Error(`Selected stock item for ${serialNumber} could not be used.`);
+                }
+                // Overwrite/set details.replacements to ensure it's correct
+                details.replacements = [{ oldSerial: serialNumber, newSerial: stockItem.serialNumber }];
+            } catch (stockError: any) {
+                throw new Error(`Failed to use replacement stock for ${serialNumber}: ${stockError.message}`);
+            }
+        }
+        // --- END NEW LOGIC ---
 
         updatedServicedProducts = updatedServicedProducts.map(product => {
             const updatedItems = product.items.map(item => {

@@ -1,3 +1,4 @@
+// components/modals/status-update-details-modal.tsx
 "use client"
 
 import { useState, useEffect, useMemo } from "react";
@@ -6,10 +7,12 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { X, Plus, Trash2, Loader2 } from "lucide-react";
+import { X, Plus, Trash2, Loader2, Package } from "lucide-react"; // Import Package
 import { useToast } from "@/hooks/use-toast";
 import { Combobox } from "@/components/ui/combobox";
 import { Separator } from "@/components/ui/separator";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"; // Import RadioGroup
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"; // Import Select
 
 type ServiceStatus =
     | "in_for_service"
@@ -28,13 +31,22 @@ interface ServiceRequest {
     }[];
 }
 
+// --- UPDATED INTERFACE ---
 interface StatusUpdateDetailsModalProps {
     companyId: string | null;
     serviceId: string;
     serialNumber: string;
+    productId: string; // <-- NEW PROP
     newStatus: ServiceStatus;
     onClose: () => void;
     onSubmit: (details: Record<string, any>) => void;
+}
+
+// --- NEW TYPE ---
+interface StockOption {
+    value: string; // Stock Item ID
+    label: string; // Serial Number (Product Name)
+    serial: string; // The actual serial number
 }
 
 const createLabel = (key: string) => {
@@ -46,13 +58,13 @@ const primaryFields: Partial<Record<ServiceStatus, string[]>> = {
     gone_for_service: ['address'],
     in_house_repair: ['engineerName'],
     back_from_service: ['billDetails', 'finalEstimate'],
-    same_day_replacement: ['newSerialNo'],
+    same_day_replacement: ['newSerialNo'], // This is now a fallback
     rejected_for_service: ['reason'],
     closed: ['handoverNotes'],
 };
 
 
-export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, newStatus, onClose, onSubmit }: StatusUpdateDetailsModalProps) {
+export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, productId, newStatus, onClose, onSubmit }: StatusUpdateDetailsModalProps) {
     const { toast } = useToast();
     const [details, setDetails] = useState<Record<string, any>>({});
     const [loading, setLoading] = useState(false);
@@ -66,12 +78,45 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, n
     const [handoverNotes, setHandoverNotes] = useState("");
     const [closedAction, setClosedAction] = useState<'repaired' | 'replaced'>('repaired');
 
+    // --- NEW STATE FOR REPLACEMENT STOCK ---
+    const [replacementChoice, setReplacementChoice] = useState<'manual' | 'stock'>('manual');
+    const [availableStock, setAvailableStock] = useState<StockOption[]>([]);
+    const [isLoadingStock, setIsLoadingStock] = useState(false);
+    const [selectedStockId, setSelectedStockId] = useState<string>("");
+    // --- END NEW STATE ---
+
     useEffect(() => {
         const setupForm = async () => {
             setInitialLoading(true);
             let initialFields: string[] = [];
             let fetchedSuggestions = false;
 
+            // --- NEW: Fetch available stock if status is replacement ---
+            if (newStatus === 'same_day_replacement' || newStatus === 'closed') {
+                setIsLoadingStock(true);
+                try {
+                    const res = await fetch(`/api/firm-admin/replacement-stock?status=available&productId=${productId}`);
+                    if (res.ok) {
+                        const stockData: any[] = await res.json();
+                        const stockOptions = stockData.map(s => ({
+                            value: s.id, // This is the replacementStock item ID
+                            label: `${s.serialNumber} (Added: ${new Date(s.addedAt).toLocaleDateString()})`,
+                            serial: s.serialNumber // The actual serial number
+                        }));
+                        setAvailableStock(stockOptions);
+                        // If stock is available, default to selecting from stock
+                        if (stockOptions.length > 0) {
+                            setReplacementChoice('stock');
+                        }
+                    }
+                } catch (e) {
+                    console.error("Failed to fetch replacement stock", e);
+                    toast({ title: "Error", description: "Could not load replacement stock.", variant: "destructive" });
+                } finally {
+                    setIsLoadingStock(false);
+                }
+            }
+            // --- END NEW ---
 
             if (companyId) {
                 try {
@@ -114,7 +159,7 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, n
         };
         document.addEventListener('keydown', handleKeyDown);
         return () => document.removeEventListener('keydown', handleKeyDown);
-    }, [companyId, newStatus, onClose, serviceId, toast]);
+    }, [companyId, newStatus, onClose, serviceId, toast, productId]); // Added productId
 
     const totalAmount = useMemo(() => {
         const partsTotal = parts.reduce((sum, part) => sum + (Number(part.cost) || 0), 0);
@@ -129,7 +174,9 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, n
 
     const addPartField = () => setParts([...parts, { name: '', cost: '' }]);
     const removePartField = (index: number) => setParts(parts.filter((_, i) => i !== index));
-    const handleReplacementChange = (oldSerial: string, newSerial: string) => {
+    
+    // This function is now only for manual entry
+    const handleManualReplacementChange = (oldSerial: string, newSerial: string) => {
         setReplacements(prev => ({ ...prev, [oldSerial]: newSerial }));
     };
 
@@ -163,6 +210,7 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, n
 
         let finalDetails: Record<string, any> = { ...details };
 
+        // --- UPDATED SUBMIT LOGIC ---
         if (newStatus === 'closed') {
             finalDetails.handoverNotes = handoverNotes;
             finalDetails.resolution = closedAction; // Add resolution type to details
@@ -170,13 +218,42 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, n
                 finalDetails.partsAndServices = parts.filter(p => p.name && p.cost);
                 finalDetails.totalAmount = totalAmount;
             } else { // 'replaced'
-                finalDetails.replacements = [{ oldSerial: serialNumber, newSerial: replacements[serialNumber] }];
+                if (replacementChoice === 'stock') {
+                    if (!selectedStockId) {
+                        toast({ title: "Validation Error", description: "Please select a replacement unit from stock.", variant: "destructive" });
+                        return;
+                    }
+                    const stockItem = availableStock.find(s => s.value === selectedStockId);
+                    finalDetails.replacementStockId = selectedStockId;
+                    finalDetails.replacements = [{ oldSerial: serialNumber, newSerial: stockItem?.serial }];
+                } else {
+                    if (!replacements[serialNumber]) {
+                         toast({ title: "Validation Error", description: "Please enter the new serial number.", variant: "destructive" });
+                         return;
+                    }
+                    finalDetails.replacements = [{ oldSerial: serialNumber, newSerial: replacements[serialNumber] }];
+                }
             }
         } else if (newStatus === 'same_day_replacement') {
-            finalDetails.replacements = [{ oldSerial: serialNumber, newSerial: replacements[serialNumber] }];
+             if (replacementChoice === 'stock') {
+                if (!selectedStockId) {
+                    toast({ title: "Validation Error", description: "Please select a replacement unit from stock.", variant: "destructive" });
+                    return;
+                }
+                const stockItem = availableStock.find(s => s.value === selectedStockId);
+                finalDetails.replacementStockId = selectedStockId;
+                finalDetails.replacements = [{ oldSerial: serialNumber, newSerial: stockItem?.serial }];
+            } else {
+                if (!replacements[serialNumber]) {
+                     toast({ title: "Validation Error", description: "Please enter the new serial number.", variant: "destructive" });
+                     return;
+                }
+                finalDetails.replacements = [{ oldSerial: serialNumber, newSerial: replacements[serialNumber] }];
+            }
         } else if (newStatus === 'rejected_for_service') {
             finalDetails.reason = rejectionReason;
         }
+        // --- END UPDATED SUBMIT LOGIC ---
 
         customFields.forEach(field => {
             if (field.key) { finalDetails[field.key] = field.value; }
@@ -185,6 +262,48 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, n
         onSubmit(finalDetails);
         onClose();
     };
+
+    // --- NEW: Helper function to render replacement UI ---
+    const renderReplacementUI = () => {
+        return (
+            <div className="space-y-4">
+                <Label className="text-white font-semibold">Replacement Method</Label>
+                <RadioGroup value={replacementChoice} onValueChange={(v) => setReplacementChoice(v as 'manual' | 'stock')} className="flex gap-4">
+                    <div className="flex items-center space-x-2"><RadioGroupItem value="stock" id="rep-stock" disabled={availableStock.length === 0} /><Label htmlFor="rep-stock" className="text-white">Select from Stock</Label></div>
+                    <div className="flex items-center space-x-2"><RadioGroupItem value="manual" id="rep-manual" /><Label htmlFor="rep-manual" className="text-white">Manual Entry</Label></div>
+                </RadioGroup>
+
+                {isLoadingStock && <div className="flex items-center gap-2 text-gray-400"><Loader2 className="h-4 w-4 animate-spin" /><span>Loading available stock...</span></div>}
+                
+                {replacementChoice === 'stock' ? (
+                    availableStock.length > 0 ? (
+                        <div className="space-y-2">
+                            <Label htmlFor="stock-select" className="text-white">Available Replacement Stock *</Label>
+                            <Select value={selectedStockId} onValueChange={setSelectedStockId}>
+                                <SelectTrigger id="stock-select" className="bg-gray-700 border-gray-600 text-white">
+                                    <SelectValue placeholder="Select a replacement unit..." />
+                                </SelectTrigger>
+                                {/* --- THIS IS THE FIX: Added z-[100] --- */}
+                                <SelectContent className="bg-gray-800 border-gray-600 text-white z-[100]">
+                                    {availableStock.map(opt => (
+                                        <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
+                    ) : (
+                        !isLoadingStock && <p className="text-xs text-yellow-400">No available replacement stock found for this specific product.</p>
+                    )
+                ) : (
+                    <div className="space-y-2">
+                        <Label className="text-xs text-gray-400">Old Serial No: <span className="font-mono text-gray-300">{serialNumber}</span></Label>
+                        <Input value={replacements[serialNumber]} onChange={(e) => handleManualReplacementChange(serialNumber, e.target.value)} placeholder="Enter new serial number manually" className="bg-gray-700 border-gray-600" required />
+                    </div>
+                )}
+            </div>
+        );
+    };
+    // --- END HELPER ---
 
     const renderFormContent = () => {
         if (initialLoading) {
@@ -246,25 +365,13 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, n
                         {closedAction === 'replaced' && (
                             <>
                                 <Separator className="bg-gray-600" />
-                                <Label className="text-white font-semibold">Enter New Serial Number for Each Replaced Item</Label>
-                                <div className="space-y-2">
-                                    <Label className="text-xs text-gray-400">Old Serial No: <span className="font-mono text-gray-300">{serialNumber}</span></Label>
-                                    <Input value={replacements[serialNumber]} onChange={(e) => handleReplacementChange(serialNumber, e.target.value)} placeholder="Enter new serial number" className="bg-gray-700 border-gray-600" required />
-                                </div>
+                                {renderReplacementUI()}
                             </>
                         )}
                     </div>
                 );
             case 'same_day_replacement':
-                return (
-                    <div className="space-y-4">
-                        <Label className="text-white font-semibold">Enter New Serial Number for Each Replaced Item</Label>
-                        <div className="space-y-2">
-                            <Label className="text-xs text-gray-400">Old Serial No: <span className="font-mono text-gray-300">{serialNumber}</span></Label>
-                            <Input value={replacements[serialNumber]} onChange={(e) => handleReplacementChange(serialNumber, e.target.value)} placeholder="Enter new serial number" className="bg-gray-700 border-gray-600" required />
-                        </div>
-                    </div>
-                );
+                return renderReplacementUI(); // Use the new helper function
             case 'rejected_for_service':
                 return (
                     <div>

@@ -1,3 +1,4 @@
+// components/modals/service-details-modal.tsx
 "use client"
 import { useState, useMemo, useEffect } from "react"
 import { Button } from "@/components/ui/button"
@@ -137,7 +138,8 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
   const { user } = useAuth();
   const { toast } = useToast();
   const [showImageViewer, setShowImageViewer] = useState(false);
-  const [showDetailsModal, setShowDetailsModal] = useState<{ item: ServicedItem, newStatus: ServiceStatus } | null>(null);
+  // --- UPDATED STATE TYPE ---
+  const [showDetailsModal, setShowDetailsModal] = useState<{ item: ServicedItem, newStatus: ServiceStatus, productId: string } | null>(null);
   const [editingStatusUpdate, setEditingStatusUpdate] = useState<StatusUpdate | null>(null);
   const [pendingChanges, setPendingChanges] = useState<PendingChange[]>([]);
   const [loading, setLoading] = useState(false);
@@ -276,7 +278,8 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                             <div className="flex-1">
                               <Select
                                 value={displayStatus}
-                                onValueChange={(value: ServiceStatus) => setShowDetailsModal({ item, newStatus: value })}
+                                // --- UPDATED onClick TO INCLUDE productId ---
+                                onValueChange={(value: ServiceStatus) => setShowDetailsModal({ item, newStatus: value, productId: product.productId })}
                               >
                                 <SelectTrigger className="bg-gray-600 border-gray-500 text-white"><SelectValue /></SelectTrigger>
                                 <SelectContent className="bg-gray-800 border-gray-600 text-white">
@@ -359,6 +362,20 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                           ) : (
                             Object.entries(update.details).map(([key, value]) => {
                               if (key === 'from' || key === 'to') return null;
+                              // --- UPDATED RENDER LOGIC ---
+                              if (key === 'replacements' && Array.isArray(value)) {
+                                return value.map((rep, i) => (
+                                  <p key={`${key}-${i}`}>
+                                    <strong className="capitalize text-gray-300">Replaced: </strong>
+                                    {rep.oldSerial} → {rep.newSerial}
+                                    {update.details.replacementStockId && 
+                                      <span className="text-green-400"> (from Stock)</span>
+                                    }
+                                  </p>
+                                ))
+                              }
+                              if (key === 'replacementStockId') return null; // Don't show this raw ID
+                              // --- END UPDATED RENDER LOGIC ---
                               return <p key={key}><strong className="capitalize text-gray-300">{key.replace(/([A-Z])/g, ' $1')}:</strong> {String(value)}</p>
                             })
                           )}
@@ -425,6 +442,8 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
           serviceId={service.id}
           serialNumber={showDetailsModal.item.serialNumber}
           newStatus={showDetailsModal.newStatus}
+          // --- PASS THE NEW PROP ---
+          productId={showDetailsModal.productId}
           onClose={() => setShowDetailsModal(null)}
           companyId={companyId}
           onSubmit={handleDetailsSubmit}
