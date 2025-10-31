@@ -19,6 +19,7 @@ interface LoginResult {
   success: boolean;
   action?: 'select_user';
   choices?: any[];
+  error?: string; // <-- ADDED: To hold error messages
 }
 
 // Update the login function signature in the context type
@@ -109,11 +110,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           return { success: true };
         }
       }
-      // Case 3: Login failed for other reasons (e.g., invalid credentials)
-      return { success: false };
+      // Case 3: Login failed, API returns an error message
+      return { success: false, error: data.error }; // <-- MODIFIED: Pass the error message
     } catch (error) {
       console.error("Login error:", error);
-      return { success: false };
+      return { success: false, error: "An unknown error occurred." }; // <-- MODIFIED: Pass a fallback error
     }
   };
 

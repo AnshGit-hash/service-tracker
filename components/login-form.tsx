@@ -3,7 +3,7 @@
 import type React from "react"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card" // <-- IMPORTED CardFooter
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useAuth } from "@/components/auth-provider"
@@ -41,11 +41,13 @@ export function LoginForm() {
       // If ambiguity is detected, show the selection modal
       setChoices(result.choices);
     } else {
+      // --- MODIFIED BLOCK: Display the error message from the API ---
       toast({
         title: "Login failed",
-        description: "Invalid credentials. Please check your email/phone and password.",
+        description: result.error || "Invalid credentials. Please check your email/phone and password.",
         variant: "destructive",
       })
+      // --- END MODIFICATION ---
     }
     setLoading(false)
   }
@@ -62,11 +64,13 @@ export function LoginForm() {
         description: "Welcome back to SmartCare Service Tracker.",
       });
     } else {
+      // --- MODIFIED BLOCK: Also handle errors here ---
       toast({
         title: "Login failed",
-        description: "An error occurred. Please try again.",
+        description: result.error || "An error occurred. Please try again.",
         variant: "destructive",
       });
+      // --- END MODIFICATION ---
     }
     setLoading(false);
   }
@@ -106,6 +110,12 @@ export function LoginForm() {
               Back to Login
             </Button>
           </CardContent>
+          {/* --- ADDED CONTACT FOOTER HERE AS WELL --- */}
+          <CardFooter className="flex flex-col items-center justify-center text-center text-xs text-gray-400 pt-4 border-t border-gray-700">
+              <p>Having trouble logging in?</p>
+              <p>Contact support at <a href="tel:+919598413413" className="font-medium text-red-500 hover:underline">+91-9598413413</a></p>
+          </CardFooter>
+          {/* --- END ADDITION --- */}
         </Card>
       </div>
     );
@@ -156,6 +166,13 @@ export function LoginForm() {
             </Button>
           </form>
         </CardContent>
+        {/* --- ADDED CONTACT FOOTER --- */}
+        <CardFooter className="flex flex-col items-center justify-center text-center text-xs text-gray-400 pt-4 mt-4 border-t border-gray-700">
+            <p>Having trouble logging in or subscription expired?</p>
+            <p>Contact support at: <a href="tel:+919598413413" className="font-medium text-red-500 hover:underline">+91-9598413413</a></p>
+            <p>Email: <a href="mailto:smartcare471@gmail.com" className="font-medium text-red-500 hover:underline">smartcare471@gmail.com</a></p>
+        </CardFooter>
+        {/* --- END ADDITION --- */}
       </Card>
     </div>
   )
