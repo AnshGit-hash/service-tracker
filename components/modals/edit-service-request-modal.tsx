@@ -7,16 +7,22 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
-import { Checkbox } from "@/components/ui/checkbox"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
-import { X, Trash2 } from "lucide-react"
+import { X } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { useToast } from "@/hooks/use-toast"
 import { Combobox } from "@/components/ui/combobox"
+import { ProductForm } from "@/components/modals/product-form"
+import { ServicedProductCard } from "@/components/modals/serviced-product-card"
 
-// --- Interfaces ---
+// --- Interfaces (Updated) ---
 interface Product {
-    id: string; name: string; model: string; companyId: string; companyName: string; serviceCharge: number;
+    id: string; name: string; modelNo: string; companyId: string; companyName: string; warranty: number; serviceCharge: number;
+}
+
+interface Company {
+    id: string;
+    name: string;
 }
 
 interface Contact {
@@ -31,16 +37,29 @@ interface ServicedItem {
     serviceCharge: number;
 }
 
+// Interface for products already in the list
 interface ServicedProduct {
     clientId: string;
     productId: string;
     productName: string;
-    model: string;
+    modelNo: string; // <-- Changed from model
     companyId: string;
     companyName: string;
     quantity: number;
     items: ServicedItem[];
     baseServiceCharge: number;
+}
+
+// Interface for a newly added product from ProductForm
+interface NewServicedProduct {
+  productId: string;
+  productName: string;
+  modelNo: string;
+  companyId: string;
+  companyName: string;
+  quantity: number;
+  items: ServicedItem[];
+  baseServiceCharge: number;
 }
 
 interface ServiceRequestForEdit {
@@ -70,6 +89,7 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
 
     const [firmType, setFirmType] = useState<string | null>(null);
     const [allProducts, setAllProducts] = useState<Product[]>([]);
+    const [allCompanies, setAllCompanies] = useState<Company[]>([]); // <-- ADDED
     const [allContacts, setAllContacts] = useState<Contact[]>([]);
 
     const [requesterAction, setRequesterAction] = useState<'update' | 'change'>('update');
@@ -92,52 +112,71 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
     const [billReferenceNo, setBillReferenceNo] = useState(service.billReferenceNo || "");
     const [overallServiceCharge, setOverallServiceCharge] = useState(service.overallServiceCharge?.toString() || "");
     const [loading, setLoading] = useState(false);
-    const [comboboxKey, setComboboxKey] = useState(0);
     const [servicedProducts, setServicedProducts] = useState<ServicedProduct[]>([]);
 
+    // --- MODIFIED: fetchData function ---
+    const fetchData = async () => {
+        if (!user?.firmId) return []; // <-- FIX: Return empty array instead of undefined
+        try {
+            const [firmRes, productsRes, contactsRes, companiesRes] = await Promise.all([
+                fetch(`/api/firms/${user.firmId}`),
+                fetch(`/api/firm-admin/products`),
+                fetch(`/api/firm-admin/contacts`),
+                fetch(`/api/firm-admin/companies`) // <-- Fetch companies
+            ]);
+
+            if (firmRes.ok) setFirmType((await firmRes.json()).type);
+            if (contactsRes.ok) setAllContacts(await contactsRes.json());
+            if (companiesRes.ok) setAllCompanies(await companiesRes.json()); // <-- Set companies
+            if (productsRes.ok) {
+                const productsData: Product[] = await productsRes.json();
+                setAllProducts(productsData);
+                return productsData; // Return for initialization
+            }
+            return [];
+        } catch (error) {
+            console.error("Error fetching data:", error);
+            toast({ title: "Error", description: "Failed to load necessary data.", variant: "destructive" });
+            return [];
+        }
+    };
+
+    // --- MODIFIED: useEffect to use fetchData ---
     useEffect(() => {
         const initialize = async () => {
-            if (user?.firmId) {
-                const [firmRes, productsRes, contactsRes] = await Promise.all([
-                    fetch(`/api/firms/${user.firmId}`),
-                    fetch(`/api/firm-admin/products`),
-                    fetch(`/api/firm-admin/contacts`)
-                ]);
+            const productsData = await fetchData(); // This will now always be Product[]
 
-                if (firmRes.ok) setFirmType((await firmRes.json()).type);
-                if (contactsRes.ok) setAllContacts(await contactsRes.json());
-                if (productsRes.ok) {
-                    const productsData: Product[] = await productsRes.json();
-                    setAllProducts(productsData);
-
-                    if (service.servicedProducts) {
-                        setServicedProducts(service.servicedProducts.map(p => {
-                            const productDetails = productsData.find((ap: Product) => ap.id === p.productId);
-                            return {
-                                clientId: `product-${p.productId}-${Math.random()}`,
-                                productId: p.productId, productName: p.productName, model: p.model,
-                                companyId: p.companyId, companyName: p.companyName,
-                                quantity: p.items.length,
-                                baseServiceCharge: productDetails?.serviceCharge || 0,
-                                items: p.items.map((item: any) => ({
-                                    ...item,
-                                    purchaseDate: item.purchaseDate ? new Date(item.purchaseDate).toISOString().split('T')[0] : "",
-                                    serviceCharge: item.serviceCharge || 0
-                                }))
-                            };
-                        }));
-                    }
-                }
+            // Initialize products already on the service request
+            // FIX: These checks are now safe as productsData is guaranteed to be an array.
+            if (service.servicedProducts && productsData.length > 0) {
+                setServicedProducts(service.servicedProducts.map(p => {
+                    const productDetails = productsData.find((ap: Product) => ap.id === p.productId);
+                    return {
+                        clientId: `product-${p.productId}-${Math.random()}`,
+                        productId: p.productId,
+                        productName: p.productName,
+                        modelNo: p.modelNo || p.model, // <-- Use modelNo, fallback to model
+                        companyId: p.companyId,
+                        companyName: p.companyName,
+                        quantity: p.items.length,
+                        baseServiceCharge: productDetails?.serviceCharge || 0,
+                        items: p.items.map((item: any) => ({
+                            ...item,
+                            purchaseDate: item.purchaseDate ? new Date(item.purchaseDate).toISOString().split('T')[0] : "",
+                            serviceCharge: item.serviceCharge || 0
+                        }))
+                    };
+                }));
             }
         };
-        initialize();
-    }, [user, service.servicedProducts]);
 
-    useEffect(() => {
+        initialize();
+
         const handleKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
         document.addEventListener('keydown', handleKeyDown);
         return () => document.removeEventListener('keydown', handleKeyDown);
-    }, [onClose]);
+    }, [user, service.servicedProducts]);
+    // --- END MODIFICATION ---
 
     const contactOptions = useMemo(() => {
         return allContacts.map(c => ({ value: c._id, label: `${c.name} - ${c.phone} (${c.type})` }));
@@ -173,73 +212,45 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
             }
         }
         if (servicedProducts.length === 0) return false;
-        for (const product of servicedProducts) {
-            if (product.items.some(item => !item.serialNumber.trim() || !item.problemDescription.trim() || !item.purchaseDate)) return false;
-        }
+        // Validation now happens inside ServicedProductCard, but we check for empty list
         return true;
     }, [requesterAction, originalContactInfo, selectedContact, isCreatingNewContact, newContactInfo, servicedProducts]);
 
-    const productOptions = useMemo(() => {
-        const selectedProductIds = new Set(servicedProducts.map(p => p.productId));
-        return allProducts.filter(p => !selectedProductIds.has(p.id)).map(p => ({ value: p.id, label: `${p.name} - ${p.model} (${p.companyName})` }));
-    }, [allProducts, servicedProducts]);
+    // --- REPLACED productOptions, handleAddProduct, handleProductUpdate, handleItemChange ---
 
-    const handleAddProduct = (productId: string) => {
-        const product = allProducts.find(p => p.id === productId);
-        if (!product) return;
-        setServicedProducts(prev => [...prev, {
-            clientId: `product-${Date.now()}`, productId: product.id, productName: product.name, model: product.model,
-            companyId: product.companyId, companyName: product.companyName, quantity: 1,
-            baseServiceCharge: product.serviceCharge,
-            items: [{ serialNumber: '', problemDescription: '', purchaseDate: '', inWarranty: true, serviceCharge: 0 }]
-        }]);
-        setComboboxKey(prev => prev + 1);
+    // --- ADDED: Handler from create-service-request-modal.tsx ---
+    const handleAddProductToList = (newProduct: NewServicedProduct) => {
+        setServicedProducts(prev => [
+            ...prev,
+            { ...newProduct, clientId: `product-${Date.now()}` }
+        ]);
     };
 
-    const handleProductUpdate = (clientId: string, field: keyof ServicedProduct, value: any) => {
-        setServicedProducts(prev => prev.map(p => {
-            if (p.clientId === clientId && field === 'quantity') {
-                const newQuantity = Math.max(1, Number(value) || 1);
-                const currentLength = p.items.length;
-                let newItems = [...p.items];
-                if (newQuantity > currentLength) {
-                    newItems.push(...Array(newQuantity - currentLength).fill({ serialNumber: '', problemDescription: '', purchaseDate: '', inWarranty: true, serviceCharge: 0 }));
-                } else if (newQuantity < currentLength) {
-                    newItems = newItems.slice(0, newQuantity);
-                }
-                return { ...p, quantity: newQuantity, items: newItems };
-            }
-            return p;
-        }));
-    };
-
-    const handleItemChange = (clientId: string, itemIndex: number, field: keyof ServicedItem, value: string | boolean) => {
-        setServicedProducts(currentProducts =>
-            currentProducts.map(p => {
-                if (p.clientId === clientId) {
-                    const newItems = p.items.map((item, index) => {
-                        if (index === itemIndex) {
-                            const updatedItem = { ...item, [field]: value };
-                            if (field === 'inWarranty') {
-                                updatedItem.serviceCharge = !value ? p.baseServiceCharge : 0;
-                            }
-                            return updatedItem;
-                        }
-                        return item;
-                    });
-                    return { ...p, items: newItems };
-                }
-                return p;
-            })
-        );
+    // --- ADDED: Handler from create-service-request-modal.tsx ---
+    const handleUpdateProductInList = (clientId: string, updatedProduct: ServicedProduct) => {
+        setServicedProducts(prev => prev.map(p => p.clientId === clientId ? updatedProduct : p));
     };
 
     const handleRemoveProduct = (clientId: string) => {
         setServicedProducts(prev => prev.filter(p => p.clientId !== clientId));
     };
+    // --- END REPLACEMENTS ---
+
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+        
+        // --- ADDED: More robust validation ---
+        if (servicedProducts.some(p => p.items.some(item => !item.serialNumber.trim() || !item.problemDescription.trim() || !item.purchaseDate))) {
+             toast({
+                title: "Missing Information",
+                description: "Please fill out all serial numbers, problem descriptions, and purchase dates for all items.",
+                variant: "destructive"
+            });
+            return;
+        }
+        // --- END ADDITION ---
+
         if (!isFormValid) {
             toast({ title: "Validation Error", description: "Please fill all required fields.", variant: "destructive" });
             return;
@@ -286,7 +297,11 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
 
             const requestData = {
                 contactId: finalContactId,
-                servicedProducts: servicedProducts.map(({ clientId, baseServiceCharge, ...p }) => p),
+                // --- MODIFIED: Use modelNo ---
+                servicedProducts: servicedProducts.map(({ clientId, baseServiceCharge, ...p }) => ({
+                    ...p,
+                    modelNo: p.modelNo, // Ensure modelNo is passed
+                })),
                 billReferenceNo,
                 overallServiceCharge: Number(overallServiceCharge) || 0,
             };
@@ -392,61 +407,29 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                         </div>
 
                         <div className="space-y-4 p-4 border border-gray-700 rounded-lg">
-                            <div className="flex justify-between items-center">
-                                <h3 className="text-lg font-medium text-white">Products for Service</h3>
-                                <Combobox
-                                    key={comboboxKey} value="" onChange={handleAddProduct}
-                                    options={productOptions} placeholder="Search to add a product..."
-                                    emptyText="No products found."
-                                />
-                            </div>
+                            <h3 className="text-lg font-medium text-white">Products for Service</h3>
+                            
+                            {/* --- REPLACED: Display logic with ServicedProductCard --- */}
                             <div className="space-y-4">
                                 {servicedProducts.map((product) => (
-                                    <div key={product.clientId} className="bg-gray-700/50 p-4 rounded-lg border border-gray-600 space-y-4">
-                                        <div className="flex justify-between items-start">
-                                            <div>
-                                                <p className="font-semibold text-white">{product.productName} - {product.model}</p>
-                                                <p className="text-sm text-gray-400">{product.companyName}</p>
-                                            </div>
-                                            <Button type="button" variant="ghost" size="icon" className="text-red-500 hover:bg-red-900/50" onClick={() => handleRemoveProduct(product.clientId)}><Trash2 className="h-4 w-4" /></Button>
-                                        </div>
-                                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                                            <div className="space-y-2"><Label className="text-white text-xs">Quantity *</Label><Input type="number" min="1" value={product.quantity} onChange={(e) => handleProductUpdate(product.clientId, 'quantity', e.target.value)} className="bg-gray-800 border-gray-600 text-white" required /></div>
-                                        </div>
-                                        <div className="space-y-3">
-                                            <Label className="text-white text-xs">Item Details *</Label>
-                                            {product.items.map((item, index) => (
-                                                <div key={index} className="space-y-3 p-3 bg-gray-900/50 rounded-md border border-gray-700">
-                                                    <div className="flex justify-between items-center">
-                                                        <p className="text-sm font-semibold text-white">Item {index + 1}</p>
-                                                        {item.serviceCharge > 0 && (
-                                                            <p className="text-sm font-semibold text-yellow-400">Charge: ₹{item.serviceCharge}</p>
-                                                        )}
-                                                    </div>
-                                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                                        <div className="space-y-2">
-                                                            <Label className="text-white text-xs">Serial Number</Label>
-                                                            <Input value={item.serialNumber} onChange={(e) => handleItemChange(product.clientId, index, 'serialNumber', e.target.value)} placeholder={`Serial Number ${index + 1}`} className="bg-gray-800 border-gray-600 text-white" required />
-                                                        </div>
-                                                        <div className="space-y-2">
-                                                            <Label className="text-white text-xs">Purchase Date</Label>
-                                                            <Input type="date" value={item.purchaseDate} onChange={(e) => handleItemChange(product.clientId, index, 'purchaseDate', e.target.value)} className="bg-gray-800 border-gray-600 text-white" required />
-                                                        </div>
-                                                        <div className="space-y-2 md:col-span-2">
-                                                            <Label className="text-white text-xs">Problem Description</Label>
-                                                            <Textarea value={item.problemDescription} onChange={(e) => handleItemChange(product.clientId, index, 'problemDescription', e.target.value)} placeholder={`Problem for SN ${index + 1}`} className="bg-gray-800 border-gray-600 text-white" rows={2} required />
-                                                        </div>
-                                                        <div className="flex items-center space-x-2">
-                                                            <Checkbox checked={item.inWarranty} onCheckedChange={(checked) => handleItemChange(product.clientId, index, 'inWarranty', Boolean(checked))} />
-                                                            <Label className="text-white text-xs">In Warranty</Label>
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    </div>
+                                    <ServicedProductCard
+                                        key={product.clientId}
+                                        product={product}
+                                        onUpdate={handleUpdateProductInList}
+                                        onRemove={handleRemoveProduct}
+                                    />
                                 ))}
                             </div>
+                            {/* --- END REPLACEMENT --- */}
+
+                            {/* --- REPLACED: Combobox with ProductForm --- */}
+                            <ProductForm
+                                allProducts={allProducts}
+                                allCompanies={allCompanies}
+                                onProductAdd={handleAddProductToList}
+                                onDataRefresh={fetchData}
+                            />
+                            {/* --- END REPLACEMENT --- */}
                         </div>
 
                         <div className="space-y-4 p-4 border border-gray-700 rounded-lg">
@@ -465,7 +448,7 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
 
                         <div className="flex justify-end space-x-4 pt-4">
                             <Button type="button" variant="outline" onClick={onClose} className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">Cancel</Button>
-                            <Button type="submit" disabled={!isFormValid || loading} className="bg-red-600 hover:bg-red-700 disabled:bg-gray-500 disabled:cursor-not-allowed">{loading ? "Saving..." : "Save Changes"}</Button>
+                            <Button type="submit" disabled={loading} className="bg-red-600 hover:bg-red-700 disabled:bg-gray-500 disabled:cursor-not-allowed">{loading ? "Saving..." : "Save Changes"}</Button>
                         </div>
                     </form>
                 </CardContent>
