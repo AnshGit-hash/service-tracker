@@ -113,7 +113,7 @@ export function LoginForm() {
           {/* --- ADDED CONTACT FOOTER HERE AS WELL --- */}
           <CardFooter className="flex flex-col items-center justify-center text-center text-xs text-gray-400 pt-4 border-t border-gray-700">
               <p>Having trouble logging in?</p>
-              <p>Contact support at <a href="tel:+919598413413" className="font-medium text-red-500 hover:underline">+91-9598413413</a></p>
+              <p>Contact support at <a href="tel:+919026154436" className="font-medium text-red-500 hover:underline">+91-9026154436</a></p>
           </CardFooter>
           {/* --- END ADDITION --- */}
         </Card>
@@ -169,7 +169,7 @@ export function LoginForm() {
         {/* --- ADDED CONTACT FOOTER --- */}
         <CardFooter className="flex flex-col items-center justify-center text-center text-xs text-gray-400 pt-4 mt-4 border-t border-gray-700">
             <p>Having trouble logging in or subscription expired?</p>
-            <p>Contact support at: <a href="tel:+919598413413" className="font-medium text-red-500 hover:underline">+91-9598413413</a></p>
+            <p>Contact support at: <a href="tel:+919026154436" className="font-medium text-red-500 hover:underline">+91-9026154436</a></p>
             <p>Email: <a href="mailto:smartcare471@gmail.com" className="font-medium text-red-500 hover:underline">smartcare471@gmail.com</a></p>
         </CardFooter>
         {/* --- END ADDITION --- */}
