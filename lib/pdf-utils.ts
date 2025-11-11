@@ -87,7 +87,7 @@ export const generateRmaSlip = async (db: any, firmDetails: any, contactDetails:
         p.items.map((item: any) => {
             const charge = item.serviceCharge || 0;
             totalItemCharge += charge;
-            return [p.productName, p.model, item.serialNumber || 'N/A', item.problemDescription || 'N/A', item.inWarranty ? 'Yes' : 'No', charge > 0 ? `Rs. ${charge.toFixed(2)}` : 'Rs. 0'];
+            return [p.productName, p.modelNo, item.serialNumber || 'N/A', item.problemDescription || 'N/A', item.inWarranty ? 'Yes' : 'No', charge > 0 ? `Rs. ${charge.toFixed(2)}` : 'Rs. 0'];
         })
     );
 
@@ -174,7 +174,7 @@ export const generateDeliveryChallan = async (db: any, firmDetails: any, contact
         body: [[
             `Name: ${contactDetails.name}\nPhone: ${contactDetails.phone}\nAddress: ${contactDetails.address}`,
             productsForChallan.map((p: any) =>
-                `${p.productName} - ${p.model}\nSN: ${p.items.map((i: any) => i.serialNumber).join(', ')}`
+                `${p.productName} - ${p.modelNo}\nSN: ${p.items.map((i: any) => i.serialNumber).join(', ')}`
             ).join('\n\n')
         ]],
         theme: 'grid',
