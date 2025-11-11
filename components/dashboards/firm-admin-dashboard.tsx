@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Users, Package, Building2, Edit, Search, Eye, FileText, Printer, Download, X, RefreshCw, Trash2, ShieldAlert, MessageSquare } from "lucide-react"
+import { Plus, LogOut, Users, Package, Building2, Edit, Search, Eye, FileText, Printer, Download, X, RefreshCw, Trash2, ShieldAlert, MessageSquare, Phone, Mail }from "lucide-react" // Added Phone, Mail
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Input } from "@/components/ui/input"
@@ -32,12 +32,17 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+// --- (Imports) ADD NEW MODALS ---
+import { CreateContactModal } from "@/components/modals/create-contact-modal"
+import { EditContactModal } from "@/components/modals/edit-contact-modal"
 
 
 // --- Interfaces ---
 interface Employee { id: string; name: string; email: string; phone: string; role: string; status: "active" | "inactive"; createdAt: string; }
 interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
+// --- (Interface) ADD CONTACT INTERFACE ---
+interface Contact { _id: string; name: string; phone: string; email: string; address: string; type: 'customer' | 'dealer'; }
 interface FirmDetails { name: string; address: string; email: string; type: string; phone: string; subscriptionTier: 'basic' | 'advanced'; subscriptionExpiryDate?: string; monthlyRequestCount?: number; }
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
 interface StatusUpdate { id: string; status: string; updatedAt: string; updatedBy: string; details: Record<string, any>; editedAt?: string; editedBy?: string; }
@@ -114,6 +119,8 @@ export function FirmAdminDashboard() {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [companies, setCompanies] = useState<Company[]>([]);
+  // --- (State) ADD CONTACTS STATE ---
+  const [contacts, setContacts] = useState<Contact[]>([]);
   const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>([]);
   const [deletionLogs, setDeletionLogs] = useState<DeletionLog[]>([]);
 
@@ -121,16 +128,22 @@ export function FirmAdminDashboard() {
   const [requestSearchTerm, setRequestSearchTerm] = useState("");
   const [productSearchTerm, setProductSearchTerm] = useState("");
   const [companySearchTerm, setCompanySearchTerm] = useState("");
+  // --- (State) ADD CONTACTS SEARCH STATE ---
+  const [contactSearchTerm, setContactSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
 
   const [resendingMessageId, setResendingMessageId] = useState<string | null>(null);
   const [showCreateEmployee, setShowCreateEmployee] = useState(false);
   const [showCreateProduct, setShowCreateProduct] = useState(false);
   const [showCreateCompany, setShowCreateCompany] = useState(false);
+  // --- (State) ADD MODAL STATE FOR CONTACTS ---
+  const [showCreateContact, setShowCreateContact] = useState(false);
   const [showCreateRequest, setShowCreateRequest] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [editingCompany, setEditingCompany] = useState<Company | null>(null);
+  // --- (State) ADD EDITING STATE FOR CONTACT ---
+  const [editingContact, setEditingContact] = useState<Contact | null>(null);
   const [editingService, setEditingService] = useState<ServiceRequest | null>(null);
   const [viewingService, setViewingService] = useState<ServiceRequest | null>(null);
   const [requestToDelete, setRequestToDelete] = useState<ServiceRequest | null>(null);
@@ -144,6 +157,7 @@ export function FirmAdminDashboard() {
       fetchEmployees();
       fetchProducts();
       fetchCompanies();
+      fetchContacts(); // --- (Effect) CALL FETCH CONTACTS ---
       fetchServiceRequests();
       fetchFirmDetails();
       fetchDeletionLogs();
@@ -185,9 +199,22 @@ export function FirmAdminDashboard() {
     return companies.filter(c => c.name.toLowerCase().includes(lowercasedFilter));
   }, [companies, companySearchTerm]);
 
+  // --- (Memo) ADD FILTERED CONTACTS ---
+  const filteredContacts = useMemo(() => {
+    if (!contactSearchTerm) return contacts;
+    const lowercasedFilter = contactSearchTerm.toLowerCase().trim();
+    return contacts.filter(c =>
+      c.name.toLowerCase().includes(lowercasedFilter) ||
+      c.phone.toLowerCase().includes(lowercasedFilter) ||
+      c.email.toLowerCase().includes(lowercasedFilter)
+    );
+  }, [contacts, contactSearchTerm]);
+
   const fetchEmployees = async () => { try { const res = await fetch(`/api/firm-admin/employees`); if (res.ok) setEmployees(await res.json()) } catch (e) { console.error(e) } };
   const fetchProducts = async () => { try { const res = await fetch(`/api/firm-admin/products`); if (res.ok) setProducts(await res.json()) } catch (e) { console.error(e) } };
   const fetchCompanies = async () => { try { const res = await fetch(`/api/firm-admin/companies`); if (res.ok) setCompanies(await res.json()) } catch (e) { console.error(e) } };
+  // --- (Fetch) ADD FETCH CONTACTS FUNCTION ---
+  const fetchContacts = async () => { try { const res = await fetch(`/api/firm-admin/contacts`); if (res.ok) setContacts(await res.json()) } catch (e) { console.error(e) } };
   const fetchServiceRequests = async () => {
     try {
       const res = await fetch(`/api/employee/service-requests`);
@@ -353,6 +380,8 @@ export function FirmAdminDashboard() {
           <TabsList className="bg-gray-800 border-gray-700">
             <TabsTrigger value="requests" className="data-[state=active]:bg-red-600">Service Requests</TabsTrigger>
             <TabsTrigger value="employees" className="data-[state=active]:bg-red-600">Employees</TabsTrigger>
+            {/* --- (Tabs) ADD CONTACTS TAB --- */}
+            <TabsTrigger value="contacts" className="data-[state=active]:bg-red-600">Contacts</TabsTrigger>
             <TabsTrigger value="products" className="data-[state=active]:bg-red-600">Products</TabsTrigger>
             <TabsTrigger value="companies" className="data-[state=active]:bg-red-600">Companies</TabsTrigger>
             <TabsTrigger value="stock" className="data-[state=active]:bg-red-600">Stock</TabsTrigger>
@@ -485,6 +514,51 @@ export function FirmAdminDashboard() {
             </div>
           </TabsContent>
 
+          {/* --- (TabContent) ADD CONTACTS TAB CONTENT --- */}
+          <TabsContent value="contacts" className="space-y-6">
+            <div className="flex flex-col md:flex-row justify-between items-center gap-4">
+              <h2 className="text-xl font-semibold text-white">Contacts</h2>
+              <div className="flex w-full md:w-auto items-center gap-4">
+                <div className="relative flex-1">
+                  <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
+                  <Input placeholder="Search by name, phone, or email..." value={contactSearchTerm} onChange={(e) => setContactSearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" />
+                </div>
+                <Button onClick={() => setShowCreateContact(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Contact</Button>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+              {filteredContacts.map((contact) => (
+                <Card key={contact._id} className="bg-gray-800 border-gray-700 text-white">
+                  <CardHeader className="flex flex-row items-start justify-between pb-3">
+                    <div>
+                      <CardTitle className="text-base font-bold">{contact.name}</CardTitle>
+                      <CardDescription className="text-xs text-gray-400 pt-1 capitalize">{contact.type}</CardDescription>
+                    </div>
+                    <Button variant="ghost" size="icon" className="text-gray-400 hover:text-white hover:bg-gray-700 -mt-2 -mr-2" onClick={() => setEditingContact(contact)}><Edit className="h-4 w-4" /></Button>
+                  </CardHeader>
+                  <CardContent className="text-sm space-y-3">
+                    <div className="flex justify-between items-center border-t border-gray-700 pt-3">
+                      <span className="text-gray-400 flex items-center gap-2"><Phone className="h-3 w-3" /> Phone</span>
+                      <span className="font-mono">{contact.phone}</span>
+                    </div>
+                    {contact.email && (
+                      <div className="flex justify-between items-center border-t border-gray-700 pt-3">
+                        <span className="text-gray-400 flex items-center gap-2"><Mail className="h-3 w-3" /> Email</span>
+                        <span className="font-medium truncate">{contact.email}</span>
+                      </div>
+                    )}
+                    {contact.address && (
+                      <div className="border-t border-gray-700 pt-3 space-y-1">
+                        <span className="text-gray-400 text-xs">Address</span>
+                        <p className="font-medium leading-snug">{contact.address}</p>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+          </TabsContent>
+
           <TabsContent value="products" className="space-y-6">
             <div className="flex flex-col md:flex-row justify-between items-center gap-4">
               <h2 className="text-xl font-semibold text-white">Products</h2>
@@ -584,10 +658,14 @@ export function FirmAdminDashboard() {
       {showCreateEmployee && (<CreateEmployeeModal onClose={() => setShowCreateEmployee(false)} onSubmit={() => { setShowCreateEmployee(false); fetchEmployees(); }} />)}
       {showCreateProduct && (<CreateProductModal companies={companies} onClose={() => setShowCreateProduct(false)} onSubmit={() => { setShowCreateProduct(false); fetchProducts(); }} />)}
       {showCreateCompany && (<CreateCompanyModal onClose={() => setShowCreateCompany(false)} onSubmit={() => { setShowCreateCompany(false); fetchCompanies(); }} />)}
+      {/* --- (Modals) RENDER CREATE CONTACT MODAL --- */}
+      {showCreateContact && (<CreateContactModal onClose={() => setShowCreateContact(false)} onSubmit={() => { setShowCreateContact(false); fetchContacts(); }} />)}
       {showCreateRequest && (<CreateServiceRequestModal onClose={() => setShowCreateRequest(false)} onSubmit={() => { setShowCreateRequest(false); fetchServiceRequests(); }} />)}
       {editingEmployee && (<EditEmployeeModal employee={editingEmployee} onClose={() => setEditingEmployee(null)} onSubmit={() => { setEditingEmployee(null); fetchEmployees(); }} />)}
       {editingProduct && (<EditProductModal product={editingProduct} companies={companies} onClose={() => setEditingProduct(null)} onSubmit={() => { setEditingProduct(null); fetchProducts(); }} />)}
       {editingCompany && (<EditCompanyModal company={editingCompany} onClose={() => setEditingCompany(null)} onSubmit={() => { setEditingCompany(null); fetchCompanies(); }} />)}
+      {/* --- (Modals) RENDER EDIT CONTACT MODAL --- */}
+      {editingContact && (<EditContactModal contact={editingContact} onClose={() => setEditingContact(null)} onSubmit={() => { setEditingContact(null); fetchContacts(); }} />)}
       {editingService && (<EditServiceRequestModal service={editingService as any} onClose={() => setEditingService(null)} onSubmit={() => { setEditingService(null); fetchServiceRequests(); }} />)}
       {viewingService && (
         <ServiceDetailsModal
