@@ -6,11 +6,19 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
-import { X, Calendar, Phone, MapPin, AlertCircle, FileImage, ZoomIn, ZoomOut, RotateCcw, History, User, FileText, Pencil, Building, Printer, Wrench } from "lucide-react"
+// --- MODIFIED: Added Loader2 and AlertTriangle ---
+import { X, Calendar, Phone, MapPin, AlertCircle, FileImage, ZoomIn, ZoomOut, RotateCcw, History, User, FileText, Pencil, Building, Printer, Wrench, Loader2, AlertTriangle } from "lucide-react"
 import { StatusUpdateDetailsModal } from "./status-update-details-modal"
 import { EditStatusUpdateModal } from "./edit-status-update-modal"
 import { useAuth } from "@/components/auth-provider"
 import { useToast } from "@/hooks/use-toast"
+// --- NEW: Import InputOTP components ---
+import {
+  InputOTP,
+  InputOTPGroup,
+  InputOTPSlot,
+} from "@/components/ui/input-otp"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 
 // --- Interfaces ---
 interface FirmDetails {
@@ -22,6 +30,9 @@ interface FirmDetails {
 }
 
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
+
+// --- NEW: Define terminal statuses ---
+const OTP_TERMINAL_STATUSES: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
 
 interface StatusUpdate {
   id: string;
@@ -138,11 +149,17 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
   const { user } = useAuth();
   const { toast } = useToast();
   const [showImageViewer, setShowImageViewer] = useState(false);
-  // --- UPDATED STATE TYPE ---
   const [showDetailsModal, setShowDetailsModal] = useState<{ item: ServicedItem, newStatus: ServiceStatus, productId: string } | null>(null);
   const [editingStatusUpdate, setEditingStatusUpdate] = useState<StatusUpdate | null>(null);
   const [pendingChanges, setPendingChanges] = useState<PendingChange[]>([]);
-  const [loading, setLoading] = useState(false);
+  
+  // --- NEW STATE for OTP Flow ---
+  const [awaitingOtpFor, setAwaitingOtpFor] = useState<PendingChange[] | null>(null);
+  const [otpValue, setOtpValue] = useState("");
+  const [isSendingOtp, setIsSendingOtp] = useState(false);
+  const [isVerifyingOtp, setIsVerifyingOtp] = useState(false);
+  const [otpError, setOtpError] = useState<string | null>(null);
+  // --- END NEW STATE ---
 
   const currentStatusInfo = statusOptions.find((s) => s.value === service.status);
   const companyId = service.servicedProducts?.[0]?.companyId || null;
@@ -168,27 +185,97 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
     }
   };
 
+  // --- MODIFIED: handleBatchUpdate for 2-step OTP flow ---
   const handleBatchUpdate = async () => {
-    setLoading(true);
-    try {
-      const response = await fetch(`/api/employee/service-requests/${service.id}/batch-status-update`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(pendingChanges)
-      });
-      if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.error || "Failed to update statuses.");
+    setOtpError(null); // Clear previous errors
+
+    // --- STEP 2: Verify OTP and submit changes ---
+    if (awaitingOtpFor) {
+      if (otpValue.length < 6) {
+        setOtpError("Please enter the 6-digit OTP.");
+        return;
       }
-      toast({ title: "Success", description: "All status changes have been saved." });
-      onStatusUpdate();
-      onClose();
-    } catch (error: any) {
-      toast({ title: "Error", description: error.message, variant: "destructive" });
-    } finally {
-      setLoading(false);
+      setIsVerifyingOtp(true);
+      try {
+        const response = await fetch(`/api/employee/service-requests/${service.id}/batch-status-update`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ updates: awaitingOtpFor, otp: otpValue }) // Send updates and OTP
+        });
+        
+        const result = await response.json();
+        if (!response.ok) {
+          throw new Error(result.error || "Failed to update statuses.");
+        }
+        
+        toast({ title: "Success", description: "All status changes have been saved." });
+        onStatusUpdate();
+        onClose(); // Close modal on success
+
+      } catch (error: any) {
+        setOtpError(error.message); // Show OTP-related errors
+        toast({ title: "Error", description: error.message, variant: "destructive" });
+      } finally {
+        setIsVerifyingOtp(false);
+      }
+      return;
+    }
+
+    // --- STEP 1: Check for terminal status and send OTP ---
+    if (pendingChanges.length === 0) return;
+
+    const terminalChanges = pendingChanges.filter(change => 
+      OTP_TERMINAL_STATUSES.includes(change.newStatus)
+    );
+
+    // If there are terminal changes, send OTP
+    if (terminalChanges.length > 0) {
+      setIsSendingOtp(true);
+      try {
+        const serialNumbers = terminalChanges.map(c => c.serialNumber).sort(); // Get serials for OTP
+        const response = await fetch(`/api/employee/service-requests/${service.id}/send-otp`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ serialNumbers })
+        });
+
+        const result = await response.json();
+        if (!response.ok) {
+          throw new Error(result.error || "Failed to send OTP.");
+        }
+        
+        toast({ title: "OTP Sent", description: "An OTP has been sent to the customer's phone." });
+        setAwaitingOtpFor(pendingChanges); // Set state to show OTP input
+
+      } catch (error: any) {
+        toast({ title: "Error Sending OTP", description: error.message, variant: "destructive" });
+      } finally {
+        setIsSendingOtp(false);
+      }
+    } else {
+      // No terminal changes, just save as normal
+      setIsSendingOtp(true); // Reuse this loading state
+      try {
+        const response = await fetch(`/api/employee/service-requests/${service.id}/batch-status-update`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ updates: pendingChanges }) // No OTP needed
+        });
+        if (!response.ok) {
+          const error = await response.json();
+          throw new Error(error.error || "Failed to update statuses.");
+        }
+        toast({ title: "Success", description: "All status changes have been saved." });
+        onStatusUpdate();
+        onClose();
+      } catch (error: any) {
+        toast({ title: "Error", description: error.message, variant: "destructive" });
+      } finally {
+        setIsSendingOtp(false);
+      }
     }
   };
+  // --- END MODIFICATION ---
 
   return (
     <>
@@ -278,6 +365,8 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                             <div className="flex-1">
                               <Select
                                 value={displayStatus}
+                                // --- UPDATED: Disable if OTP flow is active ---
+                                disabled={!!awaitingOtpFor}
                                 // --- UPDATED onClick TO INCLUDE productId ---
                                 onValueChange={(value: ServiceStatus) => setShowDetailsModal({ item, newStatus: value, productId: product.productId })}
                               >
@@ -424,16 +513,71 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
             )}
 
           </CardContent>
-          {pendingChanges.length > 0 && (
+          
+          {/* --- MODIFIED: Conditional Footer for OTP --- */}
+          {(pendingChanges.length > 0 || awaitingOtpFor) && (
             <CardContent className="p-4 border-t border-gray-700 bg-gray-800 sticky bottom-0">
-              <div className="flex justify-between items-center">
-                <p className="text-sm font-medium text-white">{pendingChanges.length} pending change(s)</p>
-                <Button onClick={handleBatchUpdate} disabled={loading} className="bg-green-600 hover:bg-green-700">
-                  {loading ? "Saving..." : "Save All Changes"}
-                </Button>
-              </div>
+              {awaitingOtpFor ? (
+                // --- OTP Input View ---
+                <div className="space-y-4">
+                  <Alert variant="default" className="bg-gray-700 border-yellow-500/50">
+                    <AlertTriangle className="h-4 w-4 text-yellow-400" />
+                    <AlertTitle className="text-yellow-400">OTP Required</AlertTitle>
+                    <AlertDescription className="text-gray-300">
+                      An OTP has been sent to the customer. Please enter the 6-digit code to confirm the status change.
+                    </AlertDescription>
+                  </Alert>
+
+                  <div className="flex flex-col md:flex-row items-center justify-between gap-4">
+                    <div className="flex-1 w-full md:w-auto">
+                      <InputOTP
+                        maxLength={6}
+                        value={otpValue}
+                        onChange={(value) => setOtpValue(value)}
+                      >
+                        <InputOTPGroup className="w-full justify-between">
+                          <InputOTPSlot index={0} className="flex-1 bg-gray-700 border-gray-600 text-white" />
+                          <InputOTPSlot index={1} className="flex-1 bg-gray-700 border-gray-600 text-white" />
+                          <InputOTPSlot index={2} className="flex-1 bg-gray-700 border-gray-600 text-white" />
+                          <InputOTPSlot index={3} className="flex-1 bg-gray-700 border-gray-600 text-white" />
+                          <InputOTPSlot index={4} className="flex-1 bg-gray-700 border-gray-600 text-white" />
+                          <InputOTPSlot index={5} className="flex-1 bg-gray-700 border-gray-600 text-white" />
+                        </InputOTPGroup>
+                      </InputOTP>
+                      {otpError && <p className="text-xs text-red-500 mt-2">{otpError}</p>}
+                    </div>
+                    <div className="flex w-full md:w-auto gap-2">
+                       <Button 
+                        type="button" 
+                        variant="outline" 
+                        onClick={() => { setAwaitingOtpFor(null); setOtpValue(""); setOtpError(null); }}
+                        disabled={isVerifyingOtp}
+                        className="border-gray-600 text-white hover:bg-gray-700 bg-transparent"
+                      >
+                        Back
+                      </Button>
+                      <Button 
+                        onClick={handleBatchUpdate} 
+                        disabled={isVerifyingOtp || otpValue.length < 6} 
+                        className="bg-green-600 hover:bg-green-700 w-full md:w-auto"
+                      >
+                        {isVerifyingOtp ? <Loader2 className="h-4 w-4 animate-spin" /> : "Verify & Save"}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                // --- Standard Save Changes View ---
+                <div className="flex justify-between items-center">
+                  <p className="text-sm font-medium text-white">{pendingChanges.length} pending change(s)</p>
+                  <Button onClick={handleBatchUpdate} disabled={isSendingOtp} className="bg-green-600 hover:bg-green-700">
+                    {isSendingOtp ? <Loader2 className="h-4 w-4 animate-spin" /> : "Save All Changes"}
+                  </Button>
+                </div>
+              )}
             </CardContent>
           )}
+          {/* --- END MODIFICATION --- */}
         </Card>
       </div>
       {showImageViewer && service.billImage && (<ImageViewer src={service.billImage} onClose={() => setShowImageViewer(false)} />)}

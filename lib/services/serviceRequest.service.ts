@@ -1,11 +1,12 @@
 // lib/services/serviceRequest.service.ts
 import { connectToDatabase } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
-import { type ServiceRequest, type ServiceStatus, type StatusUpdate, type ServicedProduct, type ServicedItem } from "@/lib/models/serviceRequest.model";
+import { type ServiceRequest, type ServiceStatus, type StatusUpdate, type ServicedProduct, type ServicedItem, type PendingOtp } from "@/lib/models/serviceRequest.model";
 import { generateRmaSlip, generateDeliveryChallan, regeneratePdfsForRequest, deletePdfFromMinio } from "@/lib/pdf-utils";
 import { sendWhatsAppMessage } from "@/lib/whatsapp-utils";
-// --- IMPORT THE STOCK SERVICE ---
 import { markReplacementStockAsUsed } from "./replacementStock.service";
+
+const OTP_TERMINAL_STATUSES: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
 
 /**
  * Calculates the overall status of a service request based on the statuses of its items.
@@ -20,16 +21,10 @@ function calculateOverallStatus(servicedProducts: ServicedProduct[]): ServiceSta
 
     const statuses = allItems.map(item => item.status);
 
-    // --- Rule 1: Check for the Terminal Condition ---
-    // If ALL items are in a terminal state, the overall request is 'closed'.
-    const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
-    if (statuses.every(s => terminalStatuses.includes(s))) {
+    if (statuses.every(s => OTP_TERMINAL_STATUSES.includes(s))) {
         return 'closed';
     }
 
-    // --- Rule 2: Check for Status Precedence ---
-    // This array defines the hierarchy from highest precedence to lowest.
-    // The function will return the first status it finds from this list.
     const precedenceOrder: ServiceStatus[] = [
         'in_house_repair',
         'gone_for_service',
@@ -38,14 +33,9 @@ function calculateOverallStatus(servicedProducts: ServicedProduct[]): ServiceSta
 
     for (const status of precedenceOrder) {
         if (statuses.includes(status)) {
-            // As soon as we find the highest-ranking status present, we return it.
             return status;
         }
     }
-
-    // --- Rule 3: Default Fallback Status ---
-    // If the request isn't closed and contains no higher-precedence statuses,
-    // the overall status is 'in_for_service' (as long as it's not closed).
     return 'in_for_service';
 }
 
@@ -102,7 +92,7 @@ export async function createServiceRequest(
         servicedProducts: servicedProducts.map((p: any) => ({
             productId: new ObjectId(p.productId),
             productName: p.productName,
-            modelNo: p.modelNo, // <-- FIX: Changed from 'model'
+            modelNo: p.modelNo,
             companyId: new ObjectId(p.companyId),
             companyName: p.companyName,
             quantity: p.quantity,
@@ -123,9 +113,9 @@ export async function createServiceRequest(
             details: { notes: 'Service request created.' }
         }],
         serviceCenterStatusUpdates: [],
+        pendingOtp: null,
     };
 
-    // Use the updatedAt timestamp from the new request object for consistency
     newServiceRequest.updatedAt = newServiceRequest.statusUpdates[0].updatedAt;
 
     const rmaSlipUrl = await generateRmaSlip(db, firmDetails, contactDetails, newServiceRequest, userDetails.name);
@@ -165,6 +155,44 @@ export async function createServiceRequest(
 }
 
 /**
+ * Verifies a pending OTP for a service request.
+ * @param request - The service request document.
+ * @param otp - The 6-digit OTP provided by the user.
+ * @param serialNumbers - The list of serial numbers this OTP is attempting to modify.
+ */
+async function verifyOtpForRequest(
+    request: ServiceRequest,
+    otp: string | undefined,
+    serialNumbers: string[]
+) {
+    if (!otp) {
+        throw new Error("An OTP is required to set a final status.");
+    }
+
+    const { pendingOtp } = request;
+
+    if (!pendingOtp) {
+        throw new Error("No OTP was found for this request. Please send one first.");
+    }
+
+    if (pendingOtp.code !== otp) {
+        throw new Error("Invalid OTP.");
+    }
+
+    if (new Date() > new Date(pendingOtp.expiry)) {
+        throw new Error("The OTP has expired. Please send a new one.");
+    }
+
+    const otpSerials = pendingOtp.serialNumbers.slice().sort();
+    const providedSerials = serialNumbers.slice().sort();
+
+    if (JSON.stringify(otpSerials) !== JSON.stringify(providedSerials)) {
+        throw new Error("OTP mismatch. This OTP was intended for a different set of items.");
+    }
+}
+
+
+/**
  * Updates the status of a specific item within a service request.
  */
 export async function updateServiceRequestItemStatus(
@@ -173,7 +201,8 @@ export async function updateServiceRequestItemStatus(
     firmId: string,
     userId: string,
     newStatus: ServiceStatus,
-    details: Record<string, any>
+    details: Record<string, any>,
+    otp?: string
 ) {
     const { db } = await connectToDatabase();
     const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
@@ -186,7 +215,11 @@ export async function updateServiceRequestItemStatus(
         throw new Error("Service request not found or access denied.");
     }
 
-    // --- NEW LOGIC: Handle Replacement from Stock ---
+    if (OTP_TERMINAL_STATUSES.includes(newStatus)) {
+        await verifyOtpForRequest(existingRequest, otp, [serialNumber]);
+    }
+
+
     if (details.replacementStockId) {
         try {
             const stockItem = await markReplacementStockAsUsed(
@@ -198,13 +231,11 @@ export async function updateServiceRequestItemStatus(
             if (!stockItem) {
                 throw new Error("Selected replacement stock item could not be used or was not found.");
             }
-            // Overwrite/set details.replacements to ensure it's correct
             details.replacements = [{ oldSerial: serialNumber, newSerial: stockItem.serialNumber }];
         } catch (stockError: any) {
             throw new Error(`Failed to use replacement stock: ${stockError.message}`);
         }
     }
-    // --- END NEW LOGIC ---
 
     let itemUpdated = false;
     const updatedServicedProducts = existingRequest.servicedProducts.map(product => {
@@ -223,12 +254,12 @@ export async function updateServiceRequestItemStatus(
     }
 
     const overallStatus = calculateOverallStatus(updatedServicedProducts);
-    const updateTime = new Date(); // Use a single timestamp
+    const updateTime = new Date();
 
     const newLogEntry: StatusUpdate = {
         _id: new ObjectId(),
         status: newStatus,
-        updatedAt: updateTime, // Use consistent time
+        updatedAt: updateTime,
         updatedByUserId: new ObjectId(userId),
         details: {
             ...details,
@@ -242,20 +273,23 @@ export async function updateServiceRequestItemStatus(
         $set: {
             status: overallStatus,
             servicedProducts: updatedServicedProducts,
-            updatedAt: updateTime // Update main doc time
+            updatedAt: updateTime
         },
         $push: { statusUpdates: newLogEntry }
     };
 
+    if (OTP_TERMINAL_STATUSES.includes(newStatus)) {
+        updateOperation.$set.pendingOtp = null;
+    }
+
     const contactDetails = await db.collection('contacts').findOne({ _id: existingRequest.contactId });
 
-    const terminalStatuses: ServiceStatus[] = ["closed", "same_day_replacement", "rejected_for_service"];
-    if (terminalStatuses.includes(newStatus)) {
+    if (OTP_TERMINAL_STATUSES.includes(newStatus)) {
         const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
         const userDetails = await db.collection('users').findOne({ _id: new ObjectId(userId) });
 
         if (firmDetails && contactDetails && userDetails) {
-            const allTerminalItems = updatedServicedProducts.flatMap(p => p.items).filter(i => terminalStatuses.includes(i.status)).map(i => i.serialNumber);
+            const allTerminalItems = updatedServicedProducts.flatMap(p => p.items).filter(i => OTP_TERMINAL_STATUSES.includes(i.status)).map(i => i.serialNumber);
             const challanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, { ...existingRequest, status: newStatus, statusUpdates: [...existingRequest.statusUpdates, newLogEntry] }, userDetails.name, allTerminalItems);
             updateOperation.$set.finalChallanUrl = challanUrl;
 
@@ -312,7 +346,6 @@ export async function updateServiceRequestItemStatus(
         }
     }
 
-
     await serviceRequestCollection.updateOne({ _id: new ObjectId(serviceId) }, updateOperation);
 
     return true;
@@ -322,7 +355,8 @@ export async function batchUpdateServiceRequestItemStatus(
     serviceId: string,
     firmId: string,
     userId: string,
-    updates: { serialNumber: string, newStatus: ServiceStatus, details: Record<string, any> }[]
+    updates: { serialNumber: string, newStatus: ServiceStatus, details: Record<string, any> }[],
+    otp?: string
 ) {
     const { db } = await connectToDatabase();
     const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
@@ -335,16 +369,23 @@ export async function batchUpdateServiceRequestItemStatus(
         throw new Error("Service request not found or access denied.");
     }
 
+    const hasTerminalUpdate = updates.some(upd => OTP_TERMINAL_STATUSES.includes(upd.newStatus));
+    if (hasTerminalUpdate) {
+        const terminalSerialNumbers = updates
+            .filter(upd => OTP_TERMINAL_STATUSES.includes(upd.newStatus))
+            .map(upd => upd.serialNumber);
+        await verifyOtpForRequest(existingRequest, otp, terminalSerialNumbers);
+    }
+
     const newLogEntries: StatusUpdate[] = [];
     let updatedServicedProducts = existingRequest.servicedProducts;
     let anyTerminal = false;
-    const updateTime = new Date(); // Use a single timestamp for the batch
+    const updateTime = new Date();
 
     for (const update of updates) {
         const { serialNumber, newStatus, details } = update;
         let itemUpdated = false;
 
-        // --- NEW LOGIC: Handle Replacement from Stock in Batch ---
         if (details.replacementStockId) {
             try {
                 const stockItem = await markReplacementStockAsUsed(
@@ -356,13 +397,11 @@ export async function batchUpdateServiceRequestItemStatus(
                 if (!stockItem) {
                     throw new Error(`Selected stock item for ${serialNumber} could not be used.`);
                 }
-                // Overwrite/set details.replacements to ensure it's correct
                 details.replacements = [{ oldSerial: serialNumber, newSerial: stockItem.serialNumber }];
             } catch (stockError: any) {
                 throw new Error(`Failed to use replacement stock for ${serialNumber}: ${stockError.message}`);
             }
         }
-        // --- END NEW LOGIC ---
 
         updatedServicedProducts = updatedServicedProducts.map(product => {
             const updatedItems = product.items.map(item => {
@@ -372,7 +411,7 @@ export async function batchUpdateServiceRequestItemStatus(
                     newLogEntries.push({
                         _id: new ObjectId(),
                         status: newStatus,
-                        updatedAt: updateTime, // Use consistent time
+                        updatedAt: updateTime,
                         updatedByUserId: new ObjectId(userId),
                         details: { ...details, item: serialNumber, from: fromStatus, to: newStatus },
                     });
@@ -386,7 +425,7 @@ export async function batchUpdateServiceRequestItemStatus(
         if (!itemUpdated) {
             throw new Error(`Item with serial number ${serialNumber} not found.`);
         }
-        if (["closed", "same_day_replacement", "rejected_for_service"].includes(newStatus)) {
+        if (OTP_TERMINAL_STATUSES.includes(newStatus)) {
             anyTerminal = true;
         }
     }
@@ -397,10 +436,14 @@ export async function batchUpdateServiceRequestItemStatus(
         $set: {
             status: overallStatus,
             servicedProducts: updatedServicedProducts,
-            updatedAt: updateTime // Update main doc time
+            updatedAt: updateTime
         },
         $push: { statusUpdates: { $each: newLogEntries } }
     };
+
+    if (hasTerminalUpdate) {
+        updateOperation.$set.pendingOtp = null;
+    }
 
     const contactDetails = await db.collection('contacts').findOne({ _id: existingRequest.contactId });
 
@@ -409,7 +452,7 @@ export async function batchUpdateServiceRequestItemStatus(
         const userDetails = await db.collection('users').findOne({ _id: new ObjectId(userId) });
 
         if (firmDetails && contactDetails && userDetails) {
-            const allTerminalItems = updatedServicedProducts.flatMap(p => p.items).filter(i => ["closed", "same_day_replacement", "rejected_for_service"].includes(i.status)).map(i => i.serialNumber);
+            const allTerminalItems = updatedServicedProducts.flatMap(p => p.items).filter(i => OTP_TERMINAL_STATUSES.includes(i.status)).map(i => i.serialNumber);
             const challanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, { ...existingRequest, servicedProducts: updatedServicedProducts, statusUpdates: [...existingRequest.statusUpdates, ...newLogEntries] }, userDetails.name, allTerminalItems);
             updateOperation.$set.finalChallanUrl = challanUrl;
 
@@ -437,7 +480,6 @@ export async function batchUpdateServiceRequestItemStatus(
         }
     }
 
-    // Send batch item update notification only if *no* terminal status was included
     if (!anyTerminal && contactDetails && contactDetails.phone) {
         const statusTexts = updates.map(update => {
             const { serialNumber, newStatus } = update;
@@ -451,7 +493,6 @@ export async function batchUpdateServiceRequestItemStatus(
         }).filter((text): text is string => text !== null);
 
         if (statusTexts.length > 0) {
-            // Using ', ' as a separator to avoid newlines which might invalidate the message.
             const combinedStatusText = statusTexts.join(', ');
             try {
                 await sendWhatsAppMessage({
@@ -480,6 +521,96 @@ export async function batchUpdateServiceRequestItemStatus(
 
     return true;
 }
+
+// --- MODIFIED FUNCTION ---
+/**
+ * Generates and sends an OTP for closing a service request.
+ * @param serviceId - The ID of the service request.
+ * @param firmId - The ID of the firm.
+ * @param serialNumbers - The list of serial numbers this OTP is for.
+ */
+export async function generateAndSendOtp(
+    serviceId: string,
+    firmId: string,
+    serialNumbers: string[]
+): Promise<boolean> {
+    const { db } = await connectToDatabase();
+    const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
+
+    const request = await serviceRequestCollection.findOne({
+        _id: new ObjectId(serviceId),
+        firmId: new ObjectId(firmId)
+    });
+    if (!request) {
+        throw new Error("Service request not found or access denied.");
+    }
+
+    const contact = await db.collection('contacts').findOne({ _id: request.contactId });
+    if (!contact) {
+        throw new Error("Contact not found.");
+    }
+    if (!contact.phone) {
+        throw new Error("This contact does not have a phone number to send an OTP to.");
+    }
+
+    // Generate 6-digit OTP
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const expiry = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes expiry
+
+    const pendingOtp: PendingOtp = {
+        code: otp,
+        expiry,
+        serialNumbers: serialNumbers.slice().sort() // Store sorted serials for consistent matching
+    };
+
+    // Save the pending OTP to the service request
+    await serviceRequestCollection.updateOne(
+        { _id: new ObjectId(serviceId) },
+        { $set: { pendingOtp: pendingOtp } }
+    );
+
+    // Send the OTP via WhatsApp
+    try {
+        await sendWhatsAppMessage({
+            templateName: "service_closure_otp",
+            language: "en",
+            phoneNumber: contact.phone,
+            customer_name: contact.name, // This is still required by the whatsapp util wrapper
+            
+            // --- THIS IS THE CORRECTED SECTION ---
+            components: [
+                {
+                    "type": "body",
+                    "parameters": [
+                        {
+                            "type": "text",
+                            "text": otp // This is {{1}} in the body
+                        }
+                    ]
+                },
+                {
+                    "type": "button",
+                    "sub_type": "url",
+                    "index": "0",
+                    "parameters": [
+                        {
+                            "type": "text",
+                            "text": otp // This is {{1}} in the button URL
+                        }
+                    ]
+                }
+            ]
+            // --- END OF CORRECTION ---
+        });
+    } catch (notificationError) {
+        console.error(`Failed to send OTP for RMA ${request.rmaCode}. Error:`, notificationError);
+        throw new Error("Failed to send OTP via WhatsApp.");
+    }
+
+    return true;
+}
+// --- END MODIFIED FUNCTION ---
+
 /**
  * Bulk updates PDFs for all other service requests belonging to a specific contact.
  */
@@ -504,8 +635,7 @@ export async function bulkUpdatePdfsForContact(contactId: string, firmId: string
             updatePayload.rmaSlipUrl = newRmaSlipUrl;
         }
 
-        const terminalStatuses = ["closed", "rejected_for_service", "same_day_replacement"];
-        if (terminalStatuses.includes(req.status)) {
+        if (OTP_TERMINAL_STATUSES.includes(req.status)) {
             const newChallanUrl = await regeneratePdfsForRequest(req, db, firmDetails, contactDetails, true);
             if (newChallanUrl) {
                 updatePayload.finalChallanUrl = newChallanUrl;
@@ -550,7 +680,7 @@ const buildFullServiceRequestPipeline = (matchStage: Record<string, any>) => [
                             updatedAt: '$statusUpdates.updatedAt',
                             updatedBy: '$updaterDetails.name',
                             details: '$statusUpdates.details',
-                            editedAt: '$statusUpdates.editedAt', // Include edit info
+                            editedAt: '$statusUpdates.editedAt',
                             editedByUserId: '$statusUpdates.editedByUserId'
                         },
                         "$$REMOVE"
@@ -559,7 +689,6 @@ const buildFullServiceRequestPipeline = (matchStage: Record<string, any>) => [
             }
         }
     },
-     // --- Populate editedBy name for statusUpdates ---
     { $unwind: { path: "$statusUpdates", preserveNullAndEmptyArrays: true } },
     { $lookup: { from: 'users', localField: 'statusUpdates.editedByUserId', foreignField: '_id', as: 'editorDetails' } },
     { $unwind: { path: "$editorDetails", preserveNullAndEmptyArrays: true } },
@@ -614,45 +743,9 @@ const buildFullServiceRequestPipeline = (matchStage: Record<string, any>) => [
                     ]
                 }
             },
-            // --- FIX: Carry forward the servicedProducts from the doc ---
             servicedProducts: { $first: '$doc.servicedProducts' } 
         }
     },
-    // --- FIX: This block is removed as it was causing the read-bug by re-joining product info ---
-    // { $unwind: { path: "$doc.servicedProducts", preserveNullAndEmptyArrays: true } },
-    // { $lookup: { from: 'products', localField: 'doc.servicedProducts.productId', foreignField: '_id', as: 'productInfo' } },
-    // { $unwind: { path: "$productInfo", preserveNullAndEmptyArrays: true } },
-    // { $lookup: { from: 'companies', localField: 'productInfo.companyId', foreignField: '_id', as: 'companyInfo' } },
-    // { $unwind: { path: "$companyInfo", preserveNullAndEmptyArrays: true } },
-    // {
-    //     $group: {
-    //         _id: '$_id',
-    //         doc: { $first: '$doc' },
-    //         requesterInfo: { $first: '$requesterInfo' },
-    //         creatorDetails: { $first: '$creatorDetails' },
-    //         statusUpdates: { $first: '$statusUpdates' },
-    //         serviceCenterStatusUpdates: { $first: '$serviceCenterStatusUpdates' },
-    //         servicedProducts: {
-    //             $push: {
-    //                 $cond: [
-    //                     { $ifNull: ['$doc.servicedProducts', false] },
-    //                     {
-    //                         productId: '$doc.servicedProducts.productId',
-    //                         productName: '$productInfo.name',
-    //                         model: '$productInfo.modelNo',
-    //                         companyId: '$companyInfo._id',
-    //                         companyName: '$companyInfo.name',
-    //                         quantity: '$doc.servicedProducts.quantity',
-    //                         items: '$doc.servicedProducts.items'
-    //                     },
-    //                     "$$REMOVE"
-    //                 ]
-    //             }
-    //         }
-    //     }
-    // },
-    // --- End of removed block ---
-
     // Final Projection
     {
         $project: {
@@ -662,14 +755,14 @@ const buildFullServiceRequestPipeline = (matchStage: Record<string, any>) => [
             requesterInfo: 1,
             servicedProducts: {
                 $map: {
-                    input: "$servicedProducts", // This now reads the field from the previous stage
+                    input: "$servicedProducts",
                     as: "p",
                     in: {
                         productId: { $toString: '$$p.productId' },
-                        productName: '$$p.productName', // Reads from the stored document
-                        modelNo: '$$p.modelNo', // <-- FIX: Reads the correct, migrated field
+                        productName: '$$p.productName',
+                        modelNo: '$$p.modelNo',
                         companyId: { $toString: '$$p.companyId' },
-                        companyName: '$$p.companyName', // Reads from the stored document
+                        companyName: '$$p.companyName',
                         quantity: '$$p.quantity',
                         items: {
                             $map: {
@@ -705,7 +798,7 @@ const buildFullServiceRequestPipeline = (matchStage: Record<string, any>) => [
             billReferenceNo: '$doc.billReferenceNo',
             billImage: '$doc.billImageUrl',
             status: '$doc.status',
-            statusUpdates: '$statusUpdates', // Already formatted in previous group stage
+            statusUpdates: '$statusUpdates',
             serviceCenterStatusUpdates: {
                 $map: {
                     input: '$serviceCenterStatusUpdates', as: 'update', in: {
@@ -764,14 +857,14 @@ export async function updateServiceRequestInfo(
 
     const { contactId, servicedProducts, billReferenceNo, overallServiceCharge } = updateData;
 
-    const updateTime = new Date(); // Use a single timestamp
+    const updateTime = new Date();
 
     const newLogEntry: StatusUpdate = {
         _id: new ObjectId(),
         status: "informationUpdated",
-        updatedAt: updateTime, // Use consistent time
+        updatedAt: updateTime,
         updatedByUserId: new ObjectId(userId),
-        details: { changes: "Service request details were updated." }, // Simplified log
+        details: { changes: "Service request details were updated." },
     };
 
     const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
@@ -802,7 +895,7 @@ export async function updateServiceRequestInfo(
                 items: product.items.map(item => ({...item, purchaseDate: item.purchaseDate ? new Date(item.purchaseDate) : null}))
             })),
             rmaSlipUrl: newRmaSlipUrl,
-            updatedAt: updateTime, // Update main doc time
+            updatedAt: updateTime,
         },
         $push: { statusUpdates: newLogEntry }
     };
@@ -892,8 +985,7 @@ export async function regeneratePdfs(serviceId: string, firmId: string): Promise
     const newRmaSlipUrl = await generateRmaSlip(db, firmDetails, contactDetails, request, creatorDetails.name);
 
     let newFinalChallanUrl = request.finalChallanUrl;
-    const terminalStatuses = ["closed", "rejected_for_service", "same_day_replacement"];
-    const itemsWithTerminalStatus = request.servicedProducts.flatMap(p => p.items).filter(i => terminalStatuses.includes(i.status));
+    const itemsWithTerminalStatus = request.servicedProducts.flatMap(p => p.items).filter(i => OTP_TERMINAL_STATUSES.includes(i.status));
 
     if (itemsWithTerminalStatus.length > 0) {
         const lastUpdate = request.statusUpdates.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())[0];
@@ -926,8 +1018,7 @@ export async function regenerateDeliveryChallanForTerminalItems(serviceId: strin
         throw new Error("Could not find all necessary details for PDF regeneration.");
     }
 
-    const terminalStatuses = ["closed", "rejected_for_service", "same_day_replacement"];
-    const itemsWithTerminalStatus = request.servicedProducts.flatMap(p => p.items).filter(i => terminalStatuses.includes(i.status));
+    const itemsWithTerminalStatus = request.servicedProducts.flatMap(p => p.items).filter(i => OTP_TERMINAL_STATUSES.includes(i.status));
 
     if (itemsWithTerminalStatus.length > 0) {
         const lastUpdate = request.statusUpdates.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())[0];
@@ -1012,11 +1103,10 @@ export async function getDeletedServiceRequestsByFirm(firmId: string) {
     return deletedRequests;
 }
 
-// --- MODIFIED FUNCTION ---
 export async function resendWhatsAppNotification(
     serviceId: string,
     firmId: string,
-    userId: string // ID of the user triggering the resend
+    userId: string
 ): Promise<boolean> {
     const { db } = await connectToDatabase();
     const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
@@ -1040,14 +1130,12 @@ export async function resendWhatsAppNotification(
         throw new Error("Requester does not have a phone number.");
     }
 
-    // --- NEW LOGIC: Identify updates from the last action ---
     const lastUpdateTime = existingRequest.updatedAt;
     const lastUpdates = existingRequest.statusUpdates.filter(
         upd => upd.updatedAt.getTime() === lastUpdateTime.getTime()
     );
 
     if (lastUpdates.length === 0) {
-        // Fallback: If no match (shouldn't happen often), find the absolute latest update
         const sortedUpdates = [...existingRequest.statusUpdates].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
         if (sortedUpdates.length > 0) {
             lastUpdates.push(sortedUpdates[0]);
@@ -1055,19 +1143,16 @@ export async function resendWhatsAppNotification(
              throw new Error("No status updates found for this request.");
         }
     }
-    // --- END NEW LOGIC ---
 
-    const firstOfLastUpdates = lastUpdates[0]; // Use the first update to determine the general type
+    const firstOfLastUpdates = lastUpdates[0];
 
     try {
-        // Check if the last action was a batch item status update
         const isBatchItemUpdate = lastUpdates.length > 1 &&
                                   lastUpdates.every(upd => upd.details.item &&
                                   upd.status !== 'in_for_service' &&
                                   upd.status !== 'informationUpdated');
 
         if (isBatchItemUpdate) {
-            // --- NEW LOGIC: Handle batch item update resend ---
             const statusTexts = lastUpdates.map(update => {
                 const serialNumber = update.details.item;
                 const productForItem = existingRequest.servicedProducts.find(p => p.items.some(i => i.serialNumber === serialNumber));
@@ -1099,10 +1184,8 @@ export async function resendWhatsAppNotification(
             } else {
                 throw new Error("Could not construct batch item update message details.");
             }
-            // --- END NEW LOGIC ---
 
         } else if (firstOfLastUpdates.status === 'in_for_service' && existingRequest.rmaSlipUrl) {
-            // Initial creation message (could be triggered by info update if it's the very first action)
             await sendWhatsAppMessage({
                 templateName: "rma_generation",
                 language: "en",
@@ -1120,7 +1203,6 @@ export async function resendWhatsAppNotification(
                 ]
             });
         } else if (firstOfLastUpdates.status === 'informationUpdated' && existingRequest.rmaSlipUrl) {
-             // Info updated message
             await sendWhatsAppMessage({
                 templateName: "service_request_info_update_rma",
                 language: "en",
@@ -1136,8 +1218,7 @@ export async function resendWhatsAppNotification(
                     }
                 ]
             });
-        } else if (["closed", "same_day_replacement", "rejected_for_service"].includes(firstOfLastUpdates.status) && existingRequest.finalChallanUrl) {
-             // Delivery/Closure message
+        } else if (OTP_TERMINAL_STATUSES.includes(firstOfLastUpdates.status as ServiceStatus) && existingRequest.finalChallanUrl) {
             await sendWhatsAppMessage({
                 templateName: "delivery",
                 language: "en",
@@ -1154,7 +1235,6 @@ export async function resendWhatsAppNotification(
                 ]
             });
         } else if (firstOfLastUpdates.details.item && firstOfLastUpdates.status !== 'in_for_service' && firstOfLastUpdates.status !== 'informationUpdated') {
-            // Single item status update message
             const serialNumber = firstOfLastUpdates.details.item;
             const productForItem = existingRequest.servicedProducts.find(p => p.items.some(i => i.serialNumber === serialNumber));
 
@@ -1181,14 +1261,13 @@ export async function resendWhatsAppNotification(
                  throw new Error("Could not find product details for the latest item update.");
              }
         } else {
-             // Fallback if none of the specific conditions match (e.g., unexpected status)
              throw new Error(`Cannot determine appropriate notification to resend for the last update action (status: ${firstOfLastUpdates.status}).`);
         }
         return true;
     } catch (notificationError) {
          console.error(`Failed to resend WhatsApp notification for RMA ${existingRequest.rmaCode}. Error:`, notificationError);
          if (notificationError instanceof Error) {
-             throw notificationError; // Re-throw the specific error
+             throw notificationError;
          }
          throw new Error("Failed to send WhatsApp notification due to an unexpected error.");
     }

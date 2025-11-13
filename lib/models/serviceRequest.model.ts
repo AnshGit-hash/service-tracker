@@ -1,3 +1,5 @@
+// lib/models/serviceRequest.model.ts
+
 import { ObjectId } from "mongodb";
 
 // Defines the possible statuses for a service request
@@ -43,6 +45,15 @@ export interface StatusUpdate {
     editedByUserId?: ObjectId;
 }
 
+// --- NEW ---
+// Represents a pending OTP for closing a request
+export interface PendingOtp {
+    code: string;
+    expiry: Date;
+    serialNumbers: string[]; // The specific items this OTP is for
+}
+// --- END NEW ---
+
 // Represents the main service request document in the 'serviceRequests' collection
 export interface ServiceRequest {
     _id: ObjectId;
@@ -61,4 +72,5 @@ export interface ServiceRequest {
     servicedProducts: ServicedProduct[];
     statusUpdates: StatusUpdate[];
     serviceCenterStatusUpdates: StatusUpdate[]; // New field
+    pendingOtp?: PendingOtp | null; // <-- ADDED THIS FIELD
 }
