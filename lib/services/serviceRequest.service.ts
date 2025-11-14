@@ -129,7 +129,12 @@ export async function createServiceRequest(
     );
 
     try {
-        if (contactDetails.phone && rmaSlipUrl) {
+        // --- ADD THIS GUARD CLAUSE ---
+        if (!firmDetails.enableWhatsApp) {
+            console.log(`WhatsApp disabled for firm ${firmId}. Skipping rma_generation notification.`);
+        } 
+        // --- END GUARD CLAUSE ---
+        else if (contactDetails.phone && rmaSlipUrl) { // Existing check
             await sendWhatsAppMessage({
                 templateName: "rma_generation",
                 language: "en",
@@ -219,6 +224,11 @@ export async function updateServiceRequestItemStatus(
         await verifyOtpForRequest(existingRequest, otp, [serialNumber]);
     }
 
+    // --- ADD firmDetails FETCH (we need it earlier) ---
+    const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
+    if (!firmDetails) {
+        throw new Error("Firm details not found.");
+    }
 
     if (details.replacementStockId) {
         try {
@@ -285,7 +295,6 @@ export async function updateServiceRequestItemStatus(
     const contactDetails = await db.collection('contacts').findOne({ _id: existingRequest.contactId });
 
     if (OTP_TERMINAL_STATUSES.includes(newStatus)) {
-        const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
         const userDetails = await db.collection('users').findOne({ _id: new ObjectId(userId) });
 
         if (firmDetails && contactDetails && userDetails) {
@@ -293,7 +302,8 @@ export async function updateServiceRequestItemStatus(
             const challanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, { ...existingRequest, status: newStatus, statusUpdates: [...existingRequest.statusUpdates, newLogEntry] }, userDetails.name, allTerminalItems);
             updateOperation.$set.finalChallanUrl = challanUrl;
 
-            if (challanUrl && contactDetails.phone) {
+            // --- ADD GUARD CLAUSE ---
+            if (firmDetails.enableWhatsApp && challanUrl && contactDetails.phone) {
                 try {
                      await sendWhatsAppMessage({
                         templateName: "delivery",
@@ -316,7 +326,8 @@ export async function updateServiceRequestItemStatus(
             }
         }
     } else {
-        if (contactDetails && contactDetails.phone) {
+        // --- ADD GUARD CLAUSE ---
+        if (firmDetails.enableWhatsApp && contactDetails && contactDetails.phone) {
             const productForItem = updatedServicedProducts.find(p => p.items.some(i => i.serialNumber === serialNumber));
 
             if (productForItem) {
@@ -375,6 +386,12 @@ export async function batchUpdateServiceRequestItemStatus(
             .filter(upd => OTP_TERMINAL_STATUSES.includes(upd.newStatus))
             .map(upd => upd.serialNumber);
         await verifyOtpForRequest(existingRequest, otp, terminalSerialNumbers);
+    }
+    
+    // --- ADD firmDetails FETCH ---
+    const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
+    if (!firmDetails) {
+        throw new Error("Firm details not found.");
     }
 
     const newLogEntries: StatusUpdate[] = [];
@@ -448,15 +465,15 @@ export async function batchUpdateServiceRequestItemStatus(
     const contactDetails = await db.collection('contacts').findOne({ _id: existingRequest.contactId });
 
     if (anyTerminal) {
-        const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
         const userDetails = await db.collection('users').findOne({ _id: new ObjectId(userId) });
 
         if (firmDetails && contactDetails && userDetails) {
             const allTerminalItems = updatedServicedProducts.flatMap(p => p.items).filter(i => OTP_TERMINAL_STATUSES.includes(i.status)).map(i => i.serialNumber);
             const challanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, { ...existingRequest, servicedProducts: updatedServicedProducts, statusUpdates: [...existingRequest.statusUpdates, ...newLogEntries] }, userDetails.name, allTerminalItems);
             updateOperation.$set.finalChallanUrl = challanUrl;
-
-            if (challanUrl && contactDetails.phone) {
+            
+            // --- ADD GUARD CLAUSE ---
+            if (firmDetails.enableWhatsApp && challanUrl && contactDetails.phone) {
                  try {
                     await sendWhatsAppMessage({
                         templateName: "delivery",
@@ -480,7 +497,8 @@ export async function batchUpdateServiceRequestItemStatus(
         }
     }
 
-    if (!anyTerminal && contactDetails && contactDetails.phone) {
+    // --- ADD GUARD CLAUSE ---
+    if (!anyTerminal && firmDetails.enableWhatsApp && contactDetails && contactDetails.phone) {
         const statusTexts = updates.map(update => {
             const { serialNumber, newStatus } = update;
             const productForItem = updatedServicedProducts.find(p => p.items.some(i => i.serialNumber === serialNumber));
@@ -902,7 +920,8 @@ export async function updateServiceRequestInfo(
 
     await serviceRequestCollection.updateOne({ _id: new ObjectId(serviceId) }, updateOperation);
 
-    if (contactDetails.phone && newRmaSlipUrl) {
+    // --- ADD GUARD CLAUSE ---
+    if (firmDetails?.enableWhatsApp && contactDetails.phone && newRmaSlipUrl) {
         try {
             await sendWhatsAppMessage({
                 templateName: "service_request_info_update_rma",
@@ -1125,6 +1144,12 @@ export async function resendWhatsAppNotification(
     if (!firmDetails || !contactDetails) {
         throw new Error("Could not find firm or contact details.");
     }
+    
+    // --- ADD THE MAIN GUARD CLAUSE FOR THIS FUNCTION ---
+    if (!firmDetails.enableWhatsApp) {
+        throw new Error("Cannot resend notification; WhatsApp messages are disabled for this firm.");
+    }
+    // --- END GUARD CLAUSE ---
 
     if (!contactDetails.phone) {
         throw new Error("Requester does not have a phone number.");

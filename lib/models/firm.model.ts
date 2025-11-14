@@ -17,5 +17,7 @@ export interface Firm {
     subscriptionStatus: 'active' | 'inactive' | 'trialing' | 'past_due';
     subscriptionExpiryDate?: Date;
     monthlyRequestCount?: number;
-    // You can add more fields like stripeCustomerId, etc.
+
+    // --- NEW FIELD ---
+    enableWhatsApp?: boolean; // True if WhatsApp notifications are enabled
 }

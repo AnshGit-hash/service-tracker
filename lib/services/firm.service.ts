@@ -67,7 +67,8 @@ export async function getAllFirms() {
                          else: { $ifNull: ['$subscriptionStatus', 'active'] }
                      }
                  },
-                subscriptionExpiryDate: '$subscriptionExpiryDate'
+                subscriptionExpiryDate: '$subscriptionExpiryDate',
+                enableWhatsApp: { $ifNull: ['$enableWhatsApp', false] } // Include enableWhatsApp
             }
         }
     ]).toArray();
@@ -125,7 +126,8 @@ export async function getAllServiceCenters() {
                          else: { $ifNull: ['$subscriptionStatus', 'active'] }
                      }
                  },
-                subscriptionExpiryDate: '$subscriptionExpiryDate'
+                subscriptionExpiryDate: '$subscriptionExpiryDate',
+                enableWhatsApp: { $ifNull: ['$enableWhatsApp', false] } // Include enableWhatsApp
             }
         }
     ]).toArray();
@@ -143,7 +145,7 @@ export async function getAllServiceCenters() {
 export async function updateFirm(firmId: string, updateData: any) {
     const { db } = await connectToDatabase();
     // Exclude subscription fields from general update
-    const { subscriptionTier, subscriptionExpiryDate, subscriptionStatus, ...restUpdateData } = updateData;
+    const { subscriptionTier, subscriptionExpiryDate, subscriptionStatus, enableWhatsApp, ...restUpdateData } = updateData;
 
     // Validate firmId before converting
     if (!ObjectId.isValid(firmId)) {
@@ -158,8 +160,13 @@ export async function updateFirm(firmId: string, updateData: any) {
     return true;
 }
 
-// --- MODIFIED: Renamed and updated function to handle both tier and expiry ---
-export async function updateFirmSubscriptionDetails(firmId: string, subscriptionTier: 'basic' | 'advanced', subscriptionExpiryDate: Date | null) {
+// --- MODIFIED: Renamed and updated function to handle tier, expiry, and WhatsApp ---
+export async function updateFirmSubscriptionDetails(
+    firmId: string, 
+    subscriptionTier: 'basic' | 'advanced', 
+    subscriptionExpiryDate: Date | null,
+    enableWhatsApp: boolean | undefined // <-- ADD new parameter
+) {
     const { db } = await connectToDatabase();
 
      // Validate firmId before converting
@@ -177,7 +184,9 @@ export async function updateFirmSubscriptionDetails(firmId: string, subscription
     const updatePayload: Partial<Firm> = {
         subscriptionTier,
         subscriptionExpiryDate: subscriptionExpiryDate ?? undefined, // Use nullish coalescing for clarity
-        subscriptionStatus
+        subscriptionStatus,
+        // --- ADD THIS LINE ---
+        enableWhatsApp: enableWhatsApp ?? false, // Default to false if undefined
     };
     // --- END FIX ---
 

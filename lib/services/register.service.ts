@@ -46,6 +46,7 @@ export async function handleRegistration(registrationData: any) {
             adminId: newUserId, createdAt: new Date(),
             subscriptionTier: 'basic', subscriptionStatus: 'active', subscriptionExpiryDate: expiryDate,
             monthlyRequestCount: 0,
+            enableWhatsApp: false, // Disabled by default for new firms
         });
         const newFirmId = firmResult.insertedId;
 

@@ -2,13 +2,14 @@
 "use client"
 
 import React, { useState, useEffect } from "react";
-// Removed Popover, Calendar, CalendarIcon, format, cn imports
+// --- MODIFIED: Added Switch ---
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input"; // Import Input
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch"; // Import Switch
 import { useToast } from "@/hooks/use-toast";
 
 interface FirmOrServiceCenter {
@@ -16,6 +17,8 @@ interface FirmOrServiceCenter {
     name: string;
     subscriptionTier: 'basic' | 'advanced';
     subscriptionExpiryDate?: string; // Comes as string or undefined
+    // --- ADDED NEW FIELD ---
+    enableWhatsApp?: boolean;
 }
 
 interface ManageSubscriptionModalProps {
@@ -39,6 +42,8 @@ export function ManageSubscriptionModal({ firm, onClose, onSubmit }: ManageSubsc
     const [expiryDateString, setExpiryDateString] = useState<string>(
         firm.subscriptionExpiryDate ? formatDateForInput(new Date(firm.subscriptionExpiryDate)) : ""
     );
+    // --- ADDED WHATSAPP STATE ---
+    const [enableWhatsApp, setEnableWhatsApp] = useState<boolean>(firm.enableWhatsApp || false);
     const [loading, setLoading] = useState(false);
 
     // --- Add useEffect for Esc key close ---
@@ -74,9 +79,11 @@ export function ManageSubscriptionModal({ firm, onClose, onSubmit }: ManageSubsc
             }
             // --- End conversion ---
 
+            // --- MODIFIED PAYLOAD ---
             const payload = {
                 subscriptionTier: tier,
                 subscriptionExpiryDate: expiryDateISO, // Send ISO string or null
+                enableWhatsApp: enableWhatsApp,
             };
 
             const response = await fetch(`/api/master-admin/firms/${firm.id}/subscription`, {
@@ -142,6 +149,19 @@ export function ManageSubscriptionModal({ firm, onClose, onSubmit }: ManageSubsc
                             <p className="text-xs text-gray-400">Leave blank for no expiry.</p>
                         </div>
                         {/* --- End Replacement --- */}
+
+                        {/* --- ADDED THIS NEW SECTION FOR THE SWITCH --- */}
+                        <div className="flex items-center justify-between space-x-2 pt-4 border-t border-gray-700">
+                            <Label htmlFor="whatsapp-toggle" className="text-white">
+                                Enable WhatsApp Notifications
+                            </Label>
+                            <Switch
+                                id="whatsapp-toggle"
+                                checked={enableWhatsApp}
+                                onCheckedChange={setEnableWhatsApp}
+                            />
+                        </div>
+                        {/* --- END OF NEW SECTION --- */}
 
                         <div className="flex justify-end space-x-4 pt-4">
                             <Button type="button" variant="outline" onClick={onClose} className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">Cancel</Button>
