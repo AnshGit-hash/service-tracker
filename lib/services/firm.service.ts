@@ -68,7 +68,8 @@ export async function getAllFirms() {
                      }
                  },
                 subscriptionExpiryDate: '$subscriptionExpiryDate',
-                enableWhatsApp: { $ifNull: ['$enableWhatsApp', false] } // Include enableWhatsApp
+                enableWhatsApp: { $ifNull: ['$enableWhatsApp', false] },
+                accessibleTallyCollections: { $ifNull: ['$accessibleTallyCollections', []] } // Include new field
             }
         }
     ]).toArray();
@@ -127,7 +128,8 @@ export async function getAllServiceCenters() {
                      }
                  },
                 subscriptionExpiryDate: '$subscriptionExpiryDate',
-                enableWhatsApp: { $ifNull: ['$enableWhatsApp', false] } // Include enableWhatsApp
+                enableWhatsApp: { $ifNull: ['$enableWhatsApp', false] },
+                accessibleTallyCollections: { $ifNull: ['$accessibleTallyCollections', []] } // Include new field
             }
         }
     ]).toArray();
@@ -145,7 +147,7 @@ export async function getAllServiceCenters() {
 export async function updateFirm(firmId: string, updateData: any) {
     const { db } = await connectToDatabase();
     // Exclude subscription fields from general update
-    const { subscriptionTier, subscriptionExpiryDate, subscriptionStatus, enableWhatsApp, ...restUpdateData } = updateData;
+    const { subscriptionTier, subscriptionExpiryDate, subscriptionStatus, enableWhatsApp, accessibleTallyCollections, ...restUpdateData } = updateData;
 
     // Validate firmId before converting
     if (!ObjectId.isValid(firmId)) {
@@ -160,12 +162,13 @@ export async function updateFirm(firmId: string, updateData: any) {
     return true;
 }
 
-// --- MODIFIED: Renamed and updated function to handle tier, expiry, and WhatsApp ---
+// --- MODIFIED: Renamed and updated function to handle tier, expiry, WhatsApp, and Tally collections ---
 export async function updateFirmSubscriptionDetails(
     firmId: string, 
     subscriptionTier: 'basic' | 'advanced', 
     subscriptionExpiryDate: Date | null,
-    enableWhatsApp: boolean | undefined // <-- ADD new parameter
+    enableWhatsApp: boolean | undefined,
+    accessibleTallyCollections: string[] | undefined // <-- ADD new parameter
 ) {
     const { db } = await connectToDatabase();
 
@@ -180,21 +183,17 @@ export async function updateFirmSubscriptionDetails(
         subscriptionStatus = 'inactive';
     }
 
-    // --- FIX: Assign undefined instead of null to match the type 'Date | undefined' ---
     const updatePayload: Partial<Firm> = {
         subscriptionTier,
-        subscriptionExpiryDate: subscriptionExpiryDate ?? undefined, // Use nullish coalescing for clarity
+        subscriptionExpiryDate: subscriptionExpiryDate ?? undefined,
         subscriptionStatus,
-        // --- ADD THIS LINE ---
-        enableWhatsApp: enableWhatsApp ?? false, // Default to false if undefined
+        enableWhatsApp: enableWhatsApp ?? false,
+        accessibleTallyCollections: accessibleTallyCollections ?? [], // <-- ADD THIS LINE
     };
-    // --- END FIX ---
 
 
     const result = await db.collection<Firm>("firms").updateOne(
         { _id: new ObjectId(firmId) },
-        // Using $set allows storing null if the type/schema permits.
-        // If you want to REMOVE the field when expiryDate is null, use $unset.
         { $set: updatePayload }
     );
 

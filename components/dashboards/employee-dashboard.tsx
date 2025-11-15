@@ -35,6 +35,7 @@ import {
 // --- (Imports) ADD NEW MODALS ---
 import { CreateContactModal } from "@/components/modals/create-contact-modal"
 import { EditContactModal } from "@/components/modals/edit-contact-modal"
+import { TallyBillingView } from "@/components/tally-billing-view" // <-- IMPORT NEW COMPONENT
 
 // --- Interfaces ---
 interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
@@ -330,6 +331,7 @@ export function EmployeeDashboard() {
             <TabsTrigger value="products" className="data-[state=active]:bg-red-600">Products</TabsTrigger>
             <TabsTrigger value="companies" className="data-[state=active]:bg-red-600">Companies</TabsTrigger>
             <TabsTrigger value="stock" className="data-[state=active]:bg-red-600">Stock</TabsTrigger>
+            <TabsTrigger value="tally-billing" className="data-[state=active]:bg-red-600">Tally Billing</TabsTrigger>
           </TabsList>
 
           <TabsContent value="requests" className="space-y-6">
@@ -513,6 +515,13 @@ export function EmployeeDashboard() {
           <TabsContent value="stock" className="space-y-6">
             <StockView />
           </TabsContent>
+
+          {/* --- NEW TAB CONTENT --- */}
+          <TabsContent value="tally-billing" className="space-y-6">
+            <TallyBillingView />
+          </TabsContent>
+          {/* --- END NEW TAB CONTENT --- */}
+
         </Tabs>
       </main>
 

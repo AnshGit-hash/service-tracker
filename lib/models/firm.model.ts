@@ -1,3 +1,4 @@
+// lib/models/firm.model.ts
 import { ObjectId } from "mongodb";
 
 // Represents a firm document in the 'firms' collection
@@ -20,4 +21,5 @@ export interface Firm {
 
     // --- NEW FIELD ---
     enableWhatsApp?: boolean; // True if WhatsApp notifications are enabled
+    accessibleTallyCollections?: string[]; // <-- NEW FIELD
 }

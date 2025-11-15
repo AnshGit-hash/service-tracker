@@ -8,8 +8,8 @@ import { DecodedToken } from "@/lib/models/user.model";
 const putHandler = async (request: NextRequest, token: DecodedToken, { params }: { params: { id: string } }) => {
     try {
         const { id } = params;
-        // --- MODIFIED: Expect expiry date AND enableWhatsApp ---
-        const { subscriptionTier, subscriptionExpiryDate, enableWhatsApp } = await request.json();
+        // --- MODIFIED: Expect expiry date, enableWhatsApp, and accessibleTallyCollections ---
+        const { subscriptionTier, subscriptionExpiryDate, enableWhatsApp, accessibleTallyCollections } = await request.json();
 
         if (!subscriptionTier || !['basic', 'advanced'].includes(subscriptionTier)) {
             return NextResponse.json({ error: "A valid subscription tier ('basic' or 'advanced') is required." }, { status: 400 });
@@ -23,14 +23,21 @@ const putHandler = async (request: NextRequest, token: DecodedToken, { params }:
                 return NextResponse.json({ error: "Invalid subscription expiry date format." }, { status: 400 });
             }
         }
-        // --- END MODIFICATION ---
+        
+        // --- NEW: Validate accessibleTallyCollections ---
+        if (accessibleTallyCollections && !Array.isArray(accessibleTallyCollections)) {
+             return NextResponse.json({ error: "accessibleTallyCollections must be an array." }, { status: 400 });
+        }
+        // --- END NEW ---
+
 
         // --- MODIFIED: Call the updated service function ---
         await updateFirmSubscriptionDetails(
             id, 
             subscriptionTier, 
             expiryDate, 
-            enableWhatsApp // Pass the new value
+            enableWhatsApp,
+            accessibleTallyCollections // Pass the new value
         );
         return NextResponse.json({ message: "Firm subscription details updated successfully." });
     } catch (err) {

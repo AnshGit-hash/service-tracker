@@ -1,3 +1,4 @@
+// components/dashboards/firm-admin-dashboard.tsx
 "use client"
 
 import { useState, useEffect, useMemo } from "react"
@@ -35,6 +36,7 @@ import {
 // --- (Imports) ADD NEW MODALS ---
 import { CreateContactModal } from "@/components/modals/create-contact-modal"
 import { EditContactModal } from "@/components/modals/edit-contact-modal"
+import { TallyBillingView } from "@/components/tally-billing-view" // <-- IMPORT NEW COMPONENT
 
 
 // --- Interfaces ---
@@ -380,11 +382,11 @@ export function FirmAdminDashboard() {
           <TabsList className="bg-gray-800 border-gray-700">
             <TabsTrigger value="requests" className="data-[state=active]:bg-red-600">Service Requests</TabsTrigger>
             <TabsTrigger value="employees" className="data-[state=active]:bg-red-600">Employees</TabsTrigger>
-            {/* --- (Tabs) ADD CONTACTS TAB --- */}
             <TabsTrigger value="contacts" className="data-[state=active]:bg-red-600">Contacts</TabsTrigger>
             <TabsTrigger value="products" className="data-[state=active]:bg-red-600">Products</TabsTrigger>
             <TabsTrigger value="companies" className="data-[state=active]:bg-red-600">Companies</TabsTrigger>
             <TabsTrigger value="stock" className="data-[state=active]:bg-red-600">Stock</TabsTrigger>
+            <TabsTrigger value="tally-billing" className="data-[state=active]:bg-red-600">Tally Billing</TabsTrigger>
             <TabsTrigger value="deletion-log" className="data-[state=active]:bg-red-600">Deletion Log</TabsTrigger>
           </TabsList>
 
@@ -623,6 +625,13 @@ export function FirmAdminDashboard() {
           <TabsContent value="stock" className="space-y-6">
             <StockView />
           </TabsContent>
+          
+          {/* --- NEW TAB CONTENT --- */}
+          <TabsContent value="tally-billing" className="space-y-6">
+            <TallyBillingView />
+          </TabsContent>
+          {/* --- END NEW TAB CONTENT --- */}
+
           <TabsContent value="deletion-log" className="space-y-6">
             <h2 className="text-xl font-semibold text-white">Deletion Log</h2>
             <Card className="bg-gray-800 border-gray-700">
