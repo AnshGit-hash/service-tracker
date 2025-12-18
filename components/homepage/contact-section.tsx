@@ -1,10 +1,70 @@
+"use client"
+
+import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { Phone, Mail, MapPin, Clock } from "lucide-react"
+import { Phone, Mail, MapPin, Clock, Loader2 } from "lucide-react"
+import { useToast } from "@/hooks/use-toast"
 
 export function ContactSection() {
+    const { toast } = useToast();
+    const [loading, setLoading] = useState(false);
+    const [formData, setFormData] = useState({
+        firstName: "",
+        lastName: "",
+        email: "",
+        phone: "",
+        message: ""
+    });
+
+    const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+        const { id, value } = e.target;
+        setFormData(prev => ({ ...prev, [id]: value }));
+    }
+
+    const handleSubmit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        setLoading(true);
+
+        try {
+            const payload = {
+                name: `${formData.firstName} ${formData.lastName}`.trim(),
+                email: formData.email,
+                phone: formData.phone,
+                message: formData.message,
+                type: 'general_inquiry'
+            };
+
+            const response = await fetch('/api/public/inquiries', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+
+            if (response.ok) {
+                toast({
+                    title: "Message Sent",
+                    description: "We have received your message and will contact you shortly.",
+                    variant: "default",
+                    className: "bg-green-600 text-white"
+                });
+                setFormData({ firstName: "", lastName: "", email: "", phone: "", message: "" }); // Reset form
+            } else {
+                throw new Error("Failed to send message");
+            }
+        } catch (error) {
+            toast({
+                title: "Error",
+                description: "Something went wrong. Please try again later.",
+                variant: "destructive"
+            });
+        } finally {
+            setLoading(false);
+        }
+    };
+
     const contactDetails = [
         {
             icon: MapPin,
@@ -66,31 +126,31 @@ export function ContactSection() {
                             <CardTitle className="text-2xl text-gray-900">Send us a Message</CardTitle>
                         </CardHeader>
                         <CardContent>
-                            <form className="space-y-5">
+                            <form onSubmit={handleSubmit} className="space-y-5">
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                     <div>
                                         <label htmlFor="firstName" className="block text-sm font-medium text-gray-700 mb-1.5">First Name *</label>
-                                        <Input id="firstName" placeholder="John" required className="bg-white text-gray-900" />
+                                        <Input id="firstName" value={formData.firstName} onChange={handleInputChange} placeholder="John" required className="bg-white text-gray-900" />
                                     </div>
                                     <div>
                                         <label htmlFor="lastName" className="block text-sm font-medium text-gray-700 mb-1.5">Last Name *</label>
-                                        <Input id="lastName" placeholder="Doe" required className="bg-white text-gray-900" />
+                                        <Input id="lastName" value={formData.lastName} onChange={handleInputChange} placeholder="Doe" required className="bg-white text-gray-900" />
                                     </div>
                                 </div>
                                 <div>
                                     <label htmlFor="email" className="block text-sm font-medium text-gray-700 mb-1.5">Email *</label>
-                                    <Input id="email" type="email" placeholder="john.doe@example.com" required className="bg-white text-gray-900" />
+                                    <Input id="email" type="email" value={formData.email} onChange={handleInputChange} placeholder="john.doe@example.com" required className="bg-white text-gray-900" />
                                 </div>
                                 <div>
                                     <label htmlFor="phone" className="block text-sm font-medium text-gray-700 mb-1.5">Phone Number</label>
-                                    <Input id="phone" placeholder="+91-1234567890" className="bg-white text-gray-900" />
+                                    <Input id="phone" value={formData.phone} onChange={handleInputChange} placeholder="+91-1234567890" className="bg-white text-gray-900" required />
                                 </div>
                                 <div>
                                     <label htmlFor="message" className="block text-sm font-medium text-gray-700 mb-1.5">Message *</label>
-                                    <Textarea id="message" rows={5} placeholder="How can we help you today?" required className="bg-white text-gray-900" />
+                                    <Textarea id="message" rows={5} value={formData.message} onChange={handleInputChange} placeholder="How can we help you today?" required className="bg-white text-gray-900" />
                                 </div>
-                                <Button type="submit" className="w-full bg-red-600 hover:bg-red-700 text-white font-semibold py-3">
-                                    Send Message
+                                <Button type="submit" disabled={loading} className="w-full bg-red-600 hover:bg-red-700 text-white font-semibold py-3">
+                                    {loading ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Sending...</> : "Send Message"}
                                 </Button>
                             </form>
                         </CardContent>

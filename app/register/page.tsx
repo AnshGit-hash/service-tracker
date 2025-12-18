@@ -9,26 +9,24 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useToast } from "@/hooks/use-toast";
 import Link from "next/link";
+import { Loader2 } from "lucide-react";
 
 export default function RegisterPage() {
     const { toast } = useToast();
     const [formData, setFormData] = useState({
         name: "",
         email: "",
-        password: "",
         phone: "",
-        role: "customer", // Default role
+        role: "customer",
         firmName: "",
         address: "",
         website: "",
-        // Add admin fields to the initial state
         adminName: "",
         adminEmail: "",
         adminPhone: "",
-        firmEmail: "",
-        firmPhone: "",
     });
     const [loading, setLoading] = useState(false);
+    const [submitted, setSubmitted] = useState(false);
 
     const handleInputChange = (field: string, value: string) => {
         setFormData((prev) => ({ ...prev, [field]: value }));
@@ -38,10 +36,9 @@ export default function RegisterPage() {
         e.preventDefault();
         setLoading(true);
 
-        // Prepare payload based on role
         const payload: any = {
+            type: 'registration_request',
             role: formData.role,
-            password: formData.password,
         };
 
         if (formData.role === 'customer') {
@@ -49,38 +46,38 @@ export default function RegisterPage() {
             payload.email = formData.email;
             payload.phone = formData.phone;
         } else {
+            payload.name = formData.adminName; 
+            payload.email = formData.adminEmail;
+            payload.phone = formData.adminPhone;
             payload.adminName = formData.adminName;
             payload.adminEmail = formData.adminEmail;
             payload.adminPhone = formData.adminPhone;
             payload.firmName = formData.firmName;
-            payload.firmEmail = formData.firmEmail;
-            payload.firmPhone = formData.firmPhone;
             payload.address = formData.address;
             payload.website = formData.website;
         }
 
-
         try {
-            const response = await fetch('/api/auth/register', {
+            const response = await fetch('/api/public/inquiries', {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(payload),
             });
 
-            const data = await response.json();
-
             if (response.ok) {
+                setSubmitted(true);
                 toast({
-                    title: "Registration Successful",
-                    description: data.message || "You can now log in with your new account.",
+                    title: "Request Received",
+                    description: "Your registration request has been submitted.",
+                    className: "bg-green-600 text-white"
                 });
             } else {
-                throw new Error(data.error || "Failed to register");
+                throw new Error("Failed to submit request");
             }
         } catch (error: any) {
             toast({
-                title: "Registration Error",
-                description: error.message,
+                title: "Error",
+                description: error.message || "Something went wrong.",
                 variant: "destructive",
             });
         } finally {
@@ -88,13 +85,35 @@ export default function RegisterPage() {
         }
     };
 
+    if (submitted) {
+        return (
+            <div className="min-h-screen bg-gray-900 text-white flex items-center justify-center p-4">
+                 <Card className="w-full max-w-md bg-gray-800 border-gray-700 text-center">
+                    <CardHeader>
+                        <CardTitle className="text-2xl text-green-400">Request Submitted!</CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-6">
+                        <p className="text-gray-300">
+                            Thank you for your interest in SmartCare. We have received your details.
+                            <br/><br/>
+                            Our onboarding team will review your request and contact you at <strong>{formData.role === 'customer' ? formData.email : formData.adminEmail}</strong> within 24 hours to complete your registration.
+                        </p>
+                        <Link href="/">
+                            <Button className="w-full bg-red-600 hover:bg-red-700 text-white">Return to Home</Button>
+                        </Link>
+                    </CardContent>
+                 </Card>
+            </div>
+        )
+    }
+
     return (
         <div className="min-h-screen bg-gray-900 text-white flex items-center justify-center p-4">
             <Card className="w-full max-w-md bg-gray-800 border-gray-700">
                 <CardHeader className="text-center">
-                    <CardTitle className="text-2xl">Create an Account</CardTitle>
+                    <CardTitle className="text-2xl text-white">Partner with SmartCare</CardTitle>
                     <CardDescription className="text-gray-400">
-                        Join as a Customer, Distributor, or Service Center.
+                        Submit a request to join as a Customer, Firm, or Service Center.
                     </CardDescription>
                 </CardHeader>
                 <CardContent>
@@ -108,15 +127,15 @@ export default function RegisterPage() {
                             >
                                 <div className="flex items-center space-x-2">
                                     <RadioGroupItem value="customer" id="customer" className="text-red-600 border-gray-600" />
-                                    <Label htmlFor="customer" className="text-white">Customer</Label>
+                                    <Label htmlFor="customer" className="text-gray-300">Customer</Label>
                                 </div>
                                 <div className="flex items-center space-x-2">
-                                    <RadioGroupItem value="firmAdmin" id="distributor" className="text-red-600 border-gray-600" />
-                                    <Label htmlFor="distributor" className="text-white">Distributor</Label>
+                                    <RadioGroupItem value="firmAdmin" id="firmAdmin" className="text-red-600 border-gray-600" />
+                                    <Label htmlFor="firmAdmin" className="text-gray-300">Distributor/Firm</Label>
                                 </div>
                                 <div className="flex items-center space-x-2">
                                     <RadioGroupItem value="service-center" id="service-center" className="text-red-600 border-gray-600" />
-                                    <Label htmlFor="service-center" className="text-white">Service Center</Label>
+                                    <Label htmlFor="service-center" className="text-gray-300">Service Center</Label>
                                 </div>
                             </RadioGroup>
                         </div>
@@ -125,43 +144,31 @@ export default function RegisterPage() {
                         {(formData.role === 'firmAdmin' || formData.role === 'service-center') && (
                             <>
                                 <div className="space-y-2 pt-2 border-t border-gray-700">
-                                    <Label htmlFor="firmName" className="text-white">
+                                    <Label htmlFor="firmName" className="text-gray-300">
                                         {formData.role === 'firmAdmin' ? 'Firm Name' : 'Service Center Name'} *
                                     </Label>
-                                    <Input id="firmName" value={formData.firmName} onChange={(e) => handleInputChange("firmName", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
+                                    <Input id="firmName" value={formData.firmName} onChange={(e) => handleInputChange("firmName", e.target.value)} className="bg-gray-700 border-gray-600 text-white placeholder:text-gray-400" required />
                                 </div>
                                 <div className="space-y-2">
-                                    <Label htmlFor="firmEmail" className="text-white">
-                                        {formData.role === 'firmAdmin' ? 'Firm Email' : 'Service Center Email'} *
-                                    </Label>
-                                    <Input id="firmEmail" type="email" value={formData.firmEmail} onChange={(e) => handleInputChange("firmEmail", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
+                                    <Label htmlFor="address" className="text-gray-300">Address</Label>
+                                    <Input id="address" value={formData.address} onChange={(e) => handleInputChange("address", e.target.value)} className="bg-gray-700 border-gray-600 text-white placeholder:text-gray-400" />
                                 </div>
                                 <div className="space-y-2">
-                                    <Label htmlFor="firmPhone" className="text-white">
-                                        {formData.role === 'firmAdmin' ? 'Firm Phone' : 'Service Center Phone'} *
-                                    </Label>
-                                    <Input id="firmPhone" value={formData.firmPhone} onChange={(e) => handleInputChange("firmPhone", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
-                                </div>
-                                <div className="space-y-2">
-                                    <Label htmlFor="address" className="text-white">Address</Label>
-                                    <Input id="address" value={formData.address} onChange={(e) => handleInputChange("address", e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
-                                </div>
-                                <div className="space-y-2">
-                                    <Label htmlFor="website" className="text-white">Website</Label>
-                                    <Input id="website" type="url" value={formData.website} onChange={(e) => handleInputChange("website", e.target.value)} className="bg-gray-700 border-gray-600 text-white" placeholder="https://example.com" />
+                                    <Label htmlFor="website" className="text-gray-300">Website</Label>
+                                    <Input id="website" type="url" value={formData.website} onChange={(e) => handleInputChange("website", e.target.value)} className="bg-gray-700 border-gray-600 text-white placeholder:text-gray-400" placeholder="https://example.com" />
                                 </div>
 
                                 <div className="space-y-2 pt-2 border-t border-gray-700">
-                                    <Label htmlFor="adminName" className="text-white">Admin Full Name *</Label>
-                                    <Input id="adminName" value={formData.adminName} onChange={(e) => handleInputChange("adminName", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
+                                    <Label htmlFor="adminName" className="text-gray-300">Admin Full Name *</Label>
+                                    <Input id="adminName" value={formData.adminName} onChange={(e) => handleInputChange("adminName", e.target.value)} className="bg-gray-700 border-gray-600 text-white placeholder:text-gray-400" required />
                                 </div>
                                 <div className="space-y-2">
-                                    <Label htmlFor="adminEmail" className="text-white">Admin Email *</Label>
-                                    <Input id="adminEmail" type="email" value={formData.adminEmail} onChange={(e) => handleInputChange("adminEmail", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
+                                    <Label htmlFor="adminEmail" className="text-gray-300">Admin Email *</Label>
+                                    <Input id="adminEmail" type="email" value={formData.adminEmail} onChange={(e) => handleInputChange("adminEmail", e.target.value)} className="bg-gray-700 border-gray-600 text-white placeholder:text-gray-400" required />
                                 </div>
                                 <div className="space-y-2">
-                                    <Label htmlFor="adminPhone" className="text-white">Admin Phone Number *</Label>
-                                    <Input id="adminPhone" type="tel" value={formData.adminPhone} onChange={(e) => handleInputChange("adminPhone", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
+                                    <Label htmlFor="adminPhone" className="text-gray-300">Admin Phone Number *</Label>
+                                    <Input id="adminPhone" type="tel" value={formData.adminPhone} onChange={(e) => handleInputChange("adminPhone", e.target.value)} className="bg-gray-700 border-gray-600 text-white placeholder:text-gray-400" required />
                                 </div>
                             </>
                         )}
@@ -170,40 +177,27 @@ export default function RegisterPage() {
                         {formData.role === 'customer' && (
                             <>
                                 <div className="space-y-2 pt-2 border-t border-gray-700">
-                                    <Label htmlFor="name" className="text-white">Full Name *</Label>
-                                    <Input id="name" value={formData.name} onChange={(e) => handleInputChange("name", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
+                                    <Label htmlFor="name" className="text-gray-300">Full Name *</Label>
+                                    <Input id="name" value={formData.name} onChange={(e) => handleInputChange("name", e.target.value)} className="bg-gray-700 border-gray-600 text-white placeholder:text-gray-400" required />
                                 </div>
                                 <div className="space-y-2">
-                                    <Label htmlFor="email" className="text-white">Email *</Label>
-                                    <Input id="email" type="email" value={formData.email} onChange={(e) => handleInputChange("email", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
+                                    <Label htmlFor="email" className="text-gray-300">Email *</Label>
+                                    <Input id="email" type="email" value={formData.email} onChange={(e) => handleInputChange("email", e.target.value)} className="bg-gray-700 border-gray-600 text-white placeholder:text-gray-400" required />
                                 </div>
                                 <div className="space-y-2">
-                                    <Label htmlFor="phone" className="text-white">Phone Number *</Label>
-                                    <Input id="phone" type="tel" value={formData.phone} onChange={(e) => handleInputChange("phone", e.target.value)} className="bg-gray-700 border-gray-600 text-white" required />
+                                    <Label htmlFor="phone" className="text-gray-300">Phone Number *</Label>
+                                    <Input id="phone" type="tel" value={formData.phone} onChange={(e) => handleInputChange("phone", e.target.value)} className="bg-gray-700 border-gray-600 text-white placeholder:text-gray-400" required />
                                 </div>
                             </>
                         )}
 
-
-                        <div className="space-y-2">
-                            <Label htmlFor="password" className="text-white">Password *</Label>
-                            <Input
-                                id="password"
-                                type="password"
-                                value={formData.password}
-                                onChange={(e) => handleInputChange("password", e.target.value)}
-                                className="bg-gray-700 border-gray-600 text-white"
-                                required
-                            />
-                        </div>
-
-                        <Button type="submit" disabled={loading} className="w-full bg-red-600 hover:bg-red-700 mt-2">
-                            {loading ? "Registering..." : "Create Account"}
+                        <Button type="submit" disabled={loading} className="w-full bg-red-600 hover:bg-red-700 text-white mt-2">
+                            {loading ? <><Loader2 className="mr-2 h-4 w-4 animate-spin"/> Submitting...</> : "Request Registration"}
                         </Button>
                     </form>
                     <div className="mt-4 text-center text-sm text-gray-400">
                         Already have an account?{" "}
-                        <Link href="/" className="font-medium text-red-500 hover:underline">
+                        <Link href="/dashboard" className="font-medium text-red-500 hover:underline">
                             Log in
                         </Link>
                     </div>

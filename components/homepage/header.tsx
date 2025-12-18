@@ -1,18 +1,19 @@
 import { Button } from "@/components/ui/button"
 import { Phone, Mail, Clock } from "lucide-react"
+import Link from "next/link"
 
 export function Header() {
     return (
-        <header className="bg-white/80 sticky top-0 z-50 backdrop-blur-sm border-b border-gray-200">
+        <header className="bg-gray-900/95 sticky top-0 z-50 backdrop-blur-sm border-b border-gray-800">
             <div className="container mx-auto px-4">
-                {/* Top Bar - Enhanced for clarity and modern feel */}
-                <div className="flex flex-col md:flex-row justify-between items-center py-2 text-sm border-b border-gray-100">
-                    <div className="flex items-center space-x-6 text-gray-600">
-                        <a href="tel:+919598412412" className="flex items-center space-x-2 hover:text-red-600 transition-colors">
+                {/* Top Bar */}
+                <div className="flex flex-col md:flex-row justify-between items-center py-2 text-sm border-b border-gray-800">
+                    <div className="flex items-center space-x-6 text-gray-400">
+                        <a href="tel:+919598412412" className="flex items-center space-x-2 hover:text-red-500 transition-colors">
                             <Phone className="h-4 w-4" />
                             <span>+91-9598412412</span>
                         </a>
-                        <a href="mailto:smartcare471@gmail.com" className="flex items-center space-x-2 hover:text-red-600 transition-colors">
+                        <a href="mailto:smartcare471@gmail.com" className="flex items-center space-x-2 hover:text-red-500 transition-colors">
                             <Mail className="h-4 w-4" />
                             <span>smartcare471@gmail.com</span>
                         </a>
@@ -21,42 +22,59 @@ export function Header() {
                             <span>Mon-Sat: 10AM-7PM</span>
                         </div>
                     </div>
-                    <div className="text-red-600 font-semibold mt-2 md:mt-0">WhatsApp Support: +91-9598412412</div>
+                    <div className="text-red-500 font-semibold mt-2 md:mt-0">WhatsApp Support: +91-9598412412</div>
                 </div>
 
-                {/* Main Header - Refined branding and navigation */}
+                {/* Main Header */}
                 <div className="flex justify-between items-center py-4">
-                    <a href="/" className="flex items-center space-x-3">
+                    <Link href="/" className="flex items-center space-x-3">
                         <div className="bg-red-600 text-white p-2 rounded-lg">
                             <div className="w-8 h-8 flex items-center justify-center font-bold text-lg">SC</div>
                         </div>
                         <div>
-                            <h1 className="text-2xl font-bold text-gray-900">SmartCare</h1>
-                            <p className="text-sm text-gray-500 hidden sm:block">Service Management & WhatsApp Tracking</p>
+                            <h1 className="text-2xl font-bold text-white">SmartCare</h1>
+                            <p className="text-sm text-gray-400 hidden sm:block">Service Management & WhatsApp Tracking</p>
                         </div>
-                    </a>
+                    </Link>
 
-                    <nav className="hidden md:flex items-center space-x-6">
-                        <a href="#home" className="text-gray-600 font-medium hover:text-red-600 transition-colors">
+                    <nav className="hidden lg:flex items-center space-x-6">
+                        <Link href="/#home" className="text-gray-300 font-medium hover:text-red-500 transition-colors">
                             Home
-                        </a>
-                        <a href="#services" className="text-gray-600 font-medium hover:text-red-600 transition-colors">
+                        </Link>
+                        <Link href="/#services" className="text-gray-300 font-medium hover:text-red-500 transition-colors">
                             Services
-                        </a>
-                        <a href="#about" className="text-gray-600 font-medium hover:text-red-600 transition-colors">
+                        </Link>
+                        <Link href="/#pricing" className="text-gray-300 font-medium hover:text-red-500 transition-colors">
+                            Pricing
+                        </Link>
+                        <Link href="/#about" className="text-gray-300 font-medium hover:text-red-500 transition-colors">
                             About
-                        </a>
-                        <a href="#contact" className="text-gray-600 font-medium hover:text-red-600 transition-colors">
+                        </Link>
+                        <Link href="/#contact" className="text-gray-300 font-medium hover:text-red-500 transition-colors">
                             Contact
-                        </a>
-                        <a href="/track">
-                            <Button variant="outline" className="hover:border-red-600 hover:bg-red-600 hover:text-white">
+                        </Link>
+                    </nav>
+
+                    <div className="hidden md:flex items-center space-x-3">
+                         <Link href="/dashboard">
+                            <Button variant="ghost" className="text-gray-300 hover:text-white hover:bg-gray-800">
+                                Login
+                            </Button>
+                        </Link>
+                        <Link href="/register">
+                            <Button className="bg-gray-800 hover:bg-gray-700 text-white border border-gray-700">
+                                Register Firm
+                            </Button>
+                        </Link>
+                        <Link href="/track">
+                            <Button className="bg-red-600 hover:bg-red-700 text-white">
                                 Track Service
                             </Button>
-                        </a>
-                    </nav>
+                        </Link>
+                    </div>
+
                     <div className="md:hidden">
-                        <Button variant="outline" className="border-red-600 text-red-600">Menu</Button>
+                        <Button variant="outline" className="border-gray-700 bg-gray-800 text-red-500">Menu</Button>
                     </div>
                 </div>
             </div>
