@@ -209,33 +209,40 @@ export async function updateFirmSubscriptionDetails(
     return true;
 }
 
-
+/**
+ * Retrieves firm details including the persistent monthly request count.
+ * @param firmId - The ID of the firm.
+ */
 export async function getFirmDetails(firmId: string) {
     const { db } = await connectToDatabase();
     if (!ObjectId.isValid(firmId)) {
         throw new Error("Invalid firm ID format.");
     }
 
-    const startOfMonth = new Date();
-    startOfMonth.setDate(1);
-    startOfMonth.setHours(0, 0, 0, 0);
-
-    const endOfMonth = new Date(startOfMonth);
-    endOfMonth.setMonth(endOfMonth.getMonth() + 1);
-
-    const monthlyRequestCount = await db.collection('serviceRequests').countDocuments({
-        firmId: new ObjectId(firmId),
-        createdAt: { $gte: startOfMonth, $lt: endOfMonth },
-    });
-
+    // UPDATED: Fetch the stored monthlyRequestCount directly from the database
+    // instead of calculating it dynamically from service requests.
     const firm = await db.collection('firms').findOne(
         { _id: new ObjectId(firmId) },
-        { projection: { name: 1, address: 1, email: 1, phone: 1, type: 1, subscriptionTier: 1, subscriptionExpiryDate: 1 } }
+        { 
+            projection: { 
+                name: 1, 
+                address: 1, 
+                email: 1, 
+                phone: 1, 
+                type: 1, 
+                subscriptionTier: 1, 
+                subscriptionExpiryDate: 1, 
+                monthlyRequestCount: 1 // Fetch the persisted count
+            } 
+        }
     );
+
     if (!firm) {
         throw new Error("Firm not found.");
     }
-    return { ...firm, monthlyRequestCount };
+
+    // Return the firm with the stored count (defaulting to 0 if undefined)
+    return { ...firm, monthlyRequestCount: firm.monthlyRequestCount ?? 0 };
 }
 
 // --- ADMIN MANAGEMENT ---

@@ -7,15 +7,15 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { X, Plus, Trash2, Loader2, Send } from "lucide-react";
-import { useToast } from "@/hooks/use-toast";
+import { X, Plus, Trash2, Loader2 } from "lucide-react";
+import { useToast } from "@/components/ui/use-toast"; // Ensure correct import path
 import { Combobox } from "@/components/ui/combobox";
 import { Separator } from "@/components/ui/separator";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
+// REMOVED: InputOTP imports
 
-// --- UPDATED: Complete ServiceStatus Type ---
+// --- ServiceStatus Type ---
 type ServiceStatus =
     | "in_for_service"
     | "gone_for_service"
@@ -57,8 +57,6 @@ const primaryFields: Partial<Record<ServiceStatus, string[]>> = {
     on_site_requires_parts: ['notes'],
 };
 
-const terminalStatusesForOtp: ServiceStatus[] = ["closed", "on_site_resolved", "same_day_replacement"];
-
 export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, productId, newStatus, onClose, onSubmit }: StatusUpdateDetailsModalProps) {
     const { toast } = useToast();
     const [details, setDetails] = useState<Record<string, any>>({});
@@ -78,9 +76,7 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
     const [isLoadingStock, setIsLoadingStock] = useState(false);
     const [selectedStockId, setSelectedStockId] = useState<string>("");
 
-    const [approvalOtp, setApprovalOtp] = useState("");
-    const [otpSent, setOtpSent] = useState(false);
-    const [sendingOtp, setSendingOtp] = useState(false);
+    // REMOVED: approvalOtp, otpSent, sendingOtp states
 
     useEffect(() => {
         const setupForm = async () => {
@@ -199,37 +195,14 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
     };
     const removeCustomField = (index: number) => setCustomFields(customFields.filter((_, i) => i !== index));
 
-    const handleSendOtp = async () => {
-        setSendingOtp(true);
-        try {
-            const response = await fetch(`/api/employee/service-requests/${serviceId}/send-approval-otp`, {
-                method: "POST",
-            });
-            const result = await response.json();
-            if (!response.ok) {
-                throw new Error(result.error || "Failed to send OTP.");
-            }
-            toast({ title: "Success", description: "OTP sent to customer's phone." });
-            setOtpSent(true);
-        } catch (error: any) {
-            toast({ title: "Error", description: error.message, variant: "destructive" });
-        } finally {
-            setSendingOtp(false);
-        }
-    };
+    // REMOVED: handleSendOtp function
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
 
         let finalDetails: Record<string, any> = { ...details };
 
-        if (terminalStatusesForOtp.includes(newStatus)) {
-            if (!approvalOtp || approvalOtp.length < 6) {
-                toast({ title: "Validation Error", description: "A 6-digit approval OTP is required.", variant: "destructive" });
-                return;
-            }
-            finalDetails.approvalOtp = approvalOtp;
-        }
+        // REMOVED: OTP Validation logic here
 
         if (newStatus === 'closed' || newStatus === 'on_site_resolved') {
             finalDetails.handoverNotes = handoverNotes;
@@ -278,6 +251,8 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
             if (field.key) { finalDetails[field.key] = field.value; }
         });
 
+        // Pass the data back to the parent modal
+        // The parent modal will handle sending OTP if needed for this status
         onSubmit(finalDetails);
         onClose();
     };
@@ -321,36 +296,7 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
         );
     };
 
-    const renderApprovalUI = () => (
-        <div className="space-y-4 pt-4 border-t border-gray-700">
-            <h3 className="text-sm font-medium text-white">Digital Approval (Handover) *</h3>
-            <Button
-                type="button"
-                variant="outline"
-                className="w-full border-blue-500 text-blue-400 hover:bg-blue-900/50 hover:text-blue-300"
-                disabled={sendingOtp || otpSent}
-                onClick={handleSendOtp}
-            >
-                {sendingOtp ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Send className="h-4 w-4 mr-2" />}
-                {otpSent ? "OTP Sent to Customer" : "Send Approval OTP to Customer"}
-            </Button>
-            {otpSent && (
-                <div className="space-y-2 flex flex-col items-center">
-                    <Label htmlFor="otp-input" className="text-white">Enter 6-Digit OTP from Customer</Label>
-                    <InputOTP maxLength={6} value={approvalOtp} onChange={setApprovalOtp}>
-                        <InputOTPGroup>
-                            <InputOTPSlot index={0} />
-                            <InputOTPSlot index={1} />
-                            <InputOTPSlot index={2} />
-                            <InputOTPSlot index={3} />
-                            <InputOTPSlot index={4} />
-                            <InputOTPSlot index={5} />
-                        </InputOTPGroup>
-                    </InputOTP>
-                </div>
-            )}
-        </div>
-    );
+    // REMOVED: renderApprovalUI function
 
     const renderFormContent = () => {
         if (initialLoading) {
@@ -417,14 +363,14 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
                             </>
                         )}
                         
-                        {renderApprovalUI()}
+                        {/* REMOVED: renderApprovalUI() call */}
                     </div>
                 );
             case 'same_day_replacement':
                 return (
                     <div className="space-y-4">
                         {renderReplacementUI()}
-                        {renderApprovalUI()}
+                        {/* REMOVED: renderApprovalUI() call */}
                     </div>
                 );
             case 'rejected_for_service':
@@ -513,7 +459,7 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
                             <Button type="button" variant="outline" onClick={onClose} className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">Cancel</Button>
                             <Button
                                 type="submit"
-                                disabled={loading || initialLoading || (terminalStatusesForOtp.includes(newStatus) && (!otpSent || approvalOtp.length < 6))}
+                                disabled={loading || initialLoading}
                                 className="bg-red-600 hover:bg-red-700"
                             >
                                 {loading ? "Adding..." : "Add Details"}
