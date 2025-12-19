@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button"
 import { Phone, Mail, MapPin } from "lucide-react"
+import Image from "next/image"
 
 export function Footer() {
     return (
@@ -8,9 +9,15 @@ export function Footer() {
                 <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-10">
                     {/* Company Info */}
                     <div className="md:col-span-2 lg:col-span-1">
-                        <a href="/" className="flex items-center space-x-3 mb-4">
-                            <div className="bg-red-600 text-white p-2 rounded-lg">
-                                <div className="w-8 h-8 flex items-center justify-center font-bold text-lg">SC</div>
+                        <a href="/" className="flex flex-col items-start space-y-3 mb-4">
+                            {/* UPDATED LOGO CONTAINER: Larger height and width for footer */}
+                            <div className="relative h-16 w-56">
+                                <Image 
+                                    src="/logo.png" 
+                                    alt="SmartCare Logo" 
+                                    fill
+                                    className="object-contain object-left"
+                                />
                             </div>
                             <div>
                                 <h3 className="text-xl font-bold text-white">SmartCare</h3>

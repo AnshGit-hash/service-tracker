@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button"
 import { Phone, Mail, Clock } from "lucide-react"
 import Link from "next/link"
+import Image from "next/image"
 
 export function Header() {
     return (
@@ -28,12 +29,20 @@ export function Header() {
                 {/* Main Header */}
                 <div className="flex justify-between items-center py-4">
                     <Link href="/" className="flex items-center space-x-3">
-                        <div className="bg-red-600 text-white p-2 rounded-lg">
-                            <div className="w-8 h-8 flex items-center justify-center font-bold text-lg">SC</div>
+                        {/* UPDATED LOGO CONTAINER: Wider width (w-48) and Left Alignment */}
+                        <div className="relative h-12 w-48"> 
+                            <Image 
+                                src="/logo.png" 
+                                alt="SmartCare Logo" 
+                                fill
+                                className="object-contain object-left"
+                                priority
+                            />
                         </div>
+                        {/* Optional: You can remove this text if your logo already contains the name "SmartCare" */}
                         <div>
-                            <h1 className="text-2xl font-bold text-white">SmartCare</h1>
-                            <p className="text-sm text-gray-400 hidden sm:block">Service Management & WhatsApp Tracking</p>
+                            {/* <h1 className="text-2xl font-bold text-white">SmartCare</h1>
+                            <p className="text-sm text-gray-400 hidden sm:block">Service Management & WhatsApp Tracking</p> */}
                         </div>
                     </Link>
 
