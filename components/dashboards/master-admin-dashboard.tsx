@@ -1,21 +1,23 @@
-// components/dashboards/master-admin-dashboard.tsx
 "use client"
 
 import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Building2, Users, Briefcase, Activity, Edit, UserCog, Wrench, Calendar as CalendarIcon } from "lucide-react" // Import CalendarIcon
+import { Plus, LogOut, Building2, Users, Wrench, Calendar as CalendarIcon, MessageCircle, CheckCircle, Edit, UserCog, RefreshCw, History } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { EditFirmModal } from "@/components/modals/edit-firm-modal" // Keep if used for general edits
+import { EditFirmModal } from "@/components/modals/edit-firm-modal"
 import { EditCustomerModal } from "@/components/modals/edit-customer-modal"
 import { CreateFirmAdminModal } from "@/components/modals/create-firm-admin-modal"
 import { CreateServiceCenterModal } from "@/components/modals/create-service-center-modal"
 import { Badge } from "@/components/ui/badge"
 import { EditFirmAdminModal } from "../modals/edit-firm-admin-modal"
-import { ManageSubscriptionModal } from "@/components/modals/manage-subscription-modal" // Import the new modal
+import { ManageSubscriptionModal } from "@/components/modals/manage-subscription-modal"
+import { TransactionHistoryModal } from "@/components/modals/transaction-history-modal"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { useToast } from "@/hooks/use-toast"
 
-// Updated Firm interface
+// --- Interfaces ---
 interface Firm {
   id: string;
   name: string;
@@ -28,11 +30,10 @@ interface Firm {
   employeeCount: number;
   adminName: string;
   subscriptionTier: 'basic' | 'advanced';
-  subscriptionStatus: 'active' | 'inactive' | 'trialing' | 'past_due'; // Use Firm model status types
-  subscriptionExpiryDate?: string; // Comes as string/null from API
+  subscriptionStatus: 'active' | 'inactive' | 'trialing' | 'past_due';
+  subscriptionExpiryDate?: string;
 }
 
-// Updated ServiceCenter interface
 interface ServiceCenter {
   id: string;
   name: string;
@@ -42,7 +43,7 @@ interface ServiceCenter {
   website?: string;
   type: string;
   registrationDate: string;
-  status: "active" | "inactive"; // Admin status
+  status: "active" | "inactive";
   adminName: string;
   subscriptionTier: 'basic' | 'advanced';
   subscriptionStatus: 'active' | 'inactive' | 'trialing' | 'past_due';
@@ -69,78 +70,77 @@ interface Customer {
   createdAt: string;
 }
 
+interface Inquiry {
+    _id: string;
+    name: string;
+    email: string;
+    phone: string;
+    message?: string;
+    type: 'general_inquiry' | 'registration_request';
+    status: 'pending' | 'contacted' | 'resolved';
+    firmName?: string;
+    address?: string;
+    createdAt: string;
+}
+
 export function MasterAdminDashboard() {
   const { user, logout } = useAuth()
+  const { toast } = useToast()
+  
   const [firms, setFirms] = useState<Firm[]>([])
   const [serviceCenters, setServiceCenters] = useState<ServiceCenter[]>([])
   const [firmAdmins, setFirmAdmins] = useState<FirmAdmin[]>([])
   const [customers, setCustomers] = useState<Customer[]>([])
+  const [inquiries, setInquiries] = useState<Inquiry[]>([])
 
+  // Modal States
   const [showCreateFirmAdmin, setShowCreateFirmAdmin] = useState(false)
   const [showCreateServiceCenter, setShowCreateServiceCenter] = useState(false)
-  const [editingFirm, setEditingFirm] = useState<Firm | null>(null); // Keep if general edit is needed
-  const [managingSubscriptionFirm, setManagingSubscriptionFirm] = useState<Firm | ServiceCenter | null>(null); // State for the new modal
-  const [editingFirmAdmin, setEditingFirmAdmin] = useState<FirmAdmin | null>(null);
-  const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
+  
+  const [editingFirm, setEditingFirm] = useState<Firm | null>(null)
+  const [managingSubscriptionFirm, setManagingSubscriptionFirm] = useState<Firm | ServiceCenter | null>(null)
+  const [historyFirm, setHistoryFirm] = useState<Firm | ServiceCenter | null>(null)
+  const [editingFirmAdmin, setEditingFirmAdmin] = useState<FirmAdmin | null>(null)
+  const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null)
 
-  useEffect(() => {
-    fetchAllData()
-  }, [])
+  // Loading States
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => { fetchAllData() }, [])
 
   const fetchAllData = () => {
-    fetchFirms()
-    fetchServiceCenters()
-    fetchFirmAdmins()
-    fetchCustomers()
+    setLoading(true);
+    Promise.all([
+        fetchFirms(),
+        fetchServiceCenters(),
+        fetchFirmAdmins(),
+        fetchCustomers(),
+        fetchInquiries()
+    ]).finally(() => setLoading(false));
   }
 
-  const fetchFirms = async () => {
-    try {
-      const response = await fetch("/api/master-admin/firms")
-      if (response.ok) setFirms(await response.json())
-      else console.error("Failed to fetch firms:", response.statusText);
-    } catch (error) {
-      console.error("Error fetching firms:", error)
-    }
-  }
+  const fetchFirms = async () => { try { const res = await fetch("/api/master-admin/firms"); if (res.ok) setFirms(await res.json()); } catch (e) { console.error(e) } }
+  const fetchServiceCenters = async () => { try { const res = await fetch("/api/master-admin/service-centers"); if (res.ok) setServiceCenters(await res.json()); } catch (e) { console.error(e) } }
+  const fetchFirmAdmins = async () => { try { const res = await fetch("/api/master-admin/admins"); if (res.ok) setFirmAdmins(await res.json()); } catch (e) { console.error(e) } }
+  const fetchCustomers = async () => { try { const res = await fetch("/api/master-admin/customers"); if (res.ok) setCustomers(await res.json()); } catch (e) { console.error(e) } }
+  const fetchInquiries = async () => { try { const res = await fetch("/api/master-admin/inquiries"); if (res.ok) setInquiries(await res.json()); } catch (e) { console.error(e) } }
 
-  const fetchServiceCenters = async () => {
-    try {
-      const response = await fetch("/api/master-admin/service-centers")
-      if (response.ok) setServiceCenters(await response.json())
-      else console.error("Failed to fetch service centers:", response.statusText);
-    } catch (error) {
-      console.error("Error fetching service centers:", error)
-    }
-  }
-
-  const fetchFirmAdmins = async () => {
-    try {
-      const response = await fetch("/api/master-admin/admins");
-      if(response.ok) {
-        const data = await response.json();
-        setFirmAdmins(data.sort((a: FirmAdmin, b: FirmAdmin) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()));
-      } else {
-        console.error("Failed to fetch firm admins:", response.statusText);
+  const updateInquiryStatus = async (id: string, status: string) => {
+      try {
+          const res = await fetch("/api/master-admin/inquiries", {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ id, status })
+          });
+          if (res.ok) {
+              toast({ title: "Updated", description: "Inquiry status updated." });
+              fetchInquiries();
+          }
+      } catch (e) {
+          console.error(e);
+          toast({ title: "Error", description: "Failed to update inquiry.", variant: "destructive" });
       }
-    } catch (error) {
-      console.error("Error fetching firm admins:", error)
-    }
   }
-
-  const fetchCustomers = async () => {
-    try {
-      const response = await fetch("/api/master-admin/customers")
-      if (response.ok) setCustomers(await response.json())
-      else console.error("Failed to fetch customers:", response.statusText);
-    } catch (error) {
-      console.error("Error fetching customers:", error)
-    }
-  }
-
-  // Removed handleSubscriptionChange as modal handles API call
-
-  const totalEmployees = firms.reduce((sum, firm) => sum + firm.employeeCount, 0)
 
   return (
     <div className="min-h-screen bg-gray-900">
@@ -151,10 +151,15 @@ export function MasterAdminDashboard() {
               <h1 className="text-2xl font-bold text-white">Master Admin Dashboard</h1>
               <p className="text-sm text-gray-300">System Overview - Welcome, {user?.name}</p>
             </div>
-            <Button onClick={logout} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">
-              <LogOut className="h-4 w-4 mr-2" />
-              Logout
-            </Button>
+            <div className="flex gap-2">
+                <Button onClick={fetchAllData} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent" title="Refresh Data">
+                    <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+                </Button>
+                <Button onClick={logout} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">
+                    <LogOut className="h-4 w-4 mr-2" />
+                    Logout
+                </Button>
+            </div>
           </div>
         </div>
       </header>
@@ -165,78 +170,76 @@ export function MasterAdminDashboard() {
           <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Service Centers</CardTitle><Wrench className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{serviceCenters.length}</div></CardContent></Card>
           <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Total Admins</CardTitle><UserCog className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{firmAdmins.length}</div></CardContent></Card>
           <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Total Customers</CardTitle><Users className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{customers.length}</div></CardContent></Card>
-          <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Total Employees</CardTitle><Users className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{totalEmployees}</div></CardContent></Card>
+          <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Pending Inquiries</CardTitle><MessageCircle className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{inquiries.filter(i => i.status === 'pending').length}</div></CardContent></Card>
         </div>
 
-        <Tabs defaultValue="firms" className="space-y-6">
+        <Tabs defaultValue="inquiries" className="space-y-6">
           <TabsList className="bg-gray-800 border-gray-700">
+            <TabsTrigger value="inquiries" className="data-[state=active]:bg-red-600">Inquiries</TabsTrigger>
             <TabsTrigger value="firms" className="data-[state=active]:bg-red-600">Firms</TabsTrigger>
             <TabsTrigger value="service-centers" className="data-[state=active]:bg-red-600">Service Centers</TabsTrigger>
             <TabsTrigger value="firmAdmins" className="data-[state=active]:bg-red-600">Firm Admins</TabsTrigger>
             <TabsTrigger value="customers" className="data-[state=active]:bg-red-600">Customers</TabsTrigger>
           </TabsList>
 
+          <TabsContent value="inquiries" className="space-y-6">
+            <Card className="bg-gray-800 border-gray-700">
+                <CardHeader><CardTitle className="text-white">Inquiries & Registrations</CardTitle></CardHeader>
+                <CardContent>
+                    <Table>
+                        <TableHeader>
+                            <TableRow className="hover:bg-gray-700/50 border-gray-700"><TableHead className="text-white">Date</TableHead><TableHead className="text-white">Name</TableHead><TableHead className="text-white">Type</TableHead><TableHead className="text-white">Details</TableHead><TableHead className="text-white">Status</TableHead><TableHead className="text-white">Actions</TableHead></TableRow>
+                        </TableHeader>
+                        <TableBody>
+                            {inquiries.map(inq => (
+                                <TableRow key={inq._id} className="hover:bg-gray-700/50 border-gray-700">
+                                    <TableCell className="text-gray-300">{new Date(inq.createdAt).toLocaleDateString()}</TableCell>
+                                    <TableCell className="text-gray-300"><div>{inq.name}</div><div className="text-xs text-gray-500">{inq.phone}</div></TableCell>
+                                    <TableCell><Badge variant="outline" className="text-gray-300 border-gray-500">{inq.type === 'registration_request' ? 'Registration' : 'General'}</Badge></TableCell>
+                                    <TableCell className="text-gray-300 max-w-xs truncate">
+                                        {inq.type === 'registration_request' ? `Firm: ${inq.firmName}, Address: ${inq.address}` : inq.message}
+                                    </TableCell>
+                                    <TableCell><Badge className={inq.status === 'pending' ? 'bg-yellow-600' : inq.status === 'resolved' ? 'bg-green-600' : 'bg-blue-600'}>{inq.status}</Badge></TableCell>
+                                    <TableCell className="flex gap-2">
+                                        {inq.status !== 'resolved' && (
+                                            <>
+                                                <Button size="icon" variant="ghost" onClick={() => updateInquiryStatus(inq._id, 'contacted')} title="Mark Contacted" className="hover:bg-gray-700"><MessageCircle className="h-4 w-4 text-blue-400"/></Button>
+                                                <Button size="icon" variant="ghost" onClick={() => updateInquiryStatus(inq._id, 'resolved')} title="Mark Resolved" className="hover:bg-gray-700"><CheckCircle className="h-4 w-4 text-green-400"/></Button>
+                                            </>
+                                        )}
+                                    </TableCell>
+                                </TableRow>
+                            ))}
+                            {inquiries.length === 0 && <TableRow><TableCell colSpan={6} className="text-center text-gray-500">No inquiries found.</TableCell></TableRow>}
+                        </TableBody>
+                    </Table>
+                </CardContent>
+            </Card>
+          </TabsContent>
+
           <TabsContent value="firms" className="space-y-6">
-            <div className="flex justify-between items-center">
-              <h2 className="text-xl font-semibold text-white">Registered Firms</h2>
-              {/* Add Firm button now redirects to Firm Admins tab */}
-               <Button onClick={() => setShowCreateFirmAdmin(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Firm</Button>
-            </div>
+            <div className="flex justify-between items-center"><h2 className="text-xl font-semibold text-white">Registered Firms</h2><Button onClick={() => setShowCreateFirmAdmin(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Firm</Button></div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {firms.map((firm) => (
                 <Card key={firm.id} className="bg-gray-800 border-gray-700 flex flex-col">
                   <CardHeader>
                     <div className="flex justify-between items-start">
-                      <div>
-                        <CardTitle className="text-white">{firm.name}</CardTitle>
-                        <CardDescription className="text-gray-400">{firm.email}</CardDescription>
-                      </div>
-                      <Badge variant="secondary" className="capitalize bg-gray-600">{firm.type}</Badge>
+                      <div><CardTitle className="text-white">{firm.name}</CardTitle><CardDescription className="text-gray-400">{firm.email}</CardDescription></div>
+                      <Badge variant={firm.subscriptionStatus === 'active' ? 'default' : 'secondary'} className={firm.subscriptionStatus === 'active' ? 'bg-green-600' : firm.subscriptionStatus === 'inactive' ? 'bg-red-600' : 'bg-yellow-600'}>{firm.subscriptionStatus}</Badge>
                     </div>
                   </CardHeader>
                   <CardContent className="flex-grow space-y-2">
                     <p className="text-sm text-gray-300"><strong>Owner:</strong> {firm.adminName}</p>
                     <p className="text-sm text-gray-300"><strong>Contact:</strong> {firm.phone}</p>
-                    <p className="text-sm text-gray-300"><strong>Address:</strong> {firm.address}</p>
-                     {/* --- Subscription Display Block --- */}
-                    <div className="space-y-1 pt-2 border-t border-gray-700/50 mt-2">
-                        <div className="flex items-center justify-between">
-                            <span className="text-sm text-gray-400">Subscription:</span>
-                            <Badge
-                                variant={firm.subscriptionStatus === 'active' ? 'default' : firm.subscriptionStatus === 'inactive' ? 'destructive' : 'secondary'}
-                                className={`capitalize ${firm.subscriptionStatus === 'active' ? 'bg-green-600' : firm.subscriptionStatus === 'inactive' ? 'bg-red-600' : 'bg-yellow-600'}`}
-                            >
-                                {firm.subscriptionStatus}
-                            </Badge>
-                        </div>
-                        <div className="flex items-center justify-between">
-                            <span className="text-sm text-gray-400">Tier:</span>
-                            <span className="text-sm font-medium text-white capitalize">{firm.subscriptionTier}</span>
-                        </div>
-                        {firm.subscriptionExpiryDate && (
-                            <div className="flex items-center justify-between">
-                                <span className="text-sm text-gray-400">Expires:</span>
-                                <span className="text-sm font-medium text-white">
-                                    {new Date(firm.subscriptionExpiryDate).toLocaleDateString()}
-                                </span>
-                            </div>
-                        )}
-                    </div>
-                     {/* --- END Subscription Display Block --- */}
-                    <div className="flex justify-between items-center pt-2">
-                      <span className="text-gray-400">Employees: {firm.employeeCount}</span>
-                    </div>
-                    <p className="text-xs text-gray-500 pt-2">Registered: {new Date(firm.registrationDate).toLocaleDateString()}</p>
+                    <p className="text-sm text-gray-300"><strong>Expiry:</strong> {firm.subscriptionExpiryDate ? new Date(firm.subscriptionExpiryDate).toLocaleDateString() : 'N/A'}</p>
                   </CardContent>
-                   <div className="p-4 pt-0 flex gap-2">
-                     <Button onClick={() => setManagingSubscriptionFirm(firm)} variant="outline" className="flex-1 border-yellow-600 text-yellow-400 hover:bg-yellow-600/20 bg-transparent">
-                         <CalendarIcon className="h-4 w-4 mr-2" />Manage Subscription
-                     </Button>
-                     {/* Optional: Add a separate Edit button for other details if needed */}
-                      <Button onClick={() => setEditingFirm(firm)} variant="outline" className="flex-1 border-gray-600 text-white hover:bg-gray-700 bg-transparent">
-                         <Edit className="h-4 w-4 mr-2" />Edit Details
-                     </Button> 
-                   </div>
+                  <div className="p-4 pt-0 flex flex-col gap-2">
+                    <div className="flex gap-2">
+                     <Button onClick={() => setManagingSubscriptionFirm(firm)} variant="outline" className="flex-1 border-yellow-600 text-yellow-400 hover:bg-yellow-600/20 bg-transparent"><CalendarIcon className="h-4 w-4 mr-2" />Subscription</Button>
+                     <Button onClick={() => setEditingFirm(firm)} variant="outline" className="flex-1 border-gray-600 text-white hover:bg-gray-700 bg-transparent"><Edit className="h-4 w-4 mr-2" />Edit</Button> 
+                    </div>
+                    <Button onClick={() => setHistoryFirm(firm)} variant="ghost" className="w-full text-gray-400 hover:text-white hover:bg-gray-700"><History className="h-4 w-4 mr-2" />View Transaction History</Button>
+                  </div>
                 </Card>
               ))}
             </div>
@@ -256,47 +259,22 @@ export function MasterAdminDashboard() {
                         <CardTitle className="text-white">{sc.name}</CardTitle>
                         <CardDescription className="text-gray-400">{sc.email}</CardDescription>
                       </div>
-                      {/* Display Admin Status Here */}
                       <Badge variant={sc.status === "active" ? "default" : "secondary"} className={sc.status === "active" ? "bg-green-600" : "bg-gray-600"}>{sc.status}</Badge>
                     </div>
                   </CardHeader>
                   <CardContent className="flex-grow space-y-2">
                     <p className="text-sm text-gray-300"><strong>Admin:</strong> {sc.adminName}</p>
                     <p className="text-sm text-gray-300"><strong>Contact:</strong> {sc.phone}</p>
-                    <p className="text-sm text-gray-300"><strong>Address:</strong> {sc.address}</p>
-                     {/* --- Subscription Display Block --- */}
-                     <div className="space-y-1 pt-2 border-t border-gray-700/50 mt-2">
-                        <div className="flex items-center justify-between">
-                            <span className="text-sm text-gray-400">Subscription:</span>
-                            <Badge
-                                variant={sc.subscriptionStatus === 'active' ? 'default' : sc.subscriptionStatus === 'inactive' ? 'destructive' : 'secondary'}
-                                className={`capitalize ${sc.subscriptionStatus === 'active' ? 'bg-green-600' : sc.subscriptionStatus === 'inactive' ? 'bg-red-600' : 'bg-yellow-600'}`}
-                            >
-                                {sc.subscriptionStatus}
-                            </Badge>
-                        </div>
-                        <div className="flex items-center justify-between">
-                            <span className="text-sm text-gray-400">Tier:</span>
-                            <span className="text-sm font-medium text-white capitalize">{sc.subscriptionTier}</span>
-                        </div>
-                        {sc.subscriptionExpiryDate && (
-                            <div className="flex items-center justify-between">
-                                <span className="text-sm text-gray-400">Expires:</span>
-                                <span className="text-sm font-medium text-white">
-                                    {new Date(sc.subscriptionExpiryDate).toLocaleDateString()}
-                                </span>
-                            </div>
-                        )}
-                    </div>
-                    {/* --- END Subscription Display Block --- */}
-                    <p className="text-xs text-gray-500 pt-2">Registered: {new Date(sc.registrationDate).toLocaleDateString()}</p>
+                    <p className="text-sm text-gray-300"><strong>Expiry:</strong> {sc.subscriptionExpiryDate ? new Date(sc.subscriptionExpiryDate).toLocaleDateString() : 'N/A'}</p>
                   </CardContent>
-                  <div className="p-4 pt-0">
-                    <Button onClick={() => setManagingSubscriptionFirm(sc)} variant="outline" className="w-full border-yellow-600 text-yellow-400 hover:bg-yellow-600/20 bg-transparent">
-                        <CalendarIcon className="h-4 w-4 mr-2" />Manage Subscription
-                    </Button>
-                     {/* Optional: Add separate edit button if needed */}
-                     {/* <Button onClick={() => setEditingFirm(sc as any)} variant="outline" className="w-full border-gray-600 text-white hover:bg-gray-700 bg-transparent mt-2"><Edit className="h-4 w-4 mr-2" />Edit Details</Button> */}
+                  <div className="p-4 pt-0 flex flex-col gap-2">
+                    <div className="flex gap-2">
+                      <Button onClick={() => setManagingSubscriptionFirm(sc)} variant="outline" className="flex-1 border-yellow-600 text-yellow-400 hover:bg-yellow-600/20 bg-transparent">
+                          <CalendarIcon className="h-4 w-4 mr-2" />Subscription
+                      </Button>
+                      <Button variant="outline" className="flex-1 border-gray-600 text-gray-500 cursor-not-allowed bg-transparent" disabled><Edit className="h-4 w-4 mr-2" />Edit</Button>
+                    </div>
+                    <Button onClick={() => setHistoryFirm(sc)} variant="ghost" className="w-full text-gray-400 hover:text-white hover:bg-gray-700"><History className="h-4 w-4 mr-2" />View Transaction History</Button>
                   </div>
                 </Card>
               ))}
@@ -306,7 +284,6 @@ export function MasterAdminDashboard() {
           <TabsContent value="firmAdmins" className="space-y-6">
             <div className="flex justify-between items-center">
               <h2 className="text-xl font-semibold text-white">Firm Administrators</h2>
-              {/* Add Firm Admin button redirects */}
                <Button onClick={() => setShowCreateFirmAdmin(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Firm Admin</Button>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -325,10 +302,9 @@ export function MasterAdminDashboard() {
                     <p className="text-sm text-gray-300"><strong>Role:</strong> <span className="capitalize">{admin.role}</span></p>
                     <p className="text-sm text-gray-300"><strong>Firm:</strong> {admin.firmName}</p>
                     <p className="text-sm text-gray-300"><strong>Phone:</strong> {admin.phone}</p>
-                    <p className="text-xs text-gray-500 pt-2">Created: {new Date(admin.createdAt).toLocaleDateString()}</p>
                   </CardContent>
                   <div className="p-4 pt-0">
-                    <Button onClick={() => setEditingFirmAdmin(admin)} variant="outline" className="w-full border-gray-600 text-white hover:bg-gray-700 bg-transparent"><Edit className="h-4 w-4 mr-2" />Edit Admin</Button>
+                    <Button onClick={() => setEditingFirmAdmin(admin)} variant="outline" className="w-full border-gray-600 text-white hover:bg-gray-700 bg-transparent"><UserCog className="h-4 w-4 mr-2" />Edit Admin</Button>
                   </div>
                 </Card>
               ))}
@@ -353,10 +329,9 @@ export function MasterAdminDashboard() {
                   </CardHeader>
                   <CardContent className="flex-grow space-y-1">
                     <p className="text-sm text-gray-300"><strong>Phone:</strong> {customer.phone}</p>
-                    <p className="text-xs text-gray-500 pt-2">Registered: {new Date(customer.createdAt).toLocaleDateString()}</p>
                   </CardContent>
                   <div className="p-4 pt-0">
-                    <Button onClick={() => setEditingCustomer(customer)} variant="outline" className="w-full border-gray-600 text-white hover:bg-gray-700 bg-transparent"><Edit className="h-4 w-4 mr-2" />Edit Customer</Button>
+                    <Button onClick={() => setEditingCustomer(customer)} variant="outline" className="w-full border-gray-600 text-white hover:bg-gray-700 bg-transparent"><UserCog className="h-4 w-4 mr-2" />Edit Customer</Button>
                   </div>
                 </Card>
               ))}
@@ -368,25 +343,26 @@ export function MasterAdminDashboard() {
       {/* Modals */}
       {showCreateFirmAdmin && <CreateFirmAdminModal onClose={() => setShowCreateFirmAdmin(false)} onSubmit={() => { setShowCreateFirmAdmin(false); fetchAllData(); }} />}
       {showCreateServiceCenter && <CreateServiceCenterModal onClose={() => setShowCreateServiceCenter(false)} onSubmit={() => { setShowCreateServiceCenter(false); fetchAllData(); }} />}
-
-      {/* Render the new subscription modal */}
+      
       {managingSubscriptionFirm && (
         <ManageSubscriptionModal
           firm={managingSubscriptionFirm}
           onClose={() => setManagingSubscriptionFirm(null)}
-          onSubmit={() => {
-            fetchAllData(); // Refresh lists after subscription update
-          }}
+          onSubmit={() => { fetchAllData(); }}
         />
       )}
 
-      {/* Keep EditFirmModal if needed for general firm edits */}
-       {editingFirm && <EditFirmModal firm={editingFirm} onClose={() => setEditingFirm(null)} onSubmit={() => { setEditingFirm(null); fetchFirms(); fetchServiceCenters(); }} />} 
+      {historyFirm && (
+        <TransactionHistoryModal
+          firm={historyFirm}
+          onClose={() => setHistoryFirm(null)}
+        />
+      )}
 
-      {editingFirmAdmin &&
-        <EditFirmAdminModal admin={editingFirmAdmin} onClose={() => setEditingFirmAdmin(null)} onSubmit={() => { setEditingFirmAdmin(null); fetchFirmAdmins(); }} />
-      }
-
+      {editingFirm && <EditFirmModal firm={editingFirm} onClose={() => setEditingFirm(null)} onSubmit={() => { setEditingFirm(null); fetchAllData(); }} />} 
+      
+      {editingFirmAdmin && <EditFirmAdminModal admin={editingFirmAdmin} onClose={() => setEditingFirmAdmin(null)} onSubmit={() => { setEditingFirmAdmin(null); fetchFirmAdmins(); }} />}
+      
       {editingCustomer && <EditCustomerModal customer={editingCustomer} onClose={() => setEditingCustomer(null)} onSubmit={() => { setEditingCustomer(null); fetchCustomers(); }} />}
     </div>
   )

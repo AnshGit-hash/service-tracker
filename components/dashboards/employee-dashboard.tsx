@@ -1,11 +1,10 @@
-// /components/dashboards/employee-dashboard.tsx
-
 "use client"
 
 import { useState, useEffect, useMemo } from "react"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Edit, Search, Eye, Printer, X, Trash2, ShieldAlert, MessageSquare, RefreshCw, Phone, Mail } from "lucide-react" // Added Phone, Mail
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Plus, LogOut, Edit, Search, Eye, Printer, X, Trash2, ShieldAlert, MessageSquare, RefreshCw, Phone, Mail }
+from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Input } from "@/components/ui/input"
@@ -32,48 +31,42 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-// --- (Imports) ADD NEW MODALS ---
 import { CreateContactModal } from "@/components/modals/create-contact-modal"
 import { EditContactModal } from "@/components/modals/edit-contact-modal"
-import { TallyBillingView } from "@/components/tally-billing-view" // <-- IMPORT NEW COMPONENT
+import { TallyBillingView } from "@/components/tally-billing-view"
+import { ServiceRequest, ServiceStatus, FirmDetails } from "@/lib/types" // Imported types
 
-// --- Interfaces ---
 interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
-// --- (Interface) ADD CONTACT INTERFACE ---
 interface Contact { _id: string; name: string; phone: string; email: string; address: string; type: 'customer' | 'dealer'; }
-interface FirmDetails { name: string; address: string; email: string; type: string; phone: string; subscriptionTier: 'basic' | 'advanced'; subscriptionExpiryDate?: string; monthlyRequestCount?: number; }
-type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
-interface StatusUpdate { id: string; status: string; updatedAt: string; updatedBy: string; details: Record<string, any>; editedAt?: string; editedBy?: string; }
-interface ServicedItem { serialNumber: string; problemDescription: string; purchaseDate: string; inWarranty: boolean; serviceCharge: number; status: ServiceStatus; }
-interface ServicedProduct { productId: string; productName: string; modelNo: string; companyId: string; companyName: string; quantity: number; items: ServicedItem[]; }
-interface ServiceRequest {
-  id: string;
-  rmaCode: string;
-  requesterInfo: {
-    _id: string;
-    name?: string;
-    phone?: string;
-    address?: string;
-    email?: string;
-    type: 'customer' | 'dealer';
-  };
-  servicedProducts: ServicedProduct[];
-  status: ServiceStatus;
-  statusUpdates: StatusUpdate[];
-  billImage?: string | null;
-  billReferenceNo?: string | null;
-  createdAt: string;
-  updatedAt: string;
-  createdBy: string;
-  overallServiceCharge?: number;
-  rmaSlipUrl?: string | null;
-  finalChallanUrl?: string | null;
-}
 
-const statusLabels: Record<ServiceStatus, string> = { in_for_service: "In for Service", gone_for_service: "Gone for Service", in_house_repair: "In House Repair", same_day_replacement: "Same Day Replacement", back_from_service: "Back from Service", rejected_for_service: "Rejected for Service", closed: "Closed", };
-const statusColors: Record<ServiceStatus, string> = { in_for_service: "bg-blue-600", gone_for_service: "bg-yellow-600", in_house_repair: "bg-purple-600", same_day_replacement: "bg-green-600", back_from_service: "bg-emerald-600", rejected_for_service: "bg-red-600", closed: "bg-gray-500", };
-const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
+const statusLabels: Record<ServiceStatus, string> = {
+  in_for_service: "In for Service",
+  gone_for_service: "Gone for Service",
+  in_house_repair: "In House Repair",
+  back_from_service: "Back from Service",
+  on_site_scheduled: "On-Site Scheduled",
+  on_site_requires_parts: "On-Site (Needs Parts)",
+  on_site_resolved: "On-Site Resolved",
+  same_day_replacement: "Same Day Replacement",
+  rejected_for_service: "Rejected for Service",
+  closed: "Closed (In-Store)",
+};
+
+const statusColors: Record<ServiceStatus, string> = {
+  in_for_service: "bg-blue-600",
+  gone_for_service: "bg-yellow-600",
+  in_house_repair: "bg-purple-600",
+  back_from_service: "bg-emerald-600",
+  on_site_scheduled: "bg-cyan-600",
+  on_site_requires_parts: "bg-orange-600",
+  on_site_resolved: "bg-green-600",
+  same_day_replacement: "bg-green-600",
+  rejected_for_service: "bg-red-600",
+  closed: "bg-gray-500",
+};
+
+const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement", "on_site_resolved"];
 
 function PrintSelectionModal({ service, onClose }: { service: ServiceRequest; onClose: () => void; }) {
   return (
@@ -109,40 +102,34 @@ export function EmployeeDashboard() {
   const [firmDetails, setFirmDetails] = useState<FirmDetails | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
   const [companies, setCompanies] = useState<Company[]>([]);
-  // --- (State) ADD CONTACTS STATE ---
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>([]);
   const [resendingMessageId, setResendingMessageId] = useState<string | null>(null);
   const [requestSearchTerm, setRequestSearchTerm] = useState("");
   const [productSearchTerm, setProductSearchTerm] = useState("");
   const [companySearchTerm, setCompanySearchTerm] = useState("");
-  // --- (State) ADD CONTACTS SEARCH STATE ---
   const [contactSearchTerm, setContactSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
 
   const [showCreateProduct, setShowCreateProduct] = useState(false);
   const [showCreateCompany, setShowCreateCompany] = useState(false);
-  // --- (State) ADD MODAL STATE FOR CONTACTS ---
   const [showCreateContact, setShowCreateContact] = useState(false);
   const [showCreateRequest, setShowCreateRequest] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [editingCompany, setEditingCompany] = useState<Company | null>(null);
-  // --- (State) ADD EDITING STATE FOR CONTACT ---
   const [editingContact, setEditingContact] = useState<Contact | null>(null);
   const [editingService, setEditingService] = useState<ServiceRequest | null>(null);
   const [viewingService, setViewingService] = useState<ServiceRequest | null>(null);
   const [showStatusGroup, setShowStatusGroup] = useState(false);
   const [selectedStatusGroup, setSelectedStatusGroup] = useState<{ label: string, requests: ServiceRequest[] } | null>(null);
   const [requestToDelete, setRequestToDelete] = useState<ServiceRequest | null>(null);
-
-
   const [printSelectionRequest, setPrintSelectionRequest] = useState<ServiceRequest | null>(null);
 
   useEffect(() => {
     if (user?.firmId) {
       fetchProducts();
       fetchCompanies();
-      fetchContacts(); // --- (Effect) CALL FETCH CONTACTS ---
+      fetchContacts();
       fetchServiceRequests();
       fetchFirmDetails();
     }
@@ -156,14 +143,15 @@ export function EmployeeDashboard() {
         const matchesRma = request.rmaCode?.toLowerCase().includes(lowercasedFilter);
         const matchesPhone = request.requesterInfo?.phone?.toLowerCase().includes(lowercasedFilter);
         const matchesName = request.requesterInfo?.name?.toLowerCase().includes(lowercasedFilter);
-        const matchesModel = request.servicedProducts?.some(p => p.modelNo?.toLowerCase().includes(lowercasedFilter));
+        const matchesModel = request.servicedProducts?.some(p => (p.modelNo || p.model)?.toLowerCase().includes(lowercasedFilter));
         const matchesProductName = request.servicedProducts?.some(p => p.productName?.toLowerCase().includes(lowercasedFilter));
         const matchesSerial = request.servicedProducts?.some(p => p.items?.some(item => item.serialNumber?.toLowerCase().includes(lowercasedFilter)));
         return matchesRma || matchesPhone || matchesModel || matchesSerial || matchesName || matchesProductName;
       });
     }
     if (statusFilter !== "all") {
-      filtered = filtered.filter((request) => request.status === statusFilter);
+      // Cast statusFilter to ServiceStatus to match the type
+      filtered = filtered.filter((request) => request.status === statusFilter as ServiceStatus);
     }
     return filtered;
   }, [serviceRequests, requestSearchTerm, statusFilter]);
@@ -183,7 +171,6 @@ export function EmployeeDashboard() {
     return companies.filter(c => c.name.toLowerCase().includes(lowercasedFilter));
   }, [companies, companySearchTerm]);
 
-  // --- (Memo) ADD FILTERED CONTACTS ---
   const filteredContacts = useMemo(() => {
     if (!contactSearchTerm) return contacts;
     const lowercasedFilter = contactSearchTerm.toLowerCase().trim();
@@ -196,7 +183,6 @@ export function EmployeeDashboard() {
 
   const fetchProducts = async () => { try { const res = await fetch(`/api/firm-admin/products`); if (res.ok) setProducts(await res.json()) } catch (e) { console.error(e) } };
   const fetchCompanies = async () => { try { const res = await fetch(`/api/firm-admin/companies`); if (res.ok) setCompanies(await res.json()) } catch (e) { console.error(e) } };
-  // --- (Fetch) ADD FETCH CONTACTS FUNCTION ---
   const fetchContacts = async () => { try { const res = await fetch(`/api/firm-admin/contacts`); if (res.ok) setContacts(await res.json()) } catch (e) { console.error(e) } };
   const fetchServiceRequests = async () => {
     try {
@@ -217,7 +203,7 @@ export function EmployeeDashboard() {
   };
 
   const handleStatusCardClick = (status: string, label: string) => {
-    const requestsForStatus = serviceRequests.filter(req => req.status === status);
+    const requestsForStatus = serviceRequests.filter(req => req.status === status as ServiceStatus);
     setSelectedStatusGroup({ label, requests: requestsForStatus });
     setShowStatusGroup(true);
   };
@@ -309,7 +295,7 @@ export function EmployeeDashboard() {
       </header>
 
       <main className="px-4 sm:px-6 lg:px-8 py-8">
-        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-4 mb-8">
+        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4 mb-8">
           {Object.entries(statusLabels).map(([status, label]) => {
             const count = serviceRequests.filter((req) => req.status === status).length
             return (
@@ -326,7 +312,6 @@ export function EmployeeDashboard() {
         <Tabs defaultValue="requests" className="space-y-6">
           <TabsList className="bg-gray-800 border-gray-700">
             <TabsTrigger value="requests" className="data-[state=active]:bg-red-600">Service Requests</TabsTrigger>
-            {/* --- (Tabs) ADD CONTACTS TAB --- */}
             <TabsTrigger value="contacts" className="data-[state=active]:bg-red-600">Contacts</TabsTrigger>
             <TabsTrigger value="products" className="data-[state=active]:bg-red-600">Products</TabsTrigger>
             <TabsTrigger value="companies" className="data-[state=active]:bg-red-600">Companies</TabsTrigger>
@@ -369,7 +354,7 @@ export function EmployeeDashboard() {
                   </TableHeader>
                   <TableBody>
                     {filteredRequests.map(req => {
-                      const isLocked = terminalStatuses.includes(req.status);
+                      const isLocked = terminalStatuses.includes(req.status) && !!req.digitalApproval;
                       return (
                         <TableRow key={req.id} className="hover:bg-gray-700/50 border-gray-700">
                           <TableCell className="px-2 py-2 font-medium text-gray-300">{req.rmaCode}</TableCell>
@@ -384,17 +369,17 @@ export function EmployeeDashboard() {
                               variant="outline"
                               className="border-blue-600 text-blue-400 hover:bg-blue-600/20"
                               onClick={() => handleResendMessage(req.id, req.rmaCode)}
-                              disabled={resendingMessageId === req.id || !req.requesterInfo?.phone} // Disable if no phone
+                              disabled={resendingMessageId === req.id || !req.requesterInfo?.phone}
                               title={!req.requesterInfo?.phone ? "No phone number for requester" : "Resend Latest WhatsApp Notification"}
                             >
                               {resendingMessageId === req.id
-                                ? <RefreshCw className="h-4 w-4 animate-spin" /> // Show loading spinner
-                                : <MessageSquare className="h-4 w-4" /> // Show message icon
+                                ? <RefreshCw className="h-4 w-4 animate-spin" />
+                                : <MessageSquare className="h-4 w-4" />
                               }
                             </Button>
                             <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => handlePrintClick(req)} disabled={!req.rmaSlipUrl && !req.finalChallanUrl}><Printer className="h-4 w-4" /></Button>
                             <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setViewingService(req)}><Eye className="h-4 w-4" /></Button>
-                            <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setEditingService(req)} disabled={isLocked}><Edit className="h-4 w-4" /></Button>
+                            <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setEditingService(req)} disabled={isLocked} title={isLocked ? "Digitally approved, cannot be edited" : "Edit Request"}><Edit className="h-4 w-4" /></Button>
                             <Button size="sm" variant="destructive" onClick={() => setRequestToDelete(req)}><Trash2 className="h-4 w-4" /></Button>
                           </TableCell>
                         </TableRow>
@@ -405,8 +390,7 @@ export function EmployeeDashboard() {
               </CardContent>
             </Card>
           </TabsContent>
-          
-          {/* --- (TabContent) ADD CONTACTS TAB CONTENT --- */}
+
           <TabsContent value="contacts" className="space-y-6">
             <div className="flex flex-col md:flex-row justify-between items-center gap-4">
               <h2 className="text-xl font-semibold text-white">Contacts</h2>
@@ -516,11 +500,9 @@ export function EmployeeDashboard() {
             <StockView />
           </TabsContent>
 
-          {/* --- NEW TAB CONTENT --- */}
           <TabsContent value="tally-billing" className="space-y-6">
             <TallyBillingView />
           </TabsContent>
-          {/* --- END NEW TAB CONTENT --- */}
 
         </Tabs>
       </main>
@@ -529,12 +511,10 @@ export function EmployeeDashboard() {
       {printSelectionRequest && <PrintSelectionModal service={printSelectionRequest} onClose={() => setPrintSelectionRequest(null)} />}
       {showCreateProduct && (<CreateProductModal companies={companies} onClose={() => setShowCreateProduct(false)} onSubmit={() => { setShowCreateProduct(false); fetchProducts(); }} />)}
       {showCreateCompany && (<CreateCompanyModal onClose={() => setShowCreateCompany(false)} onSubmit={() => { setShowCreateCompany(false); fetchCompanies(); }} />)}
-      {/* --- (Modals) RENDER CREATE CONTACT MODAL --- */}
       {showCreateContact && (<CreateContactModal onClose={() => setShowCreateContact(false)} onSubmit={() => { setShowCreateContact(false); fetchContacts(); }} />)}
       {showCreateRequest && (<CreateServiceRequestModal onClose={() => setShowCreateRequest(false)} onSubmit={() => { setShowCreateRequest(false); fetchServiceRequests(); }} />)}
       {editingProduct && (<EditProductModal product={editingProduct} companies={companies} onClose={() => setEditingProduct(null)} onSubmit={() => { setEditingProduct(null); fetchProducts(); }} />)}
       {editingCompany && (<EditCompanyModal company={editingCompany} onClose={() => setEditingCompany(null)} onSubmit={() => { setEditingCompany(null); fetchCompanies(); }} />)}
-      {/* --- (Modals) RENDER EDIT CONTACT MODAL --- */}
       {editingContact && (<EditContactModal contact={editingContact} onClose={() => setEditingContact(null)} onSubmit={() => { setEditingContact(null); fetchContacts(); }} />)}
       {editingService && (<EditServiceRequestModal service={editingService as any} onClose={() => setEditingService(null)} onSubmit={() => { setEditingService(null); fetchServiceRequests(); }} />)}
       {viewingService && (

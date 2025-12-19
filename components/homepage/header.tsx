@@ -56,7 +56,7 @@ export function Header() {
                     </nav>
 
                     <div className="hidden md:flex items-center space-x-3">
-                         <Link href="/dashboard">
+                         <Link href="/">
                             <Button variant="ghost" className="text-gray-300 hover:text-white hover:bg-gray-800">
                                 Login
                             </Button>

@@ -5,64 +5,9 @@ import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { X, Eye, Edit, Download } from "lucide-react"
 import * as XLSX from "xlsx";
+import { ServiceRequest, ServiceStatus } from "@/lib/types"; // Import types
 
-// --- Interfaces (Updated) ---
-type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
-const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
-
-interface ServicedItem {
-    serialNumber: string;
-    problemDescription: string;
-    purchaseDate: string;
-    inWarranty: boolean;
-    serviceCharge: number;
-    status: ServiceStatus; // Added the missing status property
-}
-
-interface ServicedProduct {
-    productId: string;
-    productName: string;
-    modelNo: string;
-    companyId: string;
-    companyName: string;
-    quantity: number;
-    items: ServicedItem[];
-}
-
-// --- CHANGE: Updated ServiceRequest interface ---
-interface ServiceRequest {
-    id: string;
-    rmaCode: string;
-    requesterInfo: {
-        _id: string;
-        name?: string;
-        phone?: string;
-        address?: string;
-        email?: string;
-        type: 'customer' | 'dealer';
-    };
-    servicedProducts: ServicedProduct[];
-    status: ServiceStatus;
-    statusUpdates: StatusUpdate[];
-    billImage?: string | null;
-    billReferenceNo?: string | null;
-    createdAt: string;
-    updatedAt: string;
-    createdBy: string;
-    overallServiceCharge?: number;
-    rmaSlipUrl?: string | null;
-    finalChallanUrl?: string | null;
-}
-
-interface StatusUpdate {
-    id: string;
-    status: string;
-    updatedAt: string;
-    updatedBy: string;
-    details: Record<string, any>;
-    editedAt?: string;
-    editedBy?: string;
-}
+const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement", "on_site_resolved"];
 
 interface StatusGroupModalProps {
     statusLabel: string;
@@ -91,12 +36,12 @@ export function StatusGroupModal({ statusLabel, requests, onClose, onViewDetails
                 p.items.map(item => ({
                     "RMA Code": req.rmaCode,
                     "Overall Status": req.status,
-                    "Item Status": item.status, // Added item status to the export
+                    "Item Status": item.status,
                     "Requester Type": req.requesterInfo.type,
                     "Requester Name": req.requesterInfo.name || 'N/A',
                     "Requester Phone": req.requesterInfo.phone || 'N/A',
                     "Product Name": p.productName,
-                    "Model": p.modelNo,
+                    "Model": p.model || p.modelNo || 'N/A',
                     "Serial Number": item.serialNumber,
                     "Problem": item.problemDescription,
                     "Purchase Date": item.purchaseDate ? new Date(item.purchaseDate).toLocaleDateString() : 'N/A',
@@ -171,7 +116,7 @@ export function StatusGroupModal({ statusLabel, requests, onClose, onViewDetails
                             {requests.length > 0 ? (
                                 requests.map((request) => {
                                     const firstProduct = request.servicedProducts?.[0];
-                                    const isLocked = terminalStatuses.includes(request.status);
+                                    const isLocked = terminalStatuses.includes(request.status) && !!request.digitalApproval;
                                     return (
                                         <TableRow key={request.id} className="hover:bg-gray-700/50 border-gray-700">
                                             <TableCell className="font-medium text-gray-300">{request.rmaCode}</TableCell>

@@ -5,6 +5,7 @@ import { createCanvas } from 'canvas';
 import * as Minio from "minio";
 import { ObjectId } from "mongodb";
 import { ServiceRequest } from "@/lib/models/serviceRequest.model";
+import { Transaction } from "@/lib/models/transaction.model"; // Make sure to create this file first
 
 const minioClient = new Minio.Client({
     endPoint: process.env.MINIO_ENDPOINT || '127.0.0.1',
@@ -17,8 +18,8 @@ const minioClient = new Minio.Client({
 const BUCKET_NAME = 'smart-care';
 const MINIO_PUBLIC_URL = process.env.MINIO_PUBLIC_URL || `https://storage.ansh.ltd`;
 
-async function uploadPdfToMinio(buffer: Buffer, type: 'slips' | 'delivery-challans', rmaCode: string): Promise<string> {
-    const objectName = `${type}/${rmaCode}.pdf`;
+async function uploadPdfToMinio(buffer: Buffer, type: 'slips' | 'delivery-challans' | 'receipts', fileName: string): Promise<string> {
+    const objectName = `${type}/${fileName}.pdf`;
     await minioClient.putObject(BUCKET_NAME, objectName, buffer, buffer.length, { 'Content-Type': 'application/pdf' });
     return `${MINIO_PUBLIC_URL}/${BUCKET_NAME}/${objectName}`;
 }
@@ -33,16 +34,6 @@ export async function deletePdfFromMinio(type: 'slips' | 'delivery-challans', rm
         console.error(`Failed to delete file ${type}/${rmaCode}.pdf from MinIO:`, error);
     }
 }
-
-const statusOptions = [
-    { value: "closed", label: "Closed" },
-    { value: "rejected_for_service", label: "Rejected for Service" },
-    { value: "same_day_replacement", label: "Same Day Replacement" },
-    { value: "in_for_service", label: "In for Service" },
-    { value: "gone_for_service", label: "Gone for Service" },
-    { value: "in_house_repair", label: "In House Repair" },
-    { value: "back_from_service", label: "Back from Service" },
-];
 
 export const generateRmaSlip = async (db: any, firmDetails: any, contactDetails: any, serviceRequest: any, creatorName: string) => {
     const doc = new jsPDF();
@@ -262,6 +253,85 @@ export const generateDeliveryChallan = async (db: any, firmDetails: any, contact
 
     const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
     return await uploadPdfToMinio(pdfBuffer, 'delivery-challans', serviceRequest.rmaCode);
+};
+
+export const generateSubscriptionReceipt = async (transaction: Transaction, firmDetails: any, adminName: string) => {
+    const doc = new jsPDF();
+    const pageWidth = doc.internal.pageSize.getWidth();
+    let currentY = 20;
+
+    // Header
+    doc.setFontSize(22);
+    doc.setFont('helvetica', 'bold');
+    doc.text("PAYMENT RECEIPT", pageWidth / 2, currentY, { align: 'center' });
+    currentY += 15;
+
+    // Company Info (Your company)
+    doc.setFontSize(12);
+    doc.setFont('helvetica', 'bold');
+    doc.text("Smart Care Admin", 14, currentY);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.text("Gorakhpur, Uttar Pradesh, India", 14, currentY + 5);
+    // doc.text("GSTIN: XXXXXXXXXX", 14, currentY + 10); 
+    
+    // Receipt Info
+    doc.text(`Receipt #: ${transaction.systemTransactionId}`, pageWidth - 14, currentY, { align: 'right' });
+    doc.text(`Date: ${new Date(transaction.createdAt).toLocaleDateString()}`, pageWidth - 14, currentY + 5, { align: 'right' });
+    
+    currentY += 20;
+    doc.line(14, currentY, pageWidth - 14, currentY);
+    currentY += 10;
+
+    // Bill To
+    doc.setFontSize(12);
+    doc.setFont('helvetica', 'bold');
+    doc.text("Bill To:", 14, currentY);
+    currentY += 7;
+    doc.setFontSize(11);
+    doc.setFont('helvetica', 'normal');
+    doc.text(firmDetails.name, 14, currentY);
+    doc.text(firmDetails.address || '', 14, currentY + 5);
+    doc.text(`Phone: ${firmDetails.phone}`, 14, currentY + 10);
+    
+    currentY += 20;
+
+    // Payment Details Table
+    autoTable(doc, {
+        startY: currentY,
+        head: [['Description', 'Payment Mode', 'Bank Ref (if any)', 'Amount']],
+        body: [[
+            `Subscription Payment (${transaction.durationMonths} Months)`,
+            transaction.paymentMode.toUpperCase().replace('_', ' '),
+            transaction.bankTransactionId || '-',
+            `${transaction.currency} ${transaction.amount.toFixed(2)}`
+        ]],
+        theme: 'grid',
+        headStyles: { fillColor: [41, 41, 41], textColor: [255, 255, 255] },
+        styles: { fontSize: 10, cellPadding: 5 }
+    });
+
+    currentY = (doc as any).lastAutoTable.finalY + 15;
+
+    // Total
+    doc.setFontSize(12);
+    doc.setFont('helvetica', 'bold');
+    doc.text(`Total Amount Paid: ${transaction.currency} ${transaction.amount.toFixed(2)}`, pageWidth - 14, currentY, { align: 'right' });
+
+    currentY += 30;
+
+    // Footer
+    doc.setFontSize(10);
+    doc.setFont('helvetica', 'normal');
+    doc.text(`Received By: ${adminName}`, 14, currentY);
+    doc.line(14, currentY + 2, 80, currentY + 2);
+
+    doc.setFontSize(8);
+    doc.setTextColor(150);
+    doc.text("This is a system generated receipt.", pageWidth / 2, 280, { align: 'center' });
+
+    const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
+    return await uploadPdfToMinio(pdfBuffer, 'receipts', transaction.systemTransactionId);
 };
 
 export async function regeneratePdfsForRequest(

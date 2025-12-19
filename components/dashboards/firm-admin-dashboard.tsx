@@ -1,10 +1,10 @@
-// components/dashboards/firm-admin-dashboard.tsx
 "use client"
 
 import { useState, useEffect, useMemo } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Users, Package, Building2, Edit, Search, Eye, FileText, Printer, Download, X, RefreshCw, Trash2, ShieldAlert, MessageSquare, Phone, Mail }from "lucide-react" // Added Phone, Mail
+import { Plus, LogOut, Users, Package, Building2, Edit, Search, Eye, FileText, Printer, Download, X, RefreshCw, Trash2, ShieldAlert, MessageSquare, Phone, Mail }
+from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Input } from "@/components/ui/input"
@@ -33,57 +33,46 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-// --- (Imports) ADD NEW MODALS ---
 import { CreateContactModal } from "@/components/modals/create-contact-modal"
 import { EditContactModal } from "@/components/modals/edit-contact-modal"
-import { TallyBillingView } from "@/components/tally-billing-view" // <-- IMPORT NEW COMPONENT
+import { TallyBillingView } from "@/components/tally-billing-view"
+import { ServiceRequest, ServiceStatus, FirmDetails } from "@/lib/types" // <-- IMPORTED
 
-
-// --- Interfaces ---
+// Local interfaces only for things NOT in lib/types
 interface Employee { id: string; name: string; email: string; phone: string; role: string; status: "active" | "inactive"; createdAt: string; }
 interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
-// --- (Interface) ADD CONTACT INTERFACE ---
 interface Contact { _id: string; name: string; phone: string; email: string; address: string; type: 'customer' | 'dealer'; }
-interface FirmDetails { name: string; address: string; email: string; type: string; phone: string; subscriptionTier: 'basic' | 'advanced'; subscriptionExpiryDate?: string; monthlyRequestCount?: number; }
-type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
-interface StatusUpdate { id: string; status: string; updatedAt: string; updatedBy: string; details: Record<string, any>; editedAt?: string; editedBy?: string; }
-interface ServicedItem { serialNumber: string; problemDescription: string; purchaseDate: string; inWarranty: boolean; serviceCharge: number; status: ServiceStatus; }
-interface ServicedProduct { productId: string; productName: string; modelNo: string; companyId: string; companyName: string; quantity: number; items: ServicedItem[]; }
-interface ServiceRequest {
-  id: string;
-  rmaCode: string;
-  requesterInfo: {
-    _id: string;
-    name?: string;
-    phone?: string;
-    address?: string;
-    email?: string;
-    type: 'customer' | 'dealer';
-  };
-  servicedProducts: ServicedProduct[];
-  status: ServiceStatus;
-  statusUpdates: StatusUpdate[];
-  billImage?: string | null;
-  billReferenceNo?: string | null;
-  createdAt: string;
-  updatedAt: string;
-  createdBy: string;
-  overallServiceCharge?: number;
-  rmaSlipUrl?: string | null;
-  finalChallanUrl?: string | null;
-}
-interface DeletionLog {
-  id: string;
-  rmaCode: string;
-  requesterName: string;
-  deletedAt: string;
-  deletedBy: string;
-}
+interface Transaction { _id: string; systemTransactionId: string; amount: number; currency: string; paymentMode: string; createdAt: string; receiptUrl?: string; durationMonths: number; }
+interface DeletionLog { id: string; rmaCode: string; requesterName: string; deletedAt: string; deletedBy: string; }
 
-const statusLabels: Record<ServiceStatus, string> = { in_for_service: "In for Service", gone_for_service: "Gone for Service", in_house_repair: "In House Repair", same_day_replacement: "Same Day Replacement", back_from_service: "Back from Service", rejected_for_service: "Rejected for Service", closed: "Closed", };
-const statusColors: Record<ServiceStatus, string> = { in_for_service: "bg-blue-600", gone_for_service: "bg-yellow-600", in_house_repair: "bg-purple-600", same_day_replacement: "bg-green-600", back_from_service: "bg-emerald-600", rejected_for_service: "bg-red-600", closed: "bg-gray-500", };
-const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
+const statusLabels: Record<ServiceStatus, string> = {
+  in_for_service: "In for Service",
+  gone_for_service: "Gone for Service",
+  in_house_repair: "In House Repair",
+  back_from_service: "Back from Service",
+  on_site_scheduled: "On-Site Scheduled",
+  on_site_requires_parts: "On-Site (Needs Parts)",
+  on_site_resolved: "On-Site Resolved",
+  same_day_replacement: "Same Day Replacement",
+  rejected_for_service: "Rejected for Service",
+  closed: "Closed (In-Store)",
+};
+
+const statusColors: Record<ServiceStatus, string> = {
+  in_for_service: "bg-blue-600",
+  gone_for_service: "bg-yellow-600",
+  in_house_repair: "bg-purple-600",
+  back_from_service: "bg-emerald-600",
+  on_site_scheduled: "bg-cyan-600",
+  on_site_requires_parts: "bg-orange-600",
+  on_site_resolved: "bg-green-600",
+  same_day_replacement: "bg-green-600",
+  rejected_for_service: "bg-red-600",
+  closed: "bg-gray-500",
+};
+
+const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement", "on_site_resolved"];
 
 function PrintSelectionModal({ service, onClose }: { service: ServiceRequest; onClose: () => void; }) {
   return (
@@ -113,7 +102,6 @@ function PrintSelectionModal({ service, onClose }: { service: ServiceRequest; on
   );
 }
 
-
 export function FirmAdminDashboard() {
   const { user, logout } = useAuth();
   const { toast } = useToast();
@@ -121,16 +109,14 @@ export function FirmAdminDashboard() {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [companies, setCompanies] = useState<Company[]>([]);
-  // --- (State) ADD CONTACTS STATE ---
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>([]);
   const [deletionLogs, setDeletionLogs] = useState<DeletionLog[]>([]);
-
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
 
   const [requestSearchTerm, setRequestSearchTerm] = useState("");
   const [productSearchTerm, setProductSearchTerm] = useState("");
   const [companySearchTerm, setCompanySearchTerm] = useState("");
-  // --- (State) ADD CONTACTS SEARCH STATE ---
   const [contactSearchTerm, setContactSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
 
@@ -138,31 +124,27 @@ export function FirmAdminDashboard() {
   const [showCreateEmployee, setShowCreateEmployee] = useState(false);
   const [showCreateProduct, setShowCreateProduct] = useState(false);
   const [showCreateCompany, setShowCreateCompany] = useState(false);
-  // --- (State) ADD MODAL STATE FOR CONTACTS ---
   const [showCreateContact, setShowCreateContact] = useState(false);
   const [showCreateRequest, setShowCreateRequest] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [editingCompany, setEditingCompany] = useState<Company | null>(null);
-  // --- (State) ADD EDITING STATE FOR CONTACT ---
   const [editingContact, setEditingContact] = useState<Contact | null>(null);
   const [editingService, setEditingService] = useState<ServiceRequest | null>(null);
   const [viewingService, setViewingService] = useState<ServiceRequest | null>(null);
   const [requestToDelete, setRequestToDelete] = useState<ServiceRequest | null>(null);
-
-
   const [printSelectionRequest, setPrintSelectionRequest] = useState<ServiceRequest | null>(null);
-
 
   useEffect(() => {
     if (user?.firmId) {
       fetchEmployees();
       fetchProducts();
       fetchCompanies();
-      fetchContacts(); // --- (Effect) CALL FETCH CONTACTS ---
+      fetchContacts();
       fetchServiceRequests();
       fetchFirmDetails();
       fetchDeletionLogs();
+      fetchTransactions();
     }
   }, [user]);
 
@@ -174,14 +156,14 @@ export function FirmAdminDashboard() {
         const matchesRma = request.rmaCode?.toLowerCase().includes(lowercasedFilter);
         const matchesPhone = request.requesterInfo?.phone?.toLowerCase().includes(lowercasedFilter);
         const matchesName = request.requesterInfo?.name?.toLowerCase().includes(lowercasedFilter);
-        const matchesModel = request.servicedProducts?.some(p => p.modelNo?.toLowerCase().includes(lowercasedFilter));
+        const matchesModel = request.servicedProducts?.some(p => (p.modelNo || p.model)?.toLowerCase().includes(lowercasedFilter));
         const matchesProductName = request.servicedProducts?.some(p => p.productName?.toLowerCase().includes(lowercasedFilter));
         const matchesSerial = request.servicedProducts?.some(p => p.items?.some(item => item.serialNumber?.toLowerCase().includes(lowercasedFilter)));
         return matchesRma || matchesPhone || matchesModel || matchesSerial || matchesName || matchesProductName;
       });
     }
     if (statusFilter !== "all") {
-      filtered = filtered.filter((request) => request.status === statusFilter);
+      filtered = filtered.filter((request) => request.status === statusFilter as ServiceStatus);
     }
     return filtered;
   }, [serviceRequests, requestSearchTerm, statusFilter]);
@@ -189,10 +171,7 @@ export function FirmAdminDashboard() {
   const filteredProducts = useMemo(() => {
     if (!productSearchTerm) return products;
     const lowercasedFilter = productSearchTerm.toLowerCase().trim();
-    return products.filter(p =>
-      p.name.toLowerCase().includes(lowercasedFilter) ||
-      p.modelNo.toLowerCase().includes(lowercasedFilter)
-    );
+    return products.filter(p => p.name.toLowerCase().includes(lowercasedFilter) || p.modelNo.toLowerCase().includes(lowercasedFilter));
   }, [products, productSearchTerm]);
 
   const filteredCompanies = useMemo(() => {
@@ -201,96 +180,41 @@ export function FirmAdminDashboard() {
     return companies.filter(c => c.name.toLowerCase().includes(lowercasedFilter));
   }, [companies, companySearchTerm]);
 
-  // --- (Memo) ADD FILTERED CONTACTS ---
   const filteredContacts = useMemo(() => {
     if (!contactSearchTerm) return contacts;
     const lowercasedFilter = contactSearchTerm.toLowerCase().trim();
-    return contacts.filter(c =>
-      c.name.toLowerCase().includes(lowercasedFilter) ||
-      c.phone.toLowerCase().includes(lowercasedFilter) ||
-      c.email.toLowerCase().includes(lowercasedFilter)
-    );
+    return contacts.filter(c => c.name.toLowerCase().includes(lowercasedFilter) || c.phone.toLowerCase().includes(lowercasedFilter) || c.email.toLowerCase().includes(lowercasedFilter));
   }, [contacts, contactSearchTerm]);
 
   const fetchEmployees = async () => { try { const res = await fetch(`/api/firm-admin/employees`); if (res.ok) setEmployees(await res.json()) } catch (e) { console.error(e) } };
   const fetchProducts = async () => { try { const res = await fetch(`/api/firm-admin/products`); if (res.ok) setProducts(await res.json()) } catch (e) { console.error(e) } };
   const fetchCompanies = async () => { try { const res = await fetch(`/api/firm-admin/companies`); if (res.ok) setCompanies(await res.json()) } catch (e) { console.error(e) } };
-  // --- (Fetch) ADD FETCH CONTACTS FUNCTION ---
   const fetchContacts = async () => { try { const res = await fetch(`/api/firm-admin/contacts`); if (res.ok) setContacts(await res.json()) } catch (e) { console.error(e) } };
-  const fetchServiceRequests = async () => {
-    try {
-      const res = await fetch(`/api/employee/service-requests`);
-      if (res.ok) {
-        const data: ServiceRequest[] = await res.json();
-        const sortedData = data.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-        setServiceRequests(sortedData);
-      }
-    } catch (e) { console.error(e) }
-  };
-  const fetchFirmDetails = async () => {
-    if (!user?.firmId) return;
-    try {
-      const res = await fetch(`/api/firms/${user.firmId}`);
-      if (res.ok) setFirmDetails(await res.json());
-    } catch (e) { console.error("Failed to fetch firm details", e); }
-  };
-  const fetchDeletionLogs = async () => {
-    try {
-      const res = await fetch('/api/firm-admin/deleted-logs');
-      if (res.ok) setDeletionLogs(await res.json());
-    } catch (e) {
-      console.error("Failed to fetch deletion logs", e);
-    }
-  }
+  const fetchServiceRequests = async () => { try { const res = await fetch(`/api/employee/service-requests`); if (res.ok) { const data: ServiceRequest[] = await res.json(); setServiceRequests(data.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())); } } catch (e) { console.error(e) } };
+  const fetchFirmDetails = async () => { if (!user?.firmId) return; try { const res = await fetch(`/api/firms/${user.firmId}`); if (res.ok) setFirmDetails(await res.json()); } catch (e) { console.error(e) } };
+  const fetchDeletionLogs = async () => { try { const res = await fetch('/api/firm-admin/deleted-logs'); if (res.ok) setDeletionLogs(await res.json()); } catch (e) { console.error(e) } };
+  const fetchTransactions = async () => { try { const res = await fetch("/api/firm-admin/transactions"); if (res.ok) setTransactions(await res.json()); } catch (e) { console.error(e) } };
 
   const handleResendMessage = async (serviceId: string, rmaCode: string) => {
     setResendingMessageId(serviceId);
     try {
-      const response = await fetch(`/api/employee/service-requests/${serviceId}/resend-notification`, {
-        method: 'POST',
-      });
+      const response = await fetch(`/api/employee/service-requests/${serviceId}/resend-notification`, { method: 'POST' });
       const result = await response.json();
-      if (!response.ok) {
-        throw new Error(result.error || `Failed to resend notification for RMA ${rmaCode}.`);
-      }
-      toast({
-        title: "Success",
-        description: `WhatsApp notification for RMA ${rmaCode} has been queued for resending.`,
-      });
+      if (!response.ok) throw new Error(result.error || `Failed to resend notification for RMA ${rmaCode}.`);
+      toast({ title: "Success", description: `WhatsApp notification for RMA ${rmaCode} has been queued for resending.` });
     } catch (error: any) {
-      toast({
-        title: "Error Resending Message",
-        description: error.message,
-        variant: "destructive",
-      });
+      toast({ title: "Error Resending Message", description: error.message, variant: "destructive" });
     } finally {
       setResendingMessageId(null);
     }
   };
+
   const handleExportXlsx = () => {
     const dataToExport = filteredRequests.length > 0 ? filteredRequests : serviceRequests;
-    const rows = dataToExport.flatMap(req =>
-      req.servicedProducts.flatMap(p =>
-        p.items.map(item => ({
-          "RMA Code": req.rmaCode,
-          "Current Status": req.status,
-          "Requester Name": req.requesterInfo.name,
-          "Requester Phone": req.requesterInfo.phone,
-          "Product Name": p.productName,
-          "Model": p.modelNo,
-          "Serial Number": item.serialNumber,
-          "Purchase Date": new Date(item.purchaseDate).toLocaleDateString(),
-          "In Warranty": item.inWarranty ? "Yes" : "No",
-          "Problem Description": item.problemDescription,
-          "Status History": req.statusUpdates.map(u => `${new Date(u.updatedAt).toLocaleString()}: ${u.status} by ${u.updatedBy}`).join("\n"),
-          "Created Date": new Date(req.createdAt).toLocaleString(),
-          "Last Updated": new Date(req.updatedAt).toLocaleString(),
-        }))
-      )
-    );
+    const rows = dataToExport.flatMap(req => req.servicedProducts.flatMap(p => p.items.map(item => ({ "RMA Code": req.rmaCode, "Current Status": req.status, "Requester Name": req.requesterInfo.name, "Requester Phone": req.requesterInfo.phone, "Product Name": p.productName, "Model": p.modelNo || p.model, "Serial Number": item.serialNumber, "Purchase Date": new Date(item.purchaseDate).toLocaleDateString(), "In Warranty": item.inWarranty ? "Yes" : "No", "Problem Description": item.problemDescription, "Status History": req.statusUpdates.map(u => `${new Date(u.updatedAt).toLocaleString()}: ${u.status} by ${u.updatedBy}`).join("\n"), "Created Date": new Date(req.createdAt).toLocaleString(), "Last Updated": new Date(req.updatedAt).toLocaleString() }))));
     const headers = ["RMA Code", "Current Status", "Requester Name", "Requester Phone", "Product Name", "Model", "Serial Number", "Purchase Date", "In Warranty", "Problem Description", "Status History", "Created Date", "Last Updated"];
     const worksheet = XLSX.utils.json_to_sheet(rows, { header: headers });
-    worksheet['!cols'] = [{ wch: 15 }, { wch: 20 }, { wch: 25 }, { wch: 15 }, { wch: 30 }, { wch: 20 }, { wch: 25 }, { wch: 15 }, { wch: 12 }, { wch: 40 }, { wch: 50 }, { wch: 20 }, { wch: 20 },];
+    worksheet['!cols'] = [{ wch: 15 }, { wch: 20 }, { wch: 25 }, { wch: 15 }, { wch: 30 }, { wch: 20 }, { wch: 25 }, { wch: 15 }, { wch: 12 }, { wch: 40 }, { wch: 50 }, { wch: 20 }, { wch: 20 }];
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, "Service Requests");
     XLSX.writeFile(workbook, `service_requests_export_${new Date().toISOString().split('T')[0]}.xlsx`);
@@ -299,66 +223,33 @@ export function FirmAdminDashboard() {
   const handlePrintClick = (request: ServiceRequest) => {
     const hasSlip = !!request.rmaSlipUrl;
     const hasChallan = !!request.finalChallanUrl;
-
-    if (hasSlip && hasChallan) {
-      setPrintSelectionRequest(request);
-    } else if (hasSlip) {
-      window.open(request.rmaSlipUrl!, '_blank');
-    } else if (hasChallan) {
-      window.open(request.finalChallanUrl!, '_blank');
-    }
+    if (hasSlip && hasChallan) setPrintSelectionRequest(request);
+    else if (hasSlip) window.open(request.rmaSlipUrl!, '_blank');
+    else if (hasChallan) window.open(request.finalChallanUrl!, '_blank');
   };
-
 
   const handleDeleteRequest = async () => {
     if (!requestToDelete) return;
     try {
-      const response = await fetch(`/api/firm-admin/service-requests/${requestToDelete.id}`, {
-        method: 'DELETE'
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || "Failed to delete the request.");
-      }
-
-      toast({
-        title: "Success",
-        description: `Service request with RMA code ${requestToDelete.rmaCode} has been deleted.`
-      });
-
-      setRequestToDelete(null);
-      fetchServiceRequests();
-      fetchDeletionLogs();
-
+      const response = await fetch(`/api/firm-admin/service-requests/${requestToDelete.id}`, { method: 'DELETE' });
+      if (!response.ok) { const errorData = await response.json(); throw new Error(errorData.error || "Failed to delete the request."); }
+      toast({ title: "Success", description: `Service request with RMA code ${requestToDelete.rmaCode} has been deleted.` });
+      setRequestToDelete(null); fetchServiceRequests(); fetchDeletionLogs();
     } catch (error: any) {
-      toast({
-        title: "Error",
-        description: error.message,
-        variant: "destructive"
-      });
+      toast({ title: "Error", description: error.message, variant: "destructive" });
     }
   }
 
-  const isEmployeeLimitReached = useMemo(() => {
-    return firmDetails?.subscriptionTier === 'basic' && employees.length >= 1;
-  }, [firmDetails, employees]);
-
+  const isEmployeeLimitReached = useMemo(() => firmDetails?.subscriptionTier === 'basic' && employees.length >= 1, [firmDetails, employees]);
   const requestLimit = firmDetails?.subscriptionTier === 'basic' ? 100 : 200;
-  const isRequestLimitReached = useMemo(() => {
-    return (firmDetails?.monthlyRequestCount ?? 0) >= requestLimit;
-  }, [firmDetails, requestLimit]);
-
+  const isRequestLimitReached = useMemo(() => (firmDetails?.monthlyRequestCount ?? 0) >= requestLimit, [firmDetails, requestLimit]);
 
   return (
     <div className="min-h-screen bg-gray-900">
       <header className="bg-gray-800 shadow-sm border-b border-gray-700">
         <div className=" px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between items-center py-4">
-            <div>
-              <h1 className="text-2xl font-bold text-white">Firm Admin Dashboard</h1>
-              <p className="text-sm text-gray-300">{user?.firmName} - Welcome, {user?.name}</p>
-            </div>
+            <div><h1 className="text-2xl font-bold text-white">Firm Admin Dashboard</h1><p className="text-sm text-gray-300">{user?.firmName} - Welcome, {user?.name}</p></div>
             <Button onClick={logout} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent"><LogOut className="h-4 w-4 mr-2" />Logout</Button>
           </div>
         </div>
@@ -366,13 +257,7 @@ export function FirmAdminDashboard() {
 
       <main className=" px-4 sm:px-6 lg:px-8 py-8">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-          <Card className="bg-gray-800 border-gray-700">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Subscription</CardTitle><FileText className="h-4 w-4 text-red-500" /></CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold text-white capitalize">{firmDetails?.subscriptionTier}</div>
-              {firmDetails?.subscriptionExpiryDate && <p className="text-xs text-gray-400">Expires on {new Date(firmDetails.subscriptionExpiryDate).toLocaleDateString()}</p>}
-            </CardContent>
-          </Card>
+          <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Subscription</CardTitle><FileText className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white capitalize">{firmDetails?.subscriptionTier}</div>{firmDetails?.subscriptionExpiryDate && <p className="text-xs text-gray-400">Expires on {new Date(firmDetails.subscriptionExpiryDate).toLocaleDateString()}</p>}</CardContent></Card>
           <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Employees</CardTitle><Users className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{employees.length} / {firmDetails?.subscriptionTier === 'basic' ? 2 : 5}</div><p className="text-xs text-gray-400">Active employees</p></CardContent></Card>
           <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Service Requests</CardTitle><Package className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{firmDetails?.monthlyRequestCount ?? 0} / {requestLimit}</div><p className="text-xs text-gray-400">This month</p></CardContent></Card>
           <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Companies</CardTitle><Building2 className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{companies.length}</div><p className="text-xs text-gray-400">Partner companies</p></CardContent></Card>
@@ -381,6 +266,7 @@ export function FirmAdminDashboard() {
         <Tabs defaultValue="requests" className="space-y-6">
           <TabsList className="bg-gray-800 border-gray-700">
             <TabsTrigger value="requests" className="data-[state=active]:bg-red-600">Service Requests</TabsTrigger>
+            <TabsTrigger value="billing" className="data-[state=active]:bg-red-600">Billing & History</TabsTrigger>
             <TabsTrigger value="employees" className="data-[state=active]:bg-red-600">Employees</TabsTrigger>
             <TabsTrigger value="contacts" className="data-[state=active]:bg-red-600">Contacts</TabsTrigger>
             <TabsTrigger value="products" className="data-[state=active]:bg-red-600">Products</TabsTrigger>
@@ -393,10 +279,7 @@ export function FirmAdminDashboard() {
           <TabsContent value="requests" className="space-y-6">
             <div className="flex flex-col md:flex-row gap-4">
               <div className="flex-1">
-                <div className="relative">
-                  <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
-                  <Input placeholder="Search by RMA, Name, Phone, Product, Model, Serial..." value={requestSearchTerm} onChange={(e) => setRequestSearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" />
-                </div>
+                <div className="relative"><Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" /><Input placeholder="Search by RMA, Name, Phone, Product, Model, Serial..." value={requestSearchTerm} onChange={(e) => setRequestSearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" /></div>
               </div>
               <div className="flex items-center gap-4">
                 <Select value={statusFilter} onValueChange={setStatusFilter}>
@@ -406,10 +289,7 @@ export function FirmAdminDashboard() {
                     {Object.entries(statusLabels).map(([status, label]) => (<SelectItem key={status} value={status}>{label}</SelectItem>))}
                   </SelectContent>
                 </Select>
-                <Button onClick={handleExportXlsx} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent" disabled={filteredRequests.length === 0}>
-                  <Download className="h-4 w-4 mr-2" />
-                  Export
-                </Button>
+                <Button onClick={handleExportXlsx} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent" disabled={filteredRequests.length === 0}><Download className="h-4 w-4 mr-2" />Export</Button>
                 <Button onClick={() => setShowCreateRequest(true)} className="bg-red-600 hover:bg-red-700" disabled={isRequestLimitReached}><Plus className="h-4 w-4 mr-2" />New Request</Button>
               </div>
             </div>
@@ -428,36 +308,22 @@ export function FirmAdminDashboard() {
                   </TableHeader>
                   <TableBody>
                     {filteredRequests.map(req => {
-                      const needsRegeneration = !req.rmaSlipUrl || (terminalStatuses.includes(req.status) && !req.finalChallanUrl);
+                      const isLocked = terminalStatuses.includes(req.status) && !!req.digitalApproval;
                       return (
                         <TableRow key={req.id} className="hover:bg-gray-700/50 border-gray-700">
                           <TableCell className="font-medium text-gray-300 py-2 px-4 whitespace-nowrap">{req.rmaCode}</TableCell>
                           <TableCell className="text-gray-300 py-2 px-4 whitespace-nowrap">{req.requesterInfo.name}</TableCell>
-                          <TableCell className="text-gray-300 py-2 px-4 whitespace-nowrap truncate max-w-xs">
-                            {req.servicedProducts[0]?.productName}{req.servicedProducts.length > 1 ? ` (+${req.servicedProducts.length - 1})` : ''}
-                          </TableCell>
-                          <TableCell className="py-2 px-4">
-                            <Badge className={`${statusColors[req.status]} text-white whitespace-nowrap`}>{statusLabels[req.status]}</Badge>
-                          </TableCell>
+                          <TableCell className="text-gray-300 py-2 px-4 whitespace-nowrap truncate max-w-xs">{req.servicedProducts[0]?.productName}{req.servicedProducts.length > 1 ? ` (+${req.servicedProducts.length - 1})` : ''}</TableCell>
+                          <TableCell className="py-2 px-4"><Badge className={`${statusColors[req.status]} text-white whitespace-nowrap`}>{statusLabels[req.status]}</Badge></TableCell>
                           <TableCell className="text-gray-300 py-2 px-4 whitespace-nowrap">{new Date(req.createdAt).toLocaleDateString()}</TableCell>
                           <TableCell className="py-2 px-4">
                             <div className="flex items-center justify-end space-x-2">
                               <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => handlePrintClick(req)} disabled={!req.rmaSlipUrl && !req.finalChallanUrl}><Printer className="h-4 w-4" /></Button>
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="border-blue-600 text-blue-400 hover:bg-blue-600/20"
-                                onClick={() => handleResendMessage(req.id, req.rmaCode)}
-                                disabled={resendingMessageId === req.id || !req.requesterInfo?.phone} // Disable if no phone
-                                title={!req.requesterInfo?.phone ? "No phone number for requester" : "Resend Latest WhatsApp Notification"}
-                              >
-                                {resendingMessageId === req.id
-                                  ? <RefreshCw className="h-4 w-4 animate-spin" /> // Show loading spinner
-                                  : <MessageSquare className="h-4 w-4" /> // Show message icon
-                                }
+                              <Button size="sm" variant="outline" className="border-blue-600 text-blue-400 hover:bg-blue-600/20" onClick={() => handleResendMessage(req.id, req.rmaCode)} disabled={resendingMessageId === req.id || !req.requesterInfo?.phone} title={!req.requesterInfo?.phone ? "No phone number for requester" : "Resend Latest WhatsApp Notification"}>
+                                {resendingMessageId === req.id ? <RefreshCw className="h-4 w-4 animate-spin" /> : <MessageSquare className="h-4 w-4" />}
                               </Button>
                               <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setViewingService(req)}><Eye className="h-4 w-4" /></Button>
-                              <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setEditingService(req)}><Edit className="h-4 w-4" /></Button>
+                              <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setEditingService(req)} disabled={isLocked} title={isLocked ? "Digitally approved, cannot be edited" : "Edit Request"}><Edit className="h-4 w-4" /></Button>
                               <Button size="sm" variant="destructive" onClick={() => setRequestToDelete(req)}><Trash2 className="h-4 w-4" /></Button>
                             </div>
                           </TableCell>
@@ -470,61 +336,62 @@ export function FirmAdminDashboard() {
             </Card>
           </TabsContent>
 
+          <TabsContent value="billing" className="space-y-6">
+             <Card className="bg-gray-800 border-gray-700">
+                <CardHeader><CardTitle className="text-white">Transaction History</CardTitle><CardDescription className="text-gray-400">View your subscription payments and receipts.</CardDescription></CardHeader>
+                <CardContent>
+                    <Table>
+                        <TableHeader>
+                            <TableRow className="border-gray-700"><TableHead className="text-white">Date</TableHead><TableHead className="text-white">Transaction ID</TableHead><TableHead className="text-white">Amount</TableHead><TableHead className="text-white">Mode</TableHead><TableHead className="text-white">Duration</TableHead><TableHead className="text-white text-right">Receipt</TableHead></TableRow>
+                        </TableHeader>
+                        <TableBody>
+                            {transactions.map(txn => (
+                                <TableRow key={txn._id} className="border-gray-700">
+                                    <TableCell className="text-gray-300">{new Date(txn.createdAt).toLocaleDateString()}</TableCell>
+                                    <TableCell className="text-gray-300 font-mono text-xs">{txn.systemTransactionId}</TableCell>
+                                    <TableCell className="text-gray-300 font-bold">₹{txn.amount}</TableCell>
+                                    <TableCell className="text-gray-300 capitalize">{txn.paymentMode.replace('_', ' ')}</TableCell>
+                                    <TableCell className="text-gray-300">{txn.durationMonths} Months</TableCell>
+                                    <TableCell className="text-right">
+                                        {txn.receiptUrl ? (
+                                            <Button variant="outline" size="sm" className="border-green-600 text-green-400 hover:bg-green-600/20" onClick={() => window.open(txn.receiptUrl, '_blank')}>
+                                                <Download className="h-4 w-4 mr-2"/> Download
+                                            </Button>
+                                        ) : <span className="text-gray-500 italic">Processing</span>}
+                                    </TableCell>
+                                </TableRow>
+                            ))}
+                            {transactions.length === 0 && <TableRow><TableCell colSpan={6} className="text-center text-gray-500 py-4">No payment history found.</TableCell></TableRow>}
+                        </TableBody>
+                    </Table>
+                </CardContent>
+             </Card>
+          </TabsContent>
+
           <TabsContent value="employees" className="space-y-6">
-            <div className="flex justify-between items-center">
-              <h2 className="text-xl font-semibold text-white">Employees</h2>
-              <Button onClick={() => setShowCreateEmployee(true)} className="bg-red-600 hover:bg-red-700" disabled={isEmployeeLimitReached}><Plus className="h-4 w-4 mr-2" />Add Employee</Button>
-            </div>
+            <div className="flex justify-between items-center"><h2 className="text-xl font-semibold text-white">Employees</h2><Button onClick={() => setShowCreateEmployee(true)} className="bg-red-600 hover:bg-red-700" disabled={isEmployeeLimitReached}><Plus className="h-4 w-4 mr-2" />Add Employee</Button></div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               {employees.map((employee) => (
                 <Card key={employee.id} className="bg-gray-800 border-gray-700 text-white">
                   <CardHeader className="flex flex-row items-start justify-between pb-3">
-                    <div>
-                      <CardTitle className="text-base font-bold">{employee.name}</CardTitle>
-                      <CardDescription className="text-xs text-gray-400 pt-1">{employee.email}</CardDescription>
-                    </div>
-                    <div className="flex items-center gap-x-2 -mt-2 -mr-2">
-                      <Badge variant="outline" className={`text-xs capitalize ${employee.status === "active" ? "border-green-600/50 text-green-400 bg-green-500/10" : "border-gray-600 text-gray-400 bg-gray-500/10"}`}>
-                        {employee.status}
-                      </Badge>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="text-gray-400 hover:text-white hover:bg-gray-700"
-                        onClick={() => setEditingEmployee(employee)}
-                      >
-                        <Edit className="h-4 w-4" />
-                      </Button>
-                    </div>
+                    <div><CardTitle className="text-base font-bold">{employee.name}</CardTitle><CardDescription className="text-xs text-gray-400 pt-1">{employee.email}</CardDescription></div>
+                    <div className="flex items-center gap-x-2 -mt-2 -mr-2"><Badge variant="outline" className={`text-xs capitalize ${employee.status === "active" ? "border-green-600/50 text-green-400 bg-green-500/10" : "border-gray-600 text-gray-400 bg-gray-500/10"}`}>{employee.status}</Badge><Button variant="ghost" size="icon" className="text-gray-400 hover:text-white hover:bg-gray-700" onClick={() => setEditingEmployee(employee)}><Edit className="h-4 w-4" /></Button></div>
                   </CardHeader>
                   <CardContent className="text-sm space-y-3">
-                    <div className="flex justify-between items-center border-t border-gray-700 pt-3">
-                      <span className="text-gray-400">Phone</span>
-                      <span className="font-mono text-white">{employee.phone}</span>
-                    </div>
-                    <div className="flex justify-between items-center">
-                      <span className="text-gray-400">Role</span>
-                      <span className="font-medium">{employee.role}</span>
-                    </div>
-                    <div className="flex justify-between items-center">
-                      <span className="text-gray-400">Joined</span>
-                      <span className="font-medium">{new Date(employee.createdAt).toLocaleDateString()}</span>
-                    </div>
+                    <div className="flex justify-between items-center border-t border-gray-700 pt-3"><span className="text-gray-400">Phone</span><span className="font-mono text-white">{employee.phone}</span></div>
+                    <div className="flex justify-between items-center"><span className="text-gray-400">Role</span><span className="font-medium">{employee.role}</span></div>
+                    <div className="flex justify-between items-center"><span className="text-gray-400">Joined</span><span className="font-medium">{new Date(employee.createdAt).toLocaleDateString()}</span></div>
                   </CardContent>
                 </Card>
               ))}
             </div>
           </TabsContent>
 
-          {/* --- (TabContent) ADD CONTACTS TAB CONTENT --- */}
           <TabsContent value="contacts" className="space-y-6">
             <div className="flex flex-col md:flex-row justify-between items-center gap-4">
               <h2 className="text-xl font-semibold text-white">Contacts</h2>
               <div className="flex w-full md:w-auto items-center gap-4">
-                <div className="relative flex-1">
-                  <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
-                  <Input placeholder="Search by name, phone, or email..." value={contactSearchTerm} onChange={(e) => setContactSearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" />
-                </div>
+                <div className="relative flex-1"><Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" /><Input placeholder="Search by name, phone, or email..." value={contactSearchTerm} onChange={(e) => setContactSearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" /></div>
                 <Button onClick={() => setShowCreateContact(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Contact</Button>
               </div>
             </div>
@@ -532,29 +399,13 @@ export function FirmAdminDashboard() {
               {filteredContacts.map((contact) => (
                 <Card key={contact._id} className="bg-gray-800 border-gray-700 text-white">
                   <CardHeader className="flex flex-row items-start justify-between pb-3">
-                    <div>
-                      <CardTitle className="text-base font-bold">{contact.name}</CardTitle>
-                      <CardDescription className="text-xs text-gray-400 pt-1 capitalize">{contact.type}</CardDescription>
-                    </div>
+                    <div><CardTitle className="text-base font-bold">{contact.name}</CardTitle><CardDescription className="text-xs text-gray-400 pt-1 capitalize">{contact.type}</CardDescription></div>
                     <Button variant="ghost" size="icon" className="text-gray-400 hover:text-white hover:bg-gray-700 -mt-2 -mr-2" onClick={() => setEditingContact(contact)}><Edit className="h-4 w-4" /></Button>
                   </CardHeader>
                   <CardContent className="text-sm space-y-3">
-                    <div className="flex justify-between items-center border-t border-gray-700 pt-3">
-                      <span className="text-gray-400 flex items-center gap-2"><Phone className="h-3 w-3" /> Phone</span>
-                      <span className="font-mono">{contact.phone}</span>
-                    </div>
-                    {contact.email && (
-                      <div className="flex justify-between items-center border-t border-gray-700 pt-3">
-                        <span className="text-gray-400 flex items-center gap-2"><Mail className="h-3 w-3" /> Email</span>
-                        <span className="font-medium truncate">{contact.email}</span>
-                      </div>
-                    )}
-                    {contact.address && (
-                      <div className="border-t border-gray-700 pt-3 space-y-1">
-                        <span className="text-gray-400 text-xs">Address</span>
-                        <p className="font-medium leading-snug">{contact.address}</p>
-                      </div>
-                    )}
+                    <div className="flex justify-between items-center border-t border-gray-700 pt-3"><span className="text-gray-400 flex items-center gap-2"><Phone className="h-3 w-3" /> Phone</span><span className="font-mono">{contact.phone}</span></div>
+                    {contact.email && (<div className="flex justify-between items-center border-t border-gray-700 pt-3"><span className="text-gray-400 flex items-center gap-2"><Mail className="h-3 w-3" /> Email</span><span className="font-medium truncate">{contact.email}</span></div>)}
+                    {contact.address && (<div className="border-t border-gray-700 pt-3 space-y-1"><span className="text-gray-400 text-xs">Address</span><p className="font-medium leading-snug">{contact.address}</p></div>)}
                   </CardContent>
                 </Card>
               ))}
@@ -565,10 +416,7 @@ export function FirmAdminDashboard() {
             <div className="flex flex-col md:flex-row justify-between items-center gap-4">
               <h2 className="text-xl font-semibold text-white">Products</h2>
               <div className="flex w-full md:w-auto items-center gap-4">
-                <div className="relative flex-1">
-                  <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
-                  <Input placeholder="Search by name or model..." value={productSearchTerm} onChange={(e) => setProductSearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" />
-                </div>
+                <div className="relative flex-1"><Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" /><Input placeholder="Search by name or model..." value={productSearchTerm} onChange={(e) => setProductSearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" /></div>
                 <Button onClick={() => setShowCreateProduct(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Product</Button>
               </div>
             </div>
@@ -576,10 +424,7 @@ export function FirmAdminDashboard() {
               {filteredProducts.map((product) => (
                 <Card key={product.id} className="bg-gray-800 border-gray-700 text-white flex flex-col justify-between">
                   <CardHeader className="flex flex-row items-start justify-between pb-3">
-                    <div>
-                      <CardTitle className="text-base font-bold">{product.name}</CardTitle>
-                      <CardDescription className="text-xs text-gray-400 pt-1">{product.modelNo}</CardDescription>
-                    </div>
+                    <div><CardTitle className="text-base font-bold">{product.name}</CardTitle><CardDescription className="text-xs text-gray-400 pt-1">{product.modelNo}</CardDescription></div>
                     <Button variant="ghost" size="icon" className="text-gray-400 hover:text-white hover:bg-gray-700 -mt-2 -mr-2" onClick={() => setEditingProduct(product)}><Edit className="h-4 w-4" /></Button>
                   </CardHeader>
                   <CardContent className="text-sm space-y-3">
@@ -596,10 +441,7 @@ export function FirmAdminDashboard() {
             <div className="flex flex-col md:flex-row justify-between items-center gap-4">
               <h2 className="text-xl font-semibold text-white">Companies</h2>
               <div className="flex w-full md:w-auto items-center gap-4">
-                <div className="relative flex-1">
-                  <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
-                  <Input placeholder="Search by name..." value={companySearchTerm} onChange={(e) => setCompanySearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" />
-                </div>
+                <div className="relative flex-1"><Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" /><Input placeholder="Search by name..." value={companySearchTerm} onChange={(e) => setCompanySearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" /></div>
                 <Button onClick={() => setShowCreateCompany(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Company</Button>
               </div>
             </div>
@@ -607,10 +449,7 @@ export function FirmAdminDashboard() {
               {filteredCompanies.map((company) => (
                 <Card key={company.id} className="bg-gray-800 border-gray-700 text-white">
                   <CardHeader className="flex flex-row items-start justify-between pb-3">
-                    <div>
-                      <CardTitle className="text-base font-bold">{company.name}</CardTitle>
-                      <CardDescription className="text-xs text-gray-400 pt-1">{company.email}</CardDescription>
-                    </div>
+                    <div><CardTitle className="text-base font-bold">{company.name}</CardTitle><CardDescription className="text-xs text-gray-400 pt-1">{company.email}</CardDescription></div>
                     <Button variant="ghost" size="icon" className="text-gray-400 hover:text-white hover:bg-gray-700 -mt-2 -mr-2" onClick={() => setEditingCompany(company)}><Edit className="h-4 w-4" /></Button>
                   </CardHeader>
                   <CardContent className="text-sm space-y-3">
@@ -625,34 +464,20 @@ export function FirmAdminDashboard() {
           <TabsContent value="stock" className="space-y-6">
             <StockView />
           </TabsContent>
-          
-          {/* --- NEW TAB CONTENT --- */}
           <TabsContent value="tally-billing" className="space-y-6">
             <TallyBillingView />
           </TabsContent>
-          {/* --- END NEW TAB CONTENT --- */}
-
           <TabsContent value="deletion-log" className="space-y-6">
             <h2 className="text-xl font-semibold text-white">Deletion Log</h2>
             <Card className="bg-gray-800 border-gray-700">
               <CardContent className="p-0">
                 <Table>
                   <TableHeader>
-                    <TableRow className="hover:bg-gray-700/50 border-gray-700">
-                      <TableHead className="text-white">RMA Code</TableHead>
-                      <TableHead className="text-white">Requester</TableHead>
-                      <TableHead className="text-white">Deleted By</TableHead>
-                      <TableHead className="text-white">Deleted At</TableHead>
-                    </TableRow>
+                    <TableRow className="hover:bg-gray-700/50 border-gray-700"><TableHead className="text-white">RMA Code</TableHead><TableHead className="text-white">Requester</TableHead><TableHead className="text-white">Deleted By</TableHead><TableHead className="text-white">Deleted At</TableHead></TableRow>
                   </TableHeader>
                   <TableBody>
                     {deletionLogs.map(log => (
-                      <TableRow key={log.id} className="hover:bg-gray-700/50 border-gray-700">
-                        <TableCell className="font-medium text-gray-300">{log.rmaCode}</TableCell>
-                        <TableCell className="text-gray-300">{log.requesterName}</TableCell>
-                        <TableCell className="text-gray-300">{log.deletedBy}</TableCell>
-                        <TableCell className="text-gray-300">{new Date(log.deletedAt).toLocaleString()}</TableCell>
-                      </TableRow>
+                      <TableRow key={log.id} className="hover:bg-gray-700/50 border-gray-700"><TableCell className="font-medium text-gray-300">{log.rmaCode}</TableCell><TableCell className="text-gray-300">{log.requesterName}</TableCell><TableCell className="text-gray-300">{log.deletedBy}</TableCell><TableCell className="text-gray-300">{new Date(log.deletedAt).toLocaleString()}</TableCell></TableRow>
                     ))}
                   </TableBody>
                 </Table>
@@ -667,13 +492,11 @@ export function FirmAdminDashboard() {
       {showCreateEmployee && (<CreateEmployeeModal onClose={() => setShowCreateEmployee(false)} onSubmit={() => { setShowCreateEmployee(false); fetchEmployees(); }} />)}
       {showCreateProduct && (<CreateProductModal companies={companies} onClose={() => setShowCreateProduct(false)} onSubmit={() => { setShowCreateProduct(false); fetchProducts(); }} />)}
       {showCreateCompany && (<CreateCompanyModal onClose={() => setShowCreateCompany(false)} onSubmit={() => { setShowCreateCompany(false); fetchCompanies(); }} />)}
-      {/* --- (Modals) RENDER CREATE CONTACT MODAL --- */}
       {showCreateContact && (<CreateContactModal onClose={() => setShowCreateContact(false)} onSubmit={() => { setShowCreateContact(false); fetchContacts(); }} />)}
       {showCreateRequest && (<CreateServiceRequestModal onClose={() => setShowCreateRequest(false)} onSubmit={() => { setShowCreateRequest(false); fetchServiceRequests(); }} />)}
       {editingEmployee && (<EditEmployeeModal employee={editingEmployee} onClose={() => setEditingEmployee(null)} onSubmit={() => { setEditingEmployee(null); fetchEmployees(); }} />)}
       {editingProduct && (<EditProductModal product={editingProduct} companies={companies} onClose={() => setEditingProduct(null)} onSubmit={() => { setEditingProduct(null); fetchProducts(); }} />)}
       {editingCompany && (<EditCompanyModal company={editingCompany} onClose={() => setEditingCompany(null)} onSubmit={() => { setEditingCompany(null); fetchCompanies(); }} />)}
-      {/* --- (Modals) RENDER EDIT CONTACT MODAL --- */}
       {editingContact && (<EditContactModal contact={editingContact} onClose={() => setEditingContact(null)} onSubmit={() => { setEditingContact(null); fetchContacts(); }} />)}
       {editingService && (<EditServiceRequestModal service={editingService as any} onClose={() => setEditingService(null)} onSubmit={() => { setEditingService(null); fetchServiceRequests(); }} />)}
       {viewingService && (
@@ -689,9 +512,7 @@ export function FirmAdminDashboard() {
           <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle className="flex items-center"><ShieldAlert className="h-6 w-6 mr-2 text-red-500" />Are you absolutely sure?</AlertDialogTitle>
-              <AlertDialogDescription>
-                This action cannot be undone. This will permanently delete the service request with RMA code <span className="font-bold">{requestToDelete.rmaCode}</span> and move it to the deletion log.
-              </AlertDialogDescription>
+              <AlertDialogDescription>This action cannot be undone. This will permanently delete the service request with RMA code <span className="font-bold">{requestToDelete.rmaCode}</span> and move it to the deletion log.</AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>Cancel</AlertDialogCancel>

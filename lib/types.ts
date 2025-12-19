@@ -1,8 +1,17 @@
 import { ObjectId } from "mongodb";
-import { ServiceStatus } from "./models/serviceRequest.model";
 
-// This file defines the data structures as they are used on the FRONTEND.
-// These types often represent the data AFTER it has been processed by API aggregation pipelines.
+// 1. Centralized ServiceStatus Definition
+export type ServiceStatus =
+    | "in_for_service"
+    | "gone_for_service"
+    | "in_house_repair"
+    | "back_from_service"
+    | "on_site_scheduled"
+    | "on_site_requires_parts"
+    | "on_site_resolved"
+    | "same_day_replacement"
+    | "rejected_for_service"
+    | "closed";
 
 export interface FirmDetails {
   name: string;
@@ -10,6 +19,9 @@ export interface FirmDetails {
   email: string;
   type: string;
   phone: string;
+  subscriptionTier?: 'basic' | 'advanced';
+  subscriptionExpiryDate?: string;
+  monthlyRequestCount?: number;
 }
 
 export interface RequesterInfo {
@@ -24,16 +36,19 @@ export interface RequesterInfo {
 export interface ServicedItem {
     serialNumber: string;
     problemDescription: string;
-    purchaseDate: string; // Comes as a string to the client
+    purchaseDate: string; 
     inWarranty: boolean;
     serviceCharge: number;
     status: ServiceStatus;
+    serviceCenterStatus?: string;
 }
 
 export interface ServicedProduct {
     productId: string;
     productName: string;
-    model: string;
+    // We allow both model (from DB) and modelNo (from Dashboard logic) to coexist
+    model?: string; 
+    modelNo: string; 
     companyId: string;
     companyName: string;
     quantity: number;
@@ -44,7 +59,7 @@ export interface ServicedProduct {
 export interface StatusUpdate {
     id: string;
     status: ServiceStatus | 'informationUpdated';
-    updatedAt: string; // Comes as a string to the client
+    updatedAt: string;
     updatedBy: string;
     details: Record<string, any>;
     editedAt?: string;
@@ -54,14 +69,31 @@ export interface StatusUpdate {
 export interface ServiceRequest {
     id: string;
     rmaCode: string;
+    
+    // New Fields
+    serviceType: 'in_store' | 'on_site';
+    assignedEmployee?: {
+        name: string;
+        phone: string;
+    };
+    digitalApproval?: {
+        approvedBy: string;
+        otpUsed: string;
+        approvedAt: string;
+    } | null;
+    serviceCenterStatusUpdates?: StatusUpdate[];
+
     requesterInfo: RequesterInfo;
     servicedProducts: ServicedProduct[];
     status: ServiceStatus;
     statusUpdates: StatusUpdate[];
+    
     billImageUrl?: string | null;
+    billImage?: string | null; 
     billReferenceNo?: string | null;
-    createdAt: string; // Comes as a string to the client
-    updatedAt: string; // Comes as a string to the client
+    
+    createdAt: string; 
+    updatedAt: string; 
     createdBy: string;
     overallServiceCharge?: number;
     rmaSlipUrl?: string | null;

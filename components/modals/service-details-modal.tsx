@@ -1,4 +1,3 @@
-// components/modals/service-details-modal.tsx
 "use client"
 import { useState, useMemo, useEffect } from "react"
 import { Button } from "@/components/ui/button"
@@ -6,88 +5,20 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
-// --- MODIFIED: Added Loader2 and AlertTriangle ---
-import { X, Calendar, Phone, MapPin, AlertCircle, FileImage, ZoomIn, ZoomOut, RotateCcw, History, User, FileText, Pencil, Building, Printer, Wrench, Loader2, AlertTriangle } from "lucide-react"
+import { X, Calendar, Phone, MapPin, AlertCircle, FileImage, ZoomIn, ZoomOut, RotateCcw, History, User, FileText, Pencil, Building, Printer, Wrench, Loader2, AlertTriangle, Warehouse, UserCheck } from "lucide-react"
 import { StatusUpdateDetailsModal } from "./status-update-details-modal"
 import { EditStatusUpdateModal } from "./edit-status-update-modal"
 import { useAuth } from "@/components/auth-provider"
 import { useToast } from "@/hooks/use-toast"
-// --- NEW: Import InputOTP components ---
 import {
   InputOTP,
   InputOTPGroup,
   InputOTPSlot,
 } from "@/components/ui/input-otp"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { ServiceRequest, ServiceStatus, ServicedItem, StatusUpdate, FirmDetails } from "@/lib/types" // Import Types
 
-// --- Interfaces ---
-interface FirmDetails {
-  name: string;
-  address: string;
-  email: string;
-  type: string;
-  phone: string;
-}
-
-type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
-
-// --- NEW: Define terminal statuses ---
-const OTP_TERMINAL_STATUSES: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
-
-interface StatusUpdate {
-  id: string;
-  status: string;
-  updatedAt: string;
-  updatedBy: string;
-  details: Record<string, any>;
-  editedAt?: string;
-  editedBy?: string;
-}
-
-interface ServicedItem {
-  serialNumber: string;
-  problemDescription: string;
-  purchaseDate: string;
-  inWarranty: boolean;
-  serviceCharge: number;
-  status: ServiceStatus;
-  serviceCenterStatus?: string; // New optional field
-}
-
-interface ServicedProduct {
-  productId: string;
-  productName: string;
-  modelNo: string;
-  companyId: string;
-  companyName: string;
-  quantity: number;
-  items: ServicedItem[];
-}
-
-interface ServiceRequest {
-  id: string;
-  rmaCode: string;
-  requesterInfo?: { // Make requesterInfo optional to prevent crash
-    _id: string;
-    name?: string;
-    phone?: string;
-    address?: string;
-    email?: string;
-    type: 'customer' | 'dealer';
-  };
-  servicedProducts: ServicedProduct[];
-  status: ServiceStatus;
-  statusUpdates: StatusUpdate[];
-  serviceCenterStatusUpdates?: StatusUpdate[];
-  billImage?: string | null;
-  billReferenceNo?: string | null;
-  createdAt: string;
-  updatedAt: string;
-  createdBy: string;
-  overallServiceCharge?: number;
-  rmaSlipUrl?: string | null;
-  finalChallanUrl?: string | null;
-}
+const OTP_TERMINAL_STATUSES: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement", "on_site_resolved"];
 
 interface ServiceDetailsModalProps {
   service: ServiceRequest
@@ -106,10 +37,13 @@ const statusOptions: { value: ServiceStatus, label: string, color: string }[] = 
   { value: "in_for_service", label: "In for Service", color: "bg-blue-600" },
   { value: "gone_for_service", label: "Gone for Service", color: "bg-yellow-600" },
   { value: "in_house_repair", label: "In House Repair", color: "bg-purple-600" },
-  { value: "same_day_replacement", label: "Same Day Replacement", color: "bg-green-600" },
   { value: "back_from_service", label: "Back from Service", color: "bg-emerald-600" },
+  { value: "on_site_scheduled", label: "On-Site Scheduled", color: "bg-cyan-600" },
+  { value: "on_site_requires_parts", label: "On-Site (Needs Parts)", color: "bg-orange-600" },
+  { value: "on_site_resolved", label: "On-Site Resolved", color: "bg-green-600" },
+  { value: "same_day_replacement", label: "Same Day Replacement", color: "bg-green-600" },
   { value: "rejected_for_service", label: "Rejected for Service", color: "bg-red-600" },
-  { value: "closed", label: "Closed", color: "bg-gray-500" },
+  { value: "closed", label: "Closed (In-Store)", color: "bg-gray-500" },
 ];
 
 const serviceCenterStatusColors: Record<string, string> = {
@@ -119,7 +53,6 @@ const serviceCenterStatusColors: Record<string, string> = {
   ready_for_pickup: "bg-emerald-600",
   rejected: "bg-red-600",
 };
-
 
 const ImageViewer = ({ src, onClose }: { src: string, onClose: () => void }) => {
   const [scale, setScale] = useState(1);
@@ -153,13 +86,11 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
   const [editingStatusUpdate, setEditingStatusUpdate] = useState<StatusUpdate | null>(null);
   const [pendingChanges, setPendingChanges] = useState<PendingChange[]>([]);
   
-  // --- NEW STATE for OTP Flow ---
   const [awaitingOtpFor, setAwaitingOtpFor] = useState<PendingChange[] | null>(null);
   const [otpValue, setOtpValue] = useState("");
   const [isSendingOtp, setIsSendingOtp] = useState(false);
   const [isVerifyingOtp, setIsVerifyingOtp] = useState(false);
   const [otpError, setOtpError] = useState<string | null>(null);
-  // --- END NEW STATE ---
 
   const currentStatusInfo = statusOptions.find((s) => s.value === service.status);
   const companyId = service.servicedProducts?.[0]?.companyId || null;
@@ -185,11 +116,9 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
     }
   };
 
-  // --- MODIFIED: handleBatchUpdate for 2-step OTP flow ---
   const handleBatchUpdate = async () => {
-    setOtpError(null); // Clear previous errors
+    setOtpError(null);
 
-    // --- STEP 2: Verify OTP and submit changes ---
     if (awaitingOtpFor) {
       if (otpValue.length < 6) {
         setOtpError("Please enter the 6-digit OTP.");
@@ -200,20 +129,17 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
         const response = await fetch(`/api/employee/service-requests/${service.id}/batch-status-update`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ updates: awaitingOtpFor, otp: otpValue }) // Send updates and OTP
+          body: JSON.stringify({ updates: awaitingOtpFor, otp: otpValue })
         });
         
         const result = await response.json();
-        if (!response.ok) {
-          throw new Error(result.error || "Failed to update statuses.");
-        }
+        if (!response.ok) throw new Error(result.error || "Failed to update statuses.");
         
         toast({ title: "Success", description: "All status changes have been saved." });
         onStatusUpdate();
-        onClose(); // Close modal on success
-
+        onClose();
       } catch (error: any) {
-        setOtpError(error.message); // Show OTP-related errors
+        setOtpError(error.message);
         toast({ title: "Error", description: error.message, variant: "destructive" });
       } finally {
         setIsVerifyingOtp(false);
@@ -221,18 +147,14 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
       return;
     }
 
-    // --- STEP 1: Check for terminal status and send OTP ---
     if (pendingChanges.length === 0) return;
 
-    const terminalChanges = pendingChanges.filter(change => 
-      OTP_TERMINAL_STATUSES.includes(change.newStatus)
-    );
+    const terminalChanges = pendingChanges.filter(change => OTP_TERMINAL_STATUSES.includes(change.newStatus));
 
-    // If there are terminal changes, send OTP
     if (terminalChanges.length > 0) {
       setIsSendingOtp(true);
       try {
-        const serialNumbers = terminalChanges.map(c => c.serialNumber).sort(); // Get serials for OTP
+        const serialNumbers = terminalChanges.map(c => c.serialNumber).sort();
         const response = await fetch(`/api/employee/service-requests/${service.id}/send-otp`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -240,26 +162,22 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
         });
 
         const result = await response.json();
-        if (!response.ok) {
-          throw new Error(result.error || "Failed to send OTP.");
-        }
+        if (!response.ok) throw new Error(result.error || "Failed to send OTP.");
         
         toast({ title: "OTP Sent", description: "An OTP has been sent to the customer's phone." });
-        setAwaitingOtpFor(pendingChanges); // Set state to show OTP input
-
+        setAwaitingOtpFor(pendingChanges);
       } catch (error: any) {
         toast({ title: "Error Sending OTP", description: error.message, variant: "destructive" });
       } finally {
         setIsSendingOtp(false);
       }
     } else {
-      // No terminal changes, just save as normal
-      setIsSendingOtp(true); // Reuse this loading state
+      setIsSendingOtp(true);
       try {
         const response = await fetch(`/api/employee/service-requests/${service.id}/batch-status-update`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ updates: pendingChanges }) // No OTP needed
+          body: JSON.stringify({ updates: pendingChanges })
         });
         if (!response.ok) {
           const error = await response.json();
@@ -275,7 +193,6 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
       }
     }
   };
-  // --- END MODIFICATION ---
 
   return (
     <>
@@ -291,14 +208,30 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
             </div>
           </CardHeader>
           <CardContent className="space-y-6">
-            <div className="bg-gray-700 p-4 rounded-lg">
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="text-lg font-medium text-white">Overall Status</h3>
-                <Badge className={`${currentStatusInfo?.color} text-white`}>{currentStatusInfo?.label}</Badge>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="bg-gray-700 p-4 rounded-lg">
+                <div className="flex items-center justify-between mb-2">
+                  <h3 className="text-lg font-medium text-white">Overall Status</h3>
+                  <Badge className={`${currentStatusInfo?.color} text-white`}>{currentStatusInfo?.label}</Badge>
+                </div>
+              </div>
+              <div className="bg-gray-700 p-4 rounded-lg">
+                <div className="flex items-center justify-between mb-2">
+                  <h3 className="text-lg font-medium text-white">Service Type</h3>
+                  <Badge className="bg-gray-600 text-white capitalize">
+                    {service.serviceType === 'on_site' ? <Wrench className="h-4 w-4 mr-2" /> : <Warehouse className="h-4 w-4 mr-2" />}
+                    {service.serviceType === 'on_site' ? 'On-Site' : 'In-Store'}
+                  </Badge>
+                </div>
+                {service.serviceType === 'on_site' && service.assignedEmployee && (
+                  <div className="text-sm text-gray-300 border-t border-gray-600 pt-2">
+                    <p>Assigned to: <span className="font-medium">{service.assignedEmployee.name}</span></p>
+                    <p>Engineer Phone: <span className="font-medium">{service.assignedEmployee.phone}</span></p>
+                  </div>
+                )}
               </div>
             </div>
 
-            {/* Safely render Requester Info */}
             {service.requesterInfo && (
               <div>
                 <h3 className="text-lg font-medium text-white mb-4">Requester Information</h3>
@@ -319,7 +252,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
               <div className="space-y-4">
                 {service.servicedProducts.map((product, index) => (
                   <div key={index} className="bg-gray-700/50 p-4 rounded-lg border border-gray-600">
-                    <p className="font-semibold text-white">{product.productName} - {product.modelNo}</p>
+                    <p className="font-semibold text-white">{product.productName} - {product.model || product.modelNo}</p>
                     <p className="text-sm text-gray-400 mb-3">{product.companyName} (Qty: {product.quantity})</p>
 
                     {product.items.map((item, itemIndex) => {
@@ -365,9 +298,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                             <div className="flex-1">
                               <Select
                                 value={displayStatus}
-                                // --- UPDATED: Disable if OTP flow is active ---
                                 disabled={!!awaitingOtpFor}
-                                // --- UPDATED onClick TO INCLUDE productId ---
                                 onValueChange={(value: ServiceStatus) => setShowDetailsModal({ item, newStatus: value, productId: product.productId })}
                               >
                                 <SelectTrigger className="bg-gray-600 border-gray-500 text-white"><SelectValue /></SelectTrigger>
@@ -411,6 +342,10 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                 {sortedStatusUpdates.map((update, index) => {
                   const statusInfo = statusOptions.find(s => s.value === update.status);
                   const isInformationUpdate = update.status === 'informationUpdated';
+                  const isTerminal = ["closed", "on_site_resolved"].includes(update.status);
+                  const approval = service.digitalApproval;
+                  const isApprovedEvent = isTerminal && approval && new Date(approval.approvedAt).getTime() === new Date(update.updatedAt).getTime();
+
                   return (
                     <div key={update.id || index} className="flex items-start gap-4">
                       <div className="flex flex-col items-center">
@@ -428,47 +363,55 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                           </div>
                         </div>
                         <p className="text-sm text-gray-300 mt-1">Updated by: {update.updatedBy}</p>
-                        <div className="text-xs text-gray-400 mt-2 space-y-1">
-                          {update.details.changes && typeof update.details.changes === 'object' ? (
-                            Object.entries(update.details.changes).map(([key, value]: [string, any], i: number) => {
-                              const displayName = value?.name || key.replace(/([A-Z])/g, ' $1').replace(/^./, str => str.toUpperCase());
-                              return (
-                                <p key={i}>
-                                  <strong className="text-gray-300">{displayName}: </strong>
-                                  {value?.from !== undefined ? (
-                                    <>
-                                      <span className="text-red-400 line-through"> {String(value.from)} </span> →
-                                      <span className="text-green-400"> {String(value.to)}</span>
-                                    </>
-                                  ) : (
-                                    <span className="text-gray-300">
-                                      {(Array.isArray(value) ? value : value?.changes || []).join(', ')}
-                                    </span>
-                                  )}
-                                </p>
-                              );
-                            })
-                          ) : (
-                            Object.entries(update.details).map(([key, value]) => {
-                              if (key === 'from' || key === 'to') return null;
-                              // --- UPDATED RENDER LOGIC ---
-                              if (key === 'replacements' && Array.isArray(value)) {
-                                return value.map((rep, i) => (
-                                  <p key={`${key}-${i}`}>
-                                    <strong className="capitalize text-gray-300">Replaced: </strong>
-                                    {rep.oldSerial} → {rep.newSerial}
-                                    {update.details.replacementStockId && 
-                                      <span className="text-green-400"> (from Stock)</span>
-                                    }
+                        
+                        {isApprovedEvent ? (
+                          <div className="mt-2 pt-2 border-t border-gray-600">
+                            <Badge className="bg-green-600 text-white">
+                              <UserCheck className="h-4 w-4 mr-2" />
+                              Digitally Approved by {approval.approvedBy} (OTP: {approval.otpUsed})
+                            </Badge>
+                          </div>
+                        ) : (
+                          <div className="text-xs text-gray-400 mt-2 space-y-1">
+                            {update.details.changes && typeof update.details.changes === 'object' ? (
+                              Object.entries(update.details.changes).map(([key, value]: [string, any], i: number) => {
+                                const displayName = value?.name || key.replace(/([A-Z])/g, ' $1').replace(/^./, str => str.toUpperCase());
+                                return (
+                                  <p key={i}>
+                                    <strong className="text-gray-300">{displayName}: </strong>
+                                    {value?.from !== undefined ? (
+                                      <>
+                                        <span className="text-red-400 line-through"> {String(value.from)} </span> →
+                                        <span className="text-green-400"> {String(value.to)}</span>
+                                      </>
+                                    ) : (
+                                      <span className="text-gray-300">
+                                        {(Array.isArray(value) ? value : value?.changes || []).join(', ')}
+                                      </span>
+                                    )}
                                   </p>
-                                ))
-                              }
-                              if (key === 'replacementStockId') return null; // Don't show this raw ID
-                              // --- END UPDATED RENDER LOGIC ---
-                              return <p key={key}><strong className="capitalize text-gray-300">{key.replace(/([A-Z])/g, ' $1')}:</strong> {String(value)}</p>
-                            })
-                          )}
-                        </div>
+                                );
+                              })
+                            ) : (
+                              Object.entries(update.details).map(([key, value]) => {
+                                if (['from', 'to', 'approvalOtp'].includes(key)) return null;
+                                if (key === 'replacements' && Array.isArray(value)) {
+                                  return value.map((rep, i) => (
+                                    <p key={`${key}-${i}`}>
+                                      <strong className="capitalize text-gray-300">Replaced: </strong>
+                                      {rep.oldSerial} → {rep.newSerial}
+                                      {update.details.replacementStockId && 
+                                        <span className="text-green-400"> (from Stock)</span>
+                                      }
+                                    </p>
+                                  ))
+                                }
+                                if (key === 'replacementStockId') return null;
+                                return <p key={key}><strong className="capitalize text-gray-300">{key.replace(/([A-Z])/g, ' $1')}:</strong> {String(value)}</p>
+                              })
+                            )}
+                          </div>
+                        )}
                         {update.editedBy && update.editedAt && (<p className="text-xs text-yellow-400 mt-2 pt-2 border-t border-gray-600 italic">Edited by {update.editedBy} on {new Date(update.editedAt).toLocaleString()}</p>)}
                       </div>
                     </div>
@@ -511,14 +454,11 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                 </div>
               </>
             )}
-
           </CardContent>
           
-          {/* --- MODIFIED: Conditional Footer for OTP --- */}
           {(pendingChanges.length > 0 || awaitingOtpFor) && (
             <CardContent className="p-4 border-t border-gray-700 bg-gray-800 sticky bottom-0">
               {awaitingOtpFor ? (
-                // --- OTP Input View ---
                 <div className="space-y-4">
                   <Alert variant="default" className="bg-gray-700 border-yellow-500/50">
                     <AlertTriangle className="h-4 w-4 text-yellow-400" />
@@ -567,7 +507,6 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                   </div>
                 </div>
               ) : (
-                // --- Standard Save Changes View ---
                 <div className="flex justify-between items-center">
                   <p className="text-sm font-medium text-white">{pendingChanges.length} pending change(s)</p>
                   <Button onClick={handleBatchUpdate} disabled={isSendingOtp} className="bg-green-600 hover:bg-green-700">
@@ -577,7 +516,6 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
               )}
             </CardContent>
           )}
-          {/* --- END MODIFICATION --- */}
         </Card>
       </div>
       {showImageViewer && service.billImage && (<ImageViewer src={service.billImage} onClose={() => setShowImageViewer(false)} />)}
@@ -586,7 +524,6 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
           serviceId={service.id}
           serialNumber={showDetailsModal.item.serialNumber}
           newStatus={showDetailsModal.newStatus}
-          // --- PASS THE NEW PROP ---
           productId={showDetailsModal.productId}
           onClose={() => setShowDetailsModal(null)}
           companyId={companyId}

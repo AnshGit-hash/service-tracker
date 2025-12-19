@@ -197,7 +197,7 @@ export default function RegisterPage() {
                     </form>
                     <div className="mt-4 text-center text-sm text-gray-400">
                         Already have an account?{" "}
-                        <Link href="/dashboard" className="font-medium text-red-500 hover:underline">
+                        <Link href="/" className="font-medium text-red-500 hover:underline">
                             Log in
                         </Link>
                     </div>

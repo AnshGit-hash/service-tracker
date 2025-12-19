@@ -7,13 +7,15 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { X, Plus, Trash2, Loader2, Package } from "lucide-react"; // Import Package
+import { X, Plus, Trash2, Loader2, Send } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { Combobox } from "@/components/ui/combobox";
 import { Separator } from "@/components/ui/separator";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"; // Import RadioGroup
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"; // Import Select
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 
+// --- UPDATED: Complete ServiceStatus Type ---
 type ServiceStatus =
     | "in_for_service"
     | "gone_for_service"
@@ -21,32 +23,25 @@ type ServiceStatus =
     | "same_day_replacement"
     | "back_from_service"
     | "rejected_for_service"
-    | "closed";
+    | "closed"
+    | "on_site_scheduled"
+    | "on_site_requires_parts"
+    | "on_site_resolved";
 
-interface ServiceRequest {
-    servicedProducts: {
-        productName: string;
-        model: string;
-        items: { serialNumber: string }[];
-    }[];
-}
-
-// --- UPDATED INTERFACE ---
 interface StatusUpdateDetailsModalProps {
     companyId: string | null;
     serviceId: string;
     serialNumber: string;
-    productId: string; // <-- NEW PROP
+    productId: string;
     newStatus: ServiceStatus;
     onClose: () => void;
     onSubmit: (details: Record<string, any>) => void;
 }
 
-// --- NEW TYPE ---
 interface StockOption {
-    value: string; // Stock Item ID
-    label: string; // Serial Number (Product Name)
-    serial: string; // The actual serial number
+    value: string;
+    label: string;
+    serial: string;
 }
 
 const createLabel = (key: string) => {
@@ -58,11 +53,11 @@ const primaryFields: Partial<Record<ServiceStatus, string[]>> = {
     gone_for_service: ['address'],
     in_house_repair: ['engineerName'],
     back_from_service: ['billDetails', 'finalEstimate'],
-    same_day_replacement: ['newSerialNo'], // This is now a fallback
     rejected_for_service: ['reason'],
-    closed: ['handoverNotes'],
+    on_site_requires_parts: ['notes'],
 };
 
+const terminalStatusesForOtp: ServiceStatus[] = ["closed", "on_site_resolved", "same_day_replacement"];
 
 export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, productId, newStatus, onClose, onSubmit }: StatusUpdateDetailsModalProps) {
     const { toast } = useToast();
@@ -76,14 +71,16 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
     const [replacements, setReplacements] = useState<Record<string, string>>({ [serialNumber]: '' });
     const [rejectionReason, setRejectionReason] = useState("");
     const [handoverNotes, setHandoverNotes] = useState("");
-    const [closedAction, setClosedAction] = useState<'repaired' | 'replaced'>('repaired');
-
-    // --- NEW STATE FOR REPLACEMENT STOCK ---
+    
+    const [resolutionAction, setResolutionAction] = useState<'repaired' | 'replaced'>('repaired');
     const [replacementChoice, setReplacementChoice] = useState<'manual' | 'stock'>('manual');
     const [availableStock, setAvailableStock] = useState<StockOption[]>([]);
     const [isLoadingStock, setIsLoadingStock] = useState(false);
     const [selectedStockId, setSelectedStockId] = useState<string>("");
-    // --- END NEW STATE ---
+
+    const [approvalOtp, setApprovalOtp] = useState("");
+    const [otpSent, setOtpSent] = useState(false);
+    const [sendingOtp, setSendingOtp] = useState(false);
 
     useEffect(() => {
         const setupForm = async () => {
@@ -91,20 +88,19 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
             let initialFields: string[] = [];
             let fetchedSuggestions = false;
 
-            // --- NEW: Fetch available stock if status is replacement ---
-            if (newStatus === 'same_day_replacement' || newStatus === 'closed') {
+            const isReplacementStatus = newStatus === 'same_day_replacement' || newStatus === 'closed' || newStatus === 'on_site_resolved';
+            if (isReplacementStatus) {
                 setIsLoadingStock(true);
                 try {
                     const res = await fetch(`/api/firm-admin/replacement-stock?status=available&productId=${productId}`);
                     if (res.ok) {
                         const stockData: any[] = await res.json();
                         const stockOptions = stockData.map(s => ({
-                            value: s.id, // This is the replacementStock item ID
+                            value: s.id,
                             label: `${s.serialNumber} (Added: ${new Date(s.addedAt).toLocaleDateString()})`,
-                            serial: s.serialNumber // The actual serial number
+                            serial: s.serialNumber
                         }));
                         setAvailableStock(stockOptions);
-                        // If stock is available, default to selecting from stock
                         if (stockOptions.length > 0) {
                             setReplacementChoice('stock');
                         }
@@ -116,7 +112,6 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
                     setIsLoadingStock(false);
                 }
             }
-            // --- END NEW ---
 
             if (companyId) {
                 try {
@@ -159,7 +154,7 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
         };
         document.addEventListener('keydown', handleKeyDown);
         return () => document.removeEventListener('keydown', handleKeyDown);
-    }, [companyId, newStatus, onClose, serviceId, toast, productId]); // Added productId
+    }, [companyId, newStatus, onClose, serviceId, toast, productId]);
 
     const totalAmount = useMemo(() => {
         const partsTotal = parts.reduce((sum, part) => sum + (Number(part.cost) || 0), 0);
@@ -175,7 +170,6 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
     const addPartField = () => setParts([...parts, { name: '', cost: '' }]);
     const removePartField = (index: number) => setParts(parts.filter((_, i) => i !== index));
     
-    // This function is now only for manual entry
     const handleManualReplacementChange = (oldSerial: string, newSerial: string) => {
         setReplacements(prev => ({ ...prev, [oldSerial]: newSerial }));
     };
@@ -205,19 +199,45 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
     };
     const removeCustomField = (index: number) => setCustomFields(customFields.filter((_, i) => i !== index));
 
+    const handleSendOtp = async () => {
+        setSendingOtp(true);
+        try {
+            const response = await fetch(`/api/employee/service-requests/${serviceId}/send-approval-otp`, {
+                method: "POST",
+            });
+            const result = await response.json();
+            if (!response.ok) {
+                throw new Error(result.error || "Failed to send OTP.");
+            }
+            toast({ title: "Success", description: "OTP sent to customer's phone." });
+            setOtpSent(true);
+        } catch (error: any) {
+            toast({ title: "Error", description: error.message, variant: "destructive" });
+        } finally {
+            setSendingOtp(false);
+        }
+    };
+
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
 
         let finalDetails: Record<string, any> = { ...details };
 
-        // --- UPDATED SUBMIT LOGIC ---
-        if (newStatus === 'closed') {
+        if (terminalStatusesForOtp.includes(newStatus)) {
+            if (!approvalOtp || approvalOtp.length < 6) {
+                toast({ title: "Validation Error", description: "A 6-digit approval OTP is required.", variant: "destructive" });
+                return;
+            }
+            finalDetails.approvalOtp = approvalOtp;
+        }
+
+        if (newStatus === 'closed' || newStatus === 'on_site_resolved') {
             finalDetails.handoverNotes = handoverNotes;
-            finalDetails.resolution = closedAction; // Add resolution type to details
-            if (closedAction === 'repaired') {
+            finalDetails.resolution = resolutionAction;
+            if (resolutionAction === 'repaired') {
                 finalDetails.partsAndServices = parts.filter(p => p.name && p.cost);
                 finalDetails.totalAmount = totalAmount;
-            } else { // 'replaced'
+            } else {
                 if (replacementChoice === 'stock') {
                     if (!selectedStockId) {
                         toast({ title: "Validation Error", description: "Please select a replacement unit from stock.", variant: "destructive" });
@@ -253,7 +273,6 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
         } else if (newStatus === 'rejected_for_service') {
             finalDetails.reason = rejectionReason;
         }
-        // --- END UPDATED SUBMIT LOGIC ---
 
         customFields.forEach(field => {
             if (field.key) { finalDetails[field.key] = field.value; }
@@ -263,7 +282,6 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
         onClose();
     };
 
-    // --- NEW: Helper function to render replacement UI ---
     const renderReplacementUI = () => {
         return (
             <div className="space-y-4">
@@ -283,7 +301,6 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
                                 <SelectTrigger id="stock-select" className="bg-gray-700 border-gray-600 text-white">
                                     <SelectValue placeholder="Select a replacement unit..." />
                                 </SelectTrigger>
-                                {/* --- THIS IS THE FIX: Added z-[100] --- */}
                                 <SelectContent className="bg-gray-800 border-gray-600 text-white z-[100]">
                                     {availableStock.map(opt => (
                                         <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
@@ -303,7 +320,37 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
             </div>
         );
     };
-    // --- END HELPER ---
+
+    const renderApprovalUI = () => (
+        <div className="space-y-4 pt-4 border-t border-gray-700">
+            <h3 className="text-sm font-medium text-white">Digital Approval (Handover) *</h3>
+            <Button
+                type="button"
+                variant="outline"
+                className="w-full border-blue-500 text-blue-400 hover:bg-blue-900/50 hover:text-blue-300"
+                disabled={sendingOtp || otpSent}
+                onClick={handleSendOtp}
+            >
+                {sendingOtp ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Send className="h-4 w-4 mr-2" />}
+                {otpSent ? "OTP Sent to Customer" : "Send Approval OTP to Customer"}
+            </Button>
+            {otpSent && (
+                <div className="space-y-2 flex flex-col items-center">
+                    <Label htmlFor="otp-input" className="text-white">Enter 6-Digit OTP from Customer</Label>
+                    <InputOTP maxLength={6} value={approvalOtp} onChange={setApprovalOtp}>
+                        <InputOTPGroup>
+                            <InputOTPSlot index={0} />
+                            <InputOTPSlot index={1} />
+                            <InputOTPSlot index={2} />
+                            <InputOTPSlot index={3} />
+                            <InputOTPSlot index={4} />
+                            <InputOTPSlot index={5} />
+                        </InputOTPGroup>
+                    </InputOTP>
+                </div>
+            )}
+        </div>
+    );
 
     const renderFormContent = () => {
         if (initialLoading) {
@@ -312,6 +359,7 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
 
         switch (newStatus) {
             case 'closed':
+            case 'on_site_resolved':
                 return (
                     <div className="space-y-4">
                         <div>
@@ -319,17 +367,17 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
                             <div className="flex gap-2">
                                 <Button
                                     type="button"
-                                    variant={closedAction === 'repaired' ? 'secondary' : 'outline'}
-                                    onClick={() => setClosedAction('repaired')}
-                                    className={`flex-1 ${closedAction === 'repaired' ? 'bg-blue-600 text-white hover:bg-blue-700' : 'text-gray-300 border-gray-600 hover:bg-gray-700'}`}
+                                    variant={resolutionAction === 'repaired' ? 'secondary' : 'outline'}
+                                    onClick={() => setResolutionAction('repaired')}
+                                    className={`flex-1 ${resolutionAction === 'repaired' ? 'bg-blue-600 text-white hover:bg-blue-700' : 'text-gray-300 border-gray-600 hover:bg-gray-700'}`}
                                 >
                                     Repaired
                                 </Button>
                                 <Button
                                     type="button"
-                                    variant={closedAction === 'replaced' ? 'secondary' : 'outline'}
-                                    onClick={() => setClosedAction('replaced')}
-                                    className={`flex-1 ${closedAction === 'replaced' ? 'bg-blue-600 text-white hover:bg-blue-700' : 'text-gray-300 border-gray-600 hover:bg-gray-700'}`}
+                                    variant={resolutionAction === 'replaced' ? 'secondary' : 'outline'}
+                                    onClick={() => setResolutionAction('replaced')}
+                                    className={`flex-1 ${resolutionAction === 'replaced' ? 'bg-blue-600 text-white hover:bg-blue-700' : 'text-gray-300 border-gray-600 hover:bg-gray-700'}`}
                                 >
                                     Replaced
                                 </Button>
@@ -343,7 +391,7 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
                             <Textarea id="handoverNotes" value={handoverNotes} onChange={(e) => setHandoverNotes(e.target.value)} placeholder="e.g., Handed over to customer Ansh Singh." className="bg-gray-700 border-gray-600 text-white" required />
                         </div>
 
-                        {closedAction === 'repaired' && (
+                        {resolutionAction === 'repaired' && (
                             <>
                                 <Separator className="bg-gray-600" />
                                 <Label className="text-white font-semibold">Parts & Service Charges (if any)</Label>
@@ -362,21 +410,35 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
                             </>
                         )}
 
-                        {closedAction === 'replaced' && (
+                        {resolutionAction === 'replaced' && (
                             <>
                                 <Separator className="bg-gray-600" />
                                 {renderReplacementUI()}
                             </>
                         )}
+                        
+                        {renderApprovalUI()}
                     </div>
                 );
             case 'same_day_replacement':
-                return renderReplacementUI(); // Use the new helper function
+                return (
+                    <div className="space-y-4">
+                        {renderReplacementUI()}
+                        {renderApprovalUI()}
+                    </div>
+                );
             case 'rejected_for_service':
                 return (
                     <div>
                         <Label htmlFor="reason" className="text-white">Reason for Rejection *</Label>
                         <Textarea id="reason" value={rejectionReason} onChange={(e) => setRejectionReason(e.target.value)} placeholder="e.g., Liquid damage, physical damage not covered." className="bg-gray-700 border-gray-600 text-white" required />
+                    </div>
+                );
+            case 'on_site_requires_parts':
+                 return (
+                    <div>
+                        <Label htmlFor="notes" className="text-white">Notes *</Label>
+                        <Textarea id="notes" value={details['notes'] || ""} onChange={(e) => handleInputChange('notes', e.target.value)} placeholder="e.g., Motherboard needs replacement, ordering part." className="bg-gray-700 border-gray-600 text-white" required />
                     </div>
                 );
             default:
@@ -449,7 +511,11 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
                         </div>
                         <div className="flex justify-end space-x-4 pt-4">
                             <Button type="button" variant="outline" onClick={onClose} className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">Cancel</Button>
-                            <Button type="submit" disabled={loading || initialLoading} className="bg-red-600 hover:bg-red-700">
+                            <Button
+                                type="submit"
+                                disabled={loading || initialLoading || (terminalStatusesForOtp.includes(newStatus) && (!otpSent || approvalOtp.length < 6))}
+                                className="bg-red-600 hover:bg-red-700"
+                            >
                                 {loading ? "Adding..." : "Add Details"}
                             </Button>
                         </div>
