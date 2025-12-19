@@ -4,6 +4,7 @@ import type React from "react";
 import { createContext, useContext, useState, useEffect } from "react";
 import { jwtDecode } from "jwt-decode";
 
+// --- UPDATED INTERFACE ---
 interface User {
   id: string;
   name: string;
@@ -12,6 +13,9 @@ interface User {
   firmId?: string;
   firmName?: string;
   phone?: string;
+  // Added these two fields to fix the TypeScript errors in the dashboard
+  isGracePeriod?: boolean;
+  gracePeriodEndDate?: string;
 }
 
 // Define the structure for the login function's return value
@@ -19,7 +23,7 @@ interface LoginResult {
   success: boolean;
   action?: 'select_user';
   choices?: any[];
-  error?: string; // <-- ADDED: To hold error messages
+  error?: string;
 }
 
 // Update the login function signature in the context type
@@ -61,7 +65,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const timeout = decoded.exp * 1000 - Date.now();
           timer = setTimeout(() => {
             logout();
-            // Using console.warn instead of alert for better user experience in modern apps
             console.warn("Your session has expired. Please log in again.");
           }, timeout);
         } catch {
@@ -111,10 +114,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       }
       // Case 3: Login failed, API returns an error message
-      return { success: false, error: data.error }; // <-- MODIFIED: Pass the error message
+      return { success: false, error: data.error };
     } catch (error) {
       console.error("Login error:", error);
-      return { success: false, error: "An unknown error occurred." }; // <-- MODIFIED: Pass a fallback error
+      return { success: false, error: "An unknown error occurred." };
     }
   };
 

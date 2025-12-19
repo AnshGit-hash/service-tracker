@@ -24,4 +24,6 @@ export interface DecodedToken {
     firmName: string | null;
     iat: number;
     exp: number;
+    isGracePeriod?: boolean; // <-- NEW FIELD
+    gracePeriodEndDate?: string; // <-- NEW FIELD
 }

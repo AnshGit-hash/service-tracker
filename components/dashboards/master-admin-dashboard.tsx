@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Building2, Users, Wrench, Calendar as CalendarIcon, MessageCircle, CheckCircle, Edit, UserCog, RefreshCw, History } from "lucide-react"
+import { Plus, LogOut, Building2, Users, Wrench, Calendar as CalendarIcon, MessageCircle, CheckCircle, Edit, UserCog, RefreshCw, History, BellRing } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { EditFirmModal } from "@/components/modals/edit-firm-modal"
@@ -142,6 +142,29 @@ export function MasterAdminDashboard() {
       }
   }
 
+  // --- NEW: Function to send payment reminder ---
+  const sendPaymentReminder = async (firmId: string, firmName: string) => {
+      try {
+          const res = await fetch("/api/master-admin/notifications", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ 
+                  firmId, 
+                  message: `Payment Reminder: Your subscription for ${firmName} is expiring or has expired. Please clear your dues to avoid service interruption.`,
+                  type: 'payment_reminder'
+              })
+          });
+
+          if (res.ok) {
+              toast({ title: "Reminder Sent", description: `Payment reminder sent to ${firmName}.` });
+          } else {
+              throw new Error("Failed to send reminder");
+          }
+      } catch (error) {
+          toast({ title: "Error", description: "Could not send reminder.", variant: "destructive" });
+      }
+  }
+
   return (
     <div className="min-h-screen bg-gray-900">
       <header className="bg-gray-800 shadow-sm border-b border-gray-700">
@@ -238,7 +261,11 @@ export function MasterAdminDashboard() {
                      <Button onClick={() => setManagingSubscriptionFirm(firm)} variant="outline" className="flex-1 border-yellow-600 text-yellow-400 hover:bg-yellow-600/20 bg-transparent"><CalendarIcon className="h-4 w-4 mr-2" />Subscription</Button>
                      <Button onClick={() => setEditingFirm(firm)} variant="outline" className="flex-1 border-gray-600 text-white hover:bg-gray-700 bg-transparent"><Edit className="h-4 w-4 mr-2" />Edit</Button> 
                     </div>
-                    <Button onClick={() => setHistoryFirm(firm)} variant="ghost" className="w-full text-gray-400 hover:text-white hover:bg-gray-700"><History className="h-4 w-4 mr-2" />View Transaction History</Button>
+                    <div className="flex gap-2">
+                         <Button onClick={() => setHistoryFirm(firm)} variant="ghost" className="flex-1 text-gray-400 hover:text-white hover:bg-gray-700"><History className="h-4 w-4 mr-2" />History</Button>
+                         {/* NEW: Payment Reminder Button */}
+                         <Button onClick={() => sendPaymentReminder(firm.id, firm.name)} variant="ghost" className="flex-1 text-red-400 hover:text-red-300 hover:bg-red-900/20" title="Send Payment Reminder"><BellRing className="h-4 w-4 mr-2" />Remind</Button>
+                    </div>
                   </div>
                 </Card>
               ))}
@@ -274,7 +301,10 @@ export function MasterAdminDashboard() {
                       </Button>
                       <Button variant="outline" className="flex-1 border-gray-600 text-gray-500 cursor-not-allowed bg-transparent" disabled><Edit className="h-4 w-4 mr-2" />Edit</Button>
                     </div>
-                    <Button onClick={() => setHistoryFirm(sc)} variant="ghost" className="w-full text-gray-400 hover:text-white hover:bg-gray-700"><History className="h-4 w-4 mr-2" />View Transaction History</Button>
+                     <div className="flex gap-2">
+                         <Button onClick={() => setHistoryFirm(sc)} variant="ghost" className="flex-1 text-gray-400 hover:text-white hover:bg-gray-700"><History className="h-4 w-4 mr-2" />History</Button>
+                         <Button onClick={() => sendPaymentReminder(sc.id, sc.name)} variant="ghost" className="flex-1 text-red-400 hover:text-red-300 hover:bg-red-900/20" title="Send Payment Reminder"><BellRing className="h-4 w-4 mr-2" />Remind</Button>
+                    </div>
                   </div>
                 </Card>
               ))}

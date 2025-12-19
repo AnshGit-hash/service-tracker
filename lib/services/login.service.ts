@@ -9,17 +9,36 @@ const isEmail = (identifier: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identi
 
 async function createTokenAndUserPayload(user: any, db: any) {
     let firmName = null;
+    let isGracePeriod = false;
+    let gracePeriodEndDate = null;
+
     if (user.firmId) {
         const firm = await db.collection('firms').findOne({ _id: user.firmId });
         if (firm) {
             firmName = firm.name;
 
-            // Subscription check
-            if (firm.subscriptionExpiryDate && new Date() > new Date(firm.subscriptionExpiryDate)) {
-                await db.collection('firms').updateOne({ _id: firm._id }, { $set: { subscriptionStatus: 'inactive' } });
-                await db.collection('users').updateMany({ firmId: firm._id }, { $set: { status: 'inactive' } });
-                throw new Error('Your subscription has expired. Please contact support.');
+            // --- GRACE PERIOD LOGIC START ---
+            if (firm.subscriptionExpiryDate) {
+                const expiryDate = new Date(firm.subscriptionExpiryDate);
+                const now = new Date();
+                
+                // Grace period is 5 days after expiry
+                const gracePeriodDays = 5;
+                const graceDate = new Date(expiryDate);
+                graceDate.setDate(graceDate.getDate() + gracePeriodDays);
+
+                if (now > graceDate) {
+                    // 1. Strict Block: Grace period is over
+                    await db.collection('firms').updateOne({ _id: firm._id }, { $set: { subscriptionStatus: 'inactive' } });
+                    await db.collection('users').updateMany({ firmId: firm._id }, { $set: { status: 'inactive' } });
+                    throw new Error('Your subscription has expired and the grace period has ended. Please contact support.');
+                } else if (now > expiryDate) {
+                    // 2. Grace Period Active: Allow login but flag it
+                    isGracePeriod = true;
+                    gracePeriodEndDate = graceDate.toISOString();
+                }
             }
+            // --- GRACE PERIOD LOGIC END ---
         }
     }
 
@@ -31,6 +50,8 @@ async function createTokenAndUserPayload(user: any, db: any) {
         role: user.role,
         firmId: user.firmId ? user.firmId.toString() : null,
         firmName: firmName,
+        isGracePeriod: isGracePeriod,     // Inject flag
+        gracePeriodEndDate: gracePeriodEndDate // Inject date
     };
 
     const token = await new SignJWT(tokenPayload)
