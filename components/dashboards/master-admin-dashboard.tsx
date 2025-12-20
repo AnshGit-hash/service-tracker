@@ -3,13 +3,14 @@
 import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Building2, Users, Wrench, Calendar as CalendarIcon, MessageCircle, CheckCircle, Edit, UserCog, RefreshCw, History, BellRing } from "lucide-react"
+import { Plus, LogOut, Building2, Users, Wrench, Calendar as CalendarIcon, MessageCircle, CheckCircle, Edit, UserCog, RefreshCw, History, BellRing, UserPlus } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { EditFirmModal } from "@/components/modals/edit-firm-modal"
 import { EditCustomerModal } from "@/components/modals/edit-customer-modal"
 import { CreateFirmAdminModal } from "@/components/modals/create-firm-admin-modal"
 import { CreateServiceCenterModal } from "@/components/modals/create-service-center-modal"
+import { ApproveRegistrationModal } from "@/components/modals/approve-registration-modal"
 import { Badge } from "@/components/ui/badge"
 import { EditFirmAdminModal } from "../modals/edit-firm-admin-modal"
 import { ManageSubscriptionModal } from "@/components/modals/manage-subscription-modal"
@@ -80,6 +81,11 @@ interface Inquiry {
     status: 'pending' | 'contacted' | 'resolved';
     firmName?: string;
     address?: string;
+    website?: string;
+    adminName?: string;
+    adminEmail?: string;
+    adminPhone?: string;
+    role?: string;
     createdAt: string;
 }
 
@@ -102,6 +108,9 @@ export function MasterAdminDashboard() {
   const [historyFirm, setHistoryFirm] = useState<Firm | ServiceCenter | null>(null)
   const [editingFirmAdmin, setEditingFirmAdmin] = useState<FirmAdmin | null>(null)
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null)
+  
+  // NEW: State for approving inquiry
+  const [approvingInquiry, setApprovingInquiry] = useState<Inquiry | null>(null)
 
   // Loading States
   const [loading, setLoading] = useState(false);
@@ -142,7 +151,6 @@ export function MasterAdminDashboard() {
       }
   }
 
-  // --- NEW: Function to send payment reminder ---
   const sendPaymentReminder = async (firmId: string, firmName: string) => {
       try {
           const res = await fetch("/api/master-admin/notifications", {
@@ -226,6 +234,13 @@ export function MasterAdminDashboard() {
                                     <TableCell className="flex gap-2">
                                         {inq.status !== 'resolved' && (
                                             <>
+                                                {/* NEW: Approve Registration Button */}
+                                                {inq.type === 'registration_request' && (
+                                                    <Button size="icon" variant="ghost" onClick={() => setApprovingInquiry(inq)} title="Approve & Create Account" className="hover:bg-gray-700 text-green-400">
+                                                        <UserPlus className="h-4 w-4"/>
+                                                    </Button>
+                                                )}
+                                                
                                                 <Button size="icon" variant="ghost" onClick={() => updateInquiryStatus(inq._id, 'contacted')} title="Mark Contacted" className="hover:bg-gray-700"><MessageCircle className="h-4 w-4 text-blue-400"/></Button>
                                                 <Button size="icon" variant="ghost" onClick={() => updateInquiryStatus(inq._id, 'resolved')} title="Mark Resolved" className="hover:bg-gray-700"><CheckCircle className="h-4 w-4 text-green-400"/></Button>
                                             </>
@@ -263,7 +278,6 @@ export function MasterAdminDashboard() {
                     </div>
                     <div className="flex gap-2">
                          <Button onClick={() => setHistoryFirm(firm)} variant="ghost" className="flex-1 text-gray-400 hover:text-white hover:bg-gray-700"><History className="h-4 w-4 mr-2" />History</Button>
-                         {/* NEW: Payment Reminder Button */}
                          <Button onClick={() => sendPaymentReminder(firm.id, firm.name)} variant="ghost" className="flex-1 text-red-400 hover:text-red-300 hover:bg-red-900/20" title="Send Payment Reminder"><BellRing className="h-4 w-4 mr-2" />Remind</Button>
                     </div>
                   </div>
@@ -374,6 +388,15 @@ export function MasterAdminDashboard() {
       {showCreateFirmAdmin && <CreateFirmAdminModal onClose={() => setShowCreateFirmAdmin(false)} onSubmit={() => { setShowCreateFirmAdmin(false); fetchAllData(); }} />}
       {showCreateServiceCenter && <CreateServiceCenterModal onClose={() => setShowCreateServiceCenter(false)} onSubmit={() => { setShowCreateServiceCenter(false); fetchAllData(); }} />}
       
+      {/* NEW: Approve Registration Modal */}
+      {approvingInquiry && (
+        <ApproveRegistrationModal 
+            inquiry={approvingInquiry} 
+            onClose={() => setApprovingInquiry(null)} 
+            onSubmit={() => { setApprovingInquiry(null); fetchAllData(); }} 
+        />
+      )}
+
       {managingSubscriptionFirm && (
         <ManageSubscriptionModal
           firm={managingSubscriptionFirm}

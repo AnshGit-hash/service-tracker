@@ -10,14 +10,17 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useToast } from "@/hooks/use-toast";
 import Link from "next/link";
 import { Loader2 } from "lucide-react";
+import { useRouter } from "next/navigation";
 
 export default function RegisterPage() {
     const { toast } = useToast();
+    const router = useRouter();
     const [formData, setFormData] = useState({
         name: "",
         email: "",
         phone: "",
         role: "customer",
+        password: "", // Added password field for direct customer registration
         firmName: "",
         address: "",
         website: "",
@@ -36,43 +39,69 @@ export default function RegisterPage() {
         e.preventDefault();
         setLoading(true);
 
-        const payload: any = {
-            type: 'registration_request',
-            role: formData.role,
-        };
-
-        if (formData.role === 'customer') {
-            payload.name = formData.name;
-            payload.email = formData.email;
-            payload.phone = formData.phone;
-        } else {
-            payload.name = formData.adminName; 
-            payload.email = formData.adminEmail;
-            payload.phone = formData.adminPhone;
-            payload.adminName = formData.adminName;
-            payload.adminEmail = formData.adminEmail;
-            payload.adminPhone = formData.adminPhone;
-            payload.firmName = formData.firmName;
-            payload.address = formData.address;
-            payload.website = formData.website;
-        }
-
         try {
-            const response = await fetch('/api/public/inquiries', {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(payload),
-            });
+            if (formData.role === 'customer') {
+                // --- CUSTOMER FLOW: Direct Registration ---
+                const payload = {
+                    role: 'customer',
+                    name: formData.name,
+                    email: formData.email,
+                    phone: formData.phone,
+                    password: formData.password
+                };
 
-            if (response.ok) {
-                setSubmitted(true);
-                toast({
-                    title: "Request Received",
-                    description: "Your registration request has been submitted.",
-                    className: "bg-green-600 text-white"
+                const response = await fetch('/api/auth/register', {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(payload),
                 });
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    toast({
+                        title: "Registration Successful",
+                        description: "Your account has been created. Redirecting to login...",
+                        className: "bg-green-600 text-white"
+                    });
+                    // Redirect to home/login after short delay
+                    setTimeout(() => router.push('/'), 1500);
+                } else {
+                    throw new Error(data.error || "Registration failed");
+                }
+
             } else {
-                throw new Error("Failed to submit request");
+                // --- PARTNER FLOW: Inquiry Submission ---
+                const payload: any = {
+                    type: 'registration_request',
+                    role: formData.role,
+                    name: formData.adminName, 
+                    email: formData.adminEmail,
+                    phone: formData.adminPhone,
+                    adminName: formData.adminName,
+                    adminEmail: formData.adminEmail,
+                    adminPhone: formData.adminPhone,
+                    firmName: formData.firmName,
+                    address: formData.address,
+                    website: formData.website,
+                };
+
+                const response = await fetch('/api/public/inquiries', {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(payload),
+                });
+
+                if (response.ok) {
+                    setSubmitted(true);
+                    toast({
+                        title: "Request Received",
+                        description: "Your registration request has been submitted.",
+                        className: "bg-green-600 text-white"
+                    });
+                } else {
+                    throw new Error("Failed to submit request");
+                }
             }
         } catch (error: any) {
             toast({
@@ -96,7 +125,7 @@ export default function RegisterPage() {
                         <p className="text-gray-300">
                             Thank you for your interest in SmartCare. We have received your details.
                             <br/><br/>
-                            Our onboarding team will review your request and contact you at <strong>{formData.role === 'customer' ? formData.email : formData.adminEmail}</strong> within 24 hours to complete your registration.
+                            Our onboarding team will review your request and contact you at <strong>{formData.adminEmail}</strong> within 24 hours to complete your registration.
                         </p>
                         <Link href="/">
                             <Button className="w-full bg-red-600 hover:bg-red-700 text-white">Return to Home</Button>
@@ -111,9 +140,13 @@ export default function RegisterPage() {
         <div className="min-h-screen bg-gray-900 text-white flex items-center justify-center p-4">
             <Card className="w-full max-w-md bg-gray-800 border-gray-700">
                 <CardHeader className="text-center">
-                    <CardTitle className="text-2xl text-white">Partner with SmartCare</CardTitle>
+                    <CardTitle className="text-2xl text-white">
+                        {formData.role === 'customer' ? 'Create Customer Account' : 'Partner with SmartCare'}
+                    </CardTitle>
                     <CardDescription className="text-gray-400">
-                        Submit a request to join as a Customer, Firm, or Service Center.
+                        {formData.role === 'customer' 
+                            ? "Register to track your repairs and service requests." 
+                            : "Submit a request to join as a Firm or Service Center."}
                     </CardDescription>
                 </CardHeader>
                 <CardContent>
@@ -188,11 +221,15 @@ export default function RegisterPage() {
                                     <Label htmlFor="phone" className="text-gray-300">Phone Number *</Label>
                                     <Input id="phone" type="tel" value={formData.phone} onChange={(e) => handleInputChange("phone", e.target.value)} className="bg-gray-700 border-gray-600 text-white placeholder:text-gray-400" required />
                                 </div>
+                                <div className="space-y-2">
+                                    <Label htmlFor="password" className="text-gray-300">Password *</Label>
+                                    <Input id="password" type="password" value={formData.password} onChange={(e) => handleInputChange("password", e.target.value)} className="bg-gray-700 border-gray-600 text-white placeholder:text-gray-400" required />
+                                </div>
                             </>
                         )}
 
                         <Button type="submit" disabled={loading} className="w-full bg-red-600 hover:bg-red-700 text-white mt-2">
-                            {loading ? <><Loader2 className="mr-2 h-4 w-4 animate-spin"/> Submitting...</> : "Request Registration"}
+                            {loading ? <><Loader2 className="mr-2 h-4 w-4 animate-spin"/> Submitting...</> : (formData.role === 'customer' ? "Register" : "Request Registration")}
                         </Button>
                     </form>
                     <div className="mt-4 text-center text-sm text-gray-400">
