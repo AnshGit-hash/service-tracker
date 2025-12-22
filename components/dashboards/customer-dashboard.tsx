@@ -5,8 +5,9 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { useAuth } from "@/components/auth-provider"
-import { LogOut, Search, FileText, PackageCheck, Wrench, Truck, CircleCheck, CircleX } from "lucide-react"
+import { LogOut, Search, FileText, PackageCheck, Wrench, Truck, CircleCheck, CircleX, Plus, QrCode } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
+import { CreatePreServiceRequestModal } from "@/components/modals/create-pre-service-request-modal"
 
 // --- Updated Interfaces ---
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
@@ -38,6 +39,14 @@ interface ServiceRequest {
     };
 }
 
+interface PreServiceRequest {
+    preRmaCode: string;
+    createdAt: string;
+    firmName: string;
+    productCount: number;
+    firstProduct: string;
+}
+
 // Status Tracker Configuration
 const statusSteps: { status: ServiceStatus; label: string; icon: React.ElementType }[] = [
     { status: 'in_for_service', label: 'Request Received', icon: FileText },
@@ -55,37 +64,39 @@ export function CustomerDashboard() {
     const { user, logout } = useAuth()
     const { toast } = useToast()
     const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>([])
+    const [preRequests, setPreRequests] = useState<PreServiceRequest[]>([])
     const [filteredRequests, setFilteredRequests] = useState<ServiceRequest[]>([])
     const [searchTerm, setSearchTerm] = useState("")
     const [loading, setLoading] = useState(true)
+    const [isPreRmaModalOpen, setIsPreRmaModalOpen] = useState(false)
 
-    useEffect(() => {
-        const fetchRequests = async (phone: string) => {
-            setLoading(true);
-            try {
-                const response = await fetch(`/api/public/service-requests?phone=${phone}`);
-                if (response.ok) {
-                    const data = await response.json();
-                    setServiceRequests(data);
-                    if (data.length === 0) {
-                        toast({ title: "No requests found", description: "We couldn't find any service requests for your phone number." });
-                    }
-                } else {
-                    throw new Error("Failed to fetch service requests.");
-                }
-            } catch (error) {
-                toast({ title: "Error", description: "An error occurred while fetching your requests.", variant: "destructive" });
-            } finally {
-                setLoading(false);
+    const fetchData = async () => {
+        if (!user?.phone) return;
+        setLoading(true);
+        try {
+            // Fetch Real Requests
+            const requestsRes = await fetch(`/api/public/service-requests?phone=${user.phone}`);
+            if (requestsRes.ok) {
+                const data = await requestsRes.json();
+                setServiceRequests(data);
             }
-        };
 
-        if (user?.phone) {
-            fetchRequests(user.phone);
-        } else {
+            // Fetch Pre-Service Requests (New)
+            const preRequestsRes = await fetch('/api/customer/pre-service-requests');
+            if (preRequestsRes.ok) {
+                setPreRequests(await preRequestsRes.json());
+            }
+
+        } catch (error) {
+            toast({ title: "Error", description: "An error occurred while fetching your data.", variant: "destructive" });
+        } finally {
             setLoading(false);
         }
-    }, [user, toast]);
+    };
+
+    useEffect(() => {
+        fetchData();
+    }, [user]);
 
     useEffect(() => {
         let filtered = serviceRequests;
@@ -136,56 +147,101 @@ export function CustomerDashboard() {
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                     <div className="flex justify-between items-center py-4">
                         <div>
-                            <h1 className="text-2xl font-bold text-white">My Service Requests</h1>
+                            <h1 className="text-2xl font-bold text-white">My Service Dashboard</h1>
                             <p className="text-sm text-gray-300">Welcome, {user?.name}</p>
                         </div>
-                        {user && (
+                        <div className="flex items-center gap-4">
+                            <Button onClick={() => setIsPreRmaModalOpen(true)} className="bg-red-600 hover:bg-red-700 text-white">
+                                <Plus className="h-4 w-4 mr-2" /> Start New Request
+                            </Button>
                             <Button onClick={logout} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent"><LogOut className="h-4 w-4 mr-2" />Logout</Button>
-                        )}
+                        </div>
                     </div>
                 </div>
             </header>
 
-            <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-                {loading ? (
-                    <div className="text-center text-gray-400">Loading your service requests...</div>
-                ) : (
-                    <div className="space-y-6">
-                        <div className="relative">
-                            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
-                            <Input placeholder="Filter by RMA code or product name..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" />
+            <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+                {/* Active Pre-Requests Section */}
+                {preRequests.length > 0 && (
+                    <section>
+                        <h2 className="text-xl font-semibold mb-4 text-gray-300 flex items-center">
+                            <QrCode className="mr-2 h-5 w-5 text-yellow-500" />
+                            Pending Check-Ins (Pre-RMA)
+                        </h2>
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                            {preRequests.map(pre => (
+                                <Card key={pre.preRmaCode} className="bg-gray-800 border-yellow-500/50 border shadow-lg relative overflow-hidden">
+                                    <div className="absolute top-0 right-0 bg-yellow-500 text-black text-xs px-2 py-1 font-bold rounded-bl">EXPIRES IN 5 DAYS</div>
+                                    <CardHeader className="pb-2">
+                                        <CardTitle className="text-2xl font-mono text-yellow-400 tracking-wider">{pre.preRmaCode}</CardTitle>
+                                        <CardDescription className="text-gray-400">Show this code at the center</CardDescription>
+                                    </CardHeader>
+                                    <CardContent>
+                                        <p className="text-sm text-gray-300 mb-1"><strong>To:</strong> {pre.firmName}</p>
+                                        <p className="text-sm text-gray-400"><strong>Items:</strong> {pre.productCount} ({pre.firstProduct}...) </p>
+                                        <p className="text-xs text-gray-500 mt-2">Created: {new Date(pre.createdAt).toLocaleDateString()}</p>
+                                    </CardContent>
+                                </Card>
+                            ))}
                         </div>
-
-                        {filteredRequests.length > 0 ? filteredRequests.map(req => (
-                            <Card key={req.id} className="bg-gray-800 border-gray-700">
-                                <CardHeader>
-                                    <div className="flex justify-between items-start">
-                                        <div>
-                                            <CardTitle className="text-white">RMA: {req.rmaCode}</CardTitle>
-                                            <CardDescription className="text-gray-400">
-                                                Product: {req.servicedProducts[0]?.productName} {req.servicedProducts.length > 1 ? `(+${req.servicedProducts.length - 1} more)` : ''}
-                                            </CardDescription>
-                                            <CardDescription className="text-xs text-gray-500 mt-1">
-                                                Service Center: {req.firmInfo?.name}
-                                            </CardDescription>
-                                        </div>
-                                        <p className="text-xs text-gray-500">Requested on: {new Date(req.createdAt).toLocaleDateString()}</p>
-                                    </div>
-                                </CardHeader>
-                                <CardContent>
-                                    <StatusTracker currentStatus={req.status} />
-                                </CardContent>
-                            </Card>
-                        )) : (
-                            <div className="text-center py-12">
-                                <FileText className="mx-auto h-12 w-12 text-gray-500" />
-                                <h3 className="mt-2 text-lg font-medium text-white">No Service Requests Found</h3>
-                                <p className="mt-1 text-sm text-gray-400">You do not have any active or past service requests.</p>
-                            </div>
-                        )}
-                    </div>
+                    </section>
                 )}
+
+                {/* Main Service Requests Section */}
+                <section>
+                    <div className="flex justify-between items-center mb-4">
+                        <h2 className="text-xl font-semibold text-gray-300">Active Service Requests</h2>
+                        <div className="relative w-64">
+                            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
+                            <Input placeholder="Search RMA..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white h-9" />
+                        </div>
+                    </div>
+                
+                    {loading ? (
+                        <div className="text-center text-gray-400 py-12">Loading requests...</div>
+                    ) : (
+                        <div className="space-y-6">
+                            {filteredRequests.length > 0 ? filteredRequests.map(req => (
+                                <Card key={req.id} className="bg-gray-800 border-gray-700">
+                                    <CardHeader>
+                                        <div className="flex justify-between items-start">
+                                            <div>
+                                                <CardTitle className="text-white">RMA: {req.rmaCode}</CardTitle>
+                                                <CardDescription className="text-gray-400">
+                                                    Product: {req.servicedProducts[0]?.productName} {req.servicedProducts.length > 1 ? `(+${req.servicedProducts.length - 1} more)` : ''}
+                                                </CardDescription>
+                                                <CardDescription className="text-xs text-gray-500 mt-1">
+                                                    Service Center: {req.firmInfo?.name}
+                                                </CardDescription>
+                                            </div>
+                                            <p className="text-xs text-gray-500">Requested on: {new Date(req.createdAt).toLocaleDateString()}</p>
+                                        </div>
+                                    </CardHeader>
+                                    <CardContent>
+                                        <StatusTracker currentStatus={req.status} />
+                                    </CardContent>
+                                </Card>
+                            )) : (
+                                <div className="text-center py-12 border border-dashed border-gray-700 rounded-lg">
+                                    <FileText className="mx-auto h-12 w-12 text-gray-600" />
+                                    <h3 className="mt-2 text-lg font-medium text-white">No Active Requests</h3>
+                                    <p className="mt-1 text-sm text-gray-400">You do not have any ongoing service requests.</p>
+                                </div>
+                            )}
+                        </div>
+                    )}
+                </section>
             </main>
+
+            {isPreRmaModalOpen && (
+                <CreatePreServiceRequestModal 
+                    onClose={() => setIsPreRmaModalOpen(false)} 
+                    onSuccess={() => {
+                        setIsPreRmaModalOpen(false);
+                        fetchData(); // Refresh list
+                    }} 
+                />
+            )}
         </div>
     )
 }

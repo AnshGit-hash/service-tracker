@@ -6,15 +6,15 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Trash2, Edit, Save, XCircle } from "lucide-react";
 
-// --- Interfaces (Updated) ---
+// --- Interfaces ---
 interface ServicedItem {
     serialNumber: string;
     problemDescription: string;
     purchaseDate: string;
     inWarranty: boolean;
-    // --- CHANGE: serviceCharge is now per item ---
     serviceCharge: number;
 }
 
@@ -30,13 +30,19 @@ interface ServicedProduct {
     baseServiceCharge: number;
 }
 
+interface Company {
+    id: string;
+    name: string;
+}
+
 interface ServicedProductCardProps {
     product: ServicedProduct;
+    allCompanies: Company[]; // <-- NEW PROP
     onUpdate: (clientId: string, updatedProduct: ServicedProduct) => void;
     onRemove: (clientId: string) => void;
 }
 
-export function ServicedProductCard({ product, onUpdate, onRemove }: ServicedProductCardProps) {
+export function ServicedProductCard({ product, allCompanies, onUpdate, onRemove }: ServicedProductCardProps) {
     const [isEditing, setIsEditing] = useState(false);
     const [editState, setEditState] = useState(product);
 
@@ -52,7 +58,7 @@ export function ServicedProductCard({ product, onUpdate, onRemove }: ServicedPro
                 problemDescription: '',
                 purchaseDate: '',
                 inWarranty: true,
-                serviceCharge: 0 // Default charge is 0
+                serviceCharge: 0
             });
             newItems.push(...blankItems);
         } else if (newQuantity < oldQuantity) {
@@ -65,13 +71,23 @@ export function ServicedProductCard({ product, onUpdate, onRemove }: ServicedPro
         const newItems = [...editState.items];
         const updatedItem = { ...newItems[index], [field]: value };
 
-        // --- CHANGE: Update service charge based on warranty status ---
         if (field === 'inWarranty') {
             updatedItem.serviceCharge = !value ? editState.baseServiceCharge : 0;
         }
 
         newItems[index] = updatedItem;
         setEditState(prev => ({ ...prev, items: newItems }));
+    };
+
+    const handleCompanyChange = (companyId: string) => {
+        const selectedCompany = allCompanies.find(c => c.id === companyId);
+        if (selectedCompany) {
+            setEditState(prev => ({
+                ...prev,
+                companyId: selectedCompany.id,
+                companyName: selectedCompany.name
+            }));
+        }
     };
 
     const handleSave = () => {
@@ -99,7 +115,6 @@ export function ServicedProductCard({ product, onUpdate, onRemove }: ServicedPro
                                     <p><span className="font-medium text-gray-200">Problem:</span> {item.problemDescription || 'No description'}</p>
                                     <p>
                                         <span className="font-medium text-gray-200">Purchased:</span> {item.purchaseDate || 'N/A'} (<span className={item.inWarranty ? 'text-green-400' : 'text-yellow-400'}>{item.inWarranty ? 'In Warranty' : 'Out of Warranty'}</span>)
-                                        {/* --- CHANGE: Display service charge per item --- */}
                                         {item.serviceCharge > 0 && (
                                             <span className="text-yellow-400 ml-2">(Charge: ₹{item.serviceCharge})</span>
                                         )}
@@ -119,16 +134,36 @@ export function ServicedProductCard({ product, onUpdate, onRemove }: ServicedPro
 
     return (
         <div className="bg-gray-700/80 p-4 rounded-lg border border-red-500 space-y-4">
-            <div>
-                <p className="font-semibold text-white">{product.productName} - {product.modelNo}</p>
-                <p className="text-sm text-gray-400">{product.companyName}</p>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Product Name & Model (Read-Only for now, or you can make them editable if needed) */}
+                <div>
+                     <Label className="text-white text-xs">Product Details</Label>
+                     <p className="font-semibold text-white mt-1">{product.productName} - {product.modelNo}</p>
+                </div>
+                
+                {/* NEW: Editable Company Selection */}
                 <div className="space-y-2">
-                    <Label className="text-white text-xs">Quantity *</Label>
-                    <Input type="number" min="1" value={editState.quantity} onChange={(e) => handleQuantityChange(Number(e.target.value))} className="bg-gray-800 border-gray-600 text-white" required />
+                    <Label className="text-white text-xs">Company *</Label>
+                    <Select value={editState.companyId} onValueChange={handleCompanyChange}>
+                        <SelectTrigger className="bg-gray-800 border-gray-600 text-white h-9">
+                            <SelectValue placeholder="Select Company" />
+                        </SelectTrigger>
+                        <SelectContent className="bg-gray-700 border-gray-600 text-white">
+                            {allCompanies.map((company) => (
+                                <SelectItem key={company.id} value={company.id}>
+                                    {company.name}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
                 </div>
             </div>
+
+            <div className="space-y-2">
+                <Label className="text-white text-xs">Quantity *</Label>
+                <Input type="number" min="1" value={editState.quantity} onChange={(e) => handleQuantityChange(Number(e.target.value))} className="bg-gray-800 border-gray-600 text-white w-24" required />
+            </div>
+
             <div className="space-y-3">
                 <Label className="text-white text-xs">Item Details *</Label>
                 {editState.items.map((item, index) => (

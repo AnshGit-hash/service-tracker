@@ -5,6 +5,7 @@ import { type ServiceRequest, type ServiceStatus, type StatusUpdate, type Servic
 import { generateRmaSlip, generateDeliveryChallan, regeneratePdfsForRequest, deletePdfFromMinio } from "@/lib/pdf-utils";
 import { sendWhatsAppMessage } from "@/lib/whatsapp-utils";
 import { markReplacementStockAsUsed } from "./replacementStock.service";
+import { deletePreServiceRequest } from "./preServiceRequest.service"; // <-- NEW IMPORT
 
 const OTP_TERMINAL_STATUSES: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
 
@@ -52,7 +53,8 @@ export async function createServiceRequest(
     userId: string
 ): Promise<ServiceRequest> {
     const { db } = await connectToDatabase();
-    const { contactId, servicedProducts, billReferenceNo, billImageUrl, overallServiceCharge } = requestData;
+    // Destructure preRmaCode from requestData (optional field)
+    const { contactId, servicedProducts, billReferenceNo, billImageUrl, overallServiceCharge, preRmaCode } = requestData;
 
     if (!contactId || !servicedProducts || servicedProducts.length === 0) {
         throw new Error("Missing required fields (contactId, servicedProducts).");
@@ -128,12 +130,22 @@ export async function createServiceRequest(
         { $inc: { monthlyRequestCount: 1 } }
     );
 
+    // --- NEW LOGIC: Remove Pre-Service Request if applicable ---
+    if (preRmaCode) {
+        try {
+            await deletePreServiceRequest(preRmaCode);
+            console.log(`Pre-service request ${preRmaCode} converted and deleted.`);
+        } catch (error) {
+            console.error(`Failed to delete pre-service request ${preRmaCode} after conversion:`, error);
+            // We do not throw here, as the main request was created successfully.
+        }
+    }
+    // --- END NEW LOGIC ---
+
     try {
-        // --- ADD THIS GUARD CLAUSE ---
         if (!firmDetails.enableWhatsApp) {
             console.log(`WhatsApp disabled for firm ${firmId}. Skipping rma_generation notification.`);
         } 
-        // --- END GUARD CLAUSE ---
         else if (contactDetails.phone && rmaSlipUrl) { // Existing check
             await sendWhatsAppMessage({
                 templateName: "rma_generation",
@@ -224,7 +236,6 @@ export async function updateServiceRequestItemStatus(
         await verifyOtpForRequest(existingRequest, otp, [serialNumber]);
     }
 
-    // --- ADD firmDetails FETCH (we need it earlier) ---
     const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
     if (!firmDetails) {
         throw new Error("Firm details not found.");
@@ -302,7 +313,6 @@ export async function updateServiceRequestItemStatus(
             const challanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, { ...existingRequest, status: newStatus, statusUpdates: [...existingRequest.statusUpdates, newLogEntry] }, userDetails.name, allTerminalItems);
             updateOperation.$set.finalChallanUrl = challanUrl;
 
-            // --- ADD GUARD CLAUSE ---
             if (firmDetails.enableWhatsApp && challanUrl && contactDetails.phone) {
                 try {
                      await sendWhatsAppMessage({
@@ -326,7 +336,6 @@ export async function updateServiceRequestItemStatus(
             }
         }
     } else {
-        // --- ADD GUARD CLAUSE ---
         if (firmDetails.enableWhatsApp && contactDetails && contactDetails.phone) {
             const productForItem = updatedServicedProducts.find(p => p.items.some(i => i.serialNumber === serialNumber));
 
@@ -388,7 +397,6 @@ export async function batchUpdateServiceRequestItemStatus(
         await verifyOtpForRequest(existingRequest, otp, terminalSerialNumbers);
     }
     
-    // --- ADD firmDetails FETCH ---
     const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
     if (!firmDetails) {
         throw new Error("Firm details not found.");
@@ -472,7 +480,6 @@ export async function batchUpdateServiceRequestItemStatus(
             const challanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, { ...existingRequest, servicedProducts: updatedServicedProducts, statusUpdates: [...existingRequest.statusUpdates, ...newLogEntries] }, userDetails.name, allTerminalItems);
             updateOperation.$set.finalChallanUrl = challanUrl;
             
-            // --- ADD GUARD CLAUSE ---
             if (firmDetails.enableWhatsApp && challanUrl && contactDetails.phone) {
                  try {
                     await sendWhatsAppMessage({
@@ -497,7 +504,6 @@ export async function batchUpdateServiceRequestItemStatus(
         }
     }
 
-    // --- ADD GUARD CLAUSE ---
     if (!anyTerminal && firmDetails.enableWhatsApp && contactDetails && contactDetails.phone) {
         const statusTexts = updates.map(update => {
             const { serialNumber, newStatus } = update;
@@ -540,7 +546,6 @@ export async function batchUpdateServiceRequestItemStatus(
     return true;
 }
 
-// --- MODIFIED FUNCTION ---
 /**
  * Generates and sends an OTP for closing a service request.
  * @param serviceId - The ID of the service request.
@@ -593,16 +598,14 @@ export async function generateAndSendOtp(
             templateName: "service_closure_otp",
             language: "en",
             phoneNumber: contact.phone,
-            customer_name: contact.name, // This is still required by the whatsapp util wrapper
-            
-            // --- THIS IS THE CORRECTED SECTION ---
+            customer_name: contact.name,
             components: [
                 {
                     "type": "body",
                     "parameters": [
                         {
                             "type": "text",
-                            "text": otp // This is {{1}} in the body
+                            "text": otp 
                         }
                     ]
                 },
@@ -613,12 +616,11 @@ export async function generateAndSendOtp(
                     "parameters": [
                         {
                             "type": "text",
-                            "text": otp // This is {{1}} in the button URL
+                            "text": otp 
                         }
                     ]
                 }
             ]
-            // --- END OF CORRECTION ---
         });
     } catch (notificationError) {
         console.error(`Failed to send OTP for RMA ${request.rmaCode}. Error:`, notificationError);
@@ -627,7 +629,6 @@ export async function generateAndSendOtp(
 
     return true;
 }
-// --- END MODIFIED FUNCTION ---
 
 /**
  * Bulk updates PDFs for all other service requests belonging to a specific contact.
@@ -920,7 +921,6 @@ export async function updateServiceRequestInfo(
 
     await serviceRequestCollection.updateOne({ _id: new ObjectId(serviceId) }, updateOperation);
 
-    // --- ADD GUARD CLAUSE ---
     if (firmDetails?.enableWhatsApp && contactDetails.phone && newRmaSlipUrl) {
         try {
             await sendWhatsAppMessage({
@@ -1145,11 +1145,9 @@ export async function resendWhatsAppNotification(
         throw new Error("Could not find firm or contact details.");
     }
     
-    // --- ADD THE MAIN GUARD CLAUSE FOR THIS FUNCTION ---
     if (!firmDetails.enableWhatsApp) {
         throw new Error("Cannot resend notification; WhatsApp messages are disabled for this firm.");
     }
-    // --- END GUARD CLAUSE ---
 
     if (!contactDetails.phone) {
         throw new Error("Requester does not have a phone number.");

@@ -8,14 +8,14 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
-import { X, Upload, CheckCircle, Loader2 } from "lucide-react"
+import { X, Upload, CheckCircle, Loader2, DownloadCloud } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { useToast } from "@/hooks/use-toast"
 import { Combobox } from "@/components/ui/combobox"
 import { ProductForm } from "@/components/modals/product-form"
 import { ServicedProductCard } from "@/components/modals/serviced-product-card"
 
-// --- Interfaces (Updated) ---
+// --- Interfaces ---
 interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; }
 interface Contact { _id: string; name: string; phone: string; email: string; address: string; type: 'customer' | 'dealer'; }
@@ -75,6 +75,11 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
   const [loading, setLoading] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [fileName, setFileName] = useState<string | null>(null)
+  
+  // New States for Pre-RMA
+  const [preRmaCode, setPreRmaCode] = useState("");
+  const [isFetchingPreRma, setIsFetchingPreRma] = useState(false);
+  const [validatedPreRmaCode, setValidatedPreRmaCode] = useState<string | null>(null);
 
   const fetchData = async () => {
     if (!user?.firmId) {
@@ -105,6 +110,61 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [onClose]);
+
+  const handleFetchPreRma = async () => {
+    if (!preRmaCode || preRmaCode.length < 4) {
+      toast({ title: "Invalid Code", description: "Please enter a valid Pre-RMA code.", variant: "destructive" });
+      return;
+    }
+    setIsFetchingPreRma(true);
+    try {
+      const response = await fetch(`/api/firm-admin/pre-service-requests/${preRmaCode.toUpperCase()}`);
+      if (!response.ok) throw new Error("Code not found or expired.");
+      
+      const data = await response.json();
+      
+      if (data.customerDetails) {
+          const existingContact = allContacts.find(c => c.phone === data.customerDetails.phone);
+          if (existingContact) {
+             handleContactSelect(existingContact._id);
+             toast({ title: "Contact Found", description: `Matched existing contact: ${existingContact.name}` });
+          } else {
+             setIsCreatingNewContact(true);
+             setSelectedContact(null);
+             setContactInfo({
+                 name: data.customerDetails.name,
+                 phone: data.customerDetails.phone,
+                 email: data.customerDetails.email,
+                 address: "" 
+             });
+             toast({ title: "Data Fetched", description: "Customer details pre-filled. Review and create contact." });
+          }
+      }
+
+      if (data.data?.servicedProducts) {
+          const mappedProducts = data.data.servicedProducts.map((p: any) => ({
+              ...p,
+              clientId: `pre-${Date.now()}-${Math.random()}`,
+              companyId: "placeholder-id", // Will be updated by user via UI
+              companyName: p.companyName || "Customer Specified", // Default from customer
+              baseServiceCharge: 0,
+              items: p.items.map((i: any) => ({
+                  ...i,
+                  purchaseDate: null,
+                  serviceCharge: 0
+              }))
+          }));
+          setServicedProducts(mappedProducts);
+      }
+      
+      setValidatedPreRmaCode(data.preRmaCode);
+
+    } catch (error: any) {
+      toast({ title: "Error", description: error.message, variant: "destructive" });
+    } finally {
+      setIsFetchingPreRma(false);
+    }
+  };
 
   const totalServiceCharge = useMemo(() => {
     const totalItemCharges = servicedProducts.reduce((total, product) => {
@@ -202,6 +262,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
         billReferenceNo,
         billImageUrl,
         overallServiceCharge: Number(overallServiceCharge) || 0,
+        preRmaCode: validatedPreRmaCode
       };
 
       const response = await fetch("/api/employee/service-requests", {
@@ -244,6 +305,24 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
               <p>Loading initial data...</p>
             </div>
           ) : (
+            <div className="space-y-6">
+                {/* PRE-RMA SECTION */}
+                <div className="bg-yellow-900/20 border border-yellow-700/50 p-4 rounded-lg flex gap-4 items-end">
+                    <div className="flex-1 space-y-2">
+                        <Label className="text-yellow-400">Fetch Pre-RMA Code (Customer Self-Service)</Label>
+                        <Input 
+                            value={preRmaCode} 
+                            onChange={(e) => setPreRmaCode(e.target.value)} 
+                            placeholder="Enter Code (e.g. PRE-X9Y2)" 
+                            className="bg-gray-900 border-yellow-700/50 text-white font-mono uppercase"
+                        />
+                    </div>
+                    <Button onClick={handleFetchPreRma} disabled={isFetchingPreRma} variant="secondary" className="bg-yellow-600 text-white hover:bg-yellow-700 border-none">
+                        {isFetchingPreRma ? <Loader2 className="h-4 w-4 animate-spin" /> : <DownloadCloud className="h-4 w-4 mr-2" />}
+                        Fetch Data
+                    </Button>
+                </div>
+
             <form onSubmit={handleSubmit} className="space-y-6">
               <div className="space-y-4 p-4 border border-gray-700 rounded-lg">
                 <h3 className="text-lg font-medium text-white">Requester Information</h3>
@@ -282,6 +361,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
                   <ServicedProductCard
                     key={product.clientId}
                     product={product}
+                    allCompanies={allCompanies} // <-- PASSED NEW PROP
                     onUpdate={handleUpdateProductInList}
                     onRemove={handleRemoveProduct}
                   />
@@ -327,6 +407,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
                 <Button type="submit" disabled={loading || uploading || servicedProducts.length === 0} className="bg-red-600 hover:bg-red-700">{loading ? "Creating..." : "Create Service Request"}</Button>
               </div>
             </form>
+            </div>
           )}
         </CardContent>
       </Card>
