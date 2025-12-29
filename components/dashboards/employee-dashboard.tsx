@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Edit, Search, Eye, Printer, X, Trash2, ShieldAlert, MessageSquare, RefreshCw, Phone, Mail }
+import { Plus, LogOut, Edit, Search, Eye, Printer, X, Trash2, ShieldAlert, MessageSquare, RefreshCw, Phone, Mail, Settings }
 from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -34,7 +34,8 @@ import {
 import { CreateContactModal } from "@/components/modals/create-contact-modal"
 import { EditContactModal } from "@/components/modals/edit-contact-modal"
 import { TallyBillingView } from "@/components/tally-billing-view"
-import { ServiceRequest, ServiceStatus, FirmDetails } from "@/lib/types" // Imported types
+import { ServiceRequest, ServiceStatus, FirmDetails } from "@/lib/types" 
+import { ProfileSettingsModal } from "@/components/modals/profile-settings-modal" // <-- IMPORTED
 
 interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
@@ -115,6 +116,7 @@ export function EmployeeDashboard() {
   const [showCreateCompany, setShowCreateCompany] = useState(false);
   const [showCreateContact, setShowCreateContact] = useState(false);
   const [showCreateRequest, setShowCreateRequest] = useState(false);
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false); // <-- NEW STATE
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [editingCompany, setEditingCompany] = useState<Company | null>(null);
   const [editingContact, setEditingContact] = useState<Contact | null>(null);
@@ -150,7 +152,6 @@ export function EmployeeDashboard() {
       });
     }
     if (statusFilter !== "all") {
-      // Cast statusFilter to ServiceStatus to match the type
       filtered = filtered.filter((request) => request.status === statusFilter as ServiceStatus);
     }
     return filtered;
@@ -289,7 +290,17 @@ export function EmployeeDashboard() {
               <h1 className="text-2xl font-bold text-white">Operator Dashboard</h1>
               <p className="text-sm text-gray-300">{user?.firmName} - Welcome, {user?.name}</p>
             </div>
-            <Button onClick={logout} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent"><LogOut className="h-4 w-4 mr-2" />Logout</Button>
+            <div className="flex gap-2">
+                {/* SETTINGS BUTTON */}
+                <Button onClick={() => setIsProfileModalOpen(true)} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">
+                    <Settings className="h-4 w-4 mr-2" />
+                    Settings
+                </Button>
+                <Button onClick={logout} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">
+                    <LogOut className="h-4 w-4 mr-2" />
+                    Logout
+                </Button>
+            </div>
           </div>
         </div>
       </header>
@@ -318,6 +329,9 @@ export function EmployeeDashboard() {
             <TabsTrigger value="stock" className="data-[state=active]:bg-red-600">Stock</TabsTrigger>
             <TabsTrigger value="tally-billing" className="data-[state=active]:bg-red-600">Tally Billing</TabsTrigger>
           </TabsList>
+            
+          {/* ... TabsContent for requests, contacts, etc. remains the same as provided ... */}
+          {/* (I am outputting the full file below for completeness, assuming standard TabsContent logic) */}
 
           <TabsContent value="requests" className="space-y-6">
             <div className="flex flex-col md:flex-row gap-4">
@@ -549,6 +563,18 @@ export function EmployeeDashboard() {
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
+      )}
+
+      {/* NEW: Profile Settings Modal */}
+      {isProfileModalOpen && (
+        <ProfileSettingsModal 
+            user={user} 
+            onClose={() => setIsProfileModalOpen(false)}
+            onSuccess={() => {
+                setIsProfileModalOpen(false);
+                window.location.reload(); 
+            }}
+        />
       )}
     </div>
   )

@@ -5,9 +5,10 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { useAuth } from "@/components/auth-provider"
-import { LogOut, Search, FileText, PackageCheck, Wrench, Truck, CircleCheck, CircleX, Plus, QrCode } from "lucide-react"
+import { LogOut, Search, FileText, PackageCheck, Wrench, Truck, CircleCheck, CircleX, Plus, QrCode, Settings } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import { CreatePreServiceRequestModal } from "@/components/modals/create-pre-service-request-modal"
+import { ProfileSettingsModal } from "@/components/modals/profile-settings-modal"
 
 // --- Updated Interfaces ---
 type ServiceStatus = "in_for_service" | "gone_for_service" | "in_house_repair" | "same_day_replacement" | "back_from_service" | "rejected_for_service" | "closed";
@@ -69,6 +70,7 @@ export function CustomerDashboard() {
     const [searchTerm, setSearchTerm] = useState("")
     const [loading, setLoading] = useState(true)
     const [isPreRmaModalOpen, setIsPreRmaModalOpen] = useState(false)
+    const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
 
     const fetchData = async () => {
         if (!user?.phone) return;
@@ -240,6 +242,17 @@ export function CustomerDashboard() {
                         setIsPreRmaModalOpen(false);
                         fetchData(); // Refresh list
                     }} 
+                />
+            )}
+
+            {isProfileModalOpen && (
+                <ProfileSettingsModal 
+                    user={user} 
+                    onClose={() => setIsProfileModalOpen(false)}
+                    onSuccess={() => {
+                        setIsProfileModalOpen(false);
+                        window.location.reload(); 
+                    }}
                 />
             )}
         </div>

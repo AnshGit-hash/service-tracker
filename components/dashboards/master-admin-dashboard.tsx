@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Building2, Users, Wrench, Calendar as CalendarIcon, MessageCircle, CheckCircle, Edit, UserCog, RefreshCw, History, BellRing, UserPlus } from "lucide-react"
+import { Plus, LogOut, Building2, Users, Wrench, Calendar as CalendarIcon, MessageCircle, CheckCircle, Edit, UserCog, RefreshCw, History, BellRing, UserPlus, Settings } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { EditFirmModal } from "@/components/modals/edit-firm-modal"
@@ -17,6 +17,7 @@ import { ManageSubscriptionModal } from "@/components/modals/manage-subscription
 import { TransactionHistoryModal } from "@/components/modals/transaction-history-modal"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useToast } from "@/hooks/use-toast"
+import { ProfileSettingsModal } from "@/components/modals/profile-settings-modal" // <-- IMPORTED
 
 // --- Interfaces ---
 interface Firm {
@@ -102,6 +103,7 @@ export function MasterAdminDashboard() {
   // Modal States
   const [showCreateFirmAdmin, setShowCreateFirmAdmin] = useState(false)
   const [showCreateServiceCenter, setShowCreateServiceCenter] = useState(false)
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false) // <-- NEW STATE
   
   const [editingFirm, setEditingFirm] = useState<Firm | null>(null)
   const [managingSubscriptionFirm, setManagingSubscriptionFirm] = useState<Firm | ServiceCenter | null>(null)
@@ -109,7 +111,6 @@ export function MasterAdminDashboard() {
   const [editingFirmAdmin, setEditingFirmAdmin] = useState<FirmAdmin | null>(null)
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null)
   
-  // NEW: State for approving inquiry
   const [approvingInquiry, setApprovingInquiry] = useState<Inquiry | null>(null)
 
   // Loading States
@@ -186,6 +187,11 @@ export function MasterAdminDashboard() {
                 <Button onClick={fetchAllData} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent" title="Refresh Data">
                     <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
                 </Button>
+                {/* SETTINGS BUTTON */}
+                <Button onClick={() => setIsProfileModalOpen(true)} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">
+                    <Settings className="h-4 w-4 mr-2" />
+                    Settings
+                </Button>
                 <Button onClick={logout} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">
                     <LogOut className="h-4 w-4 mr-2" />
                     Logout
@@ -234,7 +240,6 @@ export function MasterAdminDashboard() {
                                     <TableCell className="flex gap-2">
                                         {inq.status !== 'resolved' && (
                                             <>
-                                                {/* NEW: Approve Registration Button */}
                                                 {inq.type === 'registration_request' && (
                                                     <Button size="icon" variant="ghost" onClick={() => setApprovingInquiry(inq)} title="Approve & Create Account" className="hover:bg-gray-700 text-green-400">
                                                         <UserPlus className="h-4 w-4"/>
@@ -255,7 +260,8 @@ export function MasterAdminDashboard() {
             </Card>
           </TabsContent>
 
-          <TabsContent value="firms" className="space-y-6">
+          {/* ... (Other Tabs Content Unchanged) ... */}
+           <TabsContent value="firms" className="space-y-6">
             <div className="flex justify-between items-center"><h2 className="text-xl font-semibold text-white">Registered Firms</h2><Button onClick={() => setShowCreateFirmAdmin(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Firm</Button></div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {firms.map((firm) => (
@@ -388,7 +394,6 @@ export function MasterAdminDashboard() {
       {showCreateFirmAdmin && <CreateFirmAdminModal onClose={() => setShowCreateFirmAdmin(false)} onSubmit={() => { setShowCreateFirmAdmin(false); fetchAllData(); }} />}
       {showCreateServiceCenter && <CreateServiceCenterModal onClose={() => setShowCreateServiceCenter(false)} onSubmit={() => { setShowCreateServiceCenter(false); fetchAllData(); }} />}
       
-      {/* NEW: Approve Registration Modal */}
       {approvingInquiry && (
         <ApproveRegistrationModal 
             inquiry={approvingInquiry} 
@@ -417,6 +422,18 @@ export function MasterAdminDashboard() {
       {editingFirmAdmin && <EditFirmAdminModal admin={editingFirmAdmin} onClose={() => setEditingFirmAdmin(null)} onSubmit={() => { setEditingFirmAdmin(null); fetchFirmAdmins(); }} />}
       
       {editingCustomer && <EditCustomerModal customer={editingCustomer} onClose={() => setEditingCustomer(null)} onSubmit={() => { setEditingCustomer(null); fetchCustomers(); }} />}
+
+      {/* NEW: Profile Settings Modal */}
+      {isProfileModalOpen && (
+        <ProfileSettingsModal 
+            user={user} 
+            onClose={() => setIsProfileModalOpen(false)}
+            onSuccess={() => {
+                setIsProfileModalOpen(false);
+                window.location.reload(); // Refresh header user info
+            }}
+        />
+      )}
     </div>
   )
 }

@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Users, Package, Building2, Edit, Search, Eye, FileText, Printer, Download, X, RefreshCw, Trash2, ShieldAlert, MessageSquare, Phone, Mail, Bell, BellRing, AlertTriangle }
+import { Plus, LogOut, Users,Settings, Package, Building2, Edit, Search, Eye, FileText, Printer, Download, X, RefreshCw, Trash2, ShieldAlert, MessageSquare, Phone, Mail, Bell, BellRing, AlertTriangle }
 from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -15,6 +15,7 @@ import { CreateProductModal } from "@/components/modals/create-product-modal"
 import { CreateCompanyModal } from "@/components/modals/create-company-modal"
 import { CreateServiceRequestModal } from "@/components/modals/create-service-request-modal"
 import { EditEmployeeModal } from "@/components/modals/edit-employee-modal"
+import { ProfileSettingsModal } from "@/components/modals/profile-settings-modal"
 import { EditProductModal } from "@/components/modals/edit-product-modal"
 import { EditCompanyModal } from "@/components/modals/edit-company-modal"
 import { EditServiceRequestModal } from "@/components/modals/edit-service-request-modal"
@@ -128,6 +129,7 @@ export function FirmAdminDashboard() {
   const [deletionLogs, setDeletionLogs] = useState<DeletionLog[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [notifications, setNotifications] = useState<UINotification[]>([]);
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
 
   const [requestSearchTerm, setRequestSearchTerm] = useState("");
   const [productSearchTerm, setProductSearchTerm] = useState("");
@@ -333,7 +335,7 @@ export function FirmAdminDashboard() {
                         </div>
                     </PopoverContent>
                 </Popover>
-
+                <Button onClick={() => setIsProfileModalOpen(true)} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent mr-2"><Settings className="h-4 w-4 mr-2" /> Settings</Button>
                 <Button onClick={logout} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent"><LogOut className="h-4 w-4 mr-2" />Logout</Button>
             </div>
           </div>
@@ -606,6 +608,18 @@ export function FirmAdminDashboard() {
           </AlertDialogContent>
         </AlertDialog>
       )}
+      {isProfileModalOpen && (
+        <ProfileSettingsModal 
+            user={user} 
+            firm={firmDetails} 
+            onClose={() => setIsProfileModalOpen(false)}
+            onSuccess={() => {
+                setIsProfileModalOpen(false);
+                fetchFirmDetails(); // Refreshes the Firm details (e.g. name, address)
+                window.location.reload(); // Reloads the page to update User details (Name in header)
+            }}
+        />
+    )}
     </div>
   )
 }

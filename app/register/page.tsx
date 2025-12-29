@@ -9,18 +9,20 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useToast } from "@/hooks/use-toast";
 import Link from "next/link";
-import { Loader2 } from "lucide-react";
+import { Loader2, CheckCircle, Send } from "lucide-react"; // Added Icons
 import { useRouter } from "next/navigation";
 
 export default function RegisterPage() {
     const { toast } = useToast();
     const router = useRouter();
+    
+    // Form State
     const [formData, setFormData] = useState({
         name: "",
         email: "",
         phone: "",
         role: "customer",
-        password: "", // Added password field for direct customer registration
+        password: "",
         firmName: "",
         address: "",
         website: "",
@@ -28,11 +30,45 @@ export default function RegisterPage() {
         adminEmail: "",
         adminPhone: "",
     });
+
+    // OTP State
+    const [otp, setOtp] = useState("");
+    const [otpSent, setOtpSent] = useState(false);
+    const [sendingOtp, setSendingOtp] = useState(false);
+    
     const [loading, setLoading] = useState(false);
     const [submitted, setSubmitted] = useState(false);
 
     const handleInputChange = (field: string, value: string) => {
         setFormData((prev) => ({ ...prev, [field]: value }));
+    };
+
+    // --- NEW: Handle Sending OTP ---
+    const handleSendOtp = async () => {
+        if (!formData.phone || formData.phone.length < 10) {
+            toast({ title: "Invalid Phone", description: "Please enter a valid phone number first.", variant: "destructive" });
+            return;
+        }
+
+        setSendingOtp(true);
+        try {
+            const res = await fetch("/api/auth/send-otp", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ phone: formData.phone })
+            });
+            
+            const data = await res.json();
+            
+            if (!res.ok) throw new Error(data.error);
+
+            setOtpSent(true);
+            toast({ title: "OTP Sent", description: "Check your WhatsApp for the code." });
+        } catch (error: any) {
+            toast({ title: "Error", description: error.message, variant: "destructive" });
+        } finally {
+            setSendingOtp(false);
+        }
     };
 
     const handleSubmit = async (e: React.FormEvent) => {
@@ -41,13 +77,22 @@ export default function RegisterPage() {
 
         try {
             if (formData.role === 'customer') {
-                // --- CUSTOMER FLOW: Direct Registration ---
+                // --- CUSTOMER FLOW: Verify OTP & Register ---
+                
+                if (!otpSent) {
+                    throw new Error("Please verify your phone number via OTP first.");
+                }
+                if (!otp) {
+                    throw new Error("Please enter the OTP sent to your WhatsApp.");
+                }
+
                 const payload = {
                     role: 'customer',
                     name: formData.name,
                     email: formData.email,
                     phone: formData.phone,
-                    password: formData.password
+                    password: formData.password,
+                    otp: otp // Send OTP for backend verification
                 };
 
                 const response = await fetch('/api/auth/register', {
@@ -64,14 +109,13 @@ export default function RegisterPage() {
                         description: "Your account has been created. Redirecting to login...",
                         className: "bg-green-600 text-white"
                     });
-                    // Redirect to home/login after short delay
                     setTimeout(() => router.push('/'), 1500);
                 } else {
                     throw new Error(data.error || "Registration failed");
                 }
 
             } else {
-                // --- PARTNER FLOW: Inquiry Submission ---
+                // --- PARTNER FLOW: Inquiry Submission (Unchanged) ---
                 const payload: any = {
                     type: 'registration_request',
                     role: formData.role,
@@ -125,7 +169,7 @@ export default function RegisterPage() {
                         <p className="text-gray-300">
                             Thank you for your interest in SmartCare. We have received your details.
                             <br/><br/>
-                            Our onboarding team will review your request and contact you at <strong>{formData.adminEmail}</strong> within 24 hours to complete your registration.
+                            Our onboarding team will review your request and contact you at <strong>{formData.adminEmail}</strong> within 24 hours.
                         </p>
                         <Link href="/">
                             <Button className="w-full bg-red-600 hover:bg-red-700 text-white">Return to Home</Button>
@@ -155,7 +199,12 @@ export default function RegisterPage() {
                             <Label className="text-white">I am a... *</Label>
                             <RadioGroup
                                 value={formData.role}
-                                onValueChange={(value) => handleInputChange("role", value)}
+                                onValueChange={(value) => {
+                                    handleInputChange("role", value);
+                                    // Reset OTP state when switching roles
+                                    setOtpSent(false); 
+                                    setOtp("");
+                                }}
                                 className="flex flex-wrap gap-4 pt-1"
                             >
                                 <div className="flex items-center space-x-2">
@@ -173,7 +222,7 @@ export default function RegisterPage() {
                             </RadioGroup>
                         </div>
 
-                        {/* Firm/Service Center details */}
+                        {/* PARTNER DETAILS (Firm/Service Center) */}
                         {(formData.role === 'firmAdmin' || formData.role === 'service-center') && (
                             <>
                                 <div className="space-y-2 pt-2 border-t border-gray-700">
@@ -206,7 +255,7 @@ export default function RegisterPage() {
                             </>
                         )}
 
-                        {/* Customer details */}
+                        {/* CUSTOMER DETAILS (With OTP) */}
                         {formData.role === 'customer' && (
                             <>
                                 <div className="space-y-2 pt-2 border-t border-gray-700">
@@ -217,10 +266,51 @@ export default function RegisterPage() {
                                     <Label htmlFor="email" className="text-gray-300">Email *</Label>
                                     <Input id="email" type="email" value={formData.email} onChange={(e) => handleInputChange("email", e.target.value)} className="bg-gray-700 border-gray-600 text-white placeholder:text-gray-400" required />
                                 </div>
+                                
+                                {/* Phone + OTP Verification */}
                                 <div className="space-y-2">
                                     <Label htmlFor="phone" className="text-gray-300">Phone Number *</Label>
-                                    <Input id="phone" type="tel" value={formData.phone} onChange={(e) => handleInputChange("phone", e.target.value)} className="bg-gray-700 border-gray-600 text-white placeholder:text-gray-400" required />
+                                    <div className="flex gap-2">
+                                        <Input 
+                                            id="phone" 
+                                            type="tel" 
+                                            value={formData.phone} 
+                                            onChange={(e) => handleInputChange("phone", e.target.value)} 
+                                            className="bg-gray-700 border-gray-600 text-white placeholder:text-gray-400 flex-1" 
+                                            required 
+                                            disabled={otpSent} // Lock phone after OTP sent
+                                        />
+                                        {!otpSent ? (
+                                            <Button type="button" onClick={handleSendOtp} disabled={sendingOtp} className="bg-blue-600 hover:bg-blue-700">
+                                                {sendingOtp ? <Loader2 className="h-4 w-4 animate-spin" /> : "Verify"}
+                                            </Button>
+                                        ) : (
+                                            <Button type="button" variant="ghost" disabled className="text-green-400 opacity-100">
+                                                <CheckCircle className="h-5 w-5" />
+                                            </Button>
+                                        )}
+                                    </div>
                                 </div>
+
+                                {/* OTP Input (Appears after sending) */}
+                                {otpSent && (
+                                    <div className="space-y-2 animate-in fade-in slide-in-from-top-2">
+                                        <Label htmlFor="otp" className="text-gray-300">Enter Verification Code *</Label>
+                                        <Input 
+                                            id="otp" 
+                                            value={otp} 
+                                            onChange={(e) => setOtp(e.target.value)} 
+                                            className="bg-gray-700 border-gray-600 text-white text-center tracking-widest font-mono" 
+                                            maxLength={6} 
+                                            placeholder="XXXXXX"
+                                            required 
+                                        />
+                                        <p className="text-xs text-gray-500 text-center">
+                                            Code sent to WhatsApp. <button type="button" onClick={() => { setOtpSent(false); setOtp(""); }} className="text-blue-400 hover:underline">Incorrect Number?</button>
+                                        </p>
+                                    </div>
+                                )}
+
                                 <div className="space-y-2">
                                     <Label htmlFor="password" className="text-gray-300">Password *</Label>
                                     <Input id="password" type="password" value={formData.password} onChange={(e) => handleInputChange("password", e.target.value)} className="bg-gray-700 border-gray-600 text-white placeholder:text-gray-400" required />

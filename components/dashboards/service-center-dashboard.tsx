@@ -7,10 +7,11 @@ import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useAuth } from "@/components/auth-provider"
-import { LogOut, Search, CheckCircle, Wrench } from "lucide-react"
+import { LogOut, Search, CheckCircle, Wrench, Settings } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import { ServiceCenterStatusModal } from "@/components/modals/service-center-status-modal" // Import the new modal
 import { Badge } from "@/components/ui/badge"
+import { ProfileSettingsModal } from "@/components/modals/profile-settings-modal"
 
 // Interface for the data displayed on the dashboard
 interface ServiceItem {
@@ -43,6 +44,7 @@ export function ServiceCenterDashboard() {
     const [acceptedRequests, setAcceptedRequests] = useState<AcceptedRequest[]>([])
     const [loading, setLoading] = useState(false)
     const [updatingItem, setUpdatingItem] = useState<{ serviceId: string, item: ServiceItem } | null>(null);
+    const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
 
 
     const fetchAcceptedRequests = useCallback(async () => {
@@ -242,6 +244,17 @@ export function ServiceCenterDashboard() {
                     }}
                 />
             )}
+
+            {isProfileModalOpen && (
+                    <ProfileSettingsModal 
+                        user={user} 
+                        onClose={() => setIsProfileModalOpen(false)}
+                        onSuccess={() => {
+                            setIsProfileModalOpen(false);
+                            window.location.reload(); // Refresh header user info
+                        }}
+                    />
+                  )}
         </div>
     )
 }
