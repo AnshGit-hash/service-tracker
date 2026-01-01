@@ -71,7 +71,7 @@ const Combobox: React.FC<ComboboxProps> = ({ options, value, onChange, onUnmatch
                     onKeyDown={handleInputKeyDown}
                     className="bg-gray-700 border-gray-600 text-white pr-10"
                 />
-                <Button variant="ghost" size="sm" className="absolute right-1 top-1/2 -translate-y-1/2 h-7 w-7 px-2" onClick={() => setOpen(!open)}>
+                <Button type="button" variant="ghost" size="sm" className="absolute right-1 top-1/2 -translate-y-1/2 h-7 w-7 px-2" onClick={() => setOpen(!open)}>
                     <ChevronsUpDown className="h-4 w-4 text-gray-400" />
                 </Button>
             </div>
