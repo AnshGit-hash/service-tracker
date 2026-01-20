@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Users,Settings, Package, Building2, Edit, Search, Eye, FileText, Printer, Download, X, RefreshCw, Trash2, ShieldAlert, MessageSquare, Phone, Mail, Bell, BellRing, AlertTriangle }
+import { Plus, LogOut, Users,Settings, Package, Building2, Edit, Search, Eye, FileText, Printer, Download, X, RefreshCw, Trash2, ShieldAlert, MessageSquare, Phone, Mail, Bell, BellRing, AlertTriangle, Truck }
 from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -24,6 +24,7 @@ import { Badge } from "@/components/ui/badge"
 import * as XLSX from "xlsx";
 import { useToast } from "@/hooks/use-toast"
 import { StockView } from "@/components/stock-view";
+import { TransportChallanView } from "@/components/transport-challan-view"; // <-- IMPORTED
 import {
   AlertDialog,
   AlertDialogAction,
@@ -42,14 +43,15 @@ import {
 import { CreateContactModal } from "@/components/modals/create-contact-modal"
 import { EditContactModal } from "@/components/modals/edit-contact-modal"
 import { TallyBillingView } from "@/components/tally-billing-view"
-import { ServiceRequest, ServiceStatus, FirmDetails } from "@/lib/types" // <-- IMPORTED
-import { Notification } from "@/lib/models/notification.model" // NOTE: Ensure this is available or redefine locally if needed for frontend
+import { ServiceRequest, ServiceStatus, FirmDetails } from "@/lib/types"
+import { Notification } from "@/lib/models/notification.model"
 
 // Local interfaces only for things NOT in lib/types
 interface Employee { id: string; name: string; email: string; phone: string; role: string; status: "active" | "inactive"; createdAt: string; }
 interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
-interface Contact { _id: string; name: string; phone: string; email: string; address: string; type: 'customer' | 'dealer'; }
+// UPDATED CONTACT INTERFACE
+interface Contact { _id: string; name: string; phone: string; email: string; address: string; type: 'customer' | 'dealer' | 'service_center'; } 
 interface Transaction { _id: string; systemTransactionId: string; amount: number; currency: string; paymentMode: string; createdAt: string; receiptUrl?: string; durationMonths: number; }
 interface DeletionLog { id: string; rmaCode: string; requesterName: string; deletedAt: string; deletedBy: string; }
 
@@ -351,14 +353,17 @@ export function FirmAdminDashboard() {
         </div>
 
         <Tabs defaultValue="requests" className="space-y-6">
-          <TabsList className="bg-gray-800 border-gray-700">
+          <TabsList className="bg-gray-800 border-gray-700 overflow-x-auto flex-wrap h-auto">
             <TabsTrigger value="requests" className="data-[state=active]:bg-red-600">Service Requests</TabsTrigger>
+            <TabsTrigger value="stock" className="data-[state=active]:bg-red-600">Stock</TabsTrigger>
+            {/* NEW TAB HERE */}
+            <TabsTrigger value="transport-challans" className="data-[state=active]:bg-red-600">Transport Challans</TabsTrigger>
+            
             <TabsTrigger value="billing" className="data-[state=active]:bg-red-600">Billing & History</TabsTrigger>
             <TabsTrigger value="employees" className="data-[state=active]:bg-red-600">Employees</TabsTrigger>
             <TabsTrigger value="contacts" className="data-[state=active]:bg-red-600">Contacts</TabsTrigger>
             <TabsTrigger value="products" className="data-[state=active]:bg-red-600">Products</TabsTrigger>
             <TabsTrigger value="companies" className="data-[state=active]:bg-red-600">Companies</TabsTrigger>
-            <TabsTrigger value="stock" className="data-[state=active]:bg-red-600">Stock</TabsTrigger>
             <TabsTrigger value="tally-billing" className="data-[state=active]:bg-red-600">Tally Billing</TabsTrigger>
             <TabsTrigger value="deletion-log" className="data-[state=active]:bg-red-600">Deletion Log</TabsTrigger>
           </TabsList>
@@ -421,6 +426,11 @@ export function FirmAdminDashboard() {
                 </Table>
               </CardContent>
             </Card>
+          </TabsContent>
+
+          {/* NEW TAB CONTENT */}
+          <TabsContent value="transport-challans" className="space-y-6">
+             <TransportChallanView />
           </TabsContent>
 
           <TabsContent value="billing" className="space-y-6">
@@ -486,7 +496,7 @@ export function FirmAdminDashboard() {
               {filteredContacts.map((contact) => (
                 <Card key={contact._id} className="bg-gray-800 border-gray-700 text-white">
                   <CardHeader className="flex flex-row items-start justify-between pb-3">
-                    <div><CardTitle className="text-base font-bold">{contact.name}</CardTitle><CardDescription className="text-xs text-gray-400 pt-1 capitalize">{contact.type}</CardDescription></div>
+                    <div><CardTitle className="text-base font-bold">{contact.name}</CardTitle><CardDescription className="text-xs text-gray-400 pt-1 capitalize">{contact.type.replace('_', ' ')}</CardDescription></div>
                     <Button variant="ghost" size="icon" className="text-gray-400 hover:text-white hover:bg-gray-700 -mt-2 -mr-2" onClick={() => setEditingContact(contact)}><Edit className="h-4 w-4" /></Button>
                   </CardHeader>
                   <CardContent className="text-sm space-y-3">

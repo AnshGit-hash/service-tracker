@@ -1,4 +1,3 @@
-// components/modals/edit-contact-modal.tsx
 "use client"
 
 import type React from "react"
@@ -12,13 +11,14 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { X } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 
+// --- UPDATED INTERFACE ---
 interface Contact {
-  _id: string; // Use _id as per the API route
+  _id: string; 
   name: string;
   phone: string;
   email: string;
   address: string;
-  type: 'customer' | 'dealer';
+  type: 'customer' | 'dealer' | 'service_center'; // Added service_center
 }
 
 interface EditContactModalProps {
@@ -62,7 +62,6 @@ export function EditContactModal({ contact, onClose, onSubmit }: EditContactModa
       const response = await fetch(`/api/firm-admin/contacts`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        // Send the contactId along with form data, as expected by the API
         body: JSON.stringify({ ...formData, contactId: contact._id }),
       })
 
@@ -117,7 +116,7 @@ export function EditContactModal({ contact, onClose, onSubmit }: EditContactModa
                 <RadioGroup
                   value={formData.type}
                   onValueChange={(value) => handleInputChange("type", value)}
-                  className="flex space-x-4 pt-2"
+                  className="flex flex-wrap gap-4 pt-2"
                 >
                   <div className="flex items-center space-x-2">
                     <RadioGroupItem value="customer" id="customer-edit" className="text-red-600 border-gray-600" />
@@ -126,6 +125,11 @@ export function EditContactModal({ contact, onClose, onSubmit }: EditContactModa
                   <div className="flex items-center space-x-2">
                     <RadioGroupItem value="dealer" id="dealer-edit" className="text-red-600 border-gray-600" />
                     <Label htmlFor="dealer-edit" className="text-white">Dealer</Label>
+                  </div>
+                  {/* --- ADDED OPTION --- */}
+                  <div className="flex items-center space-x-2">
+                    <RadioGroupItem value="service_center" id="sc-edit" className="text-red-600 border-gray-600" />
+                    <Label htmlFor="sc-edit" className="text-white">Service Center</Label>
                   </div>
                 </RadioGroup>
               </div>
