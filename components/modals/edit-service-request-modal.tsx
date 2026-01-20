@@ -415,6 +415,7 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                                     <ServicedProductCard
                                         key={product.clientId}
                                         product={product}
+                                        allCompanies={allCompanies}
                                         onUpdate={handleUpdateProductInList}
                                         onRemove={handleRemoveProduct}
                                     />
