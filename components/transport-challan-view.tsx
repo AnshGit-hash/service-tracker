@@ -3,9 +3,10 @@
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { FileText, Trash2, Plus, RefreshCw, Edit, Truck, AlertTriangle } from "lucide-react";
+import { FileText, Trash2, Plus, RefreshCw, Edit, Truck, PackageCheck } from "lucide-react";
 import { CreateTransportChallanModal } from "@/components/modals/create-transport-challan-modal";
 import { EditTransportChallanModal } from "@/components/modals/edit-transport-challan-modal";
+import { ReceiveTransportChallanModal } from "@/components/modals/receive-transport-challan-modal";
 import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
 
@@ -14,8 +15,10 @@ export function TransportChallanView() {
     const [challans, setChallans] = useState<any[]>([]);
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
     const [editingChallan, setEditingChallan] = useState<any | null>(null);
+    const [receivingChallan, setReceivingChallan] = useState<any | null>(null);
     const [loading, setLoading] = useState(true);
     const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
+    const [sendingId, setSendingId] = useState<string | null>(null);
 
     // Batch Processing State
     const [isProcessing, setIsProcessing] = useState(false);
@@ -40,7 +43,6 @@ export function TransportChallanView() {
         fetchChallans();
     }, []);
 
-    // --- SAFETY LOCK: Prevent Tab Close/Refresh during processing ---
     useEffect(() => {
         const handleBeforeUnload = (e: BeforeUnloadEvent) => {
             if (isProcessing) {
@@ -81,11 +83,11 @@ export function TransportChallanView() {
         }
     };
 
-    // --- CORE LOGIC: Frontend Batch Loop ---
     const handleMarkAsSent = async (challan: any) => {
         if (!confirm(`This will update ${challan.items.length} items to "Gone for Service" and trigger WhatsApp notifications for each. \n\nDo not close the window until finished.`)) return;
 
         setIsProcessing(true);
+        setSendingId(challan._id);
         setProgress({ current: 0, total: challan.items.length, errors: 0 });
         let successCount = 0;
         let errorCount = 0;
@@ -95,47 +97,77 @@ export function TransportChallanView() {
             setProgress({ current: i + 1, total: challan.items.length, errors: errorCount });
 
             try {
-                // REUSING YOUR EXISTING API
                 const res = await fetch(`/api/employee/service-requests/${item.serviceRequestId}/items/${item.serialNumber}/status`, {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         status: "gone_for_service",
-                        // FIX: Send as an object with 'notes', NOT a plain string
-                        details: { notes: `Dispatched via Transport Challan: ${challan.challanNumber}` },
+                        details: { notes: `Dispatched via Transport Challan: ${challan.challanNumber}`, challanUrl: challan.pdfUrl },
                     })
                 });
 
                 if (!res.ok) {
-                    const errData = await res.json();
-                    console.error(`Failed to update ${item.serialNumber}:`, errData);
                     errorCount++;
                 } else {
                     successCount++;
                 }
-
             } catch (error) {
-                console.error(`Network error for ${item.serialNumber}:`, error);
                 errorCount++;
             }
-
-            // Small delay to prevent overwhelming the server
             await new Promise(resolve => setTimeout(resolve, 500));
         }
 
         setIsProcessing(false);
-        toast({
-            title: "Batch Update Complete",
-            description: `Successfully sent: ${successCount}. Failed: ${errorCount}.`,
-            variant: errorCount > 0 ? "destructive" : "default"
-        });
+        setSendingId(null);
+        toast({ title: "Batch Update Complete", description: `Successfully sent: ${successCount}. Failed: ${errorCount}.` });
+        fetchChallans();
+    };
+
+    const handleBatchReceive = async (selectedSerials: string[]) => {
+        if (!receivingChallan) return;
+
+        setIsProcessing(true);
+        const itemsToProcess = receivingChallan.items.filter((i: any) => selectedSerials.includes(i.serialNumber));
+        setProgress({ current: 0, total: itemsToProcess.length, errors: 0 });
+
+        let successCount = 0;
+        let errorCount = 0;
+
+        for (let i = 0; i < itemsToProcess.length; i++) {
+            const item = itemsToProcess[i];
+            setProgress({ current: i + 1, total: itemsToProcess.length, errors: errorCount });
+
+            try {
+                const res = await fetch(`/api/employee/service-requests/${item.serviceRequestId}/items/${item.serialNumber}/status`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        status: "back_from_service",
+                        details: {
+                            notes: `Received back from Service Center via Challan: ${receivingChallan.challanNumber}`,
+                            challanUrl: receivingChallan.pdfUrl
+                        },
+                    })
+                });
+
+                if (!res.ok) errorCount++;
+                else successCount++;
+
+            } catch (error) {
+                errorCount++;
+            }
+            await new Promise(resolve => setTimeout(resolve, 500));
+        }
+
+        setIsProcessing(false);
+        setReceivingChallan(null);
+        toast({ title: "Items Received", description: `Successfully updated ${successCount} items to 'Back from Service'.` });
         fetchChallans();
     };
 
     return (
         <div className="space-y-6 relative">
 
-            {/* --- BLOCKING OVERLAY --- */}
             {isProcessing && (
                 <div className="fixed inset-0 bg-black/90 z-[9999] flex flex-col items-center justify-center text-white cursor-wait">
                     <RefreshCw className="h-16 w-16 animate-spin text-blue-500 mb-6" />
@@ -203,16 +235,28 @@ export function TransportChallanView() {
                                                 variant="outline"
                                                 className="h-8 border-green-700 text-green-500 hover:bg-green-900/20 hover:text-green-400"
                                                 onClick={() => handleMarkAsSent(challan)}
-                                                disabled={isProcessing}
-                                                title="Mark all items as Gone for Service & Send WhatsApp"
+                                                disabled={isProcessing || sendingId === challan._id}
+                                                title="Mark all items as Gone for Service"
                                             >
-                                                <Truck className="h-3.5 w-3.5 mr-1" /> Mark Sent
+                                                {sendingId === challan._id ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Truck className="h-3.5 w-3.5 mr-1" />}
+                                                {sendingId === challan._id ? "Sending..." : "Sent"}
+                                            </Button>
+
+                                            <Button
+                                                size="sm"
+                                                variant="outline"
+                                                className="h-8 border-blue-600 text-blue-400 hover:bg-blue-900/20 hover:text-blue-300"
+                                                onClick={() => setReceivingChallan(challan)}
+                                                disabled={isProcessing}
+                                                title="Mark items as Received Back"
+                                            >
+                                                <PackageCheck className="h-3.5 w-3.5 mr-1" /> Recv
                                             </Button>
 
                                             {challan.pdfUrl ? (
-                                                <Button size="sm" variant="outline" className="h-8 border-gray-600 text-blue-400 hover:text-blue-300" asChild>
+                                                <Button size="sm" variant="outline" className="h-8 border-gray-600 text-gray-300 hover:text-white" asChild>
                                                     <a href={challan.pdfUrl} target="_blank" rel="noopener noreferrer">
-                                                        <FileText className="h-3.5 w-3.5 mr-1" /> View PDF
+                                                        <FileText className="h-3.5 w-3.5" />
                                                     </a>
                                                 </Button>
                                             ) : (
@@ -223,7 +267,7 @@ export function TransportChallanView() {
                                                     onClick={() => handleRegeneratePdf(challan)}
                                                     disabled={regeneratingId === challan._id || isProcessing}
                                                 >
-                                                    {regeneratingId === challan._id ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : "Gen PDF"}
+                                                    {regeneratingId === challan._id ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : "PDF"}
                                                 </Button>
                                             )}
 
@@ -255,6 +299,14 @@ export function TransportChallanView() {
                     challan={editingChallan}
                     onClose={() => setEditingChallan(null)}
                     onSuccess={fetchChallans}
+                />
+            )}
+
+            {receivingChallan && (
+                <ReceiveTransportChallanModal
+                    challan={receivingChallan}
+                    onClose={() => setReceivingChallan(null)}
+                    onSubmit={handleBatchReceive}
                 />
             )}
         </div>

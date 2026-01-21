@@ -5,7 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
-import { X, Calendar, Phone, MapPin, AlertCircle, FileImage, ZoomIn, ZoomOut, RotateCcw, History, User, FileText, Pencil, Building, Printer, Wrench, Loader2, AlertTriangle, Warehouse, UserCheck } from "lucide-react"
+import { X, Calendar, Phone, MapPin, AlertCircle, FileImage, ZoomIn, ZoomOut, RotateCcw, History, User, FileText, Pencil, Building, Printer, Wrench, Loader2, AlertTriangle, Warehouse, UserCheck, ExternalLink } from "lucide-react"
 import { StatusUpdateDetailsModal } from "./status-update-details-modal"
 import { EditStatusUpdateModal } from "./edit-status-update-modal"
 import { useAuth } from "@/components/auth-provider"
@@ -399,23 +399,33 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                         ) : (
                           <div className="text-xs text-gray-400 mt-2 space-y-1">
                             {/* --- UPDATED DISPLAY LOGIC --- */}
-                            {/* Case 1: Simple String (unlikely now but good for safety) */}
                             {typeof displayDetails === 'string' ? (
                               <p><strong className="text-gray-300">Note: </strong> {displayDetails}</p>
                             ) : (
-                              // Case 2: Object
+                              // Object
                               Object.entries(displayDetails).map(([key, value]) => {
-                                // Skip internal/technical keys
                                 if (['from', 'to', 'approvalOtp', 'changes'].includes(key)) return null;
 
-                                // Special handling for our reconstructed message
-                                if (key === 'reconstructedNote') {
-                                  return <p key={key}><strong className="text-gray-300">Details: </strong> {String(value)}</p>;
+                                // --- LINK RENDERER ---
+                                if (key === 'challanUrl') {
+                                  return (
+                                    <p key={key} className="flex items-center gap-2 mt-1">
+                                      <strong className="text-gray-300">Challan: </strong>
+                                      <a
+                                        href={String(value)}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="text-blue-400 hover:underline flex items-center bg-blue-900/30 px-2 py-0.5 rounded border border-blue-800"
+                                      >
+                                        <FileText className="h-3 w-3 mr-1" /> View Document <ExternalLink className="h-3 w-3 ml-1" />
+                                      </a>
+                                    </p>
+                                  );
                                 }
+                                // ---------------------
 
-                                if (key === 'notes') {
-                                  return <p key={key}><strong className="text-gray-300">Note: </strong> {String(value)}</p>;
-                                }
+                                if (key === 'reconstructedNote') return <p key={key}><strong className="text-gray-300">Details: </strong> {String(value)}</p>;
+                                if (key === 'notes') return <p key={key}><strong className="text-gray-300">Note: </strong> {String(value)}</p>;
 
                                 if (key === 'replacements' && Array.isArray(value)) {
                                   return value.map((rep: any, i: number) => (
@@ -429,13 +439,10 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                                   ))
                                 }
                                 if (key === 'replacementStockId') return null;
-
-                                // Standard Key-Value pair
                                 return <p key={key}><strong className="capitalize text-gray-300">{key.replace(/([A-Z])/g, ' $1')}:</strong> {String(value)}</p>
                               })
                             )}
 
-                            {/* Handle nested 'changes' object separately if it exists */}
                             {displayDetails.changes && typeof displayDetails.changes === 'object' && (
                               Object.entries(displayDetails.changes).map(([key, value]: [string, any], i: number) => {
                                 const displayName = value?.name || key.replace(/([A-Z])/g, ' $1').replace(/^./, str => str.toUpperCase());
