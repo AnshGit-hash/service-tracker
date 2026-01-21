@@ -6,9 +6,6 @@ export type ServiceStatus =
     | "gone_for_service"
     | "in_house_repair"
     | "back_from_service"
-    | "on_site_scheduled"
-    | "on_site_requires_parts"
-    | "on_site_resolved"
     | "same_day_replacement"
     | "rejected_for_service"
     | "closed";
@@ -71,7 +68,7 @@ export interface ServiceRequest {
     rmaCode: string;
     
     // New Fields
-    serviceType: 'in_store' | 'on_site';
+    serviceType: 'in_store';
     assignedEmployee?: {
         name: string;
         phone: string;

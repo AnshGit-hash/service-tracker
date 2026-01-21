@@ -18,7 +18,7 @@ import {
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { ServiceRequest, ServiceStatus, ServicedItem, StatusUpdate, FirmDetails } from "@/lib/types"
 
-const OTP_TERMINAL_STATUSES: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement", "on_site_resolved"];
+const OTP_TERMINAL_STATUSES: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
 
 interface ServiceDetailsModalProps {
   service: ServiceRequest
@@ -38,12 +38,9 @@ const statusOptions: { value: ServiceStatus, label: string, color: string }[] = 
   { value: "gone_for_service", label: "Gone for Service", color: "bg-yellow-600" },
   { value: "in_house_repair", label: "In House Repair", color: "bg-purple-600" },
   { value: "back_from_service", label: "Back from Service", color: "bg-emerald-600" },
-  { value: "on_site_scheduled", label: "On-Site Scheduled", color: "bg-cyan-600" },
-  { value: "on_site_requires_parts", label: "On-Site (Needs Parts)", color: "bg-orange-600" },
-  { value: "on_site_resolved", label: "On-Site Resolved", color: "bg-green-600" },
   { value: "same_day_replacement", label: "Same Day Replacement", color: "bg-green-600" },
   { value: "rejected_for_service", label: "Rejected for Service", color: "bg-red-600" },
-  { value: "closed", label: "Closed (In-Store)", color: "bg-gray-500" },
+  { value: "closed", label: "Closed", color: "bg-gray-500" },
 ];
 
 const serviceCenterStatusColors: Record<string, string> = {
@@ -219,16 +216,10 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                 <div className="flex items-center justify-between mb-2">
                   <h3 className="text-lg font-medium text-white">Service Type</h3>
                   <Badge className="bg-gray-600 text-white capitalize">
-                    {service.serviceType === 'on_site' ? <Wrench className="h-4 w-4 mr-2" /> : <Warehouse className="h-4 w-4 mr-2" />}
-                    {service.serviceType === 'on_site' ? 'On-Site' : 'In-Store'}
+                    <Warehouse className="h-4 w-4 mr-2" />
+                    'In-Store'
                   </Badge>
                 </div>
-                {service.serviceType === 'on_site' && service.assignedEmployee && (
-                  <div className="text-sm text-gray-300 border-t border-gray-600 pt-2">
-                    <p>Assigned to: <span className="font-medium">{service.assignedEmployee.name}</span></p>
-                    <p>Engineer Phone: <span className="font-medium">{service.assignedEmployee.phone}</span></p>
-                  </div>
-                )}
               </div>
             </div>
 
@@ -342,7 +333,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                 {sortedStatusUpdates.map((update, index) => {
                   const statusInfo = statusOptions.find(s => s.value === update.status);
                   const isInformationUpdate = update.status === 'informationUpdated';
-                  const isTerminal = ["closed", "on_site_resolved"].includes(update.status);
+                  const isTerminal = ["closed"].includes(update.status);
                   const approval = service.digitalApproval;
                   const isApprovedEvent = isTerminal && approval && new Date(approval.approvedAt).getTime() === new Date(update.updatedAt).getTime();
 
