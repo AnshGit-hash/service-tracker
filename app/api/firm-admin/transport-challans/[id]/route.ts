@@ -2,14 +2,45 @@ import { type NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
 import { updateTransportChallan, deleteTransportChallan } from "@/lib/services/transportChallan.service";
 import { DecodedToken } from "@/lib/models/user.model";
+import { connectToDatabase } from "@/lib/mongodb";
+import { ObjectId } from "mongodb";
+import { generateTransportChallan } from "@/lib/pdf-utils";
 
 const putHandler = async (request: NextRequest, token: DecodedToken, context: { params: Promise<{ id: string }> }) => {
     try {
         if (!token.firmId) return NextResponse.json({ error: "Firm information is missing." }, { status: 403 });
         const { id } = await context.params;
         const body = await request.json();
+
+        // 1. Update the database record
         await updateTransportChallan(id, token.firmId, body);
-        return NextResponse.json({ message: "Challan updated successfully." });
+
+        // 2. REGENERATE PDF LOGIC
+        const { db } = await connectToDatabase();
+
+        // Step A: Fetch the updated challan and the firm details (Parallel)
+        const [updatedChallan, firm] = await Promise.all([
+            db.collection("transportChallans").findOne({ _id: new ObjectId(id) }),
+            db.collection("firms").findOne({ _id: new ObjectId(token.firmId) })
+        ]);
+
+        if (!updatedChallan) throw new Error("Challan not found after update.");
+
+        // Step B: Now that we have the challan, we can safely get the Service Center ID
+        const receiver = await db.collection("contacts").findOne({ _id: new ObjectId(updatedChallan.serviceCenterId) });
+
+        if (firm && receiver) {
+            // Generate the new PDF
+            const pdfUrl = await generateTransportChallan(firm, receiver, updatedChallan, token.name || "Admin");
+
+            // Save the new PDF URL
+            await db.collection("transportChallans").updateOne(
+                { _id: new ObjectId(id) },
+                { $set: { pdfUrl, updatedAt: new Date() } }
+            );
+        }
+
+        return NextResponse.json({ message: "Challan updated and PDF regenerated successfully." });
     } catch (err) {
         const errorMessage = err instanceof Error ? err.message : "An unknown error occurred";
         return NextResponse.json({ error: errorMessage }, { status: 500 });
