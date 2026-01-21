@@ -7,7 +7,7 @@ import { X, Eye, Edit, Download } from "lucide-react"
 import * as XLSX from "xlsx";
 import { ServiceRequest, ServiceStatus } from "@/lib/types"; // Import types
 
-const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement", "on_site_resolved"];
+const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
 
 interface StatusGroupModalProps {
     statusLabel: string;

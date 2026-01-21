@@ -47,12 +47,9 @@ const statusLabels: Record<ServiceStatus, string> = {
   gone_for_service: "Gone for Service",
   in_house_repair: "In House Repair",
   back_from_service: "Back from Service",
-  on_site_scheduled: "On-Site Scheduled",
-  on_site_requires_parts: "On-Site (Needs Parts)",
-  on_site_resolved: "On-Site Resolved",
   same_day_replacement: "Same Day Replacement",
   rejected_for_service: "Rejected for Service",
-  closed: "Closed (In-Store)",
+  closed: "Closed",
 };
 
 const statusColors: Record<ServiceStatus, string> = {
@@ -60,15 +57,12 @@ const statusColors: Record<ServiceStatus, string> = {
   gone_for_service: "bg-yellow-600",
   in_house_repair: "bg-purple-600",
   back_from_service: "bg-emerald-600",
-  on_site_scheduled: "bg-cyan-600",
-  on_site_requires_parts: "bg-orange-600",
-  on_site_resolved: "bg-green-600",
   same_day_replacement: "bg-green-600",
   rejected_for_service: "bg-red-600",
   closed: "bg-gray-500",
 };
 
-const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement", "on_site_resolved"];
+const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
 
 function PrintSelectionModal({ service, onClose }: { service: ServiceRequest; onClose: () => void; }) {
   return (

@@ -23,10 +23,7 @@ type ServiceStatus =
     | "same_day_replacement"
     | "back_from_service"
     | "rejected_for_service"
-    | "closed"
-    | "on_site_scheduled"
-    | "on_site_requires_parts"
-    | "on_site_resolved";
+    | "closed";
 
 interface StatusUpdateDetailsModalProps {
     companyId: string | null;
@@ -54,7 +51,6 @@ const primaryFields: Partial<Record<ServiceStatus, string[]>> = {
     in_house_repair: ['engineerName'],
     back_from_service: ['billDetails', 'finalEstimate'],
     rejected_for_service: ['reason'],
-    on_site_requires_parts: ['notes'],
 };
 
 export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, productId, newStatus, onClose, onSubmit }: StatusUpdateDetailsModalProps) {
@@ -84,7 +80,7 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
             let initialFields: string[] = [];
             let fetchedSuggestions = false;
 
-            const isReplacementStatus = newStatus === 'same_day_replacement' || newStatus === 'closed' || newStatus === 'on_site_resolved';
+            const isReplacementStatus = newStatus === 'same_day_replacement' || newStatus === 'closed';
             if (isReplacementStatus) {
                 setIsLoadingStock(true);
                 try {
@@ -204,7 +200,7 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
 
         // REMOVED: OTP Validation logic here
 
-        if (newStatus === 'closed' || newStatus === 'on_site_resolved') {
+        if (newStatus === 'closed') {
             finalDetails.handoverNotes = handoverNotes;
             finalDetails.resolution = resolutionAction;
             if (resolutionAction === 'repaired') {
@@ -305,7 +301,6 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
 
         switch (newStatus) {
             case 'closed':
-            case 'on_site_resolved':
                 return (
                     <div className="space-y-4">
                         <div>
@@ -378,13 +373,6 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
                     <div>
                         <Label htmlFor="reason" className="text-white">Reason for Rejection *</Label>
                         <Textarea id="reason" value={rejectionReason} onChange={(e) => setRejectionReason(e.target.value)} placeholder="e.g., Liquid damage, physical damage not covered." className="bg-gray-700 border-gray-600 text-white" required />
-                    </div>
-                );
-            case 'on_site_requires_parts':
-                 return (
-                    <div>
-                        <Label htmlFor="notes" className="text-white">Notes *</Label>
-                        <Textarea id="notes" value={details['notes'] || ""} onChange={(e) => handleInputChange('notes', e.target.value)} placeholder="e.g., Motherboard needs replacement, ordering part." className="bg-gray-700 border-gray-600 text-white" required />
                     </div>
                 );
             default:
