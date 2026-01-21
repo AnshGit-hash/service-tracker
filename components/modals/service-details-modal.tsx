@@ -16,7 +16,7 @@ import {
   InputOTPSlot,
 } from "@/components/ui/input-otp"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { ServiceRequest, ServiceStatus, ServicedItem, StatusUpdate, FirmDetails } from "@/lib/types" // Import Types
+import { ServiceRequest, ServiceStatus, ServicedItem, StatusUpdate, FirmDetails } from "@/lib/types"
 
 const OTP_TERMINAL_STATUSES: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement", "on_site_resolved"];
 
@@ -85,7 +85,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
   const [showDetailsModal, setShowDetailsModal] = useState<{ item: ServicedItem, newStatus: ServiceStatus, productId: string } | null>(null);
   const [editingStatusUpdate, setEditingStatusUpdate] = useState<StatusUpdate | null>(null);
   const [pendingChanges, setPendingChanges] = useState<PendingChange[]>([]);
-  
+
   const [awaitingOtpFor, setAwaitingOtpFor] = useState<PendingChange[] | null>(null);
   const [otpValue, setOtpValue] = useState("");
   const [isSendingOtp, setIsSendingOtp] = useState(false);
@@ -131,10 +131,10 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ updates: awaitingOtpFor, otp: otpValue })
         });
-        
+
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || "Failed to update statuses.");
-        
+
         toast({ title: "Success", description: "All status changes have been saved." });
         onStatusUpdate();
         onClose();
@@ -163,7 +163,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
 
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || "Failed to send OTP.");
-        
+
         toast({ title: "OTP Sent", description: "An OTP has been sent to the customer's phone." });
         setAwaitingOtpFor(pendingChanges);
       } catch (error: any) {
@@ -346,6 +346,31 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                   const approval = service.digitalApproval;
                   const isApprovedEvent = isTerminal && approval && new Date(approval.approvedAt).getTime() === new Date(update.updatedAt).getTime();
 
+                  // --- FIX: DETECT SPREAD STRINGS AND RECONSTRUCT THEM ---
+                  let displayDetails = update.details;
+                  if (typeof update.details === 'object' && update.details !== null) {
+                    const keys = Object.keys(update.details);
+                    // Check if keys are mostly numeric (0, 1, 2...)
+                    const numericKeys = keys.filter(k => !isNaN(Number(k)));
+
+                    if (numericKeys.length > 5) { // Threshold to determine if it's likely a spread string
+                      const reconstructedMessage = numericKeys
+                        .sort((a, b) => Number(a) - Number(b))
+                        .map(k => update.details[k])
+                        .join('');
+
+                      // Create a cleaner display object only for rendering
+                      displayDetails = {
+                        ...update.details, // Keep original valid keys like 'item', 'from'
+                        reconstructedNote: reconstructedMessage // Add the fixed message
+                      };
+
+                      // Remove the garbage numeric keys for display
+                      numericKeys.forEach(k => delete displayDetails[k]);
+                    }
+                  }
+                  // -------------------------------------------------------
+
                   return (
                     <div key={update.id || index} className="flex items-start gap-4">
                       <div className="flex flex-col items-center">
@@ -363,7 +388,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                           </div>
                         </div>
                         <p className="text-sm text-gray-300 mt-1">Updated by: {update.updatedBy}</p>
-                        
+
                         {isApprovedEvent ? (
                           <div className="mt-2 pt-2 border-t border-gray-600">
                             <Badge className="bg-green-600 text-white">
@@ -373,11 +398,49 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                           </div>
                         ) : (
                           <div className="text-xs text-gray-400 mt-2 space-y-1">
-                            {update.details.changes && typeof update.details.changes === 'object' ? (
-                              Object.entries(update.details.changes).map(([key, value]: [string, any], i: number) => {
+                            {/* --- UPDATED DISPLAY LOGIC --- */}
+                            {/* Case 1: Simple String (unlikely now but good for safety) */}
+                            {typeof displayDetails === 'string' ? (
+                              <p><strong className="text-gray-300">Note: </strong> {displayDetails}</p>
+                            ) : (
+                              // Case 2: Object
+                              Object.entries(displayDetails).map(([key, value]) => {
+                                // Skip internal/technical keys
+                                if (['from', 'to', 'approvalOtp', 'changes'].includes(key)) return null;
+
+                                // Special handling for our reconstructed message
+                                if (key === 'reconstructedNote') {
+                                  return <p key={key}><strong className="text-gray-300">Details: </strong> {String(value)}</p>;
+                                }
+
+                                if (key === 'notes') {
+                                  return <p key={key}><strong className="text-gray-300">Note: </strong> {String(value)}</p>;
+                                }
+
+                                if (key === 'replacements' && Array.isArray(value)) {
+                                  return value.map((rep: any, i: number) => (
+                                    <p key={`${key}-${i}`}>
+                                      <strong className="capitalize text-gray-300">Replaced: </strong>
+                                      {rep.oldSerial} → {rep.newSerial}
+                                      {displayDetails.replacementStockId &&
+                                        <span className="text-green-400"> (from Stock)</span>
+                                      }
+                                    </p>
+                                  ))
+                                }
+                                if (key === 'replacementStockId') return null;
+
+                                // Standard Key-Value pair
+                                return <p key={key}><strong className="capitalize text-gray-300">{key.replace(/([A-Z])/g, ' $1')}:</strong> {String(value)}</p>
+                              })
+                            )}
+
+                            {/* Handle nested 'changes' object separately if it exists */}
+                            {displayDetails.changes && typeof displayDetails.changes === 'object' && (
+                              Object.entries(displayDetails.changes).map(([key, value]: [string, any], i: number) => {
                                 const displayName = value?.name || key.replace(/([A-Z])/g, ' $1').replace(/^./, str => str.toUpperCase());
                                 return (
-                                  <p key={i}>
+                                  <p key={`change-${i}`}>
                                     <strong className="text-gray-300">{displayName}: </strong>
                                     {value?.from !== undefined ? (
                                       <>
@@ -391,23 +454,6 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                                     )}
                                   </p>
                                 );
-                              })
-                            ) : (
-                              Object.entries(update.details).map(([key, value]) => {
-                                if (['from', 'to', 'approvalOtp'].includes(key)) return null;
-                                if (key === 'replacements' && Array.isArray(value)) {
-                                  return value.map((rep, i) => (
-                                    <p key={`${key}-${i}`}>
-                                      <strong className="capitalize text-gray-300">Replaced: </strong>
-                                      {rep.oldSerial} → {rep.newSerial}
-                                      {update.details.replacementStockId && 
-                                        <span className="text-green-400"> (from Stock)</span>
-                                      }
-                                    </p>
-                                  ))
-                                }
-                                if (key === 'replacementStockId') return null;
-                                return <p key={key}><strong className="capitalize text-gray-300">{key.replace(/([A-Z])/g, ' $1')}:</strong> {String(value)}</p>
                               })
                             )}
                           </div>
@@ -455,7 +501,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
               </>
             )}
           </CardContent>
-          
+
           {(pendingChanges.length > 0 || awaitingOtpFor) && (
             <CardContent className="p-4 border-t border-gray-700 bg-gray-800 sticky bottom-0">
               {awaitingOtpFor ? (
@@ -487,18 +533,18 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                       {otpError && <p className="text-xs text-red-500 mt-2">{otpError}</p>}
                     </div>
                     <div className="flex w-full md:w-auto gap-2">
-                       <Button 
-                        type="button" 
-                        variant="outline" 
+                      <Button
+                        type="button"
+                        variant="outline"
                         onClick={() => { setAwaitingOtpFor(null); setOtpValue(""); setOtpError(null); }}
                         disabled={isVerifyingOtp}
                         className="border-gray-600 text-white hover:bg-gray-700 bg-transparent"
                       >
                         Back
                       </Button>
-                      <Button 
-                        onClick={handleBatchUpdate} 
-                        disabled={isVerifyingOtp || otpValue.length < 6} 
+                      <Button
+                        onClick={handleBatchUpdate}
+                        disabled={isVerifyingOtp || otpValue.length < 6}
                         className="bg-green-600 hover:bg-green-700 w-full md:w-auto"
                       >
                         {isVerifyingOtp ? <Loader2 className="h-4 w-4 animate-spin" /> : "Verify & Save"}

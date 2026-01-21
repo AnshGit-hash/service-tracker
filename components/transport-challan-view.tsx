@@ -3,11 +3,11 @@
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { FileText, Trash2, Plus, ExternalLink, RefreshCw, Edit } from "lucide-react";
+import { FileText, Trash2, Plus, RefreshCw, Edit, Truck, AlertTriangle } from "lucide-react";
 import { CreateTransportChallanModal } from "@/components/modals/create-transport-challan-modal";
+import { EditTransportChallanModal } from "@/components/modals/edit-transport-challan-modal";
 import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
-import { EditTransportChallanModal } from "./modals/edit-transport-challan-modal";
 
 export function TransportChallanView() {
     const { toast } = useToast();
@@ -16,6 +16,10 @@ export function TransportChallanView() {
     const [editingChallan, setEditingChallan] = useState<any | null>(null);
     const [loading, setLoading] = useState(true);
     const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
+
+    // Batch Processing State
+    const [isProcessing, setIsProcessing] = useState(false);
+    const [progress, setProgress] = useState({ current: 0, total: 0, errors: 0 });
 
     const fetchChallans = async () => {
         setLoading(true);
@@ -36,6 +40,18 @@ export function TransportChallanView() {
         fetchChallans();
     }, []);
 
+    // --- SAFETY LOCK: Prevent Tab Close/Refresh during processing ---
+    useEffect(() => {
+        const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+            if (isProcessing) {
+                e.preventDefault();
+                e.returnValue = "Batch update in progress. Are you sure you want to leave?";
+            }
+        };
+        window.addEventListener("beforeunload", handleBeforeUnload);
+        return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+    }, [isProcessing]);
+
     const handleDelete = async (id: string) => {
         if (!confirm("Are you sure you want to delete this challan?")) return;
         try {
@@ -54,11 +70,8 @@ export function TransportChallanView() {
     const handleRegeneratePdf = async (challan: any) => {
         setRegeneratingId(challan._id);
         try {
-            const res = await fetch(`/api/firm-admin/transport-challans/${challan._id}/regenerate-pdf`, {
-                method: 'POST'
-            });
+            const res = await fetch(`/api/firm-admin/transport-challans/${challan._id}/regenerate-pdf`, { method: 'POST' });
             if (!res.ok) throw new Error("Failed to regenerate PDF");
-            
             toast({ title: "Success", description: "PDF regenerated successfully." });
             fetchChallans();
         } catch (error) {
@@ -68,11 +81,85 @@ export function TransportChallanView() {
         }
     };
 
+    // --- CORE LOGIC: Frontend Batch Loop ---
+    const handleMarkAsSent = async (challan: any) => {
+        if (!confirm(`This will update ${challan.items.length} items to "Gone for Service" and trigger WhatsApp notifications for each. \n\nDo not close the window until finished.`)) return;
+
+        setIsProcessing(true);
+        setProgress({ current: 0, total: challan.items.length, errors: 0 });
+        let successCount = 0;
+        let errorCount = 0;
+
+        for (let i = 0; i < challan.items.length; i++) {
+            const item = challan.items[i];
+            setProgress({ current: i + 1, total: challan.items.length, errors: errorCount });
+
+            try {
+                // REUSING YOUR EXISTING API
+                const res = await fetch(`/api/employee/service-requests/${item.serviceRequestId}/items/${item.serialNumber}/status`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        status: "gone_for_service",
+                        // FIX: Send as an object with 'notes', NOT a plain string
+                        details: { notes: `Dispatched via Transport Challan: ${challan.challanNumber}` },
+                    })
+                });
+
+                if (!res.ok) {
+                    const errData = await res.json();
+                    console.error(`Failed to update ${item.serialNumber}:`, errData);
+                    errorCount++;
+                } else {
+                    successCount++;
+                }
+
+            } catch (error) {
+                console.error(`Network error for ${item.serialNumber}:`, error);
+                errorCount++;
+            }
+
+            // Small delay to prevent overwhelming the server
+            await new Promise(resolve => setTimeout(resolve, 500));
+        }
+
+        setIsProcessing(false);
+        toast({
+            title: "Batch Update Complete",
+            description: `Successfully sent: ${successCount}. Failed: ${errorCount}.`,
+            variant: errorCount > 0 ? "destructive" : "default"
+        });
+        fetchChallans();
+    };
+
     return (
-        <div className="space-y-6">
+        <div className="space-y-6 relative">
+
+            {/* --- BLOCKING OVERLAY --- */}
+            {isProcessing && (
+                <div className="fixed inset-0 bg-black/90 z-[9999] flex flex-col items-center justify-center text-white cursor-wait">
+                    <RefreshCw className="h-16 w-16 animate-spin text-blue-500 mb-6" />
+                    <h3 className="text-2xl font-bold mb-2">Processing Batch Update...</h3>
+                    <p className="text-gray-400 mb-8">Please do not close or refresh this window.</p>
+
+                    <div className="w-full max-w-md space-y-2">
+                        <div className="flex justify-between text-sm">
+                            <span>Progress: {progress.current} / {progress.total}</span>
+                            {progress.errors > 0 && <span className="text-red-400">{progress.errors} Errors</span>}
+                        </div>
+                        <div className="h-2 w-full bg-gray-800 rounded-full overflow-hidden">
+                            <div
+                                className="h-full bg-blue-500 transition-all duration-300 ease-out"
+                                style={{ width: `${(progress.current / progress.total) * 100}%` }}
+                            />
+                        </div>
+                    </div>
+                </div>
+            )}
+
             <div className="flex justify-between items-center">
                 <h2 className="text-2xl font-bold text-white">Transport Challans</h2>
-                <Button onClick={() => setIsCreateModalOpen(true)} className="bg-blue-600 hover:bg-blue-700">
+                <Button onClick={() => setIsCreateModalOpen(true)} className="bg-blue-600 hover:bg-blue-700" disabled={isProcessing}>
                     <Plus className="mr-2 h-4 w-4" /> Create New Challan
                 </Button>
             </div>
@@ -111,37 +198,40 @@ export function TransportChallanView() {
                                     </TableCell>
                                     <TableCell className="text-right">
                                         <div className="flex justify-end gap-2">
-                                            {/* PDF BUTTON */}
+                                            <Button
+                                                size="sm"
+                                                variant="outline"
+                                                className="h-8 border-green-700 text-green-500 hover:bg-green-900/20 hover:text-green-400"
+                                                onClick={() => handleMarkAsSent(challan)}
+                                                disabled={isProcessing}
+                                                title="Mark all items as Gone for Service & Send WhatsApp"
+                                            >
+                                                <Truck className="h-3.5 w-3.5 mr-1" /> Mark Sent
+                                            </Button>
+
                                             {challan.pdfUrl ? (
                                                 <Button size="sm" variant="outline" className="h-8 border-gray-600 text-blue-400 hover:text-blue-300" asChild>
                                                     <a href={challan.pdfUrl} target="_blank" rel="noopener noreferrer">
-                                                        <FileText className="h-3.5 w-3.5 mr-1" /> View/Print
+                                                        <FileText className="h-3.5 w-3.5 mr-1" /> View PDF
                                                     </a>
                                                 </Button>
                                             ) : (
-                                                <Button 
-                                                    size="sm" 
-                                                    variant="outline" 
+                                                <Button
+                                                    size="sm"
+                                                    variant="outline"
                                                     className="h-8 border-gray-600 text-yellow-500"
                                                     onClick={() => handleRegeneratePdf(challan)}
-                                                    disabled={regeneratingId === challan._id}
+                                                    disabled={regeneratingId === challan._id || isProcessing}
                                                 >
-                                                    {regeneratingId === challan._id ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : "Generate PDF"}
+                                                    {regeneratingId === challan._id ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : "Gen PDF"}
                                                 </Button>
                                             )}
 
-                                            {/* EDIT BUTTON */}
-                                            <Button 
-                                                size="sm" 
-                                                variant="ghost" 
-                                                className="h-8 text-gray-400 hover:text-white hover:bg-gray-800"
-                                                onClick={() => setEditingChallan(challan)}
-                                            >
+                                            <Button size="sm" variant="ghost" className="h-8 text-gray-400 hover:text-white hover:bg-gray-800" onClick={() => setEditingChallan(challan)} disabled={isProcessing}>
                                                 <Edit className="h-4 w-4" />
                                             </Button>
 
-                                            {/* DELETE BUTTON */}
-                                            <Button size="sm" variant="ghost" className="h-8 text-red-500 hover:bg-red-900/20 hover:text-red-400" onClick={() => handleDelete(challan._id)}>
+                                            <Button size="sm" variant="ghost" className="h-8 text-red-500 hover:bg-red-900/20 hover:text-red-400" onClick={() => handleDelete(challan._id)} disabled={isProcessing}>
                                                 <Trash2 className="h-4 w-4" />
                                             </Button>
                                         </div>
@@ -154,12 +244,12 @@ export function TransportChallanView() {
             </div>
 
             {isCreateModalOpen && (
-                <CreateTransportChallanModal 
-                    onClose={() => setIsCreateModalOpen(false)} 
-                    onSuccess={fetchChallans} 
+                <CreateTransportChallanModal
+                    onClose={() => setIsCreateModalOpen(false)}
+                    onSuccess={fetchChallans}
                 />
             )}
-            
+
             {editingChallan && (
                 <EditTransportChallanModal
                     challan={editingChallan}
