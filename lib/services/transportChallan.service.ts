@@ -3,13 +3,9 @@ import { ObjectId } from "mongodb";
 import { TransportChallan } from "@/lib/models/transportChallan.model";
 import { ServiceRequest } from "@/lib/models/serviceRequest.model";
 
-/**
- * Fetches items from Service Requests that are currently 'in_for_service' 
- * and available to be sent out.
- */
 export async function getServiceStock(firmId: string) {
     const { db } = await connectToDatabase();
-    
+
     const stockItems = await db.collection<ServiceRequest>("serviceRequests").aggregate([
         {
             $match: {
@@ -21,7 +17,6 @@ export async function getServiceStock(firmId: string) {
         { $unwind: "$servicedProducts.items" },
         {
             $match: {
-                // We select items that are in-house and ready for service
                 "servicedProducts.items.status": { $in: ["in_for_service", "in_house_repair"] }
             }
         },
@@ -45,19 +40,15 @@ export async function getServiceStock(firmId: string) {
     return stockItems;
 }
 
-/**
- * Creates a new Transport Challan.
- */
 export async function createTransportChallan(data: any, firmId: string, userId: string) {
     const { db } = await connectToDatabase();
-    
+
     const { serviceCenterId, serviceCenterName, items, notes } = data;
 
     if (!serviceCenterId || !items || items.length === 0) {
         throw new Error("Service Center and at least one item are required.");
     }
 
-    // Generate Challan Number (Simple auto-increment logic or random string)
     const count = await db.collection("transportChallans").countDocuments({ firmId: new ObjectId(firmId) });
     const challanNumber = `TC-${new Date().getFullYear()}-${(count + 1).toString().padStart(4, '0')}`;
 
@@ -76,22 +67,16 @@ export async function createTransportChallan(data: any, firmId: string, userId: 
             quantity: 1
         })),
         notes: notes || "",
+        status: 'open', // <-- Default Status
         createdAt: new Date(),
         updatedAt: new Date(),
         createdByUserId: new ObjectId(userId)
     };
 
     const result = await db.collection("transportChallans").insertOne(newChallan as any);
-    
-    // OPTIONAL: You might want to update the status of these items in the original Service Request 
-    // to 'gone_for_service' automatically. Let me know if you want this logic added.
-
     return { ...newChallan, _id: result.insertedId };
 }
 
-/**
- * Get all transport challans for a firm.
- */
 export async function getTransportChallans(firmId: string) {
     const { db } = await connectToDatabase();
     return await db.collection("transportChallans")
@@ -100,21 +85,13 @@ export async function getTransportChallans(firmId: string) {
         .toArray();
 }
 
-/**
- * Update a Transport Challan.
- */
 export async function updateTransportChallan(id: string, firmId: string, data: any) {
     const { db } = await connectToDatabase();
     const { items, serviceCenterId, serviceCenterName, notes } = data;
 
-    const updateDoc: any = {
-        updatedAt: new Date()
-    };
+    const updateDoc: any = { updatedAt: new Date() };
 
-    if (items) updateDoc.items = items.map((item: any) => ({
-        ...item,
-        serviceRequestId: new ObjectId(item.serviceRequestId)
-    }));
+    if (items) updateDoc.items = items.map((item: any) => ({ ...item, serviceRequestId: new ObjectId(item.serviceRequestId) }));
     if (serviceCenterId) updateDoc.serviceCenterId = new ObjectId(serviceCenterId);
     if (serviceCenterName) updateDoc.serviceCenterName = serviceCenterName;
     if (notes !== undefined) updateDoc.notes = notes;
@@ -128,9 +105,6 @@ export async function updateTransportChallan(id: string, firmId: string, data: a
     return true;
 }
 
-/**
- * Delete a Transport Challan.
- */
 export async function deleteTransportChallan(id: string, firmId: string) {
     const { db } = await connectToDatabase();
     const result = await db.collection("transportChallans").deleteOne({
@@ -139,5 +113,16 @@ export async function deleteTransportChallan(id: string, firmId: string) {
     });
 
     if (result.deletedCount === 0) throw new Error("Challan not found.");
+    return true;
+}
+
+// --- NEW FUNCTION: Update Challan Status ---
+export async function updateTransportChallanStatus(id: string, firmId: string, status: 'sent' | 'closed') {
+    const { db } = await connectToDatabase();
+    const result = await db.collection("transportChallans").updateOne(
+        { _id: new ObjectId(id), firmId: new ObjectId(firmId) },
+        { $set: { status, updatedAt: new Date() } }
+    );
+    if (result.matchedCount === 0) throw new Error("Challan not found.");
     return true;
 }

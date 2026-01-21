@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { FileText, Trash2, Plus, RefreshCw, Edit, Truck, PackageCheck } from "lucide-react";
+import { FileText, Trash2, Plus, RefreshCw, Edit, Truck, PackageCheck, Lock } from "lucide-react";
 import { CreateTransportChallanModal } from "@/components/modals/create-transport-challan-modal";
 import { EditTransportChallanModal } from "@/components/modals/edit-transport-challan-modal";
 import { ReceiveTransportChallanModal } from "@/components/modals/receive-transport-challan-modal";
@@ -14,8 +14,9 @@ export function TransportChallanView() {
     const { toast } = useToast();
     const [challans, setChallans] = useState<any[]>([]);
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+    const [isReceiveModalOpen, setIsReceiveModalOpen] = useState(false); // <-- Simplified
     const [editingChallan, setEditingChallan] = useState<any | null>(null);
-    const [receivingChallan, setReceivingChallan] = useState<any | null>(null);
+
     const [loading, setLoading] = useState(true);
     const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
     const [sendingId, setSendingId] = useState<string | null>(null);
@@ -83,8 +84,9 @@ export function TransportChallanView() {
         }
     };
 
+    // --- MARK AS SENT ---
     const handleMarkAsSent = async (challan: any) => {
-        if (!confirm(`This will update ${challan.items.length} items to "Gone for Service" and trigger WhatsApp notifications for each. \n\nDo not close the window until finished.`)) return;
+        if (!confirm(`This will update ${challan.items.length} items to "Gone for Service" and trigger WhatsApp notifications for each. \n\nThis action will lock the challan.`)) return;
 
         setIsProcessing(true);
         setSendingId(challan._id);
@@ -106,36 +108,43 @@ export function TransportChallanView() {
                     })
                 });
 
-                if (!res.ok) {
-                    errorCount++;
-                } else {
-                    successCount++;
-                }
+                if (!res.ok) errorCount++;
+                else successCount++;
             } catch (error) {
                 errorCount++;
             }
             await new Promise(resolve => setTimeout(resolve, 500));
         }
 
+        if (successCount > 0) {
+            try {
+                await fetch(`/api/firm-admin/transport-challans/${challan._id}/status`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ status: 'sent' })
+                });
+            } catch (err) {
+                console.error("Failed to update challan status", err);
+            }
+        }
+
         setIsProcessing(false);
         setSendingId(null);
-        toast({ title: "Batch Update Complete", description: `Successfully sent: ${successCount}. Failed: ${errorCount}.` });
+        toast({ title: "Batch Update Complete", description: `Successfully sent: ${successCount}. Failed: ${errorCount}. Challan is now locked.` });
         fetchChallans();
     };
 
-    const handleBatchReceive = async (selectedSerials: string[]) => {
-        if (!receivingChallan) return;
-
+    // --- MARK AS RECEIVED (GLOBAL) ---
+    const handleBatchReceive = async (selectedItems: any[]) => {
         setIsProcessing(true);
-        const itemsToProcess = receivingChallan.items.filter((i: any) => selectedSerials.includes(i.serialNumber));
-        setProgress({ current: 0, total: itemsToProcess.length, errors: 0 });
+        setProgress({ current: 0, total: selectedItems.length, errors: 0 });
 
         let successCount = 0;
         let errorCount = 0;
 
-        for (let i = 0; i < itemsToProcess.length; i++) {
-            const item = itemsToProcess[i];
-            setProgress({ current: i + 1, total: itemsToProcess.length, errors: errorCount });
+        for (let i = 0; i < selectedItems.length; i++) {
+            const item = selectedItems[i];
+            setProgress({ current: i + 1, total: selectedItems.length, errors: errorCount });
 
             try {
                 const res = await fetch(`/api/employee/service-requests/${item.serviceRequestId}/items/${item.serialNumber}/status`, {
@@ -144,8 +153,8 @@ export function TransportChallanView() {
                     body: JSON.stringify({
                         status: "back_from_service",
                         details: {
-                            notes: `Received back from Service Center via Challan: ${receivingChallan.challanNumber}`,
-                            challanUrl: receivingChallan.pdfUrl
+                            notes: `Received back from Service Center (${item.serviceCenterName}) via Challan: ${item.challanNumber}`,
+                            challanUrl: item.challanUrl
                         },
                     })
                 });
@@ -160,7 +169,6 @@ export function TransportChallanView() {
         }
 
         setIsProcessing(false);
-        setReceivingChallan(null);
         toast({ title: "Items Received", description: `Successfully updated ${successCount} items to 'Back from Service'.` });
         fetchChallans();
     };
@@ -189,11 +197,16 @@ export function TransportChallanView() {
                 </div>
             )}
 
-            <div className="flex justify-between items-center">
+            <div className="flex flex-col sm:flex-row justify-between items-center gap-4">
                 <h2 className="text-2xl font-bold text-white">Transport Challans</h2>
-                <Button onClick={() => setIsCreateModalOpen(true)} className="bg-blue-600 hover:bg-blue-700" disabled={isProcessing}>
-                    <Plus className="mr-2 h-4 w-4" /> Create New Challan
-                </Button>
+                <div className="flex gap-2 w-full sm:w-auto">
+                    <Button onClick={() => setIsReceiveModalOpen(true)} variant="outline" className="border-blue-600 text-blue-400 hover:bg-blue-900/20 w-full sm:w-auto" disabled={isProcessing}>
+                        <PackageCheck className="mr-2 h-4 w-4" /> Receive Items
+                    </Button>
+                    <Button onClick={() => setIsCreateModalOpen(true)} className="bg-blue-600 hover:bg-blue-700 w-full sm:w-auto" disabled={isProcessing}>
+                        <Plus className="mr-2 h-4 w-4" /> Create New Challan
+                    </Button>
+                </div>
             </div>
 
             <div className="border border-gray-800 rounded-md bg-gray-900/50">
@@ -201,87 +214,88 @@ export function TransportChallanView() {
                     <TableHeader className="bg-gray-800">
                         <TableRow className="border-gray-700 hover:bg-gray-800">
                             <TableHead className="text-gray-300">Challan No</TableHead>
+                            <TableHead className="text-gray-300">Status</TableHead>
                             <TableHead className="text-gray-300">Date</TableHead>
-                            <TableHead className="text-gray-300">Receiver (Service Center)</TableHead>
+                            <TableHead className="text-gray-300">Receiver</TableHead>
                             <TableHead className="text-gray-300 text-center">Items</TableHead>
                             <TableHead className="text-gray-300 text-right">Actions</TableHead>
                         </TableRow>
                     </TableHeader>
                     <TableBody>
                         {loading ? (
-                            <TableRow><TableCell colSpan={5} className="text-center py-8">Loading...</TableCell></TableRow>
+                            <TableRow><TableCell colSpan={6} className="text-center py-8">Loading...</TableCell></TableRow>
                         ) : challans.length === 0 ? (
-                            <TableRow><TableCell colSpan={5} className="text-center py-8 text-gray-500">No challans generated yet.</TableCell></TableRow>
+                            <TableRow><TableCell colSpan={6} className="text-center py-8 text-gray-500">No challans generated yet.</TableCell></TableRow>
                         ) : (
-                            challans.map((challan) => (
-                                <TableRow key={challan._id} className="border-gray-700 hover:bg-gray-800/50">
-                                    <TableCell className="font-medium text-white">{challan.challanNumber}</TableCell>
-                                    <TableCell className="text-gray-400">{new Date(challan.createdAt).toLocaleDateString()}</TableCell>
-                                    <TableCell className="text-white">
-                                        <div className="flex flex-col">
-                                            <span>{challan.serviceCenterName}</span>
-                                            <span className="text-xs text-gray-500">To: {challan.serviceCenterName}</span>
-                                        </div>
-                                    </TableCell>
-                                    <TableCell className="text-center">
-                                        <Badge variant="secondary" className="bg-blue-900/30 text-blue-400 hover:bg-blue-900/50">
-                                            {challan.items.length} Items
-                                        </Badge>
-                                    </TableCell>
-                                    <TableCell className="text-right">
-                                        <div className="flex justify-end gap-2">
-                                            <Button
-                                                size="sm"
-                                                variant="outline"
-                                                className="h-8 border-green-700 text-green-500 hover:bg-green-900/20 hover:text-green-400"
-                                                onClick={() => handleMarkAsSent(challan)}
-                                                disabled={isProcessing || sendingId === challan._id}
-                                                title="Mark all items as Gone for Service"
-                                            >
-                                                {sendingId === challan._id ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Truck className="h-3.5 w-3.5 mr-1" />}
-                                                {sendingId === challan._id ? "Sending..." : "Sent"}
-                                            </Button>
-
-                                            <Button
-                                                size="sm"
-                                                variant="outline"
-                                                className="h-8 border-blue-600 text-blue-400 hover:bg-blue-900/20 hover:text-blue-300"
-                                                onClick={() => setReceivingChallan(challan)}
-                                                disabled={isProcessing}
-                                                title="Mark items as Received Back"
-                                            >
-                                                <PackageCheck className="h-3.5 w-3.5 mr-1" /> Recv
-                                            </Button>
-
-                                            {challan.pdfUrl ? (
-                                                <Button size="sm" variant="outline" className="h-8 border-gray-600 text-gray-300 hover:text-white" asChild>
-                                                    <a href={challan.pdfUrl} target="_blank" rel="noopener noreferrer">
-                                                        <FileText className="h-3.5 w-3.5" />
-                                                    </a>
-                                                </Button>
-                                            ) : (
+                            challans.map((challan) => {
+                                const isLocked = challan.status === 'sent' || challan.status === 'closed';
+                                return (
+                                    <TableRow key={challan._id} className="border-gray-700 hover:bg-gray-800/50">
+                                        <TableCell className="font-medium text-white">{challan.challanNumber}</TableCell>
+                                        <TableCell>
+                                            <Badge variant="outline" className={
+                                                challan.status === 'sent' ? "border-green-600 text-green-500" :
+                                                    challan.status === 'closed' ? "border-gray-600 text-gray-500" :
+                                                        "border-blue-500 text-blue-400"
+                                            }>
+                                                {challan.status ? challan.status.toUpperCase() : 'OPEN'}
+                                            </Badge>
+                                        </TableCell>
+                                        <TableCell className="text-gray-400">{new Date(challan.createdAt).toLocaleDateString()}</TableCell>
+                                        <TableCell className="text-white">
+                                            <div className="flex flex-col">
+                                                <span>{challan.serviceCenterName}</span>
+                                            </div>
+                                        </TableCell>
+                                        <TableCell className="text-center">
+                                            <Badge variant="secondary" className="bg-blue-900/30 text-blue-400 hover:bg-blue-900/50">
+                                                {challan.items.length} Items
+                                            </Badge>
+                                        </TableCell>
+                                        <TableCell className="text-right">
+                                            <div className="flex justify-end gap-2">
                                                 <Button
                                                     size="sm"
                                                     variant="outline"
-                                                    className="h-8 border-gray-600 text-yellow-500"
-                                                    onClick={() => handleRegeneratePdf(challan)}
-                                                    disabled={regeneratingId === challan._id || isProcessing}
+                                                    className={`h-8 border-green-700 ${isLocked ? 'text-gray-500 border-gray-700' : 'text-green-500 hover:bg-green-900/20'}`}
+                                                    onClick={() => handleMarkAsSent(challan)}
+                                                    disabled={isProcessing || sendingId === challan._id || isLocked}
+                                                    title={isLocked ? "Already Sent" : "Mark all items as Gone for Service"}
                                                 >
-                                                    {regeneratingId === challan._id ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : "PDF"}
+                                                    {sendingId === challan._id ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : isLocked ? <Lock className="h-3.5 w-3.5" /> : <Truck className="h-3.5 w-3.5 mr-1" />}
+                                                    {sendingId === challan._id ? "Sending..." : isLocked ? "Sent" : "Mark Sent"}
                                                 </Button>
-                                            )}
 
-                                            <Button size="sm" variant="ghost" className="h-8 text-gray-400 hover:text-white hover:bg-gray-800" onClick={() => setEditingChallan(challan)} disabled={isProcessing}>
-                                                <Edit className="h-4 w-4" />
-                                            </Button>
+                                                {challan.pdfUrl ? (
+                                                    <Button size="sm" variant="outline" className="h-8 border-gray-600 text-gray-300 hover:text-white" asChild>
+                                                        <a href={challan.pdfUrl} target="_blank" rel="noopener noreferrer">
+                                                            <FileText className="h-3.5 w-3.5" />
+                                                        </a>
+                                                    </Button>
+                                                ) : (
+                                                    <Button
+                                                        size="sm"
+                                                        variant="outline"
+                                                        className="h-8 border-gray-600 text-yellow-500"
+                                                        onClick={() => handleRegeneratePdf(challan)}
+                                                        disabled={regeneratingId === challan._id || isProcessing}
+                                                    >
+                                                        {regeneratingId === challan._id ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : "PDF"}
+                                                    </Button>
+                                                )}
 
-                                            <Button size="sm" variant="ghost" className="h-8 text-red-500 hover:bg-red-900/20 hover:text-red-400" onClick={() => handleDelete(challan._id)} disabled={isProcessing}>
-                                                <Trash2 className="h-4 w-4" />
-                                            </Button>
-                                        </div>
-                                    </TableCell>
-                                </TableRow>
-                            ))
+                                                <Button size="sm" variant="ghost" className="h-8 text-gray-400 hover:text-white hover:bg-gray-800" onClick={() => setEditingChallan(challan)} disabled={isProcessing || isLocked}>
+                                                    <Edit className="h-4 w-4" />
+                                                </Button>
+
+                                                <Button size="sm" variant="ghost" className="h-8 text-red-500 hover:bg-red-900/20 hover:text-red-400" onClick={() => handleDelete(challan._id)} disabled={isProcessing || isLocked}>
+                                                    <Trash2 className="h-4 w-4" />
+                                                </Button>
+                                            </div>
+                                        </TableCell>
+                                    </TableRow>
+                                )
+                            })
                         )}
                     </TableBody>
                 </Table>
@@ -302,10 +316,10 @@ export function TransportChallanView() {
                 />
             )}
 
-            {receivingChallan && (
+            {isReceiveModalOpen && (
                 <ReceiveTransportChallanModal
-                    challan={receivingChallan}
-                    onClose={() => setReceivingChallan(null)}
+                    sentChallans={challans.filter(c => c.status === 'sent')}
+                    onClose={() => setIsReceiveModalOpen(false)}
                     onSubmit={handleBatchReceive}
                 />
             )}

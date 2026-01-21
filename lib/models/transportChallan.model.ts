@@ -13,11 +13,13 @@ export interface TransportChallanItem {
 export interface TransportChallan {
     _id: ObjectId;
     firmId: ObjectId;
-    challanNumber: string; // e.g., TC-2024-0001
-    serviceCenterId: ObjectId; // Links to a Contact with type 'service_center'
-    serviceCenterName: string; // Snapshot for history
+    challanNumber: string;
+    serviceCenterId: ObjectId;
+    serviceCenterName: string;
     items: TransportChallanItem[];
     notes?: string;
+    status: 'open' | 'sent' | 'closed'; // <-- Added Status
+    pdfUrl?: string;
     createdAt: Date;
     createdByUserId: ObjectId;
     updatedAt: Date;
