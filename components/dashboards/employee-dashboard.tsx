@@ -4,7 +4,7 @@ import { useState, useEffect, useMemo } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Plus, LogOut, Edit, Search, Eye, Printer, X, Trash2, ShieldAlert, MessageSquare, RefreshCw, Phone, Mail, Settings }
-from "lucide-react"
+  from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Input } from "@/components/ui/input"
@@ -34,8 +34,9 @@ import {
 import { CreateContactModal } from "@/components/modals/create-contact-modal"
 import { EditContactModal } from "@/components/modals/edit-contact-modal"
 import { TallyBillingView } from "@/components/tally-billing-view"
-import { ServiceRequest, ServiceStatus, FirmDetails } from "@/lib/types" 
-import { ProfileSettingsModal } from "@/components/modals/profile-settings-modal" // <-- IMPORTED
+import { ServiceRequest, ServiceStatus, FirmDetails } from "@/lib/types"
+import { ProfileSettingsModal } from "@/components/modals/profile-settings-modal"
+import { TransportChallanView } from "@/components/transport-challan-view" // <-- IMPORTED
 
 interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
@@ -100,6 +101,11 @@ function PrintSelectionModal({ service, onClose }: { service: ServiceRequest; on
 export function EmployeeDashboard() {
   const { user, logout } = useAuth();
   const { toast } = useToast();
+
+  // --- REFRESH STATE ---
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
   const [firmDetails, setFirmDetails] = useState<FirmDetails | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
   const [companies, setCompanies] = useState<Company[]>([]);
@@ -116,7 +122,7 @@ export function EmployeeDashboard() {
   const [showCreateCompany, setShowCreateCompany] = useState(false);
   const [showCreateContact, setShowCreateContact] = useState(false);
   const [showCreateRequest, setShowCreateRequest] = useState(false);
-  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false); // <-- NEW STATE
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [editingCompany, setEditingCompany] = useState<Company | null>(null);
   const [editingContact, setEditingContact] = useState<Contact | null>(null);
@@ -127,6 +133,13 @@ export function EmployeeDashboard() {
   const [requestToDelete, setRequestToDelete] = useState<ServiceRequest | null>(null);
   const [printSelectionRequest, setPrintSelectionRequest] = useState<ServiceRequest | null>(null);
 
+  const handleRefresh = () => {
+    setIsRefreshing(true);
+    setRefreshKey(prev => prev + 1);
+    // Timeout just for visual feedback if fetch is too fast
+    setTimeout(() => setIsRefreshing(false), 800);
+  };
+
   useEffect(() => {
     if (user?.firmId) {
       fetchProducts();
@@ -135,7 +148,7 @@ export function EmployeeDashboard() {
       fetchServiceRequests();
       fetchFirmDetails();
     }
-  }, [user]);
+  }, [user, refreshKey]); // Added refreshKey
 
   const filteredRequests = useMemo(() => {
     let filtered = serviceRequests;
@@ -287,19 +300,30 @@ export function EmployeeDashboard() {
         <div className="px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between items-center py-4">
             <div>
-              <h1 className="text-2xl font-bold text-white">Operator Dashboard</h1>
-              <p className="text-sm text-gray-300">{user?.firmName} - Welcome, {user?.name}</p>
+              <h1 className="text-2xl font-bold text-white">Employee Dashboard</h1>
+              <p className="text-sm text-gray-300">{user?.firmName} - {user?.name}</p>
             </div>
-            <div className="flex gap-2">
-                {/* SETTINGS BUTTON */}
-                <Button onClick={() => setIsProfileModalOpen(true)} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">
-                    <Settings className="h-4 w-4 mr-2" />
-                    Settings
-                </Button>
-                <Button onClick={logout} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">
-                    <LogOut className="h-4 w-4 mr-2" />
-                    Logout
-                </Button>
+            <div className="flex gap-2 items-center">
+              {/* REFRESH BUTTON */}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleRefresh}
+                className="border-gray-600 text-gray-300 hover:text-white hover:bg-gray-700"
+                disabled={isRefreshing}
+              >
+                <RefreshCw className={`h-4 w-4 mr-2 ${isRefreshing ? 'animate-spin' : ''}`} />
+                Refresh Data
+              </Button>
+
+              <Button onClick={() => setIsProfileModalOpen(true)} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">
+                <Settings className="h-4 w-4 mr-2" />
+                Settings
+              </Button>
+              <Button onClick={logout} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">
+                <LogOut className="h-4 w-4 mr-2" />
+                Logout
+              </Button>
             </div>
           </div>
         </div>
@@ -328,10 +352,9 @@ export function EmployeeDashboard() {
             <TabsTrigger value="companies" className="data-[state=active]:bg-red-600">Companies</TabsTrigger>
             <TabsTrigger value="stock" className="data-[state=active]:bg-red-600">Stock</TabsTrigger>
             <TabsTrigger value="tally-billing" className="data-[state=active]:bg-red-600">Tally Billing</TabsTrigger>
+            {/* NEW TAB */}
+            <TabsTrigger value="transport-challans" className="data-[state=active]:bg-red-600">Transport Challans</TabsTrigger>
           </TabsList>
-            
-          {/* ... TabsContent for requests, contacts, etc. remains the same as provided ... */}
-          {/* (I am outputting the full file below for completeness, assuming standard TabsContent logic) */}
 
           <TabsContent value="requests" className="space-y-6">
             <div className="flex flex-col md:flex-row gap-4">
@@ -511,11 +534,16 @@ export function EmployeeDashboard() {
             </div>
           </TabsContent>
           <TabsContent value="stock" className="space-y-6">
-            <StockView />
+            <StockView key={refreshKey} />
           </TabsContent>
 
           <TabsContent value="tally-billing" className="space-y-6">
             <TallyBillingView />
+          </TabsContent>
+
+          {/* TRANSPORT CHALLAN TAB CONTENT */}
+          <TabsContent value="transport-challans" className="space-y-6">
+            <TransportChallanView key={refreshKey} />
           </TabsContent>
 
         </Tabs>
@@ -567,13 +595,13 @@ export function EmployeeDashboard() {
 
       {/* NEW: Profile Settings Modal */}
       {isProfileModalOpen && (
-        <ProfileSettingsModal 
-            user={user} 
-            onClose={() => setIsProfileModalOpen(false)}
-            onSuccess={() => {
-                setIsProfileModalOpen(false);
-                window.location.reload(); 
-            }}
+        <ProfileSettingsModal
+          user={user}
+          onClose={() => setIsProfileModalOpen(false)}
+          onSuccess={() => {
+            setIsProfileModalOpen(false);
+            window.location.reload();
+          }}
         />
       )}
     </div>

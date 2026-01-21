@@ -11,8 +11,8 @@ const minioClient = new Minio.Client({
     endPoint: process.env.MINIO_ENDPOINT || '127.0.0.1',
     port: parseInt(process.env.MINIO_PORT || '9000', 10),
     useSSL: process.env.MINIO_USE_SSL === 'false',
-    accessKey: process.env.MINIO_ACCESS_KEY || 'smartcare',
-    secretKey: process.env.MINIO_SECRET_KEY || 'Dksgkp@#135@#'
+    accessKey: process.env.MINIO_ACCESS_KEY || 'minioadmin',
+    secretKey: process.env.MINIO_SECRET_KEY || 'minioadmin'
 });
 
 const BUCKET_NAME = 'smart-care';
@@ -34,6 +34,112 @@ export async function deletePdfFromMinio(type: 'slips' | 'delivery-challans', rm
         console.error(`Failed to delete file ${type}/${rmaCode}.pdf from MinIO:`, error);
     }
 }
+
+
+export const generateTransportChallan = async (firmDetails: any, serviceCenterDetails: any, challanData: any, creatorName: string) => {
+    const doc = new jsPDF();
+    const pageWidth = doc.internal.pageSize.getWidth();
+    let currentY = 20;
+
+    // --- Header: Sender (Your Firm) ---
+    doc.setFontSize(18);
+    doc.setFont('helvetica', 'bold');
+    doc.text(firmDetails.name, pageWidth / 2, currentY, { align: 'center' });
+    currentY += 7;
+
+    doc.setFontSize(10);
+    doc.setFont('helvetica', 'normal');
+    const addressLines = doc.splitTextToSize(firmDetails.address, pageWidth - 40);
+    doc.text(addressLines, pageWidth / 2, currentY, { align: 'center' });
+    currentY += (addressLines.length * 5);
+    doc.text(`Phone: ${firmDetails.phone} | Email: ${firmDetails.email}`, pageWidth / 2, currentY, { align: 'center' });
+    
+    currentY += 10;
+    doc.setLineWidth(0.5);
+    doc.line(14, currentY, pageWidth - 14, currentY);
+    currentY += 10;
+
+    // --- Title ---
+    doc.setFontSize(16);
+    doc.setFont('helvetica', 'bold');
+    doc.text("TRANSPORT CHALLAN / REPAIR ORDER", pageWidth / 2, currentY, { align: 'center' });
+    currentY += 15;
+
+    // --- Challan Info & Receiver (Service Center) ---
+    doc.setFontSize(10);
+    doc.setFont('helvetica', 'bold');
+    doc.text(`Challan No: ${challanData.challanNumber}`, 14, currentY);
+    doc.text(`Date: ${new Date(challanData.createdAt).toLocaleDateString()}`, pageWidth - 14, currentY, { align: 'right' });
+    
+    currentY += 10;
+    doc.text("To (Service Center / Receiver):", 14, currentY);
+    currentY += 5;
+    doc.setFont('helvetica', 'normal');
+    doc.text(serviceCenterDetails.name, 14, currentY);
+    currentY += 5;
+    if(serviceCenterDetails.address) {
+        const scAddress = doc.splitTextToSize(serviceCenterDetails.address, 100);
+        doc.text(scAddress, 14, currentY);
+        currentY += (scAddress.length * 5);
+    }
+    doc.text(`Phone: ${serviceCenterDetails.phone}`, 14, currentY);
+
+    currentY += 10;
+
+    // --- Items Table ---
+    const tableBody = challanData.items.map((item: any, index: number) => [
+        index + 1,
+        `${item.productName}\nModel: ${item.modelNo}`,
+        item.serialNumber,
+        item.problemDescription || 'N/A'
+    ]);
+
+    autoTable(doc, {
+        startY: currentY,
+        head: [['#', 'Product Details', 'Serial Number', 'Problem Description']],
+        body: tableBody,
+        theme: 'grid',
+        headStyles: { fillColor: [60, 60, 60], textColor: [255, 255, 255] },
+        styles: { fontSize: 9, cellPadding: 3, valign: 'middle', lineColor: [200, 200, 200] },
+        columnStyles: {
+            0: { cellWidth: 10 },
+            1: { cellWidth: 60 },
+            2: { cellWidth: 40 },
+            3: { cellWidth: 'auto' }
+        }
+    });
+
+    let finalY = (doc as any).lastAutoTable.finalY + 10;
+
+    // --- Notes ---
+    if (challanData.notes) {
+        doc.setFont('helvetica', 'bold');
+        doc.text("Notes / Instructions:", 14, finalY);
+        finalY += 5;
+        doc.setFont('helvetica', 'normal');
+        doc.text(challanData.notes, 14, finalY);
+        finalY += 15;
+    }
+
+    // --- Footer Signatures ---
+    finalY += 20;
+    
+    doc.setFontSize(10);
+    doc.text("Authorized Signatory (Sender)", 14, finalY);
+    doc.text("Receiver's Signature & Stamp", pageWidth - 14, finalY, { align: 'right' });
+    
+    doc.line(14, finalY - 5, 70, finalY - 5); // Line for sender
+    doc.line(pageWidth - 70, finalY - 5, pageWidth - 14, finalY - 5); // Line for receiver
+
+    // --- Branding ---
+    doc.setFontSize(8);
+    doc.setTextColor(150);
+    doc.text("Powered by Smart Care", pageWidth / 2, doc.internal.pageSize.getHeight() - 10, { align: 'center' });
+
+    const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
+    // We save this in a new folder 'transport-challans'
+    return await uploadPdfToMinio(pdfBuffer, 'delivery-challans', `TC-${challanData.challanNumber}`); 
+};
 
 export const generateRmaSlip = async (db: any, firmDetails: any, contactDetails: any, serviceRequest: any, creatorName: string) => {
     const doc = new jsPDF();
