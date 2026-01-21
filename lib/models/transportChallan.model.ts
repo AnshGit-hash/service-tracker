@@ -8,6 +8,9 @@ export interface TransportChallanItem {
     modelNo: string;
     problemDescription: string;
     quantity: number;
+    // --- NEW FIELDS ---
+    received?: boolean;
+    receivedAt?: Date;
 }
 
 export interface TransportChallan {
@@ -18,7 +21,7 @@ export interface TransportChallan {
     serviceCenterName: string;
     items: TransportChallanItem[];
     notes?: string;
-    status: 'open' | 'sent' | 'closed'; // <-- Added Status
+    status: 'open' | 'sent' | 'closed';
     pdfUrl?: string;
     createdAt: Date;
     createdByUserId: ObjectId;

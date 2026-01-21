@@ -14,14 +14,11 @@ export function TransportChallanView() {
     const { toast } = useToast();
     const [challans, setChallans] = useState<any[]>([]);
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
-    const [isReceiveModalOpen, setIsReceiveModalOpen] = useState(false); // <-- Simplified
+    const [isReceiveModalOpen, setIsReceiveModalOpen] = useState(false);
     const [editingChallan, setEditingChallan] = useState<any | null>(null);
-
     const [loading, setLoading] = useState(true);
     const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
     const [sendingId, setSendingId] = useState<string | null>(null);
-
-    // Batch Processing State
     const [isProcessing, setIsProcessing] = useState(false);
     const [progress, setProgress] = useState({ current: 0, total: 0, errors: 0 });
 
@@ -84,7 +81,6 @@ export function TransportChallanView() {
         }
     };
 
-    // --- MARK AS SENT ---
     const handleMarkAsSent = async (challan: any) => {
         if (!confirm(`This will update ${challan.items.length} items to "Gone for Service" and trigger WhatsApp notifications for each. \n\nThis action will lock the challan.`)) return;
 
@@ -134,7 +130,7 @@ export function TransportChallanView() {
         fetchChallans();
     };
 
-    // --- MARK AS RECEIVED (GLOBAL) ---
+    // --- MARK AS RECEIVED (UPDATED) ---
     const handleBatchReceive = async (selectedItems: any[]) => {
         setIsProcessing(true);
         setProgress({ current: 0, total: selectedItems.length, errors: 0 });
@@ -147,16 +143,25 @@ export function TransportChallanView() {
             setProgress({ current: i + 1, total: selectedItems.length, errors: errorCount });
 
             try {
+                // Construct the payload based on user inputs
+                const payload: any = {
+                    status: "back_from_service",
+                    details: {
+                        notes: item.remarks || `Received back from Service Center. Action: ${item.action.replace('_', ' ')}.`,
+                        challanUrl: item.challanUrl,
+                        cost: item.repairCost ? `Rs. ${item.repairCost}` : undefined,
+                        action: item.action
+                    },
+                    // Pass specific fields to the API to trigger db updates
+                    repairCost: item.repairCost ? Number(item.repairCost) : 0,
+                    replacementDetails: item.action === 'replaced' ? { newSerial: item.newSerialNumber } : undefined,
+                    challanId: item.originChallanId // CRITICAL: Tells backend to update the Challan document
+                };
+
                 const res = await fetch(`/api/employee/service-requests/${item.serviceRequestId}/items/${item.serialNumber}/status`, {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        status: "back_from_service",
-                        details: {
-                            notes: `Received back from Service Center (${item.serviceCenterName}) via Challan: ${item.challanNumber}`,
-                            challanUrl: item.challanUrl
-                        },
-                    })
+                    body: JSON.stringify(payload)
                 });
 
                 if (!res.ok) errorCount++;
@@ -169,8 +174,8 @@ export function TransportChallanView() {
         }
 
         setIsProcessing(false);
-        toast({ title: "Items Received", description: `Successfully updated ${successCount} items to 'Back from Service'.` });
-        fetchChallans();
+        toast({ title: "Items Received", description: `Successfully processed ${successCount} items.` });
+        fetchChallans(); // Refresh to hide the received items
     };
 
     return (
@@ -229,16 +234,21 @@ export function TransportChallanView() {
                         ) : (
                             challans.map((challan) => {
                                 const isLocked = challan.status === 'sent' || challan.status === 'closed';
+                                // Calculate pending items for badge (items not yet received)
+                                const pendingCount = challan.items.filter((i: any) => !i.received).length;
+                                const isFullyReceived = pendingCount === 0 && challan.status === 'sent';
+
                                 return (
                                     <TableRow key={challan._id} className="border-gray-700 hover:bg-gray-800/50">
                                         <TableCell className="font-medium text-white">{challan.challanNumber}</TableCell>
                                         <TableCell>
                                             <Badge variant="outline" className={
-                                                challan.status === 'sent' ? "border-green-600 text-green-500" :
-                                                    challan.status === 'closed' ? "border-gray-600 text-gray-500" :
-                                                        "border-blue-500 text-blue-400"
+                                                isFullyReceived ? "border-purple-600 text-purple-500" :
+                                                    challan.status === 'sent' ? "border-green-600 text-green-500" :
+                                                        challan.status === 'closed' ? "border-gray-600 text-gray-500" :
+                                                            "border-blue-500 text-blue-400"
                                             }>
-                                                {challan.status ? challan.status.toUpperCase() : 'OPEN'}
+                                                {isFullyReceived ? 'COMPLETED' : challan.status ? challan.status.toUpperCase() : 'OPEN'}
                                             </Badge>
                                         </TableCell>
                                         <TableCell className="text-gray-400">{new Date(challan.createdAt).toLocaleDateString()}</TableCell>
