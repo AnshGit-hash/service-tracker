@@ -3,8 +3,8 @@
 import { useState, useEffect, useMemo } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Users,Settings, Package, Building2, Edit, Search, Eye, FileText, Printer, Download, X, RefreshCw, Trash2, ShieldAlert, MessageSquare, Phone, Mail, Bell, BellRing, AlertTriangle, Truck }
-from "lucide-react"
+import { Plus, LogOut, Users, Settings, Package, Building2, Edit, Search, Eye, FileText, Printer, Download, X, RefreshCw, Trash2, ShieldAlert, MessageSquare, Phone, Mail, Bell, BellRing, AlertTriangle, Truck }
+  from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Input } from "@/components/ui/input"
@@ -24,7 +24,7 @@ import { Badge } from "@/components/ui/badge"
 import * as XLSX from "xlsx";
 import { useToast } from "@/hooks/use-toast"
 import { StockView } from "@/components/stock-view";
-import { TransportChallanView } from "@/components/transport-challan-view"; // <-- IMPORTED
+import { TransportChallanView } from "@/components/transport-challan-view";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -36,9 +36,9 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import {
-    Popover,
-    PopoverContent,
-    PopoverTrigger,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
 } from "@/components/ui/popover"
 import { CreateContactModal } from "@/components/modals/create-contact-modal"
 import { EditContactModal } from "@/components/modals/edit-contact-modal"
@@ -46,21 +46,19 @@ import { TallyBillingView } from "@/components/tally-billing-view"
 import { ServiceRequest, ServiceStatus, FirmDetails } from "@/lib/types"
 import { Notification } from "@/lib/models/notification.model"
 
-// Local interfaces only for things NOT in lib/types
+// Interfaces
 interface Employee { id: string; name: string; email: string; phone: string; role: string; status: "active" | "inactive"; createdAt: string; }
 interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
-// UPDATED CONTACT INTERFACE
-interface Contact { _id: string; name: string; phone: string; email: string; address: string; type: 'customer' | 'dealer' | 'service_center'; } 
+interface Contact { _id: string; name: string; phone: string; email: string; address: string; type: 'customer' | 'dealer' | 'service_center'; }
 interface Transaction { _id: string; systemTransactionId: string; amount: number; currency: string; paymentMode: string; createdAt: string; receiptUrl?: string; durationMonths: number; }
 interface DeletionLog { id: string; rmaCode: string; requesterName: string; deletedAt: string; deletedBy: string; }
 
-// Frontend Notification Interface
 interface UINotification {
-    _id: string;
-    message: string;
-    isRead: boolean;
-    createdAt: string;
+  _id: string;
+  message: string;
+  isRead: boolean;
+  createdAt: string;
 }
 
 const statusLabels: Record<ServiceStatus, string> = {
@@ -122,6 +120,11 @@ function PrintSelectionModal({ service, onClose }: { service: ServiceRequest; on
 export function FirmAdminDashboard() {
   const { user, logout } = useAuth();
   const { toast } = useToast();
+
+  // --- REFRESH STATE ---
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
   const [firmDetails, setFirmDetails] = useState<FirmDetails | null>(null);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -154,6 +157,12 @@ export function FirmAdminDashboard() {
   const [requestToDelete, setRequestToDelete] = useState<ServiceRequest | null>(null);
   const [printSelectionRequest, setPrintSelectionRequest] = useState<ServiceRequest | null>(null);
 
+  const handleRefresh = () => {
+    setIsRefreshing(true);
+    setRefreshKey(prev => prev + 1);
+    setTimeout(() => setIsRefreshing(false), 800);
+  };
+
   useEffect(() => {
     if (user?.firmId) {
       fetchEmployees();
@@ -166,8 +175,9 @@ export function FirmAdminDashboard() {
       fetchTransactions();
       fetchNotifications();
     }
-  }, [user]);
+  }, [user, refreshKey]); // <-- Added refreshKey
 
+  // ... (Filtering Logic Remains Same)
   const filteredRequests = useMemo(() => {
     let filtered = serviceRequests;
     if (requestSearchTerm) {
@@ -214,24 +224,22 @@ export function FirmAdminDashboard() {
   const fetchFirmDetails = async () => { if (!user?.firmId) return; try { const res = await fetch(`/api/firms/${user.firmId}`); if (res.ok) setFirmDetails(await res.json()); } catch (e) { console.error(e) } };
   const fetchDeletionLogs = async () => { try { const res = await fetch('/api/firm-admin/deleted-logs'); if (res.ok) setDeletionLogs(await res.json()); } catch (e) { console.error(e) } };
   const fetchTransactions = async () => { try { const res = await fetch("/api/firm-admin/transactions"); if (res.ok) setTransactions(await res.json()); } catch (e) { console.error(e) } };
-  
-  // --- Notification Fetching ---
   const fetchNotifications = async () => { try { const res = await fetch("/api/firm-admin/notifications"); if (res.ok) setNotifications(await res.json()); } catch (e) { console.error(e) } };
 
   const markNotificationRead = async (id: string) => {
-      try {
-          await fetch("/api/firm-admin/notifications", {
-              method: "PATCH",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ notificationId: id })
-          });
-          // Update local state to reflect read status
-          setNotifications(prev => prev.map(n => n._id === id ? { ...n, isRead: true } : n));
-      } catch (e) {
-          console.error(e);
-      }
+    try {
+      await fetch("/api/firm-admin/notifications", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ notificationId: id })
+      });
+      setNotifications(prev => prev.map(n => n._id === id ? { ...n, isRead: true } : n));
+    } catch (e) {
+      console.error(e);
+    }
   }
 
+  // ... (Other handlers: handleResendMessage, handleExportXlsx, handlePrintClick, handleDeleteRequest)
   const handleResendMessage = async (serviceId: string, rmaCode: string) => {
     setResendingMessageId(serviceId);
     try {
@@ -284,17 +292,17 @@ export function FirmAdminDashboard() {
 
   return (
     <div className="min-h-screen bg-gray-900">
-      
+
       {/* --- GRACE PERIOD BANNER --- */}
       {user?.isGracePeriod && (
         <div className="bg-red-600/20 border-b border-red-600/50 p-3 text-center">
-            <div className="flex items-center justify-center gap-2 text-red-200 text-sm font-medium">
-                <AlertTriangle className="h-4 w-4 text-red-500" />
-                <span>
-                    Payment Overdue: Your subscription expired on {new Date(firmDetails?.subscriptionExpiryDate || Date.now()).toLocaleDateString()}. 
-                    Your account will be locked on {user.gracePeriodEndDate ? new Date(user.gracePeriodEndDate).toLocaleDateString() : 'soon'}. Please renew immediately.
-                </span>
-            </div>
+          <div className="flex items-center justify-center gap-2 text-red-200 text-sm font-medium">
+            <AlertTriangle className="h-4 w-4 text-red-500" />
+            <span>
+              Payment Overdue: Your subscription expired on {new Date(firmDetails?.subscriptionExpiryDate || Date.now()).toLocaleDateString()}.
+              Your account will be locked on {user.gracePeriodEndDate ? new Date(user.gracePeriodEndDate).toLocaleDateString() : 'soon'}. Please renew immediately.
+            </span>
+          </div>
         </div>
       )}
 
@@ -302,43 +310,54 @@ export function FirmAdminDashboard() {
         <div className=" px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between items-center py-4">
             <div><h1 className="text-2xl font-bold text-white">Firm Admin Dashboard</h1><p className="text-sm text-gray-300">{user?.firmName} - Welcome, {user?.name}</p></div>
-            
+
             <div className="flex gap-4 items-center">
-                {/* --- NOTIFICATION BELL --- */}
-                <Popover>
-                    <PopoverTrigger asChild>
-                        <Button variant="ghost" size="icon" className="relative text-gray-300 hover:text-white hover:bg-gray-700">
-                            <Bell className="h-5 w-5" />
-                            {unreadCount > 0 && (
-                                <span className="absolute top-1 right-1 h-2.5 w-2.5 rounded-full bg-red-600 border border-gray-800" />
-                            )}
-                        </Button>
-                    </PopoverTrigger>
-                    <PopoverContent className="w-80 bg-gray-800 border-gray-700 p-0" align="end">
-                        <div className="p-3 border-b border-gray-700 font-medium text-white flex justify-between items-center">
-                            <span>Notifications</span>
-                            {unreadCount > 0 && <span className="text-xs bg-red-600 px-2 py-0.5 rounded-full">{unreadCount} new</span>}
+              {/* REFRESH BUTTON */}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleRefresh}
+                className="border-gray-600 text-gray-300 hover:text-white hover:bg-gray-700"
+                disabled={isRefreshing}
+              >
+                <RefreshCw className={`h-4 w-4 mr-2 ${isRefreshing ? 'animate-spin' : ''}`} />
+                Refresh Data
+              </Button>
+
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button variant="ghost" size="icon" className="relative text-gray-300 hover:text-white hover:bg-gray-700">
+                    <Bell className="h-5 w-5" />
+                    {unreadCount > 0 && (
+                      <span className="absolute top-1 right-1 h-2.5 w-2.5 rounded-full bg-red-600 border border-gray-800" />
+                    )}
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="w-80 bg-gray-800 border-gray-700 p-0" align="end">
+                  <div className="p-3 border-b border-gray-700 font-medium text-white flex justify-between items-center">
+                    <span>Notifications</span>
+                    {unreadCount > 0 && <span className="text-xs bg-red-600 px-2 py-0.5 rounded-full">{unreadCount} new</span>}
+                  </div>
+                  <div className="max-h-[300px] overflow-y-auto">
+                    {notifications.length === 0 ? (
+                      <div className="p-4 text-center text-sm text-gray-500">No notifications</div>
+                    ) : (
+                      notifications.map(notif => (
+                        <div
+                          key={notif._id}
+                          className={`p-3 border-b border-gray-700 last:border-0 cursor-pointer hover:bg-gray-700/50 transition-colors ${!notif.isRead ? 'bg-gray-700/20' : ''}`}
+                          onClick={() => markNotificationRead(notif._id)}
+                        >
+                          <p className={`text-sm ${!notif.isRead ? 'text-white font-medium' : 'text-gray-400'}`}>{notif.message}</p>
+                          <p className="text-xs text-gray-500 mt-1">{new Date(notif.createdAt).toLocaleDateString()}</p>
                         </div>
-                        <div className="max-h-[300px] overflow-y-auto">
-                            {notifications.length === 0 ? (
-                                <div className="p-4 text-center text-sm text-gray-500">No notifications</div>
-                            ) : (
-                                notifications.map(notif => (
-                                    <div 
-                                        key={notif._id} 
-                                        className={`p-3 border-b border-gray-700 last:border-0 cursor-pointer hover:bg-gray-700/50 transition-colors ${!notif.isRead ? 'bg-gray-700/20' : ''}`}
-                                        onClick={() => markNotificationRead(notif._id)}
-                                    >
-                                        <p className={`text-sm ${!notif.isRead ? 'text-white font-medium' : 'text-gray-400'}`}>{notif.message}</p>
-                                        <p className="text-xs text-gray-500 mt-1">{new Date(notif.createdAt).toLocaleDateString()}</p>
-                                    </div>
-                                ))
-                            )}
-                        </div>
-                    </PopoverContent>
-                </Popover>
-                <Button onClick={() => setIsProfileModalOpen(true)} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent mr-2"><Settings className="h-4 w-4 mr-2" /> Settings</Button>
-                <Button onClick={logout} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent"><LogOut className="h-4 w-4 mr-2" />Logout</Button>
+                      ))
+                    )}
+                  </div>
+                </PopoverContent>
+              </Popover>
+              <Button onClick={() => setIsProfileModalOpen(true)} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent mr-2"><Settings className="h-4 w-4 mr-2" /> Settings</Button>
+              <Button onClick={logout} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent"><LogOut className="h-4 w-4 mr-2" />Logout</Button>
             </div>
           </div>
         </div>
@@ -356,9 +375,7 @@ export function FirmAdminDashboard() {
           <TabsList className="bg-gray-800 border-gray-700 overflow-x-auto flex-wrap h-auto">
             <TabsTrigger value="requests" className="data-[state=active]:bg-red-600">Service Requests</TabsTrigger>
             <TabsTrigger value="stock" className="data-[state=active]:bg-red-600">Stock</TabsTrigger>
-            {/* NEW TAB HERE */}
             <TabsTrigger value="transport-challans" className="data-[state=active]:bg-red-600">Transport Challans</TabsTrigger>
-            
             <TabsTrigger value="billing" className="data-[state=active]:bg-red-600">Billing & History</TabsTrigger>
             <TabsTrigger value="employees" className="data-[state=active]:bg-red-600">Employees</TabsTrigger>
             <TabsTrigger value="contacts" className="data-[state=active]:bg-red-600">Contacts</TabsTrigger>
@@ -428,41 +445,40 @@ export function FirmAdminDashboard() {
             </Card>
           </TabsContent>
 
-          {/* NEW TAB CONTENT */}
           <TabsContent value="transport-challans" className="space-y-6">
-             <TransportChallanView />
+            <TransportChallanView key={refreshKey} />
           </TabsContent>
 
           <TabsContent value="billing" className="space-y-6">
-             <Card className="bg-gray-800 border-gray-700">
-                <CardHeader><CardTitle className="text-white">Transaction History</CardTitle><CardDescription className="text-gray-400">View your subscription payments and receipts.</CardDescription></CardHeader>
-                <CardContent>
-                    <Table>
-                        <TableHeader>
-                            <TableRow className="border-gray-700"><TableHead className="text-white">Date</TableHead><TableHead className="text-white">Transaction ID</TableHead><TableHead className="text-white">Amount</TableHead><TableHead className="text-white">Mode</TableHead><TableHead className="text-white">Duration</TableHead><TableHead className="text-white text-right">Receipt</TableHead></TableRow>
-                        </TableHeader>
-                        <TableBody>
-                            {transactions.map(txn => (
-                                <TableRow key={txn._id} className="border-gray-700">
-                                    <TableCell className="text-gray-300">{new Date(txn.createdAt).toLocaleDateString()}</TableCell>
-                                    <TableCell className="text-gray-300 font-mono text-xs">{txn.systemTransactionId}</TableCell>
-                                    <TableCell className="text-gray-300 font-bold">₹{txn.amount}</TableCell>
-                                    <TableCell className="text-gray-300 capitalize">{txn.paymentMode.replace('_', ' ')}</TableCell>
-                                    <TableCell className="text-gray-300">{txn.durationMonths} Months</TableCell>
-                                    <TableCell className="text-right">
-                                        {txn.receiptUrl ? (
-                                            <Button variant="outline" size="sm" className="border-green-600 text-green-400 hover:bg-green-600/20" onClick={() => window.open(txn.receiptUrl, '_blank')}>
-                                                <Download className="h-4 w-4 mr-2"/> Download
-                                            </Button>
-                                        ) : <span className="text-gray-500 italic">Processing</span>}
-                                    </TableCell>
-                                </TableRow>
-                            ))}
-                            {transactions.length === 0 && <TableRow><TableCell colSpan={6} className="text-center text-gray-500 py-4">No payment history found.</TableCell></TableRow>}
-                        </TableBody>
-                    </Table>
-                </CardContent>
-             </Card>
+            <Card className="bg-gray-800 border-gray-700">
+              <CardHeader><CardTitle className="text-white">Transaction History</CardTitle><CardDescription className="text-gray-400">View your subscription payments and receipts.</CardDescription></CardHeader>
+              <CardContent>
+                <Table>
+                  <TableHeader>
+                    <TableRow className="border-gray-700"><TableHead className="text-white">Date</TableHead><TableHead className="text-white">Transaction ID</TableHead><TableHead className="text-white">Amount</TableHead><TableHead className="text-white">Mode</TableHead><TableHead className="text-white">Duration</TableHead><TableHead className="text-white text-right">Receipt</TableHead></TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {transactions.map(txn => (
+                      <TableRow key={txn._id} className="border-gray-700">
+                        <TableCell className="text-gray-300">{new Date(txn.createdAt).toLocaleDateString()}</TableCell>
+                        <TableCell className="text-gray-300 font-mono text-xs">{txn.systemTransactionId}</TableCell>
+                        <TableCell className="text-gray-300 font-bold">₹{txn.amount}</TableCell>
+                        <TableCell className="text-gray-300 capitalize">{txn.paymentMode.replace('_', ' ')}</TableCell>
+                        <TableCell className="text-gray-300">{txn.durationMonths} Months</TableCell>
+                        <TableCell className="text-right">
+                          {txn.receiptUrl ? (
+                            <Button variant="outline" size="sm" className="border-green-600 text-green-400 hover:bg-green-600/20" onClick={() => window.open(txn.receiptUrl, '_blank')}>
+                              <Download className="h-4 w-4 mr-2" /> Download
+                            </Button>
+                          ) : <span className="text-gray-500 italic">Processing</span>}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {transactions.length === 0 && <TableRow><TableCell colSpan={6} className="text-center text-gray-500 py-4">No payment history found.</TableCell></TableRow>}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
           </TabsContent>
 
           <TabsContent value="employees" className="space-y-6">
@@ -559,7 +575,7 @@ export function FirmAdminDashboard() {
             </div>
           </TabsContent>
           <TabsContent value="stock" className="space-y-6">
-            <StockView />
+            <StockView key={refreshKey} />
           </TabsContent>
           <TabsContent value="tally-billing" className="space-y-6">
             <TallyBillingView />
@@ -619,17 +635,17 @@ export function FirmAdminDashboard() {
         </AlertDialog>
       )}
       {isProfileModalOpen && (
-        <ProfileSettingsModal 
-            user={user} 
-            firm={firmDetails} 
-            onClose={() => setIsProfileModalOpen(false)}
-            onSuccess={() => {
-                setIsProfileModalOpen(false);
-                fetchFirmDetails(); // Refreshes the Firm details (e.g. name, address)
-                window.location.reload(); // Reloads the page to update User details (Name in header)
-            }}
+        <ProfileSettingsModal
+          user={user}
+          firm={firmDetails}
+          onClose={() => setIsProfileModalOpen(false)}
+          onSuccess={() => {
+            setIsProfileModalOpen(false);
+            fetchFirmDetails();
+            window.location.reload();
+          }}
         />
-    )}
+      )}
     </div>
   )
 }
