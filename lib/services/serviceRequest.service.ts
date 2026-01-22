@@ -5,55 +5,32 @@ import { type ServiceRequest, type ServiceStatus, type StatusUpdate, type Servic
 import { generateRmaSlip, generateDeliveryChallan, regeneratePdfsForRequest, deletePdfFromMinio } from "@/lib/pdf-utils";
 import { sendWhatsAppMessage } from "@/lib/whatsapp-utils";
 import { markReplacementStockAsUsed } from "./replacementStock.service";
-import { deletePreServiceRequest } from "./preServiceRequest.service"; // <-- NEW IMPORT
+import { deletePreServiceRequest } from "./preServiceRequest.service";
 
 const OTP_TERMINAL_STATUSES: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
 
-/**
- * Calculates the overall status of a service request based on the statuses of its items.
- * @param servicedProducts - The array of serviced products in the request.
- * @returns The calculated overall status.
- */
 function calculateOverallStatus(servicedProducts: ServicedProduct[]): ServiceStatus {
     const allItems = servicedProducts.flatMap(p => p.items);
-    if (allItems.length === 0) {
-        return 'in_for_service'; // Default status for an empty request
-    }
+    if (allItems.length === 0) return 'in_for_service';
 
     const statuses = allItems.map(item => item.status);
 
-    if (statuses.every(s => OTP_TERMINAL_STATUSES.includes(s))) {
-        return 'closed';
-    }
+    if (statuses.every(s => OTP_TERMINAL_STATUSES.includes(s))) return 'closed';
 
-    const precedenceOrder: ServiceStatus[] = [
-        'in_house_repair',
-        'gone_for_service',
-        'back_from_service'
-    ];
+    const precedenceOrder: ServiceStatus[] = ['in_house_repair', 'gone_for_service', 'back_from_service'];
 
     for (const status of precedenceOrder) {
-        if (statuses.includes(status)) {
-            return status;
-        }
+        if (statuses.includes(status)) return status;
     }
     return 'in_for_service';
 }
 
-/**
- * Creates a new service request, generates the RMA slip, and sends a notification.
- * @param requestData - The data for the new service request.
- * @param firmId - The ID of the firm creating the request.
- * @param userId - The ID of the user creating the request.
- * @returns The newly created service request document.
- */
 export async function createServiceRequest(
     requestData: any,
     firmId: string,
     userId: string
 ): Promise<ServiceRequest> {
     const { db } = await connectToDatabase();
-    // Destructure preRmaCode from requestData (optional field)
     const { contactId, servicedProducts, billReferenceNo, billImageUrl, overallServiceCharge, preRmaCode } = requestData;
 
     if (!contactId || !servicedProducts || servicedProducts.length === 0) {
@@ -86,11 +63,11 @@ export async function createServiceRequest(
         billReferenceNo: billReferenceNo || null,
         billImageUrl: billImageUrl || null,
         overallServiceCharge: Number(overallServiceCharge) || 0,
-        rmaSlipUrl: null, // Will be populated after generation
+        rmaSlipUrl: null,
         finalChallanUrl: null,
         createdByUserId: new ObjectId(userId),
         createdAt: new Date(),
-        updatedAt: new Date(), // Set initial updatedAt
+        updatedAt: new Date(),
         servicedProducts: servicedProducts.map((p: any) => ({
             productId: new ObjectId(p.productId),
             productName: p.productName,
@@ -104,13 +81,13 @@ export async function createServiceRequest(
                 purchaseDate: item.purchaseDate ? new Date(item.purchaseDate) : null,
                 inWarranty: item.inWarranty,
                 serviceCharge: item.serviceCharge || 0,
-                status: 'in_for_service', // Initial status for each item
+                status: 'in_for_service',
             })),
         })),
         statusUpdates: [{
             _id: new ObjectId(),
             status: 'in_for_service',
-            updatedAt: new Date(), // Match main document's updatedAt
+            updatedAt: new Date(),
             updatedByUserId: new ObjectId(userId),
             details: { notes: 'Service request created.' }
         }],
@@ -119,9 +96,7 @@ export async function createServiceRequest(
     };
 
     newServiceRequest.updatedAt = newServiceRequest.statusUpdates[0].updatedAt;
-
     const rmaSlipUrl = await generateRmaSlip(db, firmDetails, contactDetails, newServiceRequest, userDetails.name);
-
     const finalRequestDoc = { ...newServiceRequest, rmaSlipUrl };
     const result = await db.collection('serviceRequests').insertOne(finalRequestDoc as any);
 
@@ -130,36 +105,40 @@ export async function createServiceRequest(
         { $inc: { monthlyRequestCount: 1 } }
     );
 
-    // --- NEW LOGIC: Remove Pre-Service Request if applicable ---
     if (preRmaCode) {
         try {
             await deletePreServiceRequest(preRmaCode);
             console.log(`Pre-service request ${preRmaCode} converted and deleted.`);
         } catch (error) {
             console.error(`Failed to delete pre-service request ${preRmaCode} after conversion:`, error);
-            // We do not throw here, as the main request was created successfully.
         }
     }
-    // --- END NEW LOGIC ---
 
     try {
         if (!firmDetails.enableWhatsApp) {
             console.log(`WhatsApp disabled for firm ${firmId}. Skipping rma_generation notification.`);
-        } 
-        else if (contactDetails.phone && rmaSlipUrl) { // Existing check
+        }
+        else if (contactDetails.phone && rmaSlipUrl) {
+            // FIXED: Updated structure for new API
             await sendWhatsAppMessage({
-                templateName: "rma_generation",
-                language: "en",
-                phoneNumber: contactDetails.phone,
-                customer_name: contactDetails.name,
-                components: [
-                    { type: "header", parameters: [{ type: "document", document: { link: rmaSlipUrl } }] },
+                recipient_mobile_number: contactDetails.phone,
+                messages: [
                     {
-                        type: "body", parameters: [
-                            { type: "text", text: contactDetails.name },
-                            { type: "text", text: firmDetails.name },
-                            { type: "text", text: rmaCode }
-                        ]
+                        kind: "template",
+                        template: {
+                            name: "rma_generation",
+                            language: "en",
+                            components: [
+                                { type: "header", parameters: [{ type: "document", document: { link: rmaSlipUrl } }] },
+                                {
+                                    type: "body", parameters: [
+                                        { type: "text", text: contactDetails.name },
+                                        { type: "text", text: firmDetails.name },
+                                        { type: "text", text: rmaCode }
+                                    ]
+                                }
+                            ]
+                        }
                     }
                 ]
             });
@@ -171,34 +150,16 @@ export async function createServiceRequest(
     return { ...finalRequestDoc, _id: result.insertedId };
 }
 
-/**
- * Verifies a pending OTP for a service request.
- * @param request - The service request document.
- * @param otp - The 6-digit OTP provided by the user.
- * @param serialNumbers - The list of serial numbers this OTP is attempting to modify.
- */
 async function verifyOtpForRequest(
     request: ServiceRequest,
     otp: string | undefined,
     serialNumbers: string[]
 ) {
-    if (!otp) {
-        throw new Error("An OTP is required to set a final status.");
-    }
-
+    if (!otp) throw new Error("An OTP is required to set a final status.");
     const { pendingOtp } = request;
-
-    if (!pendingOtp) {
-        throw new Error("No OTP was found for this request. Please send one first.");
-    }
-
-    if (pendingOtp.code !== otp) {
-        throw new Error("Invalid OTP.");
-    }
-
-    if (new Date() > new Date(pendingOtp.expiry)) {
-        throw new Error("The OTP has expired. Please send a new one.");
-    }
+    if (!pendingOtp) throw new Error("No OTP was found for this request. Please send one first.");
+    if (pendingOtp.code !== otp) throw new Error("Invalid OTP.");
+    if (new Date() > new Date(pendingOtp.expiry)) throw new Error("The OTP has expired. Please send a new one.");
 
     const otpSerials = pendingOtp.serialNumbers.slice().sort();
     const providedSerials = serialNumbers.slice().sort();
@@ -208,10 +169,6 @@ async function verifyOtpForRequest(
     }
 }
 
-
-/**
- * Updates the status of a specific item within a service request.
- */
 export async function updateServiceRequestItemStatus(
     serviceId: string,
     serialNumber: string,
@@ -228,18 +185,14 @@ export async function updateServiceRequestItemStatus(
         _id: new ObjectId(serviceId),
         firmId: new ObjectId(firmId)
     });
-    if (!existingRequest) {
-        throw new Error("Service request not found or access denied.");
-    }
+    if (!existingRequest) throw new Error("Service request not found or access denied.");
 
     if (OTP_TERMINAL_STATUSES.includes(newStatus)) {
         await verifyOtpForRequest(existingRequest, otp, [serialNumber]);
     }
 
     const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
-    if (!firmDetails) {
-        throw new Error("Firm details not found.");
-    }
+    if (!firmDetails) throw new Error("Firm details not found.");
 
     if (details.replacementStockId) {
         try {
@@ -249,9 +202,7 @@ export async function updateServiceRequestItemStatus(
                 serviceId,
                 serialNumber
             );
-            if (!stockItem) {
-                throw new Error("Selected replacement stock item could not be used or was not found.");
-            }
+            if (!stockItem) throw new Error("Selected replacement stock item could not be used or was not found.");
             details.replacements = [{ oldSerial: serialNumber, newSerial: stockItem.serialNumber }];
         } catch (stockError: any) {
             throw new Error(`Failed to use replacement stock: ${stockError.message}`);
@@ -270,9 +221,7 @@ export async function updateServiceRequestItemStatus(
         return { ...product, items: updatedItems };
     });
 
-    if (!itemUpdated) {
-        throw new Error("Item with the specified serial number not found in this service request.");
-    }
+    if (!itemUpdated) throw new Error("Item with the specified serial number not found in this service request.");
 
     const overallStatus = calculateOverallStatus(updatedServicedProducts);
     const updateTime = new Date();
@@ -315,18 +264,25 @@ export async function updateServiceRequestItemStatus(
 
             if (firmDetails.enableWhatsApp && challanUrl && contactDetails.phone) {
                 try {
-                     await sendWhatsAppMessage({
-                        templateName: "delivery",
-                        language: "en",
-                        phoneNumber: contactDetails.phone,
-                        customer_name: contactDetails.name,
-                        components: [
-                            { type: "header", parameters: [{ type: "document", document: { link: challanUrl } }] },
+                    // FIXED: Updated structure for new API
+                    await sendWhatsAppMessage({
+                        recipient_mobile_number: contactDetails.phone,
+                        messages: [
                             {
-                                type: "body", parameters: [
-                                    { type: "text", text: contactDetails.name },
-                                    { type: "text", text: existingRequest.rmaCode }
-                                ]
+                                kind: "template",
+                                template: {
+                                    name: "delivery",
+                                    language: "en",
+                                    components: [
+                                        { type: "header", parameters: [{ type: "document", document: { link: challanUrl } }] },
+                                        {
+                                            type: "body", parameters: [
+                                                { type: "text", text: contactDetails.name },
+                                                { type: "text", text: existingRequest.rmaCode }
+                                            ]
+                                        }
+                                    ]
+                                }
                             }
                         ]
                     });
@@ -341,33 +297,39 @@ export async function updateServiceRequestItemStatus(
 
             if (productForItem) {
                 const statusLabel = newStatus.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-                const statusText = `- ${productForItem.productName} (${serialNumber}): *${statusLabel}*`;
+                const statusText = `- ${productForItem.productName} (${serialNumber}): ${statusLabel}`;
 
-                 try {
+                try {
+                    // FIXED: Updated structure for new API
                     await sendWhatsAppMessage({
-                        templateName: "service_request_item_update",
-                        language: "en",
-                        phoneNumber: contactDetails.phone,
-                        customer_name: contactDetails.name,
-                        components: [
+                        recipient_mobile_number: contactDetails.phone,
+                        messages: [
                             {
-                                type: "body", parameters: [
-                                    { type: "text", text: contactDetails.name },
-                                    { type: "text", text: existingRequest.rmaCode },
-                                    { type: "text", text: statusText }
-                                ]
+                                kind: "template",
+                                template: {
+                                    name: "service_request_item_update",
+                                    language: "en",
+                                    components: [
+                                        {
+                                            type: "body", parameters: [
+                                                { type: "text", text: contactDetails.name },
+                                                { type: "text", text: existingRequest.rmaCode },
+                                                { type: "text", text: statusText }
+                                            ]
+                                        }
+                                    ]
+                                }
                             }
                         ]
                     });
                 } catch (notificationError) {
-                     console.error(`Failed to send item status update notification for RMA ${existingRequest.rmaCode}, Item ${serialNumber}. Error:`, notificationError);
+                    console.error(`Failed to send item status update notification for RMA ${existingRequest.rmaCode}, Item ${serialNumber}. Error:`, notificationError);
                 }
             }
         }
     }
 
     await serviceRequestCollection.updateOne({ _id: new ObjectId(serviceId) }, updateOperation);
-
     return true;
 }
 
@@ -385,9 +347,7 @@ export async function batchUpdateServiceRequestItemStatus(
         _id: new ObjectId(serviceId),
         firmId: new ObjectId(firmId)
     });
-    if (!existingRequest) {
-        throw new Error("Service request not found or access denied.");
-    }
+    if (!existingRequest) throw new Error("Service request not found or access denied.");
 
     const hasTerminalUpdate = updates.some(upd => OTP_TERMINAL_STATUSES.includes(upd.newStatus));
     if (hasTerminalUpdate) {
@@ -396,11 +356,9 @@ export async function batchUpdateServiceRequestItemStatus(
             .map(upd => upd.serialNumber);
         await verifyOtpForRequest(existingRequest, otp, terminalSerialNumbers);
     }
-    
+
     const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
-    if (!firmDetails) {
-        throw new Error("Firm details not found.");
-    }
+    if (!firmDetails) throw new Error("Firm details not found.");
 
     const newLogEntries: StatusUpdate[] = [];
     let updatedServicedProducts = existingRequest.servicedProducts;
@@ -419,9 +377,7 @@ export async function batchUpdateServiceRequestItemStatus(
                     serviceId,
                     serialNumber
                 );
-                if (!stockItem) {
-                    throw new Error(`Selected stock item for ${serialNumber} could not be used.`);
-                }
+                if (!stockItem) throw new Error(`Selected stock item for ${serialNumber} could not be used.`);
                 details.replacements = [{ oldSerial: serialNumber, newSerial: stockItem.serialNumber }];
             } catch (stockError: any) {
                 throw new Error(`Failed to use replacement stock for ${serialNumber}: ${stockError.message}`);
@@ -447,9 +403,7 @@ export async function batchUpdateServiceRequestItemStatus(
             return { ...product, items: updatedItems };
         });
 
-        if (!itemUpdated) {
-            throw new Error(`Item with serial number ${serialNumber} not found.`);
-        }
+        if (!itemUpdated) throw new Error(`Item with serial number ${serialNumber} not found.`);
         if (OTP_TERMINAL_STATUSES.includes(newStatus)) {
             anyTerminal = true;
         }
@@ -479,21 +433,28 @@ export async function batchUpdateServiceRequestItemStatus(
             const allTerminalItems = updatedServicedProducts.flatMap(p => p.items).filter(i => OTP_TERMINAL_STATUSES.includes(i.status)).map(i => i.serialNumber);
             const challanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, { ...existingRequest, servicedProducts: updatedServicedProducts, statusUpdates: [...existingRequest.statusUpdates, ...newLogEntries] }, userDetails.name, allTerminalItems);
             updateOperation.$set.finalChallanUrl = challanUrl;
-            
+
             if (firmDetails.enableWhatsApp && challanUrl && contactDetails.phone) {
-                 try {
+                try {
+                    // FIXED: Updated structure for new API
                     await sendWhatsAppMessage({
-                        templateName: "delivery",
-                        language: "en",
-                        phoneNumber: contactDetails.phone,
-                        customer_name: contactDetails.name,
-                        components: [
-                            { type: "header", parameters: [{ type: "document", document: { link: challanUrl } }] },
+                        recipient_mobile_number: contactDetails.phone,
+                        messages: [
                             {
-                                type: "body", parameters: [
-                                    { type: "text", text: contactDetails.name },
-                                    { type: "text", text: existingRequest.rmaCode }
-                                ]
+                                kind: "template",
+                                template: {
+                                    name: "delivery",
+                                    language: "en",
+                                    components: [
+                                        { type: "header", parameters: [{ type: "document", document: { link: challanUrl } }] },
+                                        {
+                                            type: "body", parameters: [
+                                                { type: "text", text: contactDetails.name },
+                                                { type: "text", text: existingRequest.rmaCode }
+                                            ]
+                                        }
+                                    ]
+                                }
                             }
                         ]
                     });
@@ -511,7 +472,7 @@ export async function batchUpdateServiceRequestItemStatus(
 
             if (productForItem) {
                 const statusLabel = newStatus.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-                return `- ${productForItem.productName} (${serialNumber}): *${statusLabel}*`;
+                return `- ${productForItem.productName} (${serialNumber}): ${statusLabel}`;
             }
             return null;
         }).filter((text): text is string => text !== null);
@@ -519,19 +480,26 @@ export async function batchUpdateServiceRequestItemStatus(
         if (statusTexts.length > 0) {
             const combinedStatusText = statusTexts.join(', ');
             try {
+                // FIXED: Updated structure for new API
                 await sendWhatsAppMessage({
-                    templateName: "service_request_item_update",
-                    language: "en",
-                    phoneNumber: contactDetails.phone,
-                    customer_name: contactDetails.name,
-                    components: [
+                    recipient_mobile_number: contactDetails.phone,
+                    messages: [
                         {
-                            type: "body",
-                            parameters: [
-                                { type: "text", text: contactDetails.name },
-                                { type: "text", text: existingRequest.rmaCode },
-                                { type: "text", text: combinedStatusText }
-                            ]
+                            kind: "template",
+                            template: {
+                                name: "service_request_item_update",
+                                language: "en",
+                                components: [
+                                    {
+                                        type: "body",
+                                        parameters: [
+                                            { type: "text", text: contactDetails.name },
+                                            { type: "text", text: existingRequest.rmaCode },
+                                            { type: "text", text: combinedStatusText }
+                                        ]
+                                    }
+                                ]
+                            }
                         }
                     ]
                 });
@@ -542,16 +510,9 @@ export async function batchUpdateServiceRequestItemStatus(
     }
 
     await serviceRequestCollection.updateOne({ _id: new ObjectId(serviceId) }, updateOperation);
-
     return true;
 }
 
-/**
- * Generates and sends an OTP for closing a service request.
- * @param serviceId - The ID of the service request.
- * @param firmId - The ID of the firm.
- * @param serialNumbers - The list of serial numbers this OTP is for.
- */
 export async function generateAndSendOtp(
     serviceId: string,
     firmId: string,
@@ -564,61 +525,53 @@ export async function generateAndSendOtp(
         _id: new ObjectId(serviceId),
         firmId: new ObjectId(firmId)
     });
-    if (!request) {
-        throw new Error("Service request not found or access denied.");
-    }
+    if (!request) throw new Error("Service request not found or access denied.");
 
     const contact = await db.collection('contacts').findOne({ _id: request.contactId });
-    if (!contact) {
-        throw new Error("Contact not found.");
-    }
-    if (!contact.phone) {
-        throw new Error("This contact does not have a phone number to send an OTP to.");
-    }
+    if (!contact) throw new Error("Contact not found.");
+    if (!contact.phone) throw new Error("This contact does not have a phone number to send an OTP to.");
 
-    // Generate 6-digit OTP
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    const expiry = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes expiry
+    const expiry = new Date(Date.now() + 5 * 60 * 1000);
 
     const pendingOtp: PendingOtp = {
         code: otp,
         expiry,
-        serialNumbers: serialNumbers.slice().sort() // Store sorted serials for consistent matching
+        serialNumbers: serialNumbers.slice().sort()
     };
 
-    // Save the pending OTP to the service request
     await serviceRequestCollection.updateOne(
         { _id: new ObjectId(serviceId) },
         { $set: { pendingOtp: pendingOtp } }
     );
 
-    // Send the OTP via WhatsApp
     try {
+        // FIXED: Updated structure for new API
         await sendWhatsAppMessage({
-            templateName: "service_closure_otp",
-            language: "en",
-            phoneNumber: contact.phone,
-            customer_name: contact.name,
-            components: [
+            recipient_mobile_number: contact.phone,
+            messages: [
                 {
-                    "type": "body",
-                    "parameters": [
-                        {
-                            "type": "text",
-                            "text": otp 
-                        }
-                    ]
-                },
-                {
-                    "type": "button",
-                    "sub_type": "url",
-                    "index": "0",
-                    "parameters": [
-                        {
-                            "type": "text",
-                            "text": otp 
-                        }
-                    ]
+                    kind: "template",
+                    template: {
+                        name: "service_closure_otp",
+                        language: "en",
+                        components: [
+                            {
+                                type: "body",
+                                parameters: [
+                                    { type: "text", text: otp }
+                                ]
+                            },
+                            {
+                                type: "button",
+                                sub_type: "url",
+                                index: "0",
+                                parameters: [
+                                    { type: "text", text: otp }
+                                ]
+                            }
+                        ]
+                    }
                 }
             ]
         });
@@ -630,9 +583,6 @@ export async function generateAndSendOtp(
     return true;
 }
 
-/**
- * Bulk updates PDFs for all other service requests belonging to a specific contact.
- */
 export async function bulkUpdatePdfsForContact(contactId: string, firmId: string, currentServiceId: string): Promise<number> {
     const { db } = await connectToDatabase();
     const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
@@ -670,8 +620,6 @@ export async function bulkUpdatePdfsForContact(contactId: string, firmId: string
     return otherRequests.length;
 }
 
-
-// This is the shared, robust aggregation pipeline logic
 const buildFullServiceRequestPipeline = (matchStage: Record<string, any>) => [
     matchStage,
     { $lookup: { from: 'contacts', localField: 'contactId', foreignField: '_id', as: 'requesterInfo' } },
@@ -679,7 +627,6 @@ const buildFullServiceRequestPipeline = (matchStage: Record<string, any>) => [
     { $lookup: { from: 'users', localField: 'createdByUserId', foreignField: '_id', as: 'creatorDetails' } },
     { $unwind: { path: "$creatorDetails", preserveNullAndEmptyArrays: true } },
     { $addFields: { id: { $toString: '$_id' } } },
-    // Populate firm status updates
     { $unwind: { path: "$statusUpdates", preserveNullAndEmptyArrays: true } },
     { $lookup: { from: 'users', localField: 'statusUpdates.updatedByUserId', foreignField: '_id', as: 'updaterDetails' } },
     { $unwind: { path: "$updaterDetails", preserveNullAndEmptyArrays: true } },
@@ -736,7 +683,6 @@ const buildFullServiceRequestPipeline = (matchStage: Record<string, any>) => [
             }
         }
     },
-    // Populate service center status updates
     { $unwind: { path: "$doc.serviceCenterStatusUpdates", preserveNullAndEmptyArrays: true } },
     { $lookup: { from: 'users', localField: 'doc.serviceCenterStatusUpdates.updatedByUserId', foreignField: '_id', as: 'scUpdaterDetails' } },
     { $unwind: { path: "$scUpdaterDetails", preserveNullAndEmptyArrays: true } },
@@ -762,10 +708,9 @@ const buildFullServiceRequestPipeline = (matchStage: Record<string, any>) => [
                     ]
                 }
             },
-            servicedProducts: { $first: '$doc.servicedProducts' } 
+            servicedProducts: { $first: '$doc.servicedProducts' }
         }
     },
-    // Final Projection
     {
         $project: {
             _id: 0,
@@ -839,11 +784,6 @@ const buildFullServiceRequestPipeline = (matchStage: Record<string, any>) => [
     }
 ];
 
-
-/**
- * Fetches all service requests for a given firm with detailed joins.
- * @param firmId - The ID of the firm.
- */
 export async function getServiceRequestsByFirm(firmId: string) {
     const { db } = await connectToDatabase();
     const matchStage = { $match: { firmId: new ObjectId(firmId) } };
@@ -859,9 +799,7 @@ export async function getServiceRequestById(serviceId: string, firmId: string): 
     const requests = await db.collection('serviceRequests').aggregate(pipeline).toArray();
     return requests.length > 0 ? requests[0] : null;
 }
-/**
- * Updates the informational details of a service request and regenerates the RMA slip.
- */
+
 export async function updateServiceRequestInfo(
     serviceId: string, firmId: string, userId: string, updateData: any
 ) {
@@ -875,7 +813,6 @@ export async function updateServiceRequestInfo(
     if (!existingRequest) throw new Error("Service request not found or access denied.");
 
     const { contactId, servicedProducts, billReferenceNo, overallServiceCharge } = updateData;
-
     const updateTime = new Date();
 
     const newLogEntry: StatusUpdate = {
@@ -911,7 +848,7 @@ export async function updateServiceRequestInfo(
                 ...product,
                 productId: new ObjectId(product.productId),
                 companyId: new ObjectId(product.companyId),
-                items: product.items.map(item => ({...item, purchaseDate: item.purchaseDate ? new Date(item.purchaseDate) : null}))
+                items: product.items.map(item => ({ ...item, purchaseDate: item.purchaseDate ? new Date(item.purchaseDate) : null }))
             })),
             rmaSlipUrl: newRmaSlipUrl,
             updatedAt: updateTime,
@@ -923,32 +860,36 @@ export async function updateServiceRequestInfo(
 
     if (firmDetails?.enableWhatsApp && contactDetails.phone && newRmaSlipUrl) {
         try {
+            // FIXED: Updated structure for new API
             await sendWhatsAppMessage({
-                templateName: "service_request_info_update_rma",
-                language: "en",
-                phoneNumber: contactDetails.phone,
-                customer_name: contactDetails.name,
-                components: [
-                    { type: "header", parameters: [{ type: "document", document: { link: newRmaSlipUrl } }] },
+                recipient_mobile_number: contactDetails.phone,
+                messages: [
                     {
-                        type: "body", parameters: [
-                            { type: "text", text: contactDetails.name },
-                            { type: "text", text: existingRequest.rmaCode }
-                        ]
+                        kind: "template",
+                        template: {
+                            name: "service_request_info_update_rma",
+                            language: "en",
+                            components: [
+                                { type: "header", parameters: [{ type: "document", document: { link: newRmaSlipUrl } }] },
+                                {
+                                    type: "body", parameters: [
+                                        { type: "text", text: contactDetails.name },
+                                        { type: "text", text: existingRequest.rmaCode }
+                                    ]
+                                }
+                            ]
+                        }
                     }
                 ]
             });
         } catch (notificationError) {
-             console.error(`Failed to send info update notification for RMA ${existingRequest.rmaCode}. Error:`, notificationError);
+            console.error(`Failed to send info update notification for RMA ${existingRequest.rmaCode}. Error:`, notificationError);
         }
     }
 
     return true;
 }
 
-/**
- * Edits the details of a specific status update within a service request.
- */
 export async function editStatusUpdateDetails(
     serviceId: string,
     statusUpdateId: string,
@@ -983,9 +924,6 @@ export async function editStatusUpdateDetails(
     return true;
 }
 
-/**
- * Regenerates the RMA slip and/or delivery challan for a given service request.
- */
 export async function regeneratePdfs(serviceId: string, firmId: string): Promise<boolean> {
     const { db } = await connectToDatabase();
     const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
@@ -1056,13 +994,6 @@ export async function regenerateDeliveryChallanForTerminalItems(serviceId: strin
     return false;
 }
 
-/**
- * Soft deletes a service request by moving it to the deletedServiceRequests collection
- * and deletes associated files from MinIO.
- * @param serviceId - The ID of the service request to delete.
- * @param firmId - The ID of the firm for authorization.
- * @param userId - The ID of the user performing the deletion.
- */
 export async function deleteServiceRequest(serviceId: string, firmId: string, userId: string): Promise<boolean> {
     const { db } = await connectToDatabase();
     const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
@@ -1097,10 +1028,6 @@ export async function deleteServiceRequest(serviceId: string, firmId: string, us
     return true;
 }
 
-/**
- * Fetches all deleted service requests for a given firm.
- * @param firmId - The ID of the firm.
- */
 export async function getDeletedServiceRequestsByFirm(firmId: string) {
     const { db } = await connectToDatabase();
     const deletedRequests = await db.collection('deletedServiceRequests').aggregate([
@@ -1144,7 +1071,7 @@ export async function resendWhatsAppNotification(
     if (!firmDetails || !contactDetails) {
         throw new Error("Could not find firm or contact details.");
     }
-    
+
     if (!firmDetails.enableWhatsApp) {
         throw new Error("Cannot resend notification; WhatsApp messages are disabled for this firm.");
     }
@@ -1163,7 +1090,7 @@ export async function resendWhatsAppNotification(
         if (sortedUpdates.length > 0) {
             lastUpdates.push(sortedUpdates[0]);
         } else {
-             throw new Error("No status updates found for this request.");
+            throw new Error("No status updates found for this request.");
         }
     }
 
@@ -1171,9 +1098,9 @@ export async function resendWhatsAppNotification(
 
     try {
         const isBatchItemUpdate = lastUpdates.length > 1 &&
-                                  lastUpdates.every(upd => upd.details.item &&
-                                  upd.status !== 'in_for_service' &&
-                                  upd.status !== 'informationUpdated');
+            lastUpdates.every(upd => upd.details.item &&
+                upd.status !== 'in_for_service' &&
+                upd.status !== 'informationUpdated');
 
         if (isBatchItemUpdate) {
             const statusTexts = lastUpdates.map(update => {
@@ -1181,26 +1108,33 @@ export async function resendWhatsAppNotification(
                 const productForItem = existingRequest.servicedProducts.find(p => p.items.some(i => i.serialNumber === serialNumber));
                 if (productForItem) {
                     const statusLabel = update.status.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase());
-                    return `- ${productForItem.productName} (${serialNumber}): *${statusLabel}*`;
+                    return `- ${productForItem.productName} (${serialNumber}): ${statusLabel}`;
                 }
                 return null;
             }).filter((text): text is string => text !== null);
 
             if (statusTexts.length > 0) {
                 const combinedStatusText = statusTexts.join(', ');
+                // FIXED: Updated structure for new API
                 await sendWhatsAppMessage({
-                    templateName: "service_request_item_update",
-                    language: "en",
-                    phoneNumber: contactDetails.phone,
-                    customer_name: contactDetails.name,
-                    components: [
+                    recipient_mobile_number: contactDetails.phone,
+                    messages: [
                         {
-                            type: "body",
-                            parameters: [
-                                { type: "text", text: contactDetails.name },
-                                { type: "text", text: existingRequest.rmaCode },
-                                { type: "text", text: combinedStatusText }
-                            ]
+                            kind: "template",
+                            template: {
+                                name: "service_request_item_update",
+                                language: "en",
+                                components: [
+                                    {
+                                        type: "body",
+                                        parameters: [
+                                            { type: "text", text: contactDetails.name },
+                                            { type: "text", text: existingRequest.rmaCode },
+                                            { type: "text", text: combinedStatusText }
+                                        ]
+                                    }
+                                ]
+                            }
                         }
                     ]
                 });
@@ -1209,51 +1143,72 @@ export async function resendWhatsAppNotification(
             }
 
         } else if (firstOfLastUpdates.status === 'in_for_service' && existingRequest.rmaSlipUrl) {
+            // FIXED: Updated structure for new API
             await sendWhatsAppMessage({
-                templateName: "rma_generation",
-                language: "en",
-                phoneNumber: contactDetails.phone,
-                customer_name: contactDetails.name,
-                components: [
-                    { type: "header", parameters: [{ type: "document", document: { link: existingRequest.rmaSlipUrl } }] },
+                recipient_mobile_number: contactDetails.phone,
+                messages: [
                     {
-                        type: "body", parameters: [
-                            { type: "text", text: contactDetails.name },
-                            { type: "text", text: firmDetails.name },
-                            { type: "text", text: existingRequest.rmaCode }
-                        ]
+                        kind: "template",
+                        template: {
+                            name: "rma_generation",
+                            language: "en",
+                            components: [
+                                { type: "header", parameters: [{ type: "document", document: { link: existingRequest.rmaSlipUrl } }] },
+                                {
+                                    type: "body", parameters: [
+                                        { type: "text", text: contactDetails.name },
+                                        { type: "text", text: firmDetails.name },
+                                        { type: "text", text: existingRequest.rmaCode }
+                                    ]
+                                }
+                            ]
+                        }
                     }
                 ]
             });
         } else if (firstOfLastUpdates.status === 'informationUpdated' && existingRequest.rmaSlipUrl) {
+            // FIXED: Updated structure for new API
             await sendWhatsAppMessage({
-                templateName: "service_request_info_update_rma",
-                language: "en",
-                phoneNumber: contactDetails.phone,
-                customer_name: contactDetails.name,
-                components: [
-                    { type: "header", parameters: [{ type: "document", document: { link: existingRequest.rmaSlipUrl } }] },
+                recipient_mobile_number: contactDetails.phone,
+                messages: [
                     {
-                        type: "body", parameters: [
-                            { type: "text", text: contactDetails.name },
-                            { type: "text", text: existingRequest.rmaCode }
-                        ]
+                        kind: "template",
+                        template: {
+                            name: "service_request_info_update_rma",
+                            language: "en",
+                            components: [
+                                { type: "header", parameters: [{ type: "document", document: { link: existingRequest.rmaSlipUrl } }] },
+                                {
+                                    type: "body", parameters: [
+                                        { type: "text", text: contactDetails.name },
+                                        { type: "text", text: existingRequest.rmaCode }
+                                    ]
+                                }
+                            ]
+                        }
                     }
                 ]
             });
         } else if (OTP_TERMINAL_STATUSES.includes(firstOfLastUpdates.status as ServiceStatus) && existingRequest.finalChallanUrl) {
+            // FIXED: Updated structure for new API
             await sendWhatsAppMessage({
-                templateName: "delivery",
-                language: "en",
-                phoneNumber: contactDetails.phone,
-                customer_name: contactDetails.name,
-                components: [
-                    { type: "header", parameters: [{ type: "document", document: { link: existingRequest.finalChallanUrl } }] },
+                recipient_mobile_number: contactDetails.phone,
+                messages: [
                     {
-                        type: "body", parameters: [
-                            { type: "text", text: contactDetails.name },
-                            { type: "text", text: existingRequest.rmaCode }
-                        ]
+                        kind: "template",
+                        template: {
+                            name: "delivery",
+                            language: "en",
+                            components: [
+                                { type: "header", parameters: [{ type: "document", document: { link: existingRequest.finalChallanUrl } }] },
+                                {
+                                    type: "body", parameters: [
+                                        { type: "text", text: contactDetails.name },
+                                        { type: "text", text: existingRequest.rmaCode }
+                                    ]
+                                }
+                            ]
+                        }
                     }
                 ]
             });
@@ -1262,36 +1217,43 @@ export async function resendWhatsAppNotification(
             const productForItem = existingRequest.servicedProducts.find(p => p.items.some(i => i.serialNumber === serialNumber));
 
             if (productForItem) {
-                 const statusLabel = firstOfLastUpdates.status.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase());
-                 const statusText = `- ${productForItem.productName} (${serialNumber}): *${statusLabel}*`;
+                const statusLabel = firstOfLastUpdates.status.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase());
+                const statusText = `- ${productForItem.productName} (${serialNumber}): ${statusLabel}`;
 
-                 await sendWhatsAppMessage({
-                     templateName: "service_request_item_update",
-                     language: "en",
-                     phoneNumber: contactDetails.phone,
-                     customer_name: contactDetails.name,
-                     components: [
-                         {
-                             type: "body", parameters: [
-                                 { type: "text", text: contactDetails.name },
-                                 { type: "text", text: existingRequest.rmaCode },
-                                 { type: "text", text: statusText }
-                             ]
-                         }
-                     ]
-                 });
-             } else {
-                 throw new Error("Could not find product details for the latest item update.");
-             }
+                // FIXED: Updated structure for new API
+                await sendWhatsAppMessage({
+                    recipient_mobile_number: contactDetails.phone,
+                    messages: [
+                        {
+                            kind: "template",
+                            template: {
+                                name: "service_request_item_update",
+                                language: "en",
+                                components: [
+                                    {
+                                        type: "body", parameters: [
+                                            { type: "text", text: contactDetails.name },
+                                            { type: "text", text: existingRequest.rmaCode },
+                                            { type: "text", text: statusText }
+                                        ]
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                });
+            } else {
+                throw new Error("Could not find product details for the latest item update.");
+            }
         } else {
-             throw new Error(`Cannot determine appropriate notification to resend for the last update action (status: ${firstOfLastUpdates.status}).`);
+            throw new Error(`Cannot determine appropriate notification to resend for the last update action (status: ${firstOfLastUpdates.status}).`);
         }
         return true;
     } catch (notificationError) {
-         console.error(`Failed to resend WhatsApp notification for RMA ${existingRequest.rmaCode}. Error:`, notificationError);
-         if (notificationError instanceof Error) {
-             throw notificationError;
-         }
-         throw new Error("Failed to send WhatsApp notification due to an unexpected error.");
+        console.error(`Failed to resend WhatsApp notification for RMA ${existingRequest.rmaCode}. Error:`, notificationError);
+        if (notificationError instanceof Error) {
+            throw notificationError;
+        }
+        throw new Error("Failed to send WhatsApp notification due to an unexpected error.");
     }
 }
