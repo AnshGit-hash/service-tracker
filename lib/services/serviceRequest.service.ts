@@ -119,28 +119,40 @@ export async function createServiceRequest(
             console.log(`WhatsApp disabled for firm ${firmId}. Skipping rma_generation notification.`);
         }
         else if (contactDetails.phone && rmaSlipUrl) {
-            // FIXED: Updated structure for new API
+            // FIXED: Send Template First (Text)
             await sendWhatsAppMessage({
                 recipient_mobile_number: contactDetails.phone,
-                messages: [
-                    {
-                        kind: "template",
-                        template: {
-                            name: "rma_generation",
-                            language: "en",
-                            components: [
-                                { type: "header", parameters: [{ type: "document", document: { link: rmaSlipUrl } }] },
-                                {
-                                    type: "body", parameters: [
-                                        { type: "text", text: contactDetails.name },
-                                        { type: "text", text: firmDetails.name },
-                                        { type: "text", text: rmaCode }
-                                    ]
-                                }
-                            ]
+                messages: [{
+                    kind: "template",
+                    template: {
+                        name: "rma_generation",
+                        language: "en",
+                        components: [
+                            {
+                                type: "body", parameters: [
+                                    { type: "text", text: contactDetails.name },
+                                    { type: "text", text: firmDetails.name },
+                                    { type: "text", text: rmaCode }
+                                ]
+                            }
+                        ]
+                    }
+                }]
+            });
+
+            // FIXED: Send Document Separately (Raw)
+            await sendWhatsAppMessage({
+                recipient_mobile_number: contactDetails.phone,
+                messages: [{
+                    kind: "raw",
+                    payload: {
+                        type: "document",
+                        document: {
+                            link: rmaSlipUrl,
+                            filename: `RMA_${rmaCode}.pdf`
                         }
                     }
-                ]
+                }]
             });
         }
     } catch (notificationError) {
@@ -264,28 +276,43 @@ export async function updateServiceRequestItemStatus(
 
             if (firmDetails.enableWhatsApp && challanUrl && contactDetails.phone) {
                 try {
-                    // FIXED: Updated structure for new API
+                    // FIXED: Split into Template (Text) and Raw (Document)
+                    
+                    // 1. Send Text Template
                     await sendWhatsAppMessage({
                         recipient_mobile_number: contactDetails.phone,
-                        messages: [
-                            {
-                                kind: "template",
-                                template: {
-                                    name: "delivery",
-                                    language: "en",
-                                    components: [
-                                        { type: "header", parameters: [{ type: "document", document: { link: challanUrl } }] },
-                                        {
-                                            type: "body", parameters: [
-                                                { type: "text", text: contactDetails.name },
-                                                { type: "text", text: existingRequest.rmaCode }
-                                            ]
-                                        }
-                                    ]
+                        messages: [{
+                            kind: "template",
+                            template: {
+                                name: "delivery",
+                                language: "en",
+                                components: [
+                                    {
+                                        type: "body", parameters: [
+                                            { type: "text", text: contactDetails.name },
+                                            { type: "text", text: existingRequest.rmaCode }
+                                        ]
+                                    }
+                                ]
+                            }
+                        }]
+                    });
+
+                    // 2. Send Document (Raw)
+                    await sendWhatsAppMessage({
+                        recipient_mobile_number: contactDetails.phone,
+                        messages: [{
+                            kind: "raw",
+                            payload: {
+                                type: "document",
+                                document: {
+                                    link: challanUrl,
+                                    filename: `Delivery_Challan_${existingRequest.rmaCode}.pdf`
                                 }
                             }
-                        ]
+                        }]
                     });
+
                 } catch (notificationError) {
                     console.error(`Failed to send delivery notification for RMA ${existingRequest.rmaCode}. Error:`, notificationError);
                 }
@@ -297,30 +324,27 @@ export async function updateServiceRequestItemStatus(
 
             if (productForItem) {
                 const statusLabel = newStatus.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-                const statusText = `- ${productForItem.productName} (${serialNumber}): ${statusLabel}`;
+                const statusText = `- ${productForItem.productName} (${serialNumber}): ${statusLabel}`; // Clean text, no *
 
                 try {
-                    // FIXED: Updated structure for new API
                     await sendWhatsAppMessage({
                         recipient_mobile_number: contactDetails.phone,
-                        messages: [
-                            {
-                                kind: "template",
-                                template: {
-                                    name: "service_request_item_update",
-                                    language: "en",
-                                    components: [
-                                        {
-                                            type: "body", parameters: [
-                                                { type: "text", text: contactDetails.name },
-                                                { type: "text", text: existingRequest.rmaCode },
-                                                { type: "text", text: statusText }
-                                            ]
-                                        }
-                                    ]
-                                }
+                        messages: [{
+                            kind: "template",
+                            template: {
+                                name: "service_request_item_update",
+                                language: "en",
+                                components: [
+                                    {
+                                        type: "body", parameters: [
+                                            { type: "text", text: contactDetails.name },
+                                            { type: "text", text: existingRequest.rmaCode },
+                                            { type: "text", text: statusText }
+                                        ]
+                                    }
+                                ]
                             }
-                        ]
+                        }]
                     });
                 } catch (notificationError) {
                     console.error(`Failed to send item status update notification for RMA ${existingRequest.rmaCode}, Item ${serialNumber}. Error:`, notificationError);
@@ -436,28 +460,43 @@ export async function batchUpdateServiceRequestItemStatus(
 
             if (firmDetails.enableWhatsApp && challanUrl && contactDetails.phone) {
                 try {
-                    // FIXED: Updated structure for new API
+                    // FIXED: Split into Template (Text) and Raw (Document)
+                    
+                    // 1. Send Text Template
                     await sendWhatsAppMessage({
                         recipient_mobile_number: contactDetails.phone,
-                        messages: [
-                            {
-                                kind: "template",
-                                template: {
-                                    name: "delivery",
-                                    language: "en",
-                                    components: [
-                                        { type: "header", parameters: [{ type: "document", document: { link: challanUrl } }] },
-                                        {
-                                            type: "body", parameters: [
-                                                { type: "text", text: contactDetails.name },
-                                                { type: "text", text: existingRequest.rmaCode }
-                                            ]
-                                        }
-                                    ]
+                        messages: [{
+                            kind: "template",
+                            template: {
+                                name: "delivery",
+                                language: "en",
+                                components: [
+                                    {
+                                        type: "body", parameters: [
+                                            { type: "text", text: contactDetails.name },
+                                            { type: "text", text: existingRequest.rmaCode }
+                                        ]
+                                    }
+                                ]
+                            }
+                        }]
+                    });
+
+                    // 2. Send Document (Raw)
+                    await sendWhatsAppMessage({
+                        recipient_mobile_number: contactDetails.phone,
+                        messages: [{
+                            kind: "raw",
+                            payload: {
+                                type: "document",
+                                document: {
+                                    link: challanUrl,
+                                    filename: `Delivery_Challan_${existingRequest.rmaCode}.pdf`
                                 }
                             }
-                        ]
+                        }]
                     });
+
                 } catch (notificationError) {
                     console.error(`Failed to send batch delivery notification for RMA ${existingRequest.rmaCode}. Error:`, notificationError);
                 }
@@ -472,7 +511,7 @@ export async function batchUpdateServiceRequestItemStatus(
 
             if (productForItem) {
                 const statusLabel = newStatus.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-                return `- ${productForItem.productName} (${serialNumber}): ${statusLabel}`;
+                return `- ${productForItem.productName} (${serialNumber}): ${statusLabel}`; // Clean text
             }
             return null;
         }).filter((text): text is string => text !== null);
@@ -480,28 +519,25 @@ export async function batchUpdateServiceRequestItemStatus(
         if (statusTexts.length > 0) {
             const combinedStatusText = statusTexts.join(', ');
             try {
-                // FIXED: Updated structure for new API
                 await sendWhatsAppMessage({
                     recipient_mobile_number: contactDetails.phone,
-                    messages: [
-                        {
-                            kind: "template",
-                            template: {
-                                name: "service_request_item_update",
-                                language: "en",
-                                components: [
-                                    {
-                                        type: "body",
-                                        parameters: [
-                                            { type: "text", text: contactDetails.name },
-                                            { type: "text", text: existingRequest.rmaCode },
-                                            { type: "text", text: combinedStatusText }
-                                        ]
-                                    }
-                                ]
-                            }
+                    messages: [{
+                        kind: "template",
+                        template: {
+                            name: "service_request_item_update",
+                            language: "en",
+                            components: [
+                                {
+                                    type: "body",
+                                    parameters: [
+                                        { type: "text", text: contactDetails.name },
+                                        { type: "text", text: existingRequest.rmaCode },
+                                        { type: "text", text: combinedStatusText }
+                                    ]
+                                }
+                            ]
                         }
-                    ]
+                    }]
                 });
             } catch (error) {
                 console.error(`Failed to send batch WhatsApp notification for RMA ${existingRequest.rmaCode}:`, error);
@@ -531,43 +567,39 @@ export async function generateAndSendOtp(
     if (!contact) throw new Error("Contact not found.");
     if (!contact.phone) throw new Error("This contact does not have a phone number to send an OTP to.");
 
-    // Generate 6-digit OTP
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    const expiry = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes expiry
+    const expiry = new Date(Date.now() + 5 * 60 * 1000);
 
     const pendingOtp: PendingOtp = {
         code: otp,
         expiry,
-        serialNumbers: serialNumbers.slice().sort() // Store sorted serials for consistent matching
+        serialNumbers: serialNumbers.slice().sort()
     };
 
-    // Save the pending OTP to the service request
     await serviceRequestCollection.updateOne(
         { _id: new ObjectId(serviceId) },
         { $set: { pendingOtp: pendingOtp } }
     );
 
-    // Send the OTP via WhatsApp
     try {
+        // FIXED: Only send Body component (WhatsApp handles Copy Code button automatically)
         await sendWhatsAppMessage({
             recipient_mobile_number: contact.phone,
-            messages: [
-                {
-                    kind: "template",
-                    template: {
-                        name: "service_closure_otp",
-                        language: "en",
-                        components: [
-                            {
-                                type: "body",
-                                parameters: [
-                                    { type: "text", text: otp }
-                                ]
-                            }
-                        ]
-                    }
+            messages: [{
+                kind: "template",
+                template: {
+                    name: "service_closure_otp",
+                    language: "en",
+                    components: [
+                        {
+                            type: "body",
+                            parameters: [
+                                { type: "text", text: otp }
+                            ]
+                        }
+                    ]
                 }
-            ]
+            }]
         });
     } catch (notificationError) {
         console.error(`Failed to send OTP for RMA ${request.rmaCode}. Error:`, notificationError);
@@ -854,27 +886,39 @@ export async function updateServiceRequestInfo(
 
     if (firmDetails?.enableWhatsApp && contactDetails.phone && newRmaSlipUrl) {
         try {
-            // FIXED: Updated structure for new API
+            // FIXED: Send Template first (Text)
             await sendWhatsAppMessage({
                 recipient_mobile_number: contactDetails.phone,
-                messages: [
-                    {
-                        kind: "template",
-                        template: {
-                            name: "service_request_info_update_rma",
-                            language: "en",
-                            components: [
-                                { type: "header", parameters: [{ type: "document", document: { link: newRmaSlipUrl } }] },
-                                {
-                                    type: "body", parameters: [
-                                        { type: "text", text: contactDetails.name },
-                                        { type: "text", text: existingRequest.rmaCode }
-                                    ]
-                                }
-                            ]
+                messages: [{
+                    kind: "template",
+                    template: {
+                        name: "service_request_info_update_rma",
+                        language: "en",
+                        components: [
+                            {
+                                type: "body", parameters: [
+                                    { type: "text", text: contactDetails.name },
+                                    { type: "text", text: existingRequest.rmaCode }
+                                ]
+                            }
+                        ]
+                    }
+                }]
+            });
+
+             // FIXED: Send Document separately (Raw)
+            await sendWhatsAppMessage({
+                recipient_mobile_number: contactDetails.phone,
+                messages: [{
+                    kind: "raw",
+                    payload: {
+                        type: "document",
+                        document: {
+                            link: newRmaSlipUrl,
+                            filename: `RMA_${existingRequest.rmaCode}.pdf`
                         }
                     }
-                ]
+                }]
             });
         } catch (notificationError) {
             console.error(`Failed to send info update notification for RMA ${existingRequest.rmaCode}. Error:`, notificationError);
@@ -1109,103 +1153,133 @@ export async function resendWhatsAppNotification(
 
             if (statusTexts.length > 0) {
                 const combinedStatusText = statusTexts.join(', ');
-                // FIXED: Updated structure for new API
                 await sendWhatsAppMessage({
                     recipient_mobile_number: contactDetails.phone,
-                    messages: [
-                        {
-                            kind: "template",
-                            template: {
-                                name: "service_request_item_update",
-                                language: "en",
-                                components: [
-                                    {
-                                        type: "body",
-                                        parameters: [
-                                            { type: "text", text: contactDetails.name },
-                                            { type: "text", text: existingRequest.rmaCode },
-                                            { type: "text", text: combinedStatusText }
-                                        ]
-                                    }
-                                ]
-                            }
+                    messages: [{
+                        kind: "template",
+                        template: {
+                            name: "service_request_item_update",
+                            language: "en",
+                            components: [
+                                {
+                                    type: "body",
+                                    parameters: [
+                                        { type: "text", text: contactDetails.name },
+                                        { type: "text", text: existingRequest.rmaCode },
+                                        { type: "text", text: combinedStatusText }
+                                    ]
+                                }
+                            ]
                         }
-                    ]
+                    }]
                 });
             } else {
                 throw new Error("Could not construct batch item update message details.");
             }
 
         } else if (firstOfLastUpdates.status === 'in_for_service' && existingRequest.rmaSlipUrl) {
-            // FIXED: Updated structure for new API
+            // FIXED: Split RMA Generation (Text Template + Raw Doc)
             await sendWhatsAppMessage({
                 recipient_mobile_number: contactDetails.phone,
-                messages: [
-                    {
-                        kind: "template",
-                        template: {
-                            name: "rma_generation",
-                            language: "en",
-                            components: [
-                                { type: "header", parameters: [{ type: "document", document: { link: existingRequest.rmaSlipUrl } }] },
-                                {
-                                    type: "body", parameters: [
-                                        { type: "text", text: contactDetails.name },
-                                        { type: "text", text: firmDetails.name },
-                                        { type: "text", text: existingRequest.rmaCode }
-                                    ]
-                                }
-                            ]
+                messages: [{
+                    kind: "template",
+                    template: {
+                        name: "rma_generation",
+                        language: "en",
+                        components: [
+                            {
+                                type: "body", parameters: [
+                                    { type: "text", text: contactDetails.name },
+                                    { type: "text", text: firmDetails.name },
+                                    { type: "text", text: existingRequest.rmaCode }
+                                ]
+                            }
+                        ]
+                    }
+                }]
+            });
+            await sendWhatsAppMessage({
+                recipient_mobile_number: contactDetails.phone,
+                messages: [{
+                    kind: "raw",
+                    payload: {
+                        type: "document",
+                        document: {
+                            link: existingRequest.rmaSlipUrl,
+                            filename: `RMA_${existingRequest.rmaCode}.pdf`
                         }
                     }
-                ]
+                }]
             });
+
         } else if (firstOfLastUpdates.status === 'informationUpdated' && existingRequest.rmaSlipUrl) {
-            // FIXED: Updated structure for new API
+            // FIXED: Split Info Update (Text Template + Raw Doc)
             await sendWhatsAppMessage({
                 recipient_mobile_number: contactDetails.phone,
-                messages: [
-                    {
-                        kind: "template",
-                        template: {
-                            name: "service_request_info_update_rma",
-                            language: "en",
-                            components: [
-                                { type: "header", parameters: [{ type: "document", document: { link: existingRequest.rmaSlipUrl } }] },
-                                {
-                                    type: "body", parameters: [
-                                        { type: "text", text: contactDetails.name },
-                                        { type: "text", text: existingRequest.rmaCode }
-                                    ]
-                                }
-                            ]
+                messages: [{
+                    kind: "template",
+                    template: {
+                        name: "service_request_info_update_rma",
+                        language: "en",
+                        components: [
+                            {
+                                type: "body", parameters: [
+                                    { type: "text", text: contactDetails.name },
+                                    { type: "text", text: existingRequest.rmaCode }
+                                ]
+                            }
+                        ]
+                    }
+                }]
+            });
+            await sendWhatsAppMessage({
+                recipient_mobile_number: contactDetails.phone,
+                messages: [{
+                    kind: "raw",
+                    payload: {
+                        type: "document",
+                        document: {
+                            link: existingRequest.rmaSlipUrl,
+                            filename: `RMA_${existingRequest.rmaCode}.pdf`
                         }
                     }
-                ]
+                }]
             });
+
         } else if (OTP_TERMINAL_STATUSES.includes(firstOfLastUpdates.status as ServiceStatus) && existingRequest.finalChallanUrl) {
-            // FIXED: Updated structure for new API
+            // FIXED: Split Delivery (Text Template + Raw Doc)
             await sendWhatsAppMessage({
                 recipient_mobile_number: contactDetails.phone,
-                messages: [
-                    {
-                        kind: "template",
-                        template: {
-                            name: "delivery",
-                            language: "en",
-                            components: [
-                                { type: "header", parameters: [{ type: "document", document: { link: existingRequest.finalChallanUrl } }] },
-                                {
-                                    type: "body", parameters: [
-                                        { type: "text", text: contactDetails.name },
-                                        { type: "text", text: existingRequest.rmaCode }
-                                    ]
-                                }
-                            ]
+                messages: [{
+                    kind: "template",
+                    template: {
+                        name: "delivery",
+                        language: "en",
+                        components: [
+                            {
+                                type: "body", parameters: [
+                                    { type: "text", text: contactDetails.name },
+                                    { type: "text", text: existingRequest.rmaCode }
+                                ]
+                            }
+                        ]
+                    }
+                }]
+            });
+            await sendWhatsAppMessage({
+                recipient_mobile_number: contactDetails.phone,
+                messages: [{
+                    kind: "raw",
+                    payload: {
+                        type: "document",
+                        document: {
+                            link: existingRequest.finalChallanUrl,
+                            filename: `Delivery_Challan_${existingRequest.rmaCode}.pdf`
                         }
                     }
-                ]
+                }]
             });
+
         } else if (firstOfLastUpdates.details.item && firstOfLastUpdates.status !== 'in_for_service' && firstOfLastUpdates.status !== 'informationUpdated') {
             const serialNumber = firstOfLastUpdates.details.item;
             const productForItem = existingRequest.servicedProducts.find(p => p.items.some(i => i.serialNumber === serialNumber));
@@ -1214,27 +1288,24 @@ export async function resendWhatsAppNotification(
                 const statusLabel = firstOfLastUpdates.status.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase());
                 const statusText = `- ${productForItem.productName} (${serialNumber}): ${statusLabel}`;
 
-                // FIXED: Updated structure for new API
                 await sendWhatsAppMessage({
                     recipient_mobile_number: contactDetails.phone,
-                    messages: [
-                        {
-                            kind: "template",
-                            template: {
-                                name: "service_request_item_update",
-                                language: "en",
-                                components: [
-                                    {
-                                        type: "body", parameters: [
-                                            { type: "text", text: contactDetails.name },
-                                            { type: "text", text: existingRequest.rmaCode },
-                                            { type: "text", text: statusText }
-                                        ]
-                                    }
-                                ]
-                            }
+                    messages: [{
+                        kind: "template",
+                        template: {
+                            name: "service_request_item_update",
+                            language: "en",
+                            components: [
+                                {
+                                    type: "body", parameters: [
+                                        { type: "text", text: contactDetails.name },
+                                        { type: "text", text: existingRequest.rmaCode },
+                                        { type: "text", text: statusText }
+                                    ]
+                                }
+                            ]
                         }
-                    ]
+                    }]
                 });
             } else {
                 throw new Error("Could not find product details for the latest item update.");
