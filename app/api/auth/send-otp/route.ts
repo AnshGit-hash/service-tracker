@@ -36,26 +36,32 @@ export async function POST(request: NextRequest) {
         // Ensure index exists for auto-deletion
         await db.collection("registrationOtps").createIndex({ "createdAt": 1 }, { expireAfterSeconds: 600 });
 
-        // 4. Send WhatsApp Message using EXISTING template
+        // 4. Send WhatsApp Message using NEW API Structure
         await sendWhatsAppMessage({
-            templateName: "service_closure_otp", // <--- REUSED EXISTING TEMPLATE
-            language: "en",
-            phoneNumber: phone,
-            customer_name: "User", 
-            components: [
+            recipient_mobile_number: phone,
+            messages: [
                 {
-                    type: "body",
-                    parameters: [
-                        { type: "text", text: otp }
-                    ]
-                },
-                {
-                    type: "button",
-                    sub_type: "url",
-                    index: "0",
-                    parameters: [
-                        { type: "text", text: otp }
-                    ]
+                    kind: "template",
+                    template: {
+                        name: "service_closure_otp", // Reusing existing template
+                        language: "en",
+                        components: [
+                            {
+                                type: "body",
+                                parameters: [
+                                    { type: "text", text: otp }
+                                ]
+                            },
+                            {
+                                type: "button",
+                                sub_type: "url",
+                                index: "0",
+                                parameters: [
+                                    { type: "text", text: otp }
+                                ]
+                            }
+                        ]
+                    }
                 }
             ]
         });
