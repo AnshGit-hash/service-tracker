@@ -24,11 +24,11 @@ export async function POST(request: NextRequest) {
         // 3. Store OTP with Expiry (10 minutes)
         await db.collection("registrationOtps").updateOne(
             { phone },
-            { 
-                $set: { 
-                    otp, 
-                    createdAt: new Date() 
-                } 
+            {
+                $set: {
+                    otp,
+                    createdAt: new Date()
+                }
             },
             { upsert: true }
         );
@@ -37,10 +37,10 @@ export async function POST(request: NextRequest) {
         await db.collection("registrationOtps").createIndex({ "createdAt": 1 }, { expireAfterSeconds: 600 });
 
         // 4. Send WhatsApp Message
-        // CRITICAL: We only send the "body" component. 
-        // The "Copy Code" button logic is handled automatically by WhatsApp.
+        // Exact structure from ChatMitra support
         await sendWhatsAppMessage({
             recipient_mobile_number: phone,
+            customer_name: "User", // Added as per support example
             messages: [
                 {
                     kind: "template",
@@ -53,8 +53,15 @@ export async function POST(request: NextRequest) {
                                 parameters: [
                                     { type: "text", text: otp }
                                 ]
+                            },
+                            {
+                                type: "button",
+                                sub_type: "url",
+                                index: "0",
+                                parameters: [
+                                    { type: "text", text: otp }
+                                ]
                             }
-                            // NO BUTTON COMPONENT HERE
                         ]
                     }
                 }
