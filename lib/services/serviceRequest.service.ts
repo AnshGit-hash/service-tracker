@@ -277,7 +277,7 @@ export async function updateServiceRequestItemStatus(
             if (firmDetails.enableWhatsApp && challanUrl && contactDetails.phone) {
                 try {
                     // FIXED: Split into Template (Text) and Raw (Document)
-                    
+
                     // 1. Send Text Template
                     await sendWhatsAppMessage({
                         recipient_mobile_number: contactDetails.phone,
@@ -461,7 +461,7 @@ export async function batchUpdateServiceRequestItemStatus(
             if (firmDetails.enableWhatsApp && challanUrl && contactDetails.phone) {
                 try {
                     // FIXED: Split into Template (Text) and Raw (Document)
-                    
+
                     // 1. Send Text Template
                     await sendWhatsAppMessage({
                         recipient_mobile_number: contactDetails.phone,
@@ -567,39 +567,52 @@ export async function generateAndSendOtp(
     if (!contact) throw new Error("Contact not found.");
     if (!contact.phone) throw new Error("This contact does not have a phone number to send an OTP to.");
 
+    // Generate 6-digit OTP
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    const expiry = new Date(Date.now() + 5 * 60 * 1000);
+    const expiry = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes expiry
 
     const pendingOtp: PendingOtp = {
         code: otp,
         expiry,
-        serialNumbers: serialNumbers.slice().sort()
+        serialNumbers: serialNumbers.slice().sort() // Store sorted serials for consistent matching
     };
 
+    // Save the pending OTP to the service request
     await serviceRequestCollection.updateOne(
         { _id: new ObjectId(serviceId) },
         { $set: { pendingOtp: pendingOtp } }
     );
 
+    // Send the OTP via WhatsApp
     try {
-        // FIXED: Only send Body component (WhatsApp handles Copy Code button automatically)
         await sendWhatsAppMessage({
             recipient_mobile_number: contact.phone,
-            messages: [{
-                kind: "template",
-                template: {
-                    name: "service_closure_otp",
-                    language: "en",
-                    components: [
-                        {
-                            type: "body",
-                            parameters: [
-                                { type: "text", text: otp }
-                            ]
-                        }
-                    ]
+            customer_name: contact.name || "Customer",
+            messages: [
+                {
+                    kind: "template",
+                    template: {
+                        name: "service_closure_otp",
+                        language: "en",
+                        components: [
+                            {
+                                type: "body",
+                                parameters: [
+                                    { type: "text", text: otp }
+                                ]
+                            },
+                            {
+                                type: "button",
+                                sub_type: "url",
+                                index: "0",
+                                parameters: [
+                                    { type: "text", text: otp }
+                                ]
+                            }
+                        ]
+                    }
                 }
-            }]
+            ]
         });
     } catch (notificationError) {
         console.error(`Failed to send OTP for RMA ${request.rmaCode}. Error:`, notificationError);
@@ -906,7 +919,7 @@ export async function updateServiceRequestInfo(
                 }]
             });
 
-             // FIXED: Send Document separately (Raw)
+            // FIXED: Send Document separately (Raw)
             await sendWhatsAppMessage({
                 recipient_mobile_number: contactDetails.phone,
                 messages: [{
