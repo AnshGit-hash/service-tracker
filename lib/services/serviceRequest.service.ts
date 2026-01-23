@@ -137,13 +137,8 @@ export async function createServiceRequest(
                             }
                         ]
                     }
-                }]
-            });
-
-            // FIXED: Send Document Separately (Raw)
-            await sendWhatsAppMessage({
-                recipient_mobile_number: contactDetails.phone,
-                messages: [{
+                },
+                {
                     kind: "raw",
                     payload: {
                         type: "document",
