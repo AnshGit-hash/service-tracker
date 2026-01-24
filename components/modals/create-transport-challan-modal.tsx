@@ -105,9 +105,10 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
 
     // Stock Logic
     const filteredStock = stockItems.filter(item => 
-        item.productName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        item.serialNumber.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        item.rmaCode.toLowerCase().includes(searchTerm.toLowerCase())
+        (item.productName?.toLowerCase() || "").includes(searchTerm.toLowerCase()) ||
+        (item.serialNumber?.toLowerCase() || "").includes(searchTerm.toLowerCase()) ||
+        (item.rmaCode?.toLowerCase() || "").includes(searchTerm.toLowerCase()) ||
+        (item.modelNo?.toLowerCase() || "").includes(searchTerm.toLowerCase()) // <--- ADD THIS LINE
     );
 
     const toggleItemSelection = (serial: string) => {
