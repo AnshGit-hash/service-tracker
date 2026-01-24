@@ -104,16 +104,14 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
     };
 
    // Stock Logic
-   // Stock Logic
     const filteredStock = useMemo(() => {
         const term = searchTerm.toLowerCase().trim();
         
-        // If search is empty, show everything (or nothing, depending on your preference)
         if (!term) return stockItems; 
 
         return stockItems.filter(item => {
-            // STRICTLY check only the Serial Number
-            // We use 'includes' to allow for partial matches (e.g., typing "88" finds "8801")
+            // ONLY check the Serial Number. 
+            // Ignore Product Name, Model No, and RMA to prevent "noise".
             const serial = item.serialNumber?.toLowerCase() || "";
             return serial.includes(term);
         });

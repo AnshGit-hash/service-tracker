@@ -10,9 +10,7 @@ export async function getServiceStock(firmId: string) {
         {
             $match: {
                 firmId: new ObjectId(firmId),
-                // FIX: Removed "status: { $ne: 'closed' }"
-                // Instead, we filter for documents that HAVE at least one item with the statuses we need.
-                // This allows 'closed' requests to appear if they contain a 'same_day_replacement' item.
+                // Keep the fix we added earlier
                 "servicedProducts.items.status": { 
                     $in: ["in_for_service", "in_house_repair", "closed", "same_day_replacement"] 
                 }
@@ -22,7 +20,6 @@ export async function getServiceStock(firmId: string) {
         { $unwind: "$servicedProducts.items" },
         {
             $match: {
-                // Filter the specific items after unwinding
                 "servicedProducts.items.status": { 
                     $in: ["in_for_service", "in_house_repair", "closed", "same_day_replacement"] 
                 }
@@ -40,8 +37,13 @@ export async function getServiceStock(firmId: string) {
                 serialNumber: "$servicedProducts.items.serialNumber",
                 problemDescription: "$servicedProducts.items.problemDescription",
                 status: "$servicedProducts.items.status",
-                inWarranty: "$servicedProducts.items.inWarranty"
+                inWarranty: "$servicedProducts.items.inWarranty",
+                createdAt: "$createdAt" // Pass this through to help sorting if needed
             }
+        },
+        // --- NEW: Sort by Service Request ID (Newest First) ---
+        {
+            $sort: { serviceRequestId: -1 } 
         }
     ]).toArray();
 
