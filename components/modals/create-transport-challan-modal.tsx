@@ -103,22 +103,32 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
         setSelectedCenterId("");
     };
 
-    // Stock Logic
-    const filteredStock = stockItems.filter(item => {
+   // Stock Logic
+    // We use useMemo to prevent recalculating on every render, but you can just use the logic block inside if preferred.
+    const filteredStock = useMemo(() => {
         const term = searchTerm.toLowerCase().trim();
-        if (!term) return true;
+        if (!term) return stockItems;
 
-        // If we have an EXACT match on serial, checking strictly might be better,
-        // but usually, users prefer the substring match. 
-        // The issue is likely just the "Product Name" pollution.
+        // STRATEGY: Prioritize "Exact Serial" match (like a Barcode Scanner)
         
-        return (
+        // 1. Check if ANY item has this EXACT serial number
+        const exactSerialMatches = stockItems.filter(item => 
+            item.serialNumber?.toLowerCase() === term
+        );
+
+        // 2. If we found exact matches, return ONLY them (High Precision)
+        if (exactSerialMatches.length > 0) {
+            return exactSerialMatches;
+        }
+
+        // 3. If no exact serial found, fall back to your broad search (Broad Recall)
+        return stockItems.filter(item => 
             (item.productName?.toLowerCase() || "").includes(term) ||
             (item.serialNumber?.toLowerCase() || "").includes(term) ||
             (item.rmaCode?.toLowerCase() || "").includes(term) ||
             (item.modelNo?.toLowerCase() || "").includes(term) 
         );
-    });
+    }, [stockItems, searchTerm]);
 
     const toggleItemSelection = (serial: string) => {
         setSelectedItemSerials(prev => 
