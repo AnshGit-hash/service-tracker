@@ -104,30 +104,19 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
     };
 
    // Stock Logic
-    // We use useMemo to prevent recalculating on every render, but you can just use the logic block inside if preferred.
+   // Stock Logic
     const filteredStock = useMemo(() => {
         const term = searchTerm.toLowerCase().trim();
-        if (!term) return stockItems;
-
-        // STRATEGY: Prioritize "Exact Serial" match (like a Barcode Scanner)
         
-        // 1. Check if ANY item has this EXACT serial number
-        const exactSerialMatches = stockItems.filter(item => 
-            item.serialNumber?.toLowerCase() === term
-        );
+        // If search is empty, show everything (or nothing, depending on your preference)
+        if (!term) return stockItems; 
 
-        // 2. If we found exact matches, return ONLY them (High Precision)
-        if (exactSerialMatches.length > 0) {
-            return exactSerialMatches;
-        }
-
-        // 3. If no exact serial found, fall back to your broad search (Broad Recall)
-        return stockItems.filter(item => 
-            (item.productName?.toLowerCase() || "").includes(term) ||
-            (item.serialNumber?.toLowerCase() || "").includes(term) ||
-            (item.rmaCode?.toLowerCase() || "").includes(term) ||
-            (item.modelNo?.toLowerCase() || "").includes(term) 
-        );
+        return stockItems.filter(item => {
+            // STRICTLY check only the Serial Number
+            // We use 'includes' to allow for partial matches (e.g., typing "88" finds "8801")
+            const serial = item.serialNumber?.toLowerCase() || "";
+            return serial.includes(term);
+        });
     }, [stockItems, searchTerm]);
 
     const toggleItemSelection = (serial: string) => {
