@@ -104,12 +104,21 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
     };
 
     // Stock Logic
-    const filteredStock = stockItems.filter(item => 
-        (item.productName?.toLowerCase() || "").includes(searchTerm.toLowerCase()) ||
-        (item.serialNumber?.toLowerCase() || "").includes(searchTerm.toLowerCase()) ||
-        (item.rmaCode?.toLowerCase() || "").includes(searchTerm.toLowerCase()) ||
-        (item.modelNo?.toLowerCase() || "").includes(searchTerm.toLowerCase()) // <--- ADD THIS LINE
-    );
+    const filteredStock = stockItems.filter(item => {
+        const term = searchTerm.toLowerCase().trim();
+        if (!term) return true;
+
+        // If we have an EXACT match on serial, checking strictly might be better,
+        // but usually, users prefer the substring match. 
+        // The issue is likely just the "Product Name" pollution.
+        
+        return (
+            (item.productName?.toLowerCase() || "").includes(term) ||
+            (item.serialNumber?.toLowerCase() || "").includes(term) ||
+            (item.rmaCode?.toLowerCase() || "").includes(term) ||
+            (item.modelNo?.toLowerCase() || "").includes(term) 
+        );
+    });
 
     const toggleItemSelection = (serial: string) => {
         setSelectedItemSerials(prev => 
