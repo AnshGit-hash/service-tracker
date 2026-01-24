@@ -119,7 +119,7 @@ export async function createServiceRequest(
             console.log(`WhatsApp disabled for firm ${firmId}. Skipping rma_generation notification.`);
         }
         else if (contactDetails.phone && rmaSlipUrl) {
-            // FIXED: Send Template First (Text)
+            // Using Header Component for Document
             await sendWhatsAppMessage({
                 recipient_mobile_number: contactDetails.phone,
                 messages: [{
@@ -128,24 +128,29 @@ export async function createServiceRequest(
                         name: "rma_generation",
                         language: "en",
                         components: [
+                            // 1. HEADER COMPONENT (The PDF)
                             {
-                                type: "body", parameters: [
+                                type: "header",
+                                parameters: [
+                                    {
+                                        type: "document",
+                                        document: {
+                                            link: rmaSlipUrl,
+                                            filename: `RMA_${rmaCode}.pdf`
+                                        }
+                                    }
+                                ]
+                            },
+                            // 2. BODY COMPONENT (The Text Variables)
+                            {
+                                type: "body",
+                                parameters: [
                                     { type: "text", text: contactDetails.name },
                                     { type: "text", text: firmDetails.name },
                                     { type: "text", text: rmaCode }
                                 ]
                             }
                         ]
-                    }
-                },
-                {
-                    kind: "raw",
-                    payload: {
-                        type: "document",
-                        document: {
-                            link: rmaSlipUrl,
-                            filename: `RMA_${rmaCode}.pdf`
-                        }
                     }
                 }]
             });
@@ -271,9 +276,7 @@ export async function updateServiceRequestItemStatus(
 
             if (firmDetails.enableWhatsApp && challanUrl && contactDetails.phone) {
                 try {
-                    // FIXED: Split into Template (Text) and Raw (Document)
-
-                    // 1. Send Text Template
+                    // UPDATED: Use Header Component for Delivery Challan
                     await sendWhatsAppMessage({
                         recipient_mobile_number: contactDetails.phone,
                         messages: [{
@@ -283,27 +286,25 @@ export async function updateServiceRequestItemStatus(
                                 language: "en",
                                 components: [
                                     {
-                                        type: "body", parameters: [
+                                        type: "header",
+                                        parameters: [
+                                            {
+                                                type: "document",
+                                                document: {
+                                                    link: challanUrl,
+                                                    filename: `Delivery_Challan_${existingRequest.rmaCode}.pdf`
+                                                }
+                                            }
+                                        ]
+                                    },
+                                    {
+                                        type: "body",
+                                        parameters: [
                                             { type: "text", text: contactDetails.name },
                                             { type: "text", text: existingRequest.rmaCode }
                                         ]
                                     }
                                 ]
-                            }
-                        }]
-                    });
-
-                    // 2. Send Document (Raw)
-                    await sendWhatsAppMessage({
-                        recipient_mobile_number: contactDetails.phone,
-                        messages: [{
-                            kind: "raw",
-                            payload: {
-                                type: "document",
-                                document: {
-                                    link: challanUrl,
-                                    filename: `Delivery_Challan_${existingRequest.rmaCode}.pdf`
-                                }
                             }
                         }]
                     });
@@ -319,7 +320,7 @@ export async function updateServiceRequestItemStatus(
 
             if (productForItem) {
                 const statusLabel = newStatus.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-                const statusText = `- ${productForItem.productName} (${serialNumber}): ${statusLabel}`; // Clean text, no *
+                const statusText = `- ${productForItem.productName} (${serialNumber}): ${statusLabel}`;
 
                 try {
                     await sendWhatsAppMessage({
@@ -331,7 +332,8 @@ export async function updateServiceRequestItemStatus(
                                 language: "en",
                                 components: [
                                     {
-                                        type: "body", parameters: [
+                                        type: "body",
+                                        parameters: [
                                             { type: "text", text: contactDetails.name },
                                             { type: "text", text: existingRequest.rmaCode },
                                             { type: "text", text: statusText }
@@ -455,9 +457,7 @@ export async function batchUpdateServiceRequestItemStatus(
 
             if (firmDetails.enableWhatsApp && challanUrl && contactDetails.phone) {
                 try {
-                    // FIXED: Split into Template (Text) and Raw (Document)
-
-                    // 1. Send Text Template
+                    // UPDATED: Use Header Component for Delivery Challan
                     await sendWhatsAppMessage({
                         recipient_mobile_number: contactDetails.phone,
                         messages: [{
@@ -467,27 +467,25 @@ export async function batchUpdateServiceRequestItemStatus(
                                 language: "en",
                                 components: [
                                     {
-                                        type: "body", parameters: [
+                                        type: "header",
+                                        parameters: [
+                                            {
+                                                type: "document",
+                                                document: {
+                                                    link: challanUrl,
+                                                    filename: `Delivery_Challan_${existingRequest.rmaCode}.pdf`
+                                                }
+                                            }
+                                        ]
+                                    },
+                                    {
+                                        type: "body",
+                                        parameters: [
                                             { type: "text", text: contactDetails.name },
                                             { type: "text", text: existingRequest.rmaCode }
                                         ]
                                     }
                                 ]
-                            }
-                        }]
-                    });
-
-                    // 2. Send Document (Raw)
-                    await sendWhatsAppMessage({
-                        recipient_mobile_number: contactDetails.phone,
-                        messages: [{
-                            kind: "raw",
-                            payload: {
-                                type: "document",
-                                document: {
-                                    link: challanUrl,
-                                    filename: `Delivery_Challan_${existingRequest.rmaCode}.pdf`
-                                }
                             }
                         }]
                     });
@@ -506,7 +504,7 @@ export async function batchUpdateServiceRequestItemStatus(
 
             if (productForItem) {
                 const statusLabel = newStatus.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-                return `- ${productForItem.productName} (${serialNumber}): ${statusLabel}`; // Clean text
+                return `- ${productForItem.productName} (${serialNumber}): ${statusLabel}`;
             }
             return null;
         }).filter((text): text is string => text !== null);
@@ -894,7 +892,7 @@ export async function updateServiceRequestInfo(
 
     if (firmDetails?.enableWhatsApp && contactDetails.phone && newRmaSlipUrl) {
         try {
-            // FIXED: Send Template first (Text)
+            // UPDATED: Use Header Component for Info Update RMA
             await sendWhatsAppMessage({
                 recipient_mobile_number: contactDetails.phone,
                 messages: [{
@@ -904,27 +902,25 @@ export async function updateServiceRequestInfo(
                         language: "en",
                         components: [
                             {
-                                type: "body", parameters: [
+                                type: "header",
+                                parameters: [
+                                    {
+                                        type: "document",
+                                        document: {
+                                            link: newRmaSlipUrl,
+                                            filename: `RMA_${existingRequest.rmaCode}.pdf`
+                                        }
+                                    }
+                                ]
+                            },
+                            {
+                                type: "body",
+                                parameters: [
                                     { type: "text", text: contactDetails.name },
                                     { type: "text", text: existingRequest.rmaCode }
                                 ]
                             }
                         ]
-                    }
-                }]
-            });
-
-            // FIXED: Send Document separately (Raw)
-            await sendWhatsAppMessage({
-                recipient_mobile_number: contactDetails.phone,
-                messages: [{
-                    kind: "raw",
-                    payload: {
-                        type: "document",
-                        document: {
-                            link: newRmaSlipUrl,
-                            filename: `RMA_${existingRequest.rmaCode}.pdf`
-                        }
                     }
                 }]
             });
@@ -1186,7 +1182,7 @@ export async function resendWhatsAppNotification(
             }
 
         } else if (firstOfLastUpdates.status === 'in_for_service' && existingRequest.rmaSlipUrl) {
-            // FIXED: Split RMA Generation (Text Template + Raw Doc)
+            // UPDATED: Use Header Component for RMA Resend
             await sendWhatsAppMessage({
                 recipient_mobile_number: contactDetails.phone,
                 messages: [{
@@ -1196,7 +1192,20 @@ export async function resendWhatsAppNotification(
                         language: "en",
                         components: [
                             {
-                                type: "body", parameters: [
+                                type: "header",
+                                parameters: [
+                                    {
+                                        type: "document",
+                                        document: {
+                                            link: existingRequest.rmaSlipUrl,
+                                            filename: `RMA_${existingRequest.rmaCode}.pdf`
+                                        }
+                                    }
+                                ]
+                            },
+                            {
+                                type: "body",
+                                parameters: [
                                     { type: "text", text: contactDetails.name },
                                     { type: "text", text: firmDetails.name },
                                     { type: "text", text: existingRequest.rmaCode }
@@ -1206,22 +1215,9 @@ export async function resendWhatsAppNotification(
                     }
                 }]
             });
-            await sendWhatsAppMessage({
-                recipient_mobile_number: contactDetails.phone,
-                messages: [{
-                    kind: "raw",
-                    payload: {
-                        type: "document",
-                        document: {
-                            link: existingRequest.rmaSlipUrl,
-                            filename: `RMA_${existingRequest.rmaCode}.pdf`
-                        }
-                    }
-                }]
-            });
 
         } else if (firstOfLastUpdates.status === 'informationUpdated' && existingRequest.rmaSlipUrl) {
-            // FIXED: Split Info Update (Text Template + Raw Doc)
+            // UPDATED: Use Header Component for Info Update Resend
             await sendWhatsAppMessage({
                 recipient_mobile_number: contactDetails.phone,
                 messages: [{
@@ -1231,7 +1227,20 @@ export async function resendWhatsAppNotification(
                         language: "en",
                         components: [
                             {
-                                type: "body", parameters: [
+                                type: "header",
+                                parameters: [
+                                    {
+                                        type: "document",
+                                        document: {
+                                            link: existingRequest.rmaSlipUrl,
+                                            filename: `RMA_${existingRequest.rmaCode}.pdf`
+                                        }
+                                    }
+                                ]
+                            },
+                            {
+                                type: "body",
+                                parameters: [
                                     { type: "text", text: contactDetails.name },
                                     { type: "text", text: existingRequest.rmaCode }
                                 ]
@@ -1240,22 +1249,9 @@ export async function resendWhatsAppNotification(
                     }
                 }]
             });
-            await sendWhatsAppMessage({
-                recipient_mobile_number: contactDetails.phone,
-                messages: [{
-                    kind: "raw",
-                    payload: {
-                        type: "document",
-                        document: {
-                            link: existingRequest.rmaSlipUrl,
-                            filename: `RMA_${existingRequest.rmaCode}.pdf`
-                        }
-                    }
-                }]
-            });
 
         } else if (OTP_TERMINAL_STATUSES.includes(firstOfLastUpdates.status as ServiceStatus) && existingRequest.finalChallanUrl) {
-            // FIXED: Split Delivery (Text Template + Raw Doc)
+            // UPDATED: Use Header Component for Delivery Resend
             await sendWhatsAppMessage({
                 recipient_mobile_number: contactDetails.phone,
                 messages: [{
@@ -1265,25 +1261,25 @@ export async function resendWhatsAppNotification(
                         language: "en",
                         components: [
                             {
-                                type: "body", parameters: [
+                                type: "header",
+                                parameters: [
+                                    {
+                                        type: "document",
+                                        document: {
+                                            link: existingRequest.finalChallanUrl,
+                                            filename: `Delivery_Challan_${existingRequest.rmaCode}.pdf`
+                                        }
+                                    }
+                                ]
+                            },
+                            {
+                                type: "body",
+                                parameters: [
                                     { type: "text", text: contactDetails.name },
                                     { type: "text", text: existingRequest.rmaCode }
                                 ]
                             }
                         ]
-                    }
-                }]
-            });
-            await sendWhatsAppMessage({
-                recipient_mobile_number: contactDetails.phone,
-                messages: [{
-                    kind: "raw",
-                    payload: {
-                        type: "document",
-                        document: {
-                            link: existingRequest.finalChallanUrl,
-                            filename: `Delivery_Challan_${existingRequest.rmaCode}.pdf`
-                        }
                     }
                 }]
             });
@@ -1305,7 +1301,8 @@ export async function resendWhatsAppNotification(
                             language: "en",
                             components: [
                                 {
-                                    type: "body", parameters: [
+                                    type: "body",
+                                    parameters: [
                                         { type: "text", text: contactDetails.name },
                                         { type: "text", text: existingRequest.rmaCode },
                                         { type: "text", text: statusText }
