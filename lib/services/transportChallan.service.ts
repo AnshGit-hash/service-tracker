@@ -10,14 +10,22 @@ export async function getServiceStock(firmId: string) {
         {
             $match: {
                 firmId: new ObjectId(firmId),
-                status: { $ne: "closed" }
+                // FIX: Removed "status: { $ne: 'closed' }"
+                // Instead, we filter for documents that HAVE at least one item with the statuses we need.
+                // This allows 'closed' requests to appear if they contain a 'same_day_replacement' item.
+                "servicedProducts.items.status": { 
+                    $in: ["in_for_service", "in_house_repair", "closed", "same_day_replacement"] 
+                }
             }
         },
         { $unwind: "$servicedProducts" },
         { $unwind: "$servicedProducts.items" },
         {
             $match: {
-                "servicedProducts.items.status": { $in: ["in_for_service", "in_house_repair"] }
+                // Filter the specific items after unwinding
+                "servicedProducts.items.status": { 
+                    $in: ["in_for_service", "in_house_repair", "closed", "same_day_replacement"] 
+                }
             }
         },
         {
@@ -67,7 +75,7 @@ export async function createTransportChallan(data: any, firmId: string, userId: 
             quantity: 1
         })),
         notes: notes || "",
-        status: 'open', // <-- Default Status
+        status: 'open',
         createdAt: new Date(),
         updatedAt: new Date(),
         createdByUserId: new ObjectId(userId)
@@ -116,7 +124,6 @@ export async function deleteTransportChallan(id: string, firmId: string) {
     return true;
 }
 
-// --- NEW FUNCTION: Update Challan Status ---
 export async function updateTransportChallanStatus(id: string, firmId: string, status: 'sent' | 'closed') {
     const { db } = await connectToDatabase();
     const result = await db.collection("transportChallans").updateOne(
