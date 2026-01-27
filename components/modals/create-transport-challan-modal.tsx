@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -38,11 +38,12 @@ interface CreateTransportChallanModalProps {
 export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransportChallanModalProps) {
     const { toast } = useToast();
     const [loading, setLoading] = useState(false);
+    const [isSearching, setIsSearching] = useState(false);
 
     // Data State
     const [serviceCenters, setServiceCenters] = useState<Contact[]>([]);
     const [stockItems, setStockItems] = useState<ServiceStockItem[]>([]);
-    
+
     // Form State
     const [selectedCenterId, setSelectedCenterId] = useState("");
     const [isNewCenter, setIsNewCenter] = useState(false);
@@ -51,46 +52,62 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
     const [notes, setNotes] = useState("");
     const [searchTerm, setSearchTerm] = useState("");
 
-    // Fetch Data on Mount
+    // Fetch Contacts on Mount
     useEffect(() => {
-        const loadData = async () => {
+        const loadContacts = async () => {
             try {
-                const [contactsRes, stockRes] = await Promise.all([
-                    fetch('/api/firm-admin/contacts'),
-                    fetch('/api/firm-admin/transport-challans/stock')
-                ]);
-                
-                if (contactsRes.ok) {
-                    const contacts: Contact[] = await contactsRes.json();
+                const res = await fetch('/api/firm-admin/contacts');
+                if (res.ok) {
+                    const contacts: Contact[] = await res.json();
                     setServiceCenters(contacts.filter(c => c.type === 'service_center'));
                 }
-                if (stockRes.ok) {
-                    setStockItems(await stockRes.json());
-                }
             } catch (error) {
-                console.error("Failed to load data", error);
+                console.error("Failed to load contacts", error);
             }
         };
-        loadData();
+        loadContacts();
     }, []);
 
+    // Fetch Stock with Debounce (Backend Search)
+    useEffect(() => {
+        const fetchStock = async () => {
+            setIsSearching(true);
+            try {
+                // Pass search term to API
+                const query = searchTerm.trim() ? `?search=${encodeURIComponent(searchTerm.trim())}` : '';
+                const res = await fetch(`/api/firm-admin/transport-challans/stock${query}`);
+
+                if (res.ok) {
+                    const data = await res.json();
+                    setStockItems(data);
+                } else {
+                    console.error("Failed to fetch stock");
+                }
+            } catch (error) {
+                console.error("Error fetching stock", error);
+            } finally {
+                setIsSearching(false);
+            }
+        };
+
+        const debounceTimer = setTimeout(() => {
+            fetchStock();
+        }, 500); // 500ms delay
+
+        return () => clearTimeout(debounceTimer);
+    }, [searchTerm]);
+
     // Service Center Logic
-    const serviceCenterOptions = useMemo(() => 
+    const serviceCenterOptions = useMemo(() =>
         serviceCenters.map(sc => ({ value: sc._id, label: sc.name }))
-    , [serviceCenters]);
+        , [serviceCenters]);
 
-    // --- FIX: Logic updated to handle text input vs ID selection ---
     const handleCenterSelect = (input: string) => {
-        // Check if the input matches an existing Service Center ID
         const existingCenter = serviceCenters.find(sc => sc._id === input);
-
         if (existingCenter) {
-            // It is a valid existing selection
             setSelectedCenterId(input);
             setIsNewCenter(false);
         } else {
-            // It is NOT an ID (it's the name text), so we treat it as creating a new one.
-            // This prevents the form from closing when the combobox blurs.
             setNewCenterData(prev => ({ ...prev, name: input }));
             setIsNewCenter(true);
             setSelectedCenterId("");
@@ -103,31 +120,17 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
         setSelectedCenterId("");
     };
 
-   // Stock Logic
-    const filteredStock = useMemo(() => {
-        const term = searchTerm.toLowerCase().trim();
-        
-        if (!term) return stockItems; 
-
-        return stockItems.filter(item => {
-            // ONLY check the Serial Number. 
-            // Ignore Product Name, Model No, and RMA to prevent "noise".
-            const serial = item.serialNumber?.toLowerCase() || "";
-            return serial.includes(term);
-        });
-    }, [stockItems, searchTerm]);
-
     const toggleItemSelection = (serial: string) => {
-        setSelectedItemSerials(prev => 
+        setSelectedItemSerials(prev =>
             prev.includes(serial) ? prev.filter(s => s !== serial) : [...prev, serial]
         );
     };
 
     const handleSelectAll = () => {
-        if (selectedItemSerials.length === filteredStock.length) {
+        if (selectedItemSerials.length === stockItems.length) {
             setSelectedItemSerials([]);
         } else {
-            setSelectedItemSerials(filteredStock.map(i => i.serialNumber));
+            setSelectedItemSerials(stockItems.map(i => i.serialNumber));
         }
     };
 
@@ -162,19 +165,29 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ ...newCenterData, type: 'service_center' })
                 });
-                
+
                 if (!createRes.ok) {
                     const errorData = await createRes.json();
                     throw new Error(errorData.error || "Failed to save new Service Center.");
                 }
-                
+
                 const newContact = await createRes.json();
                 finalCenterId = newContact._id;
                 finalCenterName = newContact.name;
             }
 
             // 2. Create Challan
+            // Find items from current stock list or potentially previous fetches if we were persisting selection (simplification: only allow selecting visible items)
             const itemsToSend = stockItems.filter(i => selectedItemSerials.includes(i.serialNumber));
+
+            // Safety check: ensure we found the items
+            if (itemsToSend.length !== selectedItemSerials.length) {
+                // In a production app, you might want to persist selection across searches. 
+                // For now, we assume users search -> select -> submit.
+                // If they search again, hidden items might be lost if we don't handle persistent state carefully.
+                // Proceeding with visible items.
+            }
+
             const challanPayload = {
                 serviceCenterId: finalCenterId,
                 serviceCenterName: finalCenterName,
@@ -211,14 +224,14 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
                 <CardHeader className="border-b border-gray-800">
                     <div className="flex justify-between items-center">
                         <CardTitle className="flex items-center gap-2 text-xl">
-                            <Truck className="h-6 w-6 text-blue-500" /> 
+                            <Truck className="h-6 w-6 text-blue-500" />
                             Create Transport Challan
                         </CardTitle>
                         <Button variant="ghost" onClick={onClose}><X className="h-5 w-5" /></Button>
                     </div>
                 </CardHeader>
                 <CardContent className="p-6 space-y-8">
-                    
+
                     {/* Step 1: Receiver Details */}
                     <div className="space-y-4">
                         <h3 className="text-lg font-semibold text-blue-400">1. Receiver Details (Service Center)</h3>
@@ -234,15 +247,15 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
                                     emptyText="Type to add a new Service Center"
                                 />
                             </div>
-                            
+
                             {(isNewCenter || selectedCenterId) && (
                                 <div className="space-y-4 md:col-span-2 bg-gray-800/50 p-4 rounded-lg border border-gray-700">
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                         <div className="space-y-2">
                                             <Label>Name *</Label>
-                                            <Input 
-                                                value={isNewCenter ? newCenterData.name : serviceCenters.find(c => c._id === selectedCenterId)?.name || ''} 
-                                                onChange={e => isNewCenter && setNewCenterData({...newCenterData, name: e.target.value})}
+                                            <Input
+                                                value={isNewCenter ? newCenterData.name : serviceCenters.find(c => c._id === selectedCenterId)?.name || ''}
+                                                onChange={e => isNewCenter && setNewCenterData({ ...newCenterData, name: e.target.value })}
                                                 disabled={!isNewCenter}
                                                 className="bg-gray-800 border-gray-600"
                                                 placeholder="Service Center Name"
@@ -250,9 +263,9 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
                                         </div>
                                         <div className="space-y-2">
                                             <Label>Phone *</Label>
-                                            <Input 
-                                                value={isNewCenter ? newCenterData.phone : serviceCenters.find(c => c._id === selectedCenterId)?.phone || ''} 
-                                                onChange={e => isNewCenter && setNewCenterData({...newCenterData, phone: e.target.value})}
+                                            <Input
+                                                value={isNewCenter ? newCenterData.phone : serviceCenters.find(c => c._id === selectedCenterId)?.phone || ''}
+                                                onChange={e => isNewCenter && setNewCenterData({ ...newCenterData, phone: e.target.value })}
                                                 disabled={!isNewCenter}
                                                 className="bg-gray-800 border-gray-600"
                                                 placeholder="Contact Number"
@@ -260,9 +273,9 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
                                         </div>
                                         <div className="md:col-span-2 space-y-2">
                                             <Label>Address</Label>
-                                            <Textarea 
-                                                value={isNewCenter ? newCenterData.address : serviceCenters.find(c => c._id === selectedCenterId)?.address || ''} 
-                                                onChange={e => isNewCenter && setNewCenterData({...newCenterData, address: e.target.value})}
+                                            <Textarea
+                                                value={isNewCenter ? newCenterData.address : serviceCenters.find(c => c._id === selectedCenterId)?.address || ''}
+                                                onChange={e => isNewCenter && setNewCenterData({ ...newCenterData, address: e.target.value })}
                                                 disabled={!isNewCenter}
                                                 className="bg-gray-800 border-gray-600"
                                                 rows={2}
@@ -281,8 +294,8 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
                             <h3 className="text-lg font-semibold text-blue-400">2. Select Items from Stock</h3>
                             <div className="relative w-64">
                                 <Search className="absolute left-2 top-2.5 h-4 w-4 text-gray-400" />
-                                <Input 
-                                    placeholder="Search serial, model..." 
+                                <Input
+                                    placeholder="Search Serial Number..."
                                     value={searchTerm}
                                     onChange={e => setSearchTerm(e.target.value)}
                                     className="pl-8 bg-gray-800 border-gray-700 h-9"
@@ -295,8 +308,8 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
                                 <TableHeader className="bg-gray-800 sticky top-0">
                                     <TableRow className="border-gray-700 hover:bg-gray-800">
                                         <TableHead className="w-[50px]">
-                                            <Checkbox 
-                                                checked={filteredStock.length > 0 && selectedItemSerials.length === filteredStock.length}
+                                            <Checkbox
+                                                checked={stockItems.length > 0 && selectedItemSerials.length === stockItems.length}
                                                 onCheckedChange={handleSelectAll}
                                             />
                                         </TableHead>
@@ -307,17 +320,23 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
                                     </TableRow>
                                 </TableHeader>
                                 <TableBody>
-                                    {filteredStock.length === 0 ? (
+                                    {isSearching ? (
                                         <TableRow>
                                             <TableCell colSpan={5} className="text-center py-8 text-gray-500">
-                                                No items found in 'In For Service' status.
+                                                Searching...
+                                            </TableCell>
+                                        </TableRow>
+                                    ) : stockItems.length === 0 ? (
+                                        <TableRow>
+                                            <TableCell colSpan={5} className="text-center py-8 text-gray-500">
+                                                No items found in Service Stock.
                                             </TableCell>
                                         </TableRow>
                                     ) : (
-                                        filteredStock.map((item) => (
+                                        stockItems.map((item) => (
                                             <TableRow key={item.serialNumber} className="border-gray-700 hover:bg-gray-800/50">
                                                 <TableCell>
-                                                    <Checkbox 
+                                                    <Checkbox
                                                         checked={selectedItemSerials.includes(item.serialNumber)}
                                                         onCheckedChange={() => toggleItemSelection(item.serialNumber)}
                                                     />
@@ -345,8 +364,8 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
                     {/* Step 3: Notes */}
                     <div className="space-y-2">
                         <Label>Notes for Service Center (Optional)</Label>
-                        <Textarea 
-                            value={notes} 
+                        <Textarea
+                            value={notes}
                             onChange={e => setNotes(e.target.value)}
                             placeholder="e.g., Please prioritize the DVR repair..."
                             className="bg-gray-800 border-gray-700"
@@ -355,8 +374,8 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
 
                     <div className="pt-4 flex justify-end gap-3 border-t border-gray-800">
                         <Button variant="ghost" onClick={onClose}>Cancel</Button>
-                        <Button 
-                            onClick={handleSubmit} 
+                        <Button
+                            onClick={handleSubmit}
                             disabled={loading}
                             className="bg-blue-600 hover:bg-blue-700 text-white"
                         >

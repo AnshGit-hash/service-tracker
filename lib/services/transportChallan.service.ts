@@ -3,16 +3,19 @@ import { ObjectId } from "mongodb";
 import { TransportChallan } from "@/lib/models/transportChallan.model";
 import { ServiceRequest } from "@/lib/models/serviceRequest.model";
 
-export async function getServiceStock(firmId: string) {
+// UPDATED: Accepts 'search' parameter for server-side filtering
+export async function getServiceStock(firmId: string, search: string = "") {
     const { db } = await connectToDatabase();
 
-    const stockItems = await db.collection<ServiceRequest>("serviceRequests").aggregate([
+    const allowedStatuses = ["in_for_service", "same_day_replacement"];
+
+    const pipeline: any[] = [
         {
             $match: {
                 firmId: new ObjectId(firmId),
-                // Keep the fix we added earlier
-                "servicedProducts.items.status": { 
-                    $in: ["in_for_service", "in_house_repair", "closed", "same_day_replacement"] 
+                // Pre-filter: Only look at docs that HAVE relevant items to speed up processing
+                "servicedProducts.items.status": {
+                    $in: allowedStatuses
                 }
             }
         },
@@ -20,11 +23,31 @@ export async function getServiceStock(firmId: string) {
         { $unwind: "$servicedProducts.items" },
         {
             $match: {
-                "servicedProducts.items.status": { 
-                    $in: ["in_for_service", "in_house_repair", "closed", "same_day_replacement"] 
+                // Filter the specific items after unwinding.
+                // STRICTLY limiting to 'in_for_service' and 'same_day_replacement'
+                "servicedProducts.items.status": {
+                    $in: allowedStatuses
                 }
             }
-        },
+        }
+    ];
+
+    // --- Apply Search Filter (Backend Side) ---
+    if (search.trim()) {
+        const regex = new RegExp(search.trim(), 'i'); // Case-insensitive
+        pipeline.push({
+            $match: {
+                // STRICT SEARCH: Only checks Serial Number and RMA Code. 
+                $or: [
+                    { "servicedProducts.items.serialNumber": regex },
+                    { "rmaCode": regex }
+                ]
+            }
+        });
+    }
+
+    // Continue with projection and sorting
+    pipeline.push(
         {
             $project: {
                 _id: 0,
@@ -38,14 +61,16 @@ export async function getServiceStock(firmId: string) {
                 problemDescription: "$servicedProducts.items.problemDescription",
                 status: "$servicedProducts.items.status",
                 inWarranty: "$servicedProducts.items.inWarranty",
-                createdAt: "$createdAt" // Pass this through to help sorting if needed
+                createdAt: "$createdAt"
             }
         },
-        // --- NEW: Sort by Service Request ID (Newest First) ---
+        // Sort by Creation Date (Newest First)
         {
-            $sort: { serviceRequestId: -1 } 
+            $sort: { createdAt: -1 }
         }
-    ]).toArray();
+    );
+
+    const stockItems = await db.collection<ServiceRequest>("serviceRequests").aggregate(pipeline).toArray();
 
     return stockItems;
 }
