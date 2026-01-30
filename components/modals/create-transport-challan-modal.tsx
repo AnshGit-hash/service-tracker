@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -20,7 +20,7 @@ interface ServiceStockItem {
     serialNumber: string;
     problemDescription: string;
     status: string;
-    customerName?: string; // Added field
+    customerName?: string; // Added field for Customer Name
 }
 
 interface Contact {
@@ -46,15 +46,22 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
     const [stockItems, setStockItems] = useState<ServiceStockItem[]>([]);
     
     // Cache to persist items across multiple searches
+    // Key: `${serviceRequestId}-${serialNumber}` -> Value: Item Object
     const [allItemsCache, setAllItemsCache] = useState<Record<string, ServiceStockItem>>({});
 
     // Form State
     const [selectedCenterId, setSelectedCenterId] = useState("");
     const [isNewCenter, setIsNewCenter] = useState(false);
     const [newCenterData, setNewCenterData] = useState({ name: "", phone: "", address: "" });
-    const [selectedItemSerials, setSelectedItemSerials] = useState<string[]>([]);
+    
+    // Store UNIQUE KEYS instead of just serial numbers
+    const [selectedItemKeys, setSelectedItemKeys] = useState<string[]>([]);
+    
     const [notes, setNotes] = useState("");
     const [searchTerm, setSearchTerm] = useState("");
+
+    // Helper to generate unique key
+    const getItemKey = (item: ServiceStockItem) => `${item.serviceRequestId}-${item.serialNumber}`;
 
     // Fetch Contacts on Mount
     useEffect(() => {
@@ -85,11 +92,12 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
                     const data: ServiceStockItem[] = await res.json();
                     setStockItems(data);
 
-                    // Merge new items into cache so we don't lose details of previously selected items
+                    // Merge new items into cache using the UNIQUE KEY
                     setAllItemsCache(prev => {
                         const newCache = { ...prev };
                         data.forEach(item => {
-                            newCache[item.serialNumber] = item;
+                            const key = getItemKey(item);
+                            newCache[key] = item;
                         });
                         return newCache;
                     });
@@ -133,17 +141,24 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
         setSelectedCenterId("");
     };
 
-    const toggleItemSelection = (serial: string) => {
-        setSelectedItemSerials(prev =>
-            prev.includes(serial) ? prev.filter(s => s !== serial) : [...prev, serial]
+    const toggleItemSelection = (item: ServiceStockItem) => {
+        const key = getItemKey(item);
+        setSelectedItemKeys(prev =>
+            prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]
         );
     };
 
     const handleSelectAll = () => {
-        if (selectedItemSerials.length === stockItems.length) {
-            setSelectedItemSerials([]);
+        // Only select/deselect currently visible items
+        const visibleKeys = stockItems.map(getItemKey);
+        const allVisibleSelected = visibleKeys.every(k => selectedItemKeys.includes(k));
+
+        if (allVisibleSelected) {
+            // Deselect visible items
+            setSelectedItemKeys(prev => prev.filter(k => !visibleKeys.includes(k)));
         } else {
-            setSelectedItemSerials(stockItems.map(i => i.serialNumber));
+            // Select all visible items (merging with existing selection)
+            setSelectedItemKeys(prev => [...new Set([...prev, ...visibleKeys])]);
         }
     };
 
@@ -161,7 +176,7 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
             }
         }
 
-        if (selectedItemSerials.length === 0) {
+        if (selectedItemKeys.length === 0) {
             toast({ title: "Error", description: "Please select at least one item to send.", variant: "destructive" });
             return;
         }
@@ -190,9 +205,9 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
             }
 
             // 2. Create Challan
-            // Retrieve full item details from the cache using the selected serial numbers
-            const itemsToSend = selectedItemSerials
-                .map(serial => allItemsCache[serial])
+            // Retrieve full item details from the cache using the UNIQUE KEYS
+            const itemsToSend = selectedItemKeys
+                .map(key => allItemsCache[key])
                 .filter(item => item !== undefined);
 
             if (itemsToSend.length === 0) {
@@ -320,7 +335,7 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
                                     <TableRow className="border-gray-700 hover:bg-gray-800">
                                         <TableHead className="w-[50px]">
                                             <Checkbox
-                                                checked={stockItems.length > 0 && selectedItemSerials.length === stockItems.length}
+                                                checked={stockItems.length > 0 && stockItems.every(i => selectedItemKeys.includes(getItemKey(i)))}
                                                 onCheckedChange={handleSelectAll}
                                             />
                                         </TableHead>
@@ -344,33 +359,36 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
                                             </TableCell>
                                         </TableRow>
                                     ) : (
-                                        stockItems.map((item) => (
-                                            <TableRow key={item.serialNumber} className="border-gray-700 hover:bg-gray-800/50">
-                                                <TableCell>
-                                                    <Checkbox
-                                                        checked={selectedItemSerials.includes(item.serialNumber)}
-                                                        onCheckedChange={() => toggleItemSelection(item.serialNumber)}
-                                                    />
-                                                </TableCell>
-                                                <TableCell className="font-medium text-white">
-                                                    {item.productName}
-                                                    <div className="text-xs text-gray-400">{item.modelNo}</div>
-                                                    {/* Added Customer Name */}
-                                                    <div className="text-xs text-blue-400">({item.customerName || 'Unknown Customer'})</div>
-                                                </TableCell>
-                                                <TableCell className="text-gray-300">{item.serialNumber}</TableCell>
-                                                <TableCell className="text-gray-300 max-w-[200px] truncate" title={item.problemDescription}>
-                                                    {item.problemDescription}
-                                                </TableCell>
-                                                <TableCell className="text-blue-400">{item.rmaCode}</TableCell>
-                                            </TableRow>
-                                        ))
+                                        stockItems.map((item) => {
+                                            const key = getItemKey(item);
+                                            return (
+                                                <TableRow key={key} className="border-gray-700 hover:bg-gray-800/50">
+                                                    <TableCell>
+                                                        <Checkbox
+                                                            checked={selectedItemKeys.includes(key)}
+                                                            onCheckedChange={() => toggleItemSelection(item)}
+                                                        />
+                                                    </TableCell>
+                                                    <TableCell className="font-medium text-white">
+                                                        {item.productName}
+                                                        <div className="text-xs text-gray-400">{item.modelNo}</div>
+                                                        {/* CUSTOMER NAME DISPLAY */}
+                                                        <div className="text-xs text-blue-400 font-semibold">({item.customerName || 'Unknown Customer'})</div>
+                                                    </TableCell>
+                                                    <TableCell className="text-gray-300">{item.serialNumber}</TableCell>
+                                                    <TableCell className="text-gray-300 max-w-[200px] truncate" title={item.problemDescription}>
+                                                        {item.problemDescription}
+                                                    </TableCell>
+                                                    <TableCell className="text-blue-400">{item.rmaCode}</TableCell>
+                                                </TableRow>
+                                            );
+                                        })
                                     )}
                                 </TableBody>
                             </Table>
                         </div>
                         <div className="text-sm text-gray-400 text-right">
-                            Selected: {selectedItemSerials.length} items
+                            Selected: {selectedItemKeys.length} items
                         </div>
                     </div>
 

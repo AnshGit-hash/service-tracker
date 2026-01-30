@@ -25,17 +25,29 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
 
     // Item Selection State
     const [stockItems, setStockItems] = useState<any[]>([]);
-    const [selectedSerials, setSelectedSerials] = useState<string[]>([]);
+    
+    // UPDATED: Store Unique Keys (ServiceReqId + Serial) instead of just Serials
+    const [selectedItemKeys, setSelectedItemKeys] = useState<string[]>([]);
+    
     const [searchTerm, setSearchTerm] = useState("");
     const [isSearching, setIsSearching] = useState(false);
 
     // Lock Condition: No editing items if status is NOT 'open'
     const isLocked = challan.status !== 'open';
 
-    // 1. Initialize State with current Challan Items
+    // Helper to generate Unique Key
+    const getItemKey = (item: any) => {
+        // Handle case where serviceRequestId might be an object or string
+        const sId = typeof item.serviceRequestId === 'object' 
+            ? item.serviceRequestId.$oid || item.serviceRequestId.toString() 
+            : item.serviceRequestId;
+        return `${sId}-${item.serialNumber}`;
+    };
+
+    // 1. Initialize State with current Challan Items using Unique Keys
     useEffect(() => {
         if (challan.items) {
-            setSelectedSerials(challan.items.map((i: any) => i.serialNumber));
+            setSelectedItemKeys(challan.items.map((i: any) => getItemKey(i)));
         }
     }, [challan]);
 
@@ -52,19 +64,19 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
                     let data = await res.json();
 
                     // CRITICAL: The stock API returns *available* items. 
-                    // We must ensure the items *already in this challan* are also visible in the list 
-                    // so they can be unchecked (removed).
-                    // We merge the current challan items into the stock list if they aren't there.
+                    // We must ensure the items *already in this challan* are also visible in the list.
+                    // We merge current items using the UNIQUE KEY check.
 
-                    const stockSerials = new Set(data.map((i: any) => i.serialNumber));
+                    const stockKeys = new Set(data.map((i: any) => getItemKey(i)));
+                    
                     const currentChallanItems = challan.items.map((i: any) => ({
                         ...i,
                         // Ensure shape matches Stock Item
                         status: i.startingStatus || i.status || 'in_for_service'
                     }));
 
-                    // Add current items to the top of the list if missing from stock API
-                    const missingItems = currentChallanItems.filter((i: any) => !stockSerials.has(i.serialNumber));
+                    // Add current items to the list if they are missing from stock API (e.g. status changed slightly)
+                    const missingItems = currentChallanItems.filter((i: any) => !stockKeys.has(getItemKey(i)));
 
                     setStockItems([...missingItems, ...data]);
                 }
@@ -82,25 +94,26 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
         return () => clearTimeout(debounceTimer);
     }, [searchTerm, isLocked, challan.items]);
 
-    const toggleItemSelection = (serial: string) => {
+    const toggleItemSelection = (item: any) => {
         if (isLocked) return;
-        setSelectedSerials(prev =>
-            prev.includes(serial) ? prev.filter(s => s !== serial) : [...prev, serial]
+        const key = getItemKey(item);
+        setSelectedItemKeys(prev =>
+            prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]
         );
     };
 
     const handleSelectAll = () => {
         if (isLocked) return;
         // Logic: If all visible items are selected, deselect them. Otherwise select all visible.
-        const visibleSerials = stockItems.map(i => i.serialNumber);
-        const allSelected = visibleSerials.every(s => selectedSerials.includes(s));
+        const visibleKeys = stockItems.map(i => getItemKey(i));
+        const allSelected = visibleKeys.every(k => selectedItemKeys.includes(k));
 
         if (allSelected) {
-            setSelectedSerials([]);
+            // Deselect visible
+            setSelectedItemKeys(prev => prev.filter(k => !visibleKeys.includes(k)));
         } else {
             // Merge current selection with all visible
-            const newSet = new Set([...selectedSerials, ...visibleSerials]);
-            setSelectedSerials(Array.from(newSet));
+            setSelectedItemKeys(prev => Array.from(new Set([...prev, ...visibleKeys])));
         }
     };
 
@@ -111,19 +124,17 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
 
             // Only update items if not locked
             if (!isLocked) {
-                if (selectedSerials.length === 0) {
+                if (selectedItemKeys.length === 0) {
                     throw new Error("Challan must have at least one item.");
                 }
 
-                // Map selected serials back to full item objects
-                const finalItems = stockItems.filter(i => selectedSerials.includes(i.serialNumber));
+                // Map selected keys back to full item objects
+                const finalItems = stockItems.filter(i => selectedItemKeys.includes(getItemKey(i)));
 
-                // Safety check: ensure we didn't lose any data
-                if (finalItems.length !== selectedSerials.length) {
-                    // Fallback: If some selected item isn't in stockItems (shouldn't happen due to merge logic),
-                    // try to find it in original challan
-                    const originalItems = challan.items.filter((i: any) => selectedSerials.includes(i.serialNumber));
-                    // This is complex, but the merge logic in useEffect should prevent this.
+                // Safety check
+                if (finalItems.length !== selectedItemKeys.length) {
+                    // Fallback logic if needed (rare case)
+                     console.warn("Mismatch in selected items vs found stock items");
                 }
 
                 payload.items = finalItems;
@@ -219,6 +230,8 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
                                                 <TableCell className="text-white">
                                                     {item.productName}
                                                     <div className="text-xs text-gray-400">{item.modelNo}</div>
+                                                    {/* UPDATED: Show Customer Name in Locked View */}
+                                                    <div className="text-xs text-blue-400">({item.customerName || 'Unknown Customer'})</div>
                                                 </TableCell>
                                                 <TableCell className="text-gray-300">{item.serialNumber}</TableCell>
                                                 <TableCell>
@@ -240,7 +253,7 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
                                         <TableRow className="border-gray-700 hover:bg-gray-800">
                                             <TableHead className="w-[50px]">
                                                 <Checkbox
-                                                    checked={stockItems.length > 0 && selectedSerials.length >= stockItems.length}
+                                                    checked={stockItems.length > 0 && stockItems.every(i => selectedItemKeys.includes(getItemKey(i)))}
                                                     onCheckedChange={handleSelectAll}
                                                 />
                                             </TableHead>
@@ -256,18 +269,21 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
                                             <TableRow><TableCell colSpan={4} className="text-center py-8 text-gray-500">No available stock found.</TableCell></TableRow>
                                         ) : (
                                             stockItems.map((item) => {
-                                                const isSelected = selectedSerials.includes(item.serialNumber);
+                                                const key = getItemKey(item);
+                                                const isSelected = selectedItemKeys.includes(key);
                                                 return (
-                                                    <TableRow key={item.serialNumber} className={`border-gray-700 hover:bg-gray-800/50 ${isSelected ? 'bg-blue-900/10' : ''}`}>
+                                                    <TableRow key={key} className={`border-gray-700 hover:bg-gray-800/50 ${isSelected ? 'bg-blue-900/10' : ''}`}>
                                                         <TableCell>
                                                             <Checkbox
                                                                 checked={isSelected}
-                                                                onCheckedChange={() => toggleItemSelection(item.serialNumber)}
+                                                                onCheckedChange={() => toggleItemSelection(item)}
                                                             />
                                                         </TableCell>
                                                         <TableCell className="font-medium text-white">
                                                             {item.productName}
                                                             <div className="text-xs text-gray-400">{item.modelNo}</div>
+                                                            {/* UPDATED: Show Customer Name in Editable View */}
+                                                            <div className="text-xs text-blue-400 font-semibold">({item.customerName || 'Unknown Customer'})</div>
                                                         </TableCell>
                                                         <TableCell className="text-gray-300">{item.serialNumber}</TableCell>
                                                         <TableCell className="text-blue-400">{item.rmaCode}</TableCell>
@@ -281,7 +297,7 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
                         )}
                         {!isLocked && (
                             <div className="text-sm text-gray-400 text-right">
-                                {selectedSerials.length} items included in this challan
+                                {selectedItemKeys.length} items included in this challan
                             </div>
                         )}
                     </div>
