@@ -15,6 +15,7 @@ type Role = 'masterAdmin' | 'firmAdmin' | 'employee' | 'customer' | "service-cen
 /**
  * A higher-order function to wrap API route handlers with authentication and role-based authorization.
  * This now supports both cookie-based auth for web and Bearer Token auth for mobile/APIs.
+ * * UPDATED: Handles Next.js 15 async params by awaiting them before passing to the handler.
  *
  * @param {AuthenticatedApiHandler} handler - The actual API route logic to execute if authentication succeeds.
  * @param {Role[]} allowedRoles - An array of roles that are permitted to access this endpoint.
@@ -56,8 +57,13 @@ export function withAuth(handler: AuthenticatedApiHandler, allowedRoles: Role[])
 
     // 6. (Future) Subscription logic will go here
 
-    // 7. If all checks pass, execute the actual handler
-    return handler(request, decodedToken, context);
+    // 7. Unwrap params (Next.js 15 Fix)
+    // context.params is now a Promise. We await it here so the individual handlers 
+    // receive the plain object they expect.
+    const params = await context.params;
+    const unwrappedContext = { ...context, params };
+
+    // 8. If all checks pass, execute the actual handler with unwrapped context
+    return handler(request, decodedToken, unwrappedContext);
   };
 }
-
