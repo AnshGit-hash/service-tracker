@@ -138,7 +138,7 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
 
     const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
     // We save this in a new folder 'transport-challans'
-    return await uploadPdfToMinio(pdfBuffer, 'delivery-challans', `TC-${challanData.challanNumber}`); 
+    return await uploadPdfToMinio(pdfBuffer, 'delivery-challans', `${firmDetails.name}-${challanData.challanNumber}`); 
 };
 
 export const generateRmaSlip = async (db: any, firmDetails: any, contactDetails: any, serviceRequest: any, creatorName: string) => {
