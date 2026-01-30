@@ -188,7 +188,8 @@ export async function updateServiceRequestItemStatus(
     userId: string,
     newStatus: ServiceStatus,
     details: Record<string, any>,
-    otp?: string
+    otp?: string,
+    notifyCustomer: boolean = true // <-- NEW PARAMETER
 ) {
     const { db } = await connectToDatabase();
     const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
@@ -274,9 +275,9 @@ export async function updateServiceRequestItemStatus(
             const challanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, { ...existingRequest, status: newStatus, statusUpdates: [...existingRequest.statusUpdates, newLogEntry] }, userDetails.name, allTerminalItems);
             updateOperation.$set.finalChallanUrl = challanUrl;
 
-            if (firmDetails.enableWhatsApp && challanUrl && contactDetails.phone) {
+            // Only send if notifications are enabled for this operation
+            if (notifyCustomer && firmDetails.enableWhatsApp && challanUrl && contactDetails.phone) {
                 try {
-                    // UPDATED: Use Header Component for Delivery Challan
                     await sendWhatsAppMessage({
                         recipient_mobile_number: contactDetails.phone,
                         messages: [{
@@ -315,7 +316,8 @@ export async function updateServiceRequestItemStatus(
             }
         }
     } else {
-        if (firmDetails.enableWhatsApp && contactDetails && contactDetails.phone) {
+        // Only send if notifications are enabled for this operation
+        if (notifyCustomer && firmDetails.enableWhatsApp && contactDetails && contactDetails.phone) {
             const productForItem = updatedServicedProducts.find(p => p.items.some(i => i.serialNumber === serialNumber));
 
             if (productForItem) {
@@ -359,7 +361,8 @@ export async function batchUpdateServiceRequestItemStatus(
     firmId: string,
     userId: string,
     updates: { serialNumber: string, newStatus: ServiceStatus, details: Record<string, any> }[],
-    otp?: string
+    otp?: string,
+    notifyCustomer: boolean = true // <-- NEW PARAMETER
 ) {
     const { db } = await connectToDatabase();
     const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
@@ -455,9 +458,9 @@ export async function batchUpdateServiceRequestItemStatus(
             const challanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, { ...existingRequest, servicedProducts: updatedServicedProducts, statusUpdates: [...existingRequest.statusUpdates, ...newLogEntries] }, userDetails.name, allTerminalItems);
             updateOperation.$set.finalChallanUrl = challanUrl;
 
-            if (firmDetails.enableWhatsApp && challanUrl && contactDetails.phone) {
+            // Only send if notifications are enabled
+            if (notifyCustomer && firmDetails.enableWhatsApp && challanUrl && contactDetails.phone) {
                 try {
-                    // UPDATED: Use Header Component for Delivery Challan
                     await sendWhatsAppMessage({
                         recipient_mobile_number: contactDetails.phone,
                         messages: [{
@@ -497,7 +500,8 @@ export async function batchUpdateServiceRequestItemStatus(
         }
     }
 
-    if (!anyTerminal && firmDetails.enableWhatsApp && contactDetails && contactDetails.phone) {
+    // Only send if notifications are enabled
+    if (notifyCustomer && !anyTerminal && firmDetails.enableWhatsApp && contactDetails && contactDetails.phone) {
         const statusTexts = updates.map(update => {
             const { serialNumber, newStatus } = update;
             const productForItem = updatedServicedProducts.find(p => p.items.some(i => i.serialNumber === serialNumber));

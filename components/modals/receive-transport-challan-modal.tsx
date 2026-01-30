@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { X, PackageCheck, Search, ChevronDown, ChevronUp, AlertTriangle } from "lucide-react";
+import { X, PackageCheck, Search, AlertTriangle } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -33,10 +33,11 @@ export function ReceiveTransportChallanModal({ sentChallans, onClose, onSubmit }
     const [itemDetails, setItemDetails] = useState<Record<string, ItemDetails>>({});
 
     // 1. Flatten items and FILTER OUT already received ones
+    // This relies on the backend property 'received: true' which is now being saved
     const allReceivableItems = useMemo(() => {
         return sentChallans.flatMap(challan =>
             challan.items
-                .filter((item: any) => !item.received) // <-- CRITICAL FILTER
+                .filter((item: any) => !item.received) // Only show items NOT yet received
                 .map((item: any) => ({
                     ...item,
                     challanNumber: challan.challanNumber,
@@ -62,7 +63,7 @@ export function ReceiveTransportChallanModal({ sentChallans, onClose, onSubmit }
             if (prev.includes(serial)) {
                 return prev.filter(s => s !== serial);
             } else {
-                // Initialize default details when selecting
+                // Initialize default details when selecting if not present
                 if (!itemDetails[serial]) {
                     setItemDetails(curr => ({
                         ...curr,
