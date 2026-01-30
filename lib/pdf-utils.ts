@@ -89,7 +89,7 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
     // --- Items Table ---
     const tableBody = challanData.items.map((item: any, index: number) => [
         index + 1,
-        `${item.productName}\nModel: ${item.modelNo}`,
+        `${item.productName}\nModel: ${item.modelNo}\n(Cust: ${item.customerName || 'N/A'})`,
         item.serialNumber,
         item.problemDescription || 'N/A'
     ]);

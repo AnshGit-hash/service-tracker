@@ -20,6 +20,15 @@ export async function getServiceStock(firmId: string, search: string = "") {
                 }
             }
         },
+        {
+            $lookup: {
+                from: "contacts",
+                localField: "contactId",
+                foreignField: "_id",
+                as: "contactDetails"
+            }
+        },
+        { $unwind: { path: "$contactDetails", preserveNullAndEmptyArrays: true } },
         { $unwind: "$servicedProducts" },
         { $unwind: "$servicedProducts.items" },
         {
@@ -54,6 +63,7 @@ export async function getServiceStock(firmId: string, search: string = "") {
                 _id: 0,
                 serviceRequestId: "$_id",
                 rmaCode: "$rmaCode",
+                customerName: { $ifNull: ["$contactDetails.name", "Unknown"] },
                 productId: "$servicedProducts.productId",
                 productName: "$servicedProducts.productName",
                 modelNo: "$servicedProducts.modelNo",
@@ -93,9 +103,11 @@ export async function createTransportChallan(data: any, firmId: string, userId: 
         challanNumber,
         serviceCenterId: new ObjectId(serviceCenterId),
         serviceCenterName,
+        
         items: items.map((item: any) => ({
             serviceRequestId: new ObjectId(item.serviceRequestId),
             rmaCode: item.rmaCode,
+            customerName: item.customerName,
             serialNumber: item.serialNumber,
             productName: item.productName,
             modelNo: item.modelNo,

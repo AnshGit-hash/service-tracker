@@ -20,6 +20,7 @@ interface ServiceStockItem {
     serialNumber: string;
     problemDescription: string;
     status: string;
+    customerName?: string; // Added field
 }
 
 interface Contact {
@@ -43,6 +44,9 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
     // Data State
     const [serviceCenters, setServiceCenters] = useState<Contact[]>([]);
     const [stockItems, setStockItems] = useState<ServiceStockItem[]>([]);
+    
+    // Cache to persist items across multiple searches
+    const [allItemsCache, setAllItemsCache] = useState<Record<string, ServiceStockItem>>({});
 
     // Form State
     const [selectedCenterId, setSelectedCenterId] = useState("");
@@ -78,8 +82,17 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
                 const res = await fetch(`/api/firm-admin/transport-challans/stock${query}`);
 
                 if (res.ok) {
-                    const data = await res.json();
+                    const data: ServiceStockItem[] = await res.json();
                     setStockItems(data);
+
+                    // Merge new items into cache so we don't lose details of previously selected items
+                    setAllItemsCache(prev => {
+                        const newCache = { ...prev };
+                        data.forEach(item => {
+                            newCache[item.serialNumber] = item;
+                        });
+                        return newCache;
+                    });
                 } else {
                     console.error("Failed to fetch stock");
                 }
@@ -177,15 +190,13 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
             }
 
             // 2. Create Challan
-            // Find items from current stock list or potentially previous fetches if we were persisting selection (simplification: only allow selecting visible items)
-            const itemsToSend = stockItems.filter(i => selectedItemSerials.includes(i.serialNumber));
+            // Retrieve full item details from the cache using the selected serial numbers
+            const itemsToSend = selectedItemSerials
+                .map(serial => allItemsCache[serial])
+                .filter(item => item !== undefined);
 
-            // Safety check: ensure we found the items
-            if (itemsToSend.length !== selectedItemSerials.length) {
-                // In a production app, you might want to persist selection across searches. 
-                // For now, we assume users search -> select -> submit.
-                // If they search again, hidden items might be lost if we don't handle persistent state carefully.
-                // Proceeding with visible items.
+            if (itemsToSend.length === 0) {
+                throw new Error("Could not retrieve details for selected items. Please try refreshing.");
             }
 
             const challanPayload = {
@@ -295,7 +306,7 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
                             <div className="relative w-64">
                                 <Search className="absolute left-2 top-2.5 h-4 w-4 text-gray-400" />
                                 <Input
-                                    placeholder="Search Serial Number..."
+                                    placeholder="Search Serial, RMA, or Customer..."
                                     value={searchTerm}
                                     onChange={e => setSearchTerm(e.target.value)}
                                     className="pl-8 bg-gray-800 border-gray-700 h-9"
@@ -344,6 +355,8 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
                                                 <TableCell className="font-medium text-white">
                                                     {item.productName}
                                                     <div className="text-xs text-gray-400">{item.modelNo}</div>
+                                                    {/* Added Customer Name */}
+                                                    <div className="text-xs text-blue-400">({item.customerName || 'Unknown Customer'})</div>
                                                 </TableCell>
                                                 <TableCell className="text-gray-300">{item.serialNumber}</TableCell>
                                                 <TableCell className="text-gray-300 max-w-[200px] truncate" title={item.problemDescription}>
