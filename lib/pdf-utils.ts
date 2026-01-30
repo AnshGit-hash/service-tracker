@@ -11,12 +11,12 @@ const minioClient = new Minio.Client({
     endPoint: process.env.MINIO_ENDPOINT || '127.0.0.1',
     port: parseInt(process.env.MINIO_PORT || '9000', 10),
     useSSL: process.env.MINIO_USE_SSL === 'false',
-    accessKey: process.env.MINIO_ACCESS_KEY || 'smartcare',
-    secretKey: process.env.MINIO_SECRET_KEY || 'Dksgkp@#135@#'
+    accessKey: process.env.MINIO_ACCESS_KEY || 'minioadmin',
+    secretKey: process.env.MINIO_SECRET_KEY || 'minioadmin'
 });
 
 const BUCKET_NAME = 'smart-care';
-const MINIO_PUBLIC_URL = process.env.MINIO_PUBLIC_URL || `https://storage.ansh.ltd`;
+const MINIO_PUBLIC_URL = process.env.MINIO_PUBLIC_URL || `http://localhost:9000`;
 
 async function uploadPdfToMinio(buffer: Buffer, type: 'slips' | 'delivery-challans' | 'receipts', fileName: string): Promise<string> {
     const objectName = `${type}/${fileName}.pdf`;
@@ -41,7 +41,9 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
     const pageWidth = doc.internal.pageSize.getWidth();
     let currentY = 20;
 
-    // --- Header: Sender (Your Firm) ---
+    // --- PAGE 1: CHALLAN DETAILS (Standard A4 Portrait) ---
+
+    // Header: Sender (Your Firm)
     doc.setFontSize(18);
     doc.setFont('helvetica', 'bold');
     doc.text(firmDetails.name, pageWidth / 2, currentY, { align: 'center' });
@@ -59,13 +61,13 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
     doc.line(14, currentY, pageWidth - 14, currentY);
     currentY += 10;
 
-    // --- Title ---
+    // Title
     doc.setFontSize(16);
     doc.setFont('helvetica', 'bold');
     doc.text("TRANSPORT CHALLAN / REPAIR ORDER", pageWidth / 2, currentY, { align: 'center' });
     currentY += 15;
 
-    // --- Challan Info & Receiver (Service Center) ---
+    // Challan Info & Receiver
     doc.setFontSize(10);
     doc.setFont('helvetica', 'bold');
     doc.text(`Challan No: ${challanData.challanNumber}`, 14, currentY);
@@ -86,7 +88,7 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
 
     currentY += 10;
 
-    // --- Items Table ---
+    // Items Table
     const tableBody = challanData.items.map((item: any, index: number) => [
         index + 1,
         `${item.productName}\nModel: ${item.modelNo}\n(Cust: ${item.customerName || 'N/A'})`,
@@ -111,7 +113,7 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
 
     let finalY = (doc as any).lastAutoTable.finalY + 10;
 
-    // --- Notes ---
+    // Notes
     if (challanData.notes) {
         doc.setFont('helvetica', 'bold');
         doc.text("Notes / Instructions:", 14, finalY);
@@ -121,23 +123,110 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
         finalY += 15;
     }
 
-    // --- Footer Signatures ---
+    // Signatures
     finalY += 20;
-    
     doc.setFontSize(10);
     doc.text("Authorized Signatory (Sender)", 14, finalY);
     doc.text("Receiver's Signature & Stamp", pageWidth - 14, finalY, { align: 'right' });
     
-    doc.line(14, finalY - 5, 70, finalY - 5); // Line for sender
-    doc.line(pageWidth - 70, finalY - 5, pageWidth - 14, finalY - 5); // Line for receiver
+    doc.line(14, finalY - 5, 70, finalY - 5);
+    doc.line(pageWidth - 70, finalY - 5, pageWidth - 14, finalY - 5);
 
-    // --- Branding ---
+    // Branding
     doc.setFontSize(8);
     doc.setTextColor(150);
     doc.text("Powered by Smart Care", pageWidth / 2, doc.internal.pageSize.getHeight() - 10, { align: 'center' });
 
+    // ============================================================
+    // NEW: Page 2 - Label Box (4.125" x 9.5")
+    // ============================================================
+    doc.addPage();
+    const pHeight = doc.internal.pageSize.getHeight();
+    const pWidth = doc.internal.pageSize.getWidth();
+
+    // 1. Convert Inches to MM (1 inch = 25.4 mm)
+    // Width: 4.125" ~ 104.8mm
+    // Height: 9.5" ~ 241.3mm
+    const labelWidth = 4.5 * 25.4;
+    const labelHeight = 4.125 * 25.4;
+
+    // 2. Calculate Center Position
+    const startBoxX = (pWidth - labelWidth) / 2;
+    const startBoxY = (pHeight - labelHeight) / 2;
+    const padding = 10;
+    const contentWidth = labelWidth - (padding * 2);
+
+    // 3. Draw Dashed Cutting Border
+    doc.setDrawColor(100);
+    doc.setLineWidth(0.5);
+    doc.setLineDashPattern([4, 4], 0);
+    doc.rect(startBoxX, startBoxY, labelWidth, labelHeight);
+    doc.setLineDashPattern([], 0); // Reset
+    doc.setTextColor(0);
+
+    let labelY = startBoxY + 15;
+    const textX = startBoxX + padding;
+
+    // --- FROM SECTION (Top) ---
+    doc.setFontSize(10);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(100); // Gray Label
+    doc.text("FROM (SENDER):", textX, labelY);
+    
+    labelY += 8;
+    doc.setTextColor(0); // Black Text
+    doc.setFontSize(12);
+    // Wrap text to fit the narrower 4.125" box
+    const senderName = doc.splitTextToSize(firmDetails.name, contentWidth);
+    doc.text(senderName, textX, labelY);
+    labelY += (senderName.length * 6);
+    
+    doc.setFontSize(10);
+    doc.setFont('helvetica', 'normal');
+    const fromAddr = doc.splitTextToSize(firmDetails.address, contentWidth);
+    doc.text(fromAddr, textX, labelY);
+    
+    labelY += (fromAddr.length * 5) + 3;
+    doc.text(`Phone: ${firmDetails.phone}`, textX, labelY);
+
+    // --- DIVIDER LINE ---
+    labelY += 15;
+    doc.setDrawColor(200);
+    doc.setLineWidth(0.2);
+    doc.line(startBoxX, labelY, startBoxX + labelWidth, labelY);
+    labelY += 15;
+
+    // --- TO SECTION (Bottom) ---
+    doc.setFontSize(12);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(100); // Gray Label
+    doc.text("TO (RECEIVER):", textX, labelY);
+    
+    labelY += 10;
+    doc.setTextColor(0); // Black Text
+    doc.setFontSize(16); // Larger Name
+    const receiverName = doc.splitTextToSize(serviceCenterDetails.name, contentWidth);
+    doc.text(receiverName, textX, labelY);
+    labelY += (receiverName.length * 8) + 2;
+    
+    doc.setFontSize(12);
+    doc.setFont('helvetica', 'normal');
+    
+    if (serviceCenterDetails.address) {
+        const toAddr = doc.splitTextToSize(serviceCenterDetails.address, contentWidth);
+        doc.text(toAddr, textX, labelY);
+        labelY += (toAddr.length * 6) + 5;
+    }
+    
+    doc.text(`Phone: ${serviceCenterDetails.phone}`, textX, labelY);
+
+    // --- Footer Ref (Inside Box) ---
+    doc.setFontSize(8);
+    doc.setTextColor(150);
+    // Place at bottom of the box
+    doc.text(`Challan Ref: ${challanData.challanNumber}`, startBoxX + labelWidth - padding, startBoxY + labelHeight - 5, { align: 'right' });
+
     const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
-    // We save this in a new folder 'transport-challans'
     return await uploadPdfToMinio(pdfBuffer, 'delivery-challans', `${firmDetails.name}-${challanData.challanNumber}`); 
 };
 
