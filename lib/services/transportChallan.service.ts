@@ -1,4 +1,3 @@
-// lib/services/transportChallan.service.ts
 import { connectToDatabase } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
 import { TransportChallan, TransportChallanItemReceiveDetails } from "@/lib/models/transportChallan.model";
@@ -102,7 +101,6 @@ export async function createTransportChallan(data: any, firmId: string, userId: 
             modelNo: item.modelNo,
             problemDescription: item.problemDescription,
             quantity: 1,
-            // UPDATED: Save the starting status so we know if it was a replacement later
             startingStatus: item.status
         })),
         notes: notes || "",
@@ -128,7 +126,11 @@ export async function updateTransportChallan(id: string, firmId: string, data: a
     const { db } = await connectToDatabase();
     const { items, serviceCenterId, serviceCenterName, notes } = data;
 
-    const updateDoc: any = { updatedAt: new Date() };
+    // UPDATED: Invalidate the PDF when updating so the user is forced to regenerate it
+    const updateDoc: any = {
+        updatedAt: new Date(),
+        pdfUrl: null // <--- Forces "Regenerate PDF" button to appear on frontend
+    };
 
     if (items) updateDoc.items = items.map((item: any) => ({ ...item, serviceRequestId: new ObjectId(item.serviceRequestId) }));
     if (serviceCenterId) updateDoc.serviceCenterId = new ObjectId(serviceCenterId);
@@ -173,7 +175,7 @@ export async function receiveTransportChallanItems(
         originChallanId: string;
         serialNumber: string;
         action: 'repaired' | 'replaced' | 'returned_unrepaired';
-        repairCost: string; // From UI as string, convert to number
+        repairCost: string;
         newSerialNumber: string;
         remarks: string;
     }[]
@@ -181,7 +183,6 @@ export async function receiveTransportChallanItems(
     const { db } = await connectToDatabase();
     const receivedAt = new Date();
 
-    // Group items by Challan ID to minimize DB queries
     const itemsByChallan: Record<string, typeof receivedItems> = {};
     for (const item of receivedItems) {
         if (!itemsByChallan[item.originChallanId]) itemsByChallan[item.originChallanId] = [];
@@ -192,16 +193,14 @@ export async function receiveTransportChallanItems(
         const items = itemsByChallan[challanId];
         const challanOid = new ObjectId(challanId);
 
-        // 1. Fetch Challan to verify existence and get serviceRequestIds
         const challan = await db.collection<TransportChallan>("transportChallans").findOne({
             _id: challanOid,
             firmId: new ObjectId(firmId)
         });
 
-        if (!challan) continue; // Skip if invalid
+        if (!challan) continue;
 
         for (const item of items) {
-            // Find the item in the challan doc to get its serviceRequestId
             const originalItem = challan.items.find(i => i.serialNumber === item.serialNumber);
             if (!originalItem) continue;
 
@@ -214,7 +213,6 @@ export async function receiveTransportChallanItems(
                 receivedByUserId: new ObjectId(userId)
             };
 
-            // 2. Update Transport Challan: Mark as received and save details
             await db.collection("transportChallans").updateOne(
                 { _id: challanOid, "items.serialNumber": item.serialNumber },
                 {
@@ -225,10 +223,7 @@ export async function receiveTransportChallanItems(
                 }
             );
 
-            // 3. Handle Service Request Updates (Conditional Logic)
             const serviceRequestId = originalItem.serviceRequestId;
-
-            // Fetch the Service Request to check current status
             const serviceRequest = await db.collection<ServiceRequest>("serviceRequests").findOne({
                 _id: serviceRequestId
             });
@@ -240,25 +235,13 @@ export async function receiveTransportChallanItems(
 
             if (!serviceItem) continue;
 
-            // --- THE CORE LOGIC ---
-            // Check if it was originally a replacement (using history or startingStatus if available)
-            // or if the current status is still same_day_replacement (unlikely if marked sent, but possible).
-
             const wasReplacement = serviceRequest.statusUpdates.some(u =>
                 u.details?.item === item.serialNumber && u.status === 'same_day_replacement'
             ) || serviceItem.status === 'same_day_replacement';
 
             if (wasReplacement) {
-                // CASE A: Replacement Stock.
-                // DO NOT update Service Request Status (keep it as is or closed).
-                // DO NOT send notification.
-                // The record is already saved in Transport Challan via step #2.
                 console.log(`Item ${item.serialNumber} was Replacement Stock. Receive handled silently.`);
             } else {
-                // CASE B: Customer Repair.
-                // Update Status -> 'back_from_service'
-                // Send Notification -> TRUE
-
                 await updateServiceRequestItemStatus(
                     serviceRequestId.toString(),
                     item.serialNumber,
@@ -271,12 +254,11 @@ export async function receiveTransportChallanItems(
                         serviceCenterAction: item.action
                     },
                     undefined,
-                    true // notifyCustomer: TRUE
+                    true
                 );
             }
         }
 
-        // 4. Update Challan Overall Status (Optional: check if all items received)
         const updatedChallan = await db.collection<TransportChallan>("transportChallans").findOne({ _id: challanOid });
         if (updatedChallan) {
             const allReceived = updatedChallan.items.every(i => i.received);
