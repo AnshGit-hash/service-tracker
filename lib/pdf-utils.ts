@@ -11,12 +11,12 @@ const minioClient = new Minio.Client({
     endPoint: process.env.MINIO_ENDPOINT || '127.0.0.1',
     port: parseInt(process.env.MINIO_PORT || '9000', 10),
     useSSL: process.env.MINIO_USE_SSL === 'false',
-    accessKey: process.env.MINIO_ACCESS_KEY || 'minioadmin',
-    secretKey: process.env.MINIO_SECRET_KEY || 'minioadmin'
+    accessKey: process.env.MINIO_ACCESS_KEY || 'smartcare',
+    secretKey: process.env.MINIO_SECRET_KEY || 'Dksgkp@#135@#'
 });
 
 const BUCKET_NAME = 'smart-care';
-const MINIO_PUBLIC_URL = process.env.MINIO_PUBLIC_URL || `http://localhost:9000`;
+const MINIO_PUBLIC_URL = process.env.MINIO_PUBLIC_URL || `https://storage.ansh.ltd`;
 
 async function uploadPdfToMinio(buffer: Buffer, type: 'slips' | 'delivery-challans' | 'receipts', fileName: string): Promise<string> {
     const objectName = `${type}/${fileName}.pdf`;
