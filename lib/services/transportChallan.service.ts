@@ -1,7 +1,8 @@
 import { connectToDatabase } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
-import { TransportChallan } from "@/lib/models/transportChallan.model";
-import { ServiceRequest } from "@/lib/models/serviceRequest.model";
+import { TransportChallan, TransportChallanItemReceiveDetails } from "@/lib/models/transportChallan.model";
+import { ServiceRequest, ServiceStatus } from "@/lib/models/serviceRequest.model";
+import { updateServiceRequestItemStatus } from "./serviceRequest.service";
 
 // UPDATED: Accepts 'search' parameter for server-side filtering
 export async function getServiceStock(firmId: string, search: string = "") {
@@ -99,7 +100,8 @@ export async function createTransportChallan(data: any, firmId: string, userId: 
             productName: item.productName,
             modelNo: item.modelNo,
             problemDescription: item.problemDescription,
-            quantity: 1
+            quantity: 1,
+            startingStatus: item.status
         })),
         notes: notes || "",
         status: 'open',
@@ -124,7 +126,11 @@ export async function updateTransportChallan(id: string, firmId: string, data: a
     const { db } = await connectToDatabase();
     const { items, serviceCenterId, serviceCenterName, notes } = data;
 
-    const updateDoc: any = { updatedAt: new Date() };
+    // UPDATED: Invalidate the PDF when updating so the user is forced to regenerate it
+    const updateDoc: any = {
+        updatedAt: new Date(),
+        pdfUrl: null // <--- Forces "Regenerate PDF" button to appear on frontend
+    };
 
     if (items) updateDoc.items = items.map((item: any) => ({ ...item, serviceRequestId: new ObjectId(item.serviceRequestId) }));
     if (serviceCenterId) updateDoc.serviceCenterId = new ObjectId(serviceCenterId);
@@ -158,5 +164,115 @@ export async function updateTransportChallanStatus(id: string, firmId: string, s
         { $set: { status, updatedAt: new Date() } }
     );
     if (result.matchedCount === 0) throw new Error("Challan not found.");
+    return true;
+}
+
+// --- NEW FUNCTION: Handling "Receive" Actions ---
+export async function receiveTransportChallanItems(
+    firmId: string,
+    userId: string,
+    receivedItems: {
+        originChallanId: string;
+        serialNumber: string;
+        action: 'repaired' | 'replaced' | 'returned_unrepaired';
+        repairCost: string;
+        newSerialNumber: string;
+        remarks: string;
+    }[]
+) {
+    const { db } = await connectToDatabase();
+    const receivedAt = new Date();
+
+    const itemsByChallan: Record<string, typeof receivedItems> = {};
+    for (const item of receivedItems) {
+        if (!itemsByChallan[item.originChallanId]) itemsByChallan[item.originChallanId] = [];
+        itemsByChallan[item.originChallanId].push(item);
+    }
+
+    for (const challanId of Object.keys(itemsByChallan)) {
+        const items = itemsByChallan[challanId];
+        const challanOid = new ObjectId(challanId);
+
+        const challan = await db.collection<TransportChallan>("transportChallans").findOne({
+            _id: challanOid,
+            firmId: new ObjectId(firmId)
+        });
+
+        if (!challan) continue;
+
+        for (const item of items) {
+            const originalItem = challan.items.find(i => i.serialNumber === item.serialNumber);
+            if (!originalItem) continue;
+
+            const receiveDetails: TransportChallanItemReceiveDetails = {
+                action: item.action,
+                repairCost: parseFloat(item.repairCost) || 0,
+                newSerialNumber: item.newSerialNumber || "",
+                remarks: item.remarks || "",
+                receivedAt,
+                receivedByUserId: new ObjectId(userId)
+            };
+
+            await db.collection("transportChallans").updateOne(
+                { _id: challanOid, "items.serialNumber": item.serialNumber },
+                {
+                    $set: {
+                        "items.$.received": true,
+                        "items.$.receiveDetails": receiveDetails
+                    }
+                }
+            );
+
+            const serviceRequestId = originalItem.serviceRequestId;
+            const serviceRequest = await db.collection<ServiceRequest>("serviceRequests").findOne({
+                _id: serviceRequestId
+            });
+
+            if (!serviceRequest) continue;
+
+            const product = serviceRequest.servicedProducts.find(p => p.items.some(i => i.serialNumber === item.serialNumber));
+            const serviceItem = product?.items.find(i => i.serialNumber === item.serialNumber);
+
+            if (!serviceItem) continue;
+
+            const wasReplacement = serviceRequest.statusUpdates.some(u =>
+                u.details?.item === item.serialNumber && u.status === 'same_day_replacement'
+            ) || serviceItem.status === 'same_day_replacement';
+
+            if (wasReplacement) {
+                console.log(`Item ${item.serialNumber} was Replacement Stock. Receive handled silently.`);
+            } else {
+                await updateServiceRequestItemStatus(
+                    serviceRequestId.toString(),
+                    item.serialNumber,
+                    firmId,
+                    userId,
+                    'back_from_service',
+                    {
+                        notes: `Received from Service Center via Challan ${challan.challanNumber}`,
+                        repairCost: receiveDetails.repairCost,
+                        serviceCenterAction: item.action
+                    },
+                    undefined,
+                    true
+                );
+            }
+        }
+
+        const updatedChallan = await db.collection<TransportChallan>("transportChallans").findOne({ _id: challanOid });
+        if (updatedChallan) {
+            const allReceived = updatedChallan.items.every(i => i.received);
+            const anyReceived = updatedChallan.items.some(i => i.received);
+            const newStatus = allReceived ? 'fully_received' : (anyReceived ? 'partially_received' : updatedChallan.status);
+
+            if (newStatus !== updatedChallan.status) {
+                await db.collection("transportChallans").updateOne(
+                    { _id: challanOid },
+                    { $set: { status: newStatus } }
+                );
+            }
+        }
+    }
+
     return true;
 }
