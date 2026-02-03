@@ -26,7 +26,7 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
     // Item Selection State
     const [stockItems, setStockItems] = useState<any[]>([]);
     
-    // UPDATED: Store Unique Keys (ServiceReqId + Serial) instead of just Serials
+    // Store Unique Keys (ServiceReqId + Serial) instead of just Serials
     const [selectedItemKeys, setSelectedItemKeys] = useState<string[]>([]);
     
     const [searchTerm, setSearchTerm] = useState("");
@@ -71,11 +71,12 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
                     
                     const currentChallanItems = challan.items.map((i: any) => ({
                         ...i,
-                        // Ensure shape matches Stock Item
+                        // Ensure shape matches Stock Item. 
+                        // Normalize 'startingStatus' back to 'status' for the UI list so it matches API data.
                         status: i.startingStatus || i.status || 'in_for_service'
                     }));
 
-                    // Add current items to the list if they are missing from stock API (e.g. status changed slightly)
+                    // Add current items to the list if they are missing from stock API
                     const missingItems = currentChallanItems.filter((i: any) => !stockKeys.has(getItemKey(i)));
 
                     setStockItems([...missingItems, ...data]);
@@ -128,14 +129,29 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
                     throw new Error("Challan must have at least one item.");
                 }
 
-                // Map selected keys back to full item objects
-                const finalItems = stockItems.filter(i => selectedItemKeys.includes(getItemKey(i)));
+                // Filter stock items to get the full objects of selected keys
+                const rawItems = stockItems.filter(i => selectedItemKeys.includes(getItemKey(i)));
 
                 // Safety check
-                if (finalItems.length !== selectedItemKeys.length) {
-                    // Fallback logic if needed (rare case)
+                if (rawItems.length !== selectedItemKeys.length) {
                      console.warn("Mismatch in selected items vs found stock items");
                 }
+
+                // --- CRITICAL UPDATE ---
+                // We must format the items exactly how the DB/Backend expects them.
+                // specifically mapping 'status' (from UI/Stock) -> 'startingStatus' (for DB Logic)
+                const finalItems = rawItems.map(item => ({
+                    serviceRequestId: item.serviceRequestId,
+                    rmaCode: item.rmaCode,
+                    customerName: item.customerName,
+                    serialNumber: item.serialNumber,
+                    productName: item.productName,
+                    modelNo: item.modelNo,
+                    problemDescription: item.problemDescription,
+                    
+                    // MAPPING: Ensure we save the correct status for logic (notifications)
+                    startingStatus: item.status || item.startingStatus
+                }));
 
                 payload.items = finalItems;
             }
@@ -230,7 +246,6 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
                                                 <TableCell className="text-white">
                                                     {item.productName}
                                                     <div className="text-xs text-gray-400">{item.modelNo}</div>
-                                                    {/* UPDATED: Show Customer Name in Locked View */}
                                                     <div className="text-xs text-blue-400">({item.customerName || 'Unknown Customer'})</div>
                                                 </TableCell>
                                                 <TableCell className="text-gray-300">{item.serialNumber}</TableCell>
@@ -282,7 +297,6 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
                                                         <TableCell className="font-medium text-white">
                                                             {item.productName}
                                                             <div className="text-xs text-gray-400">{item.modelNo}</div>
-                                                            {/* UPDATED: Show Customer Name in Editable View */}
                                                             <div className="text-xs text-blue-400 font-semibold">({item.customerName || 'Unknown Customer'})</div>
                                                         </TableCell>
                                                         <TableCell className="text-gray-300">{item.serialNumber}</TableCell>

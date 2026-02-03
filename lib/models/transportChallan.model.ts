@@ -1,4 +1,5 @@
 import { ObjectId } from "mongodb";
+import { ServiceStatus } from "./serviceRequest.model"; // Import ServiceStatus to be type-safe
 
 export interface TransportChallanItemReceiveDetails {
     action: 'repaired' | 'replaced' | 'returned_unrepaired';
@@ -17,6 +18,9 @@ export interface TransportChallanItem {
     modelNo: string;
     problemDescription: string;
     quantity: number;
+
+    // --- NEW FIELD ADDED HERE ---
+    startingStatus?: ServiceStatus; 
 
     // --- STATUS FIELDS ---
     received?: boolean;

@@ -19,8 +19,8 @@ interface ServiceStockItem {
     modelNo: string;
     serialNumber: string;
     problemDescription: string;
-    status: string;
-    customerName?: string; // Added field for Customer Name
+    status: string; // Used to set 'startingStatus' in backend
+    customerName?: string;
 }
 
 interface Contact {
@@ -204,20 +204,33 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
                 finalCenterName = newContact.name;
             }
 
-            // 2. Create Challan
+            // 2. Create Challan Payload
             // Retrieve full item details from the cache using the UNIQUE KEYS
-            const itemsToSend = selectedItemKeys
+            const itemsToSendRaw = selectedItemKeys
                 .map(key => allItemsCache[key])
                 .filter(item => item !== undefined);
 
-            if (itemsToSend.length === 0) {
+            if (itemsToSendRaw.length === 0) {
                 throw new Error("Could not retrieve details for selected items. Please try refreshing.");
             }
+
+            // Explicitly map to ensure 'status' is sent.
+            // The backend maps 'status' -> 'startingStatus' to handle logic for "same_day_replacement" vs "in_for_service"
+            const itemsPayload = itemsToSendRaw.map(item => ({
+                serviceRequestId: item.serviceRequestId,
+                rmaCode: item.rmaCode,
+                customerName: item.customerName,
+                serialNumber: item.serialNumber,
+                productName: item.productName,
+                modelNo: item.modelNo,
+                problemDescription: item.problemDescription,
+                status: item.status // <--- Critical: Needed for Backend Logic
+            }));
 
             const challanPayload = {
                 serviceCenterId: finalCenterId,
                 serviceCenterName: finalCenterName,
-                items: itemsToSend,
+                items: itemsPayload,
                 notes
             };
 

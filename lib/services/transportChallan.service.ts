@@ -169,13 +169,64 @@ export async function deleteTransportChallan(id: string, firmId: string) {
     return true;
 }
 
+// --- UPDATED FUNCTION ---
 export async function updateTransportChallanStatus(id: string, firmId: string, status: 'sent' | 'closed') {
     const { db } = await connectToDatabase();
+
+    // 1. Fetch the challan first to get the items
+    const challan = await db.collection<TransportChallan>("transportChallans").findOne({ 
+        _id: new ObjectId(id), 
+        firmId: new ObjectId(firmId) 
+    });
+
+    if (!challan) throw new Error("Challan not found.");
+
+    // 2. Perform the status update on the Challan itself
     const result = await db.collection("transportChallans").updateOne(
         { _id: new ObjectId(id), firmId: new ObjectId(firmId) },
         { $set: { status, updatedAt: new Date() } }
     );
+
     if (result.matchedCount === 0) throw new Error("Challan not found.");
+
+    // 3. LOGIC: If marking as 'sent', automatically update the Service Request Items
+    //    BUT skip notifications for 'same_day_replacement'
+    if (status === 'sent') {
+        const userId = challan.createdByUserId.toString(); 
+
+        for (const item of challan.items) {
+            
+            // CHECK: Skip updates/notifications if the item is already a "same_day_replacement"
+            // The customer already has a new unit, so they don't need to know the old one is "gone for service".
+            if (item.startingStatus === 'same_day_replacement') {
+                console.log(`Skipping notification for ${item.serialNumber} as it is Same Day Replacement.`);
+                continue; 
+            }
+
+            // For standard items (in_for_service), update status to 'gone_for_service' and NOTIFY
+            if (item.startingStatus === 'in_for_service') {
+                try {
+                    await updateServiceRequestItemStatus(
+                        item.serviceRequestId.toString(),
+                        item.serialNumber,
+                        firmId,
+                        userId, 
+                        'gone_for_service', // New Status
+                        { 
+                            note: `Dispatched to Service Center: ${challan.serviceCenterName}`,
+                            challanNumber: challan.challanNumber 
+                        },
+                        undefined,
+                        true // notifyCustomer: TRUE (Send WhatsApp)
+                    );
+                } catch (error) {
+                    console.error(`Failed to auto-update item ${item.serialNumber} to gone_for_service:`, error);
+                    // Continue to next item even if one fails
+                }
+            }
+        }
+    }
+
     return true;
 }
 
