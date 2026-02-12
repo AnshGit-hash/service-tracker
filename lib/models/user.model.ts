@@ -7,10 +7,13 @@ export interface User {
     email: string;
     phone: string;
     password?: string; // Password is not always present in data sent to client
-    role: 'masterAdmin' | 'firmAdmin' | 'employee' | 'customer' | 'service-center';
+    // Added 'engineer' role
+    role: 'masterAdmin' | 'firmAdmin' | 'employee' | 'customer' | 'service-center' | 'engineer';
     status: 'active' | 'inactive';
     firmId: ObjectId | null;
     createdAt: Date;
+    // Added address field (Mandatory for engineers)
+    address?: string; 
 }
 
 // Represents the payload decoded from a JWT
@@ -19,11 +22,12 @@ export interface DecodedToken {
     email: string;
     phone: string;
     name: string;
-    role: 'masterAdmin' | 'firmAdmin' | 'employee' | 'customer' | 'service-center';
+    // Added 'engineer' role
+    role: 'masterAdmin' | 'firmAdmin' | 'employee' | 'customer' | 'service-center' | 'engineer';
     firmId: string | null;
     firmName: string | null;
     iat: number;
     exp: number;
-    isGracePeriod?: boolean; // <-- NEW FIELD
-    gracePeriodEndDate?: string; // <-- NEW FIELD
+    isGracePeriod?: boolean;
+    gracePeriodEndDate?: string;
 }

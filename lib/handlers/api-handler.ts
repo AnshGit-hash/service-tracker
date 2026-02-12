@@ -10,7 +10,7 @@ type AuthenticatedApiHandler = (
 ) => Promise<NextResponse> | NextResponse;
 
 // Define a type for allowed roles
-type Role = 'masterAdmin' | 'firmAdmin' | 'employee' | 'customer' | "service-center";
+type Role = 'masterAdmin' | 'firmAdmin' | 'employee' | 'customer' | "service-center" | "engineer";
 
 /**
  * A higher-order function to wrap API route handlers with authentication and role-based authorization.

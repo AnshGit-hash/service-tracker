@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Users, Settings, Package, Building2, Edit, Search, Eye, FileText, Printer, Download, X, RefreshCw, Trash2, ShieldAlert, MessageSquare, Phone, Mail, Bell, BellRing, AlertTriangle, Truck }
+import { Plus, LogOut, Users, Settings, Package, Building2, Edit, Search, Eye, FileText, Printer, Download, X, RefreshCw, Trash2, ShieldAlert, MessageSquare, Phone, Mail, Bell, BellRing, AlertTriangle, Truck, MapPin }
   from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -46,8 +46,14 @@ import { TallyBillingView } from "@/components/tally-billing-view"
 import { ServiceRequest, ServiceStatus, FirmDetails } from "@/lib/types"
 import { Notification } from "@/lib/models/notification.model"
 
+// --- NEW IMPORTS FOR ON-SITE ---
+import { CreateEngineerModal } from "@/components/modals/create-engineer-modal"
+import { CreateOnSiteRequestModal } from "@/components/modals/create-on-site-request-modal"
+import { AssignEngineerModal } from "@/components/modals/assign-engineer-modal"
+
 // Interfaces
 interface Employee { id: string; name: string; email: string; phone: string; role: string; status: "active" | "inactive"; createdAt: string; }
+interface Engineer { _id: string; name: string; email: string; phone: string; role: 'engineer'; status: "active" | "inactive"; address: string; } // NEW
 interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
 interface Contact { _id: string; name: string; phone: string; email: string; address: string; type: 'customer' | 'dealer' | 'service_center'; }
@@ -121,6 +127,8 @@ export function FirmAdminDashboard() {
 
   const [firmDetails, setFirmDetails] = useState<FirmDetails | null>(null);
   const [employees, setEmployees] = useState<Employee[]>([]);
+  const [engineers, setEngineers] = useState<Engineer[]>([]); // NEW
+  const [onSiteRequests, setOnSiteRequests] = useState<any[]>([]); // NEW
   const [products, setProducts] = useState<Product[]>([]);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [contacts, setContacts] = useState<Contact[]>([]);
@@ -138,10 +146,12 @@ export function FirmAdminDashboard() {
 
   const [resendingMessageId, setResendingMessageId] = useState<string | null>(null);
   const [showCreateEmployee, setShowCreateEmployee] = useState(false);
+  const [showCreateEngineer, setShowCreateEngineer] = useState(false); // NEW
   const [showCreateProduct, setShowCreateProduct] = useState(false);
   const [showCreateCompany, setShowCreateCompany] = useState(false);
   const [showCreateContact, setShowCreateContact] = useState(false);
   const [showCreateRequest, setShowCreateRequest] = useState(false);
+  const [showCreateOnSiteRequest, setShowCreateOnSiteRequest] = useState(false); // NEW
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [editingCompany, setEditingCompany] = useState<Company | null>(null);
@@ -150,6 +160,7 @@ export function FirmAdminDashboard() {
   const [viewingService, setViewingService] = useState<ServiceRequest | null>(null);
   const [requestToDelete, setRequestToDelete] = useState<ServiceRequest | null>(null);
   const [printSelectionRequest, setPrintSelectionRequest] = useState<ServiceRequest | null>(null);
+  const [assigningRequest, setAssigningRequest] = useState<any | null>(null); // NEW
 
   const handleRefresh = () => {
     setIsRefreshing(true);
@@ -160,6 +171,8 @@ export function FirmAdminDashboard() {
   useEffect(() => {
     if (user?.firmId) {
       fetchEmployees();
+      fetchEngineers(); // NEW
+      fetchOnSiteRequests(); // NEW
       fetchProducts();
       fetchCompanies();
       fetchContacts();
@@ -169,9 +182,9 @@ export function FirmAdminDashboard() {
       fetchTransactions();
       fetchNotifications();
     }
-  }, [user, refreshKey]); // <-- Added refreshKey
+  }, [user, refreshKey]);
 
-  // ... (Filtering Logic Remains Same)
+  // ... (Filtering Logic)
   const filteredRequests = useMemo(() => {
     let filtered = serviceRequests;
     if (requestSearchTerm) {
@@ -211,6 +224,8 @@ export function FirmAdminDashboard() {
   }, [contacts, contactSearchTerm]);
 
   const fetchEmployees = async () => { try { const res = await fetch(`/api/firm-admin/employees`); if (res.ok) setEmployees(await res.json()) } catch (e) { console.error(e) } };
+  const fetchEngineers = async () => { try { const res = await fetch(`/api/firm-admin/engineers`); if (res.ok) setEngineers(await res.json()) } catch (e) { console.error(e) } }; // NEW
+  const fetchOnSiteRequests = async () => { try { const res = await fetch(`/api/on-site/requests`); if (res.ok) setOnSiteRequests(await res.json()) } catch (e) { console.error(e) } }; // NEW
   const fetchProducts = async () => { try { const res = await fetch(`/api/firm-admin/products`); if (res.ok) setProducts(await res.json()) } catch (e) { console.error(e) } };
   const fetchCompanies = async () => { try { const res = await fetch(`/api/firm-admin/companies`); if (res.ok) setCompanies(await res.json()) } catch (e) { console.error(e) } };
   const fetchContacts = async () => { try { const res = await fetch(`/api/firm-admin/contacts`); if (res.ok) setContacts(await res.json()) } catch (e) { console.error(e) } };
@@ -233,7 +248,19 @@ export function FirmAdminDashboard() {
     }
   }
 
-  // ... (Other handlers: handleResendMessage, handleExportXlsx, handlePrintClick, handleDeleteRequest)
+  // Toggle Engineer Status
+  const toggleEngineerStatus = async (id: string, currentStatus: string) => {
+      const newStatus = currentStatus === 'active' ? 'inactive' : 'active';
+      try {
+          await fetch(`/api/firm-admin/engineers/${id}/status`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ status: newStatus })
+          });
+          fetchEngineers();
+      } catch (e) { console.error(e); }
+  }
+
   const handleResendMessage = async (serviceId: string, rmaCode: string) => {
     setResendingMessageId(serviceId);
     try {
@@ -368,6 +395,7 @@ export function FirmAdminDashboard() {
         <Tabs defaultValue="requests" className="space-y-6">
           <TabsList className="bg-gray-800 border-gray-700 overflow-x-auto flex-wrap h-auto">
             <TabsTrigger value="requests" className="data-[state=active]:bg-red-600">Service Requests</TabsTrigger>
+            <TabsTrigger value="on-site" className="data-[state=active]:bg-red-600">On-Site Service</TabsTrigger> {/* NEW TAB */}
             <TabsTrigger value="stock" className="data-[state=active]:bg-red-600">Stock</TabsTrigger>
             <TabsTrigger value="transport-challans" className="data-[state=active]:bg-red-600">Transport Challans</TabsTrigger>
             <TabsTrigger value="billing" className="data-[state=active]:bg-red-600">Billing & History</TabsTrigger>
@@ -437,6 +465,86 @@ export function FirmAdminDashboard() {
                 </Table>
               </CardContent>
             </Card>
+          </TabsContent>
+
+          {/* --- NEW ON-SITE TAB CONTENT --- */}
+          <TabsContent value="on-site" className="space-y-6">
+              <Tabs defaultValue="active-tasks" className="w-full">
+                  <TabsList className="bg-gray-700">
+                      <TabsTrigger value="active-tasks">Active Tasks</TabsTrigger>
+                      <TabsTrigger value="engineers">Manage Engineers</TabsTrigger>
+                  </TabsList>
+
+                  {/* ACTIVE TASKS SUB-TAB */}
+                  <TabsContent value="active-tasks" className="space-y-4 pt-4">
+                      <div className="flex justify-between">
+                          <h3 className="text-lg font-medium text-white">On-Site Requests</h3>
+                          <Button onClick={() => setShowCreateOnSiteRequest(true)} className="bg-blue-600 hover:bg-blue-700"><Plus className="h-4 w-4 mr-2"/> New On-Site Request</Button>
+                      </div>
+                      <Card className="bg-gray-800 border-gray-700">
+                          <CardContent className="p-0">
+                              <Table>
+                                  <TableHeader>
+                                      <TableRow className="border-gray-700"><TableHead className="text-white">Ticket</TableHead><TableHead className="text-white">Customer</TableHead><TableHead className="text-white">Address</TableHead><TableHead className="text-white">Engineer</TableHead><TableHead className="text-white">Status</TableHead><TableHead className="text-white text-right">Actions</TableHead></TableRow>
+                                  </TableHeader>
+                                  <TableBody>
+                                      {onSiteRequests.map(req => (
+                                          <TableRow key={req._id} className="border-gray-700">
+                                              <TableCell className="text-gray-300 font-mono">{req.ticketId}</TableCell>
+                                              <TableCell className="text-gray-300">
+                                                  <div>{req.customerDetails.name}</div>
+                                                  <div className="text-xs text-gray-500">{req.customerDetails.phone}</div>
+                                              </TableCell>
+                                              <TableCell className="text-gray-300 max-w-xs truncate">{req.customerDetails.address}</TableCell>
+                                              <TableCell className="text-gray-300">
+                                                  {req.assignedEngineerName !== 'Unassigned' ? (
+                                                      <div className="flex items-center text-green-400"><Users className="h-3 w-3 mr-1"/> {req.assignedEngineerName}</div>
+                                                  ) : <span className="text-yellow-500">Pending</span>}
+                                              </TableCell>
+                                              <TableCell><Badge className="bg-gray-600">{req.status.replace(/_/g, ' ')}</Badge></TableCell>
+                                              <TableCell className="text-right">
+                                                  {req.status === 'open' && (
+                                                      <Button size="sm" variant="outline" className="border-blue-500 text-blue-400" onClick={() => setAssigningRequest(req)}>Assign</Button>
+                                                  )}
+                                              </TableCell>
+                                          </TableRow>
+                                      ))}
+                                      {onSiteRequests.length === 0 && <TableRow><TableCell colSpan={6} className="text-center text-gray-500 py-8">No on-site requests found.</TableCell></TableRow>}
+                                  </TableBody>
+                              </Table>
+                          </CardContent>
+                      </Card>
+                  </TabsContent>
+
+                  {/* ENGINEERS SUB-TAB */}
+                  <TabsContent value="engineers" className="space-y-4 pt-4">
+                      <div className="flex justify-between">
+                          <h3 className="text-lg font-medium text-white">Enrolled Engineers</h3>
+                          <Button onClick={() => setShowCreateEngineer(true)} className="bg-green-600 hover:bg-green-700"><Plus className="h-4 w-4 mr-2"/> Enroll Engineer</Button>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                          {engineers.map(eng => (
+                              <Card key={eng._id} className="bg-gray-800 border-gray-700">
+                                  <CardHeader className="pb-2">
+                                      <div className="flex justify-between">
+                                          <CardTitle className="text-md text-white">{eng.name}</CardTitle>
+                                          <Badge variant={eng.status === 'active' ? 'default' : 'secondary'}>{eng.status}</Badge>
+                                      </div>
+                                      <CardDescription className="text-gray-400">{eng.phone}</CardDescription>
+                                  </CardHeader>
+                                  <CardContent>
+                                      <div className="text-sm text-gray-300 mb-4 flex items-start">
+                                          <MapPin className="h-4 w-4 mr-2 mt-0.5 shrink-0 text-blue-400"/> {eng.address}
+                                      </div>
+                                      <Button variant="outline" size="sm" className="w-full border-gray-600 text-gray-300" onClick={() => toggleEngineerStatus(eng._id, eng.status)}>
+                                          {eng.status === 'active' ? 'Deactivate' : 'Activate'}
+                                      </Button>
+                                  </CardContent>
+                              </Card>
+                          ))}
+                      </div>
+                  </TabsContent>
+              </Tabs>
           </TabsContent>
 
           <TabsContent value="transport-challans" className="space-y-6">
@@ -640,6 +748,11 @@ export function FirmAdminDashboard() {
           }}
         />
       )}
+
+      {/* NEW MODALS FOR ON-SITE */}
+      {showCreateEngineer && <CreateEngineerModal onClose={() => setShowCreateEngineer(false)} onSubmit={() => { setShowCreateEngineer(false); fetchEngineers(); }} />}
+      {showCreateOnSiteRequest && <CreateOnSiteRequestModal onClose={() => setShowCreateOnSiteRequest(false)} onSubmit={() => { setShowCreateOnSiteRequest(false); fetchOnSiteRequests(); }} />}
+      {assigningRequest && <AssignEngineerModal request={assigningRequest} onClose={() => setAssigningRequest(null)} onSubmit={() => { setAssigningRequest(null); fetchOnSiteRequests(); }} />}
     </div>
   )
 }
