@@ -40,6 +40,9 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
     const pageWidth = doc.internal.pageSize.getWidth();
     let currentY = 20;
 
+    // --- PAGE 1: CHALLAN DETAILS (Standard A4 Portrait) ---
+
+    // Header: Sender (Your Firm)
     doc.setFontSize(18);
     doc.setFont('helvetica', 'bold');
     doc.text(firmDetails.name, pageWidth / 2, currentY, { align: 'center' });
@@ -57,11 +60,13 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
     doc.line(14, currentY, pageWidth - 14, currentY);
     currentY += 10;
 
+    // Title
     doc.setFontSize(16);
     doc.setFont('helvetica', 'bold');
     doc.text("TRANSPORT CHALLAN / REPAIR ORDER", pageWidth / 2, currentY, { align: 'center' });
     currentY += 15;
 
+    // Challan Info & Receiver
     doc.setFontSize(10);
     doc.setFont('helvetica', 'bold');
     doc.text(`Challan No: ${challanData.challanNumber}`, 14, currentY);
@@ -82,6 +87,7 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
 
     currentY += 10;
 
+    // Items Table
     const tableBody = challanData.items.map((item: any, index: number) => [
         index + 1,
         `${item.productName}\nModel: ${item.modelNo}\n(Cust: ${item.customerName || 'N/A'})`,
@@ -106,6 +112,7 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
 
     let finalY = (doc as any).lastAutoTable.finalY + 10;
 
+    // Notes
     if (challanData.notes) {
         doc.setFont('helvetica', 'bold');
         doc.text("Notes / Instructions:", 14, finalY);
@@ -115,6 +122,7 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
         finalY += 15;
     }
 
+    // Signatures
     finalY += 20;
     doc.setFontSize(10);
     doc.text("Authorized Signatory (Sender)", 14, finalY);
@@ -123,10 +131,14 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
     doc.line(14, finalY - 5, 70, finalY - 5);
     doc.line(pageWidth - 70, finalY - 5, pageWidth - 14, finalY - 5);
 
+    // Branding
     doc.setFontSize(8);
     doc.setTextColor(150);
     doc.text("Powered by Smart Care", pageWidth / 2, doc.internal.pageSize.getHeight() - 10, { align: 'center' });
 
+    // ============================================================
+    // NEW: Page 2 - Label Box (Dynamically Centered)
+    // ============================================================
     doc.addPage();
     const pHeight = doc.internal.pageSize.getHeight();
     const pWidth = doc.internal.pageSize.getWidth();
@@ -139,67 +151,101 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
     const padding = 10;
     const contentWidth = labelWidth - (padding * 2);
 
+    // Draw Dashed Cutting Border
     doc.setDrawColor(100);
     doc.setLineWidth(0.5);
     doc.setLineDashPattern([4, 4], 0);
     doc.rect(startBoxX, startBoxY, labelWidth, labelHeight);
-    doc.setLineDashPattern([], 0);
+    doc.setLineDashPattern([], 0); // Reset
     doc.setTextColor(0);
 
-    let labelY = startBoxY + 15;
     const textX = startBoxX + padding;
 
-    doc.setFontSize(10);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(100);
-    doc.text("FROM (SENDER):", textX, labelY);
+    // --- DYNAMIC HEIGHT CALCULATION ---
     
-    labelY += 8;
-    doc.setTextColor(0);
+    // TO Details
+    doc.setFontSize(16);
+    const receiverNameLines = doc.splitTextToSize(serviceCenterDetails.name, contentWidth);
     doc.setFontSize(12);
-    const senderName = doc.splitTextToSize(firmDetails.name, contentWidth);
-    doc.text(senderName, textX, labelY);
-    labelY += (senderName.length * 6);
+    const receiverAddrLines = serviceCenterDetails.address ? doc.splitTextToSize(serviceCenterDetails.address, contentWidth) : [];
     
+    // FROM Details
+    doc.setFontSize(12);
+    const senderNameLines = doc.splitTextToSize(firmDetails.name, contentWidth);
     doc.setFontSize(10);
-    doc.setFont('helvetica', 'normal');
-    const fromAddr = doc.splitTextToSize(firmDetails.address, contentWidth);
-    doc.text(fromAddr, textX, labelY);
-    
-    labelY += (fromAddr.length * 5) + 3;
-    doc.text(`Phone: ${firmDetails.phone}`, textX, labelY);
+    const senderAddrLines = doc.splitTextToSize(firmDetails.address, contentWidth);
 
-    labelY += 15;
-    doc.setDrawColor(200);
-    doc.setLineWidth(0.2);
-    doc.line(startBoxX, labelY, startBoxX + labelWidth, labelY);
-    labelY += 15;
+    // Calculate block heights
+    const toLabelHeight = 6;
+    const toNameHeight = receiverNameLines.length * 7;
+    const toAddrHeight = receiverAddrLines.length > 0 ? (receiverAddrLines.length * 5) + 2 : 0;
+    const toPhoneHeight = 6;
+    const toSectionHeight = toLabelHeight + toNameHeight + toAddrHeight + toPhoneHeight;
 
+    const fromLabelHeight = 6;
+    const fromNameHeight = senderNameLines.length * 5;
+    const fromAddrHeight = (senderAddrLines.length * 4) + 2;
+    const fromPhoneHeight = 5;
+    const fromSectionHeight = fromLabelHeight + fromNameHeight + fromAddrHeight + fromPhoneHeight;
+
+    const dividerSpacing = 16; // 8 units above and below the line
+    const totalContentHeight = toSectionHeight + dividerSpacing + fromSectionHeight;
+
+    // Perfectly center the total block vertically inside the dashed box
+    let labelY = startBoxY + ((labelHeight - totalContentHeight) / 2) + 5;
+
+    // --- TO SECTION (Now on top) ---
     doc.setFontSize(12);
     doc.setFont('helvetica', 'bold');
-    doc.setTextColor(100);
+    doc.setTextColor(100); 
     doc.text("TO (RECEIVER):", textX, labelY);
     
-    labelY += 10;
-    doc.setTextColor(0);
+    labelY += 8;
+    doc.setTextColor(0); 
     doc.setFontSize(16);
-    const receiverName = doc.splitTextToSize(serviceCenterDetails.name, contentWidth);
-    doc.text(receiverName, textX, labelY);
-    labelY += (receiverName.length * 8) + 2;
+    doc.text(receiverNameLines, textX, labelY);
+    labelY += (receiverNameLines.length * 7);
     
     doc.setFontSize(12);
     doc.setFont('helvetica', 'normal');
-    
-    if (serviceCenterDetails.address) {
-        const toAddr = doc.splitTextToSize(serviceCenterDetails.address, contentWidth);
-        doc.text(toAddr, textX, labelY);
-        labelY += (toAddr.length * 6) + 5;
+    if (receiverAddrLines.length > 0) {
+        doc.text(receiverAddrLines, textX, labelY);
+        labelY += (receiverAddrLines.length * 5) + 2;
     }
     
     doc.text(`Phone: ${serviceCenterDetails.phone}`, textX, labelY);
+    labelY += 4;
 
+    // --- DIVIDER LINE ---
+    labelY += 8;
+    doc.setDrawColor(200);
+    doc.setLineWidth(0.2);
+    doc.line(startBoxX, labelY, startBoxX + labelWidth, labelY);
+    labelY += 8;
+
+    // --- FROM SECTION (Now on bottom) ---
+    doc.setFontSize(10);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(100); 
+    doc.text("FROM (SENDER):", textX, labelY);
+    
+    labelY += 6;
+    doc.setTextColor(0); 
+    doc.setFontSize(12);
+    doc.text(senderNameLines, textX, labelY);
+    labelY += (senderNameLines.length * 5);
+    
+    doc.setFontSize(10);
+    doc.setFont('helvetica', 'normal');
+    doc.text(senderAddrLines, textX, labelY);
+    labelY += (senderAddrLines.length * 4) + 2;
+    
+    doc.text(`Phone: ${firmDetails.phone}`, textX, labelY);
+
+    // --- Footer Ref (Inside Box) ---
     doc.setFontSize(8);
     doc.setTextColor(150);
+    // Placed statically at the bottom right of the box
     doc.text(`Challan Ref: ${challanData.challanNumber}`, startBoxX + labelWidth - padding, startBoxY + labelHeight - 5, { align: 'right' });
 
     const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
