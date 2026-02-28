@@ -1,15 +1,25 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
 import { updateOnSiteStatus } from "@/lib/services/onSiteRequest.service";
+import { OnSiteStatus } from "@/lib/models/onSiteRequest.model";
 
-export const PATCH = withAuth(async (request, token, { params }) => {
+export const POST = withAuth(async (request, token, { params }) => {
     try {
-        const { status, notes } = await request.json();
+        const body = await request.json();
         
-        await updateOnSiteStatus(params.id, token.id, status, notes);
+        if (!body.status) {
+            return NextResponse.json({ error: "Status is required." }, { status: 400 });
+        }
+
+        await updateOnSiteStatus(
+            params.id, 
+            token.id, 
+            body.status as OnSiteStatus, 
+            body.notes
+        );
         
-        return NextResponse.json({ success: true });
+        return NextResponse.json({ success: true, message: "Status updated successfully." });
     } catch (error: any) {
         return NextResponse.json({ error: error.message }, { status: 500 });
     }
-}, ['firmAdmin', 'employee', 'engineer']);
+}, ['engineer', 'firmAdmin', 'employee']);

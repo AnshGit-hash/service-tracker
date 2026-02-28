@@ -9,7 +9,7 @@ interface User {
   id: string;
   name: string;
   email: string;
-  role: "masterAdmin" | "firmAdmin" | "employee" | "customer" | "service-center";
+  role: "masterAdmin" | "firmAdmin" | "employee" | "customer" | "service-center" | "engineer";
   firmId?: string;
   firmName?: string;
   phone?: string;

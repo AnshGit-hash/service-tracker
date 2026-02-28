@@ -1,13 +1,13 @@
 "use client"
 
 import { useState } from "react"
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog"
 import { useToast } from "@/hooks/use-toast"
-import { Loader2, Send } from "lucide-react"
+import { Loader2, KeyRound, CheckCircle } from "lucide-react"
 
 interface CloseOnSiteRequestModalProps {
     request: any;
@@ -17,8 +17,8 @@ interface CloseOnSiteRequestModalProps {
 
 export function CloseOnSiteRequestModal({ request, onClose, onSubmit }: CloseOnSiteRequestModalProps) {
     const { toast } = useToast();
-    const [step, setStep] = useState(1); // 1: Details, 2: OTP
     const [loading, setLoading] = useState(false);
+    const [otpSent, setOtpSent] = useState(false);
     
     const [formData, setFormData] = useState({
         faultyParts: "",
@@ -27,21 +27,34 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit }: CloseOnS
         otp: ""
     });
 
-    const sendOtp = async () => {
+    const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+        setFormData({ ...formData, [e.target.name]: e.target.value });
+    };
+
+    const handleSendOtp = async () => {
         setLoading(true);
         try {
             const res = await fetch(`/api/on-site/requests/${request._id}/otp`, { method: "POST" });
-            if (!res.ok) throw new Error("Failed to send OTP.");
-            toast({ title: "OTP Sent", description: "Ask the customer for the code sent to their WhatsApp." });
-            setStep(2);
-        } catch (e: any) {
-            toast({ title: "Error", description: e.message, variant: "destructive" });
+            if (res.ok) {
+                setOtpSent(true);
+                toast({ title: "OTP Sent", description: "OTP has been sent to the customer's WhatsApp." });
+            } else {
+                const data = await res.json();
+                toast({ title: "Error", description: data.error || "Failed to send OTP", variant: "destructive" });
+            }
+        } catch (error) {
+            toast({ title: "Error", description: "Network error", variant: "destructive" });
         } finally {
             setLoading(false);
         }
     };
 
-    const handleClose = async () => {
+    const handleCloseJob = async () => {
+        if (!formData.otp || formData.otp.length !== 6) {
+            toast({ title: "Validation Error", description: "Please enter a valid 6-digit OTP.", variant: "destructive" });
+            return;
+        }
+
         setLoading(true);
         try {
             const res = await fetch(`/api/on-site/requests/${request._id}/close`, {
@@ -49,14 +62,16 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit }: CloseOnS
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(formData)
             });
-            
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error || "Failed to verify OTP and close request.");
 
-            toast({ title: "Success", description: "Request Closed Successfully." });
-            onSubmit();
-        } catch (e: any) {
-            toast({ title: "Closure Failed", description: e.message, variant: "destructive" });
+            if (res.ok) {
+                toast({ title: "Job Closed Successfully", description: "The Field Service Report has been generated." });
+                onSubmit();
+            } else {
+                const data = await res.json();
+                toast({ title: "Closure Failed", description: data.error || "Failed to close job.", variant: "destructive" });
+            }
+        } catch (error) {
+            toast({ title: "Error", description: "Network error", variant: "destructive" });
         } finally {
             setLoading(false);
         }
@@ -64,78 +79,50 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit }: CloseOnS
 
     return (
         <Dialog open={true} onOpenChange={onClose}>
-            <DialogContent className="bg-gray-800 text-white border-gray-700 sm:max-w-[500px]">
+            <DialogContent className="sm:max-w-[425px] bg-gray-900 text-white border-gray-800">
                 <DialogHeader>
-                    <DialogTitle>Close Request {request.ticketId}</DialogTitle>
+                    <DialogTitle>Complete Service Job</DialogTitle>
                     <DialogDescription className="text-gray-400">
-                        {step === 1 ? "Enter resolution details." : "Verify Customer OTP to finalize."}
+                        Fill in the service details. You must verify closure via OTP with the customer.
                     </DialogDescription>
                 </DialogHeader>
-
-                {step === 1 && (
-                    <div className="space-y-4">
-                        <div className="space-y-2">
-                            <Label>Faulty Parts Found</Label>
-                            <Textarea 
-                                value={formData.faultyParts} 
-                                onChange={(e) => setFormData({...formData, faultyParts: e.target.value})} 
-                                placeholder="Describe damaged components..."
-                                className="bg-gray-700 border-gray-600"
-                            />
-                        </div>
-                        <div className="space-y-2">
-                            <Label>Parts Replaced / Action Taken</Label>
-                            <Textarea 
-                                value={formData.replacedParts} 
-                                onChange={(e) => setFormData({...formData, replacedParts: e.target.value})} 
-                                placeholder="What did you change or fix?"
-                                className="bg-gray-700 border-gray-600"
-                            />
-                        </div>
-                        <div className="space-y-2">
-                            <Label>Service Charge (Optional)</Label>
-                            <Input 
-                                type="number" 
-                                value={formData.serviceCharge} 
-                                onChange={(e) => setFormData({...formData, serviceCharge: e.target.value})} 
-                                placeholder="0.00"
-                                className="bg-gray-700 border-gray-600"
-                            />
-                        </div>
+                
+                <div className="grid gap-4 py-4">
+                    <div className="grid gap-2">
+                        <Label htmlFor="faultyParts" className="text-gray-300">Faulty Parts (Optional)</Label>
+                        <Textarea id="faultyParts" name="faultyParts" value={formData.faultyParts} onChange={handleChange} className="bg-gray-800 border-gray-700 text-white h-16" placeholder="List any faulty parts found..." />
                     </div>
-                )}
-
-                {step === 2 && (
-                    <div className="space-y-4 py-4">
-                        <div className="bg-blue-900/30 p-4 rounded-md text-sm text-blue-200">
-                            An OTP has been sent to the customer's WhatsApp ({request.customerDetails.phone}). 
-                            Please enter it below to confirm you are on-site and the job is done.
-                        </div>
-                        <div className="space-y-2">
-                            <Label>Enter OTP</Label>
-                            <Input 
-                                value={formData.otp} 
-                                onChange={(e) => setFormData({...formData, otp: e.target.value})} 
-                                placeholder="6-digit code"
-                                className="bg-gray-700 border-gray-600 text-center text-2xl tracking-widest"
-                                maxLength={6}
-                            />
-                        </div>
+                    
+                    <div className="grid gap-2">
+                        <Label htmlFor="replacedParts" className="text-gray-300">Replaced Parts (Optional)</Label>
+                        <Textarea id="replacedParts" name="replacedParts" value={formData.replacedParts} onChange={handleChange} className="bg-gray-800 border-gray-700 text-white h-16" placeholder="List any parts replaced..." />
                     </div>
-                )}
 
-                <DialogFooter>
-                    <Button variant="ghost" onClick={onClose} disabled={loading}>Cancel</Button>
-                    {step === 1 ? (
-                        <Button onClick={sendOtp} disabled={loading || !formData.replacedParts} className="bg-blue-600 hover:bg-blue-700">
-                            {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <><Send className="mr-2 h-4 w-4"/> Request OTP</>}
-                        </Button>
-                    ) : (
-                        <Button onClick={handleClose} disabled={loading || formData.otp.length < 6} className="bg-green-600 hover:bg-green-700">
-                            {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : "Verify & Close"}
-                        </Button>
-                    )}
-                </DialogFooter>
+                    <div className="grid gap-2">
+                        <Label htmlFor="serviceCharge" className="text-gray-300">Total Service Charge (Rs.)</Label>
+                        <Input id="serviceCharge" name="serviceCharge" type="number" value={formData.serviceCharge} onChange={handleChange} className="bg-gray-800 border-gray-700 text-white" placeholder="0" />
+                    </div>
+
+                    <div className="pt-2 border-t border-gray-800">
+                        {!otpSent ? (
+                            <Button onClick={handleSendOtp} disabled={loading} className="w-full bg-blue-600 hover:bg-blue-700">
+                                {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                                <KeyRound className="mr-2 h-4 w-4" /> Generate Customer OTP
+                            </Button>
+                        ) : (
+                            <div className="space-y-3">
+                                <div className="grid gap-2">
+                                    <Label htmlFor="otp" className="text-green-400">Enter 6-Digit OTP from Customer</Label>
+                                    <Input id="otp" name="otp" type="text" maxLength={6} value={formData.otp} onChange={handleChange} className="bg-gray-800 border-green-800 text-white text-center tracking-[0.5em] font-mono text-lg" placeholder="------" />
+                                </div>
+                                <Button onClick={handleCloseJob} disabled={loading} className="w-full bg-green-600 hover:bg-green-700">
+                                    {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                                    <CheckCircle className="mr-2 h-4 w-4" /> Verify & Close Job
+                                </Button>
+                            </div>
+                        )}
+                    </div>
+                </div>
             </DialogContent>
         </Dialog>
     );

@@ -1,10 +1,11 @@
 "use client"
 
 import { useState } from "react"
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
+import { Textarea } from "@/components/ui/textarea"
 import { useToast } from "@/hooks/use-toast"
 import { Loader2 } from "lucide-react"
 
@@ -16,6 +17,7 @@ interface CreateEngineerModalProps {
 export function CreateEngineerModal({ onClose, onSubmit }: CreateEngineerModalProps) {
     const { toast } = useToast();
     const [loading, setLoading] = useState(false);
+    
     const [formData, setFormData] = useState({
         name: "",
         email: "",
@@ -24,14 +26,15 @@ export function CreateEngineerModal({ onClose, onSubmit }: CreateEngineerModalPr
         address: ""
     });
 
-    const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
         setFormData({ ...formData, [e.target.name]: e.target.value });
     };
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!formData.name || !formData.email || !formData.password || !formData.address) {
-            toast({ title: "Missing Fields", description: "All fields are required, including Address.", variant: "destructive" });
+        
+        if (!formData.name || !formData.phone || !formData.password) {
+            toast({ title: "Validation Error", description: "Name, phone, and password are required.", variant: "destructive" });
             return;
         }
 
@@ -43,13 +46,15 @@ export function CreateEngineerModal({ onClose, onSubmit }: CreateEngineerModalPr
                 body: JSON.stringify(formData)
             });
 
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error || "Failed to create engineer.");
-
-            toast({ title: "Success", description: "Engineer enrolled successfully." });
-            onSubmit();
-        } catch (error: any) {
-            toast({ title: "Error", description: error.message, variant: "destructive" });
+            if (res.ok) {
+                toast({ title: "Engineer Enrolled", description: "Field engineer account created successfully." });
+                onSubmit();
+            } else {
+                const data = await res.json();
+                toast({ title: "Error", description: data.error || "Failed to enroll engineer.", variant: "destructive" });
+            }
+        } catch (error) {
+            toast({ title: "Error", description: "Network error", variant: "destructive" });
         } finally {
             setLoading(false);
         }
@@ -57,36 +62,46 @@ export function CreateEngineerModal({ onClose, onSubmit }: CreateEngineerModalPr
 
     return (
         <Dialog open={true} onOpenChange={onClose}>
-            <DialogContent className="bg-gray-800 text-white border-gray-700 sm:max-w-[425px]">
+            <DialogContent className="sm:max-w-[425px] bg-white text-gray-900 dark:bg-gray-900 dark:text-white">
                 <DialogHeader>
-                    <DialogTitle>Enroll New Engineer</DialogTitle>
+                    <DialogTitle>Enroll Field Engineer</DialogTitle>
+                    <DialogDescription>
+                        Create an account for a new on-site field engineer. They will use these credentials to log into the Engineer App.
+                    </DialogDescription>
                 </DialogHeader>
-                <form onSubmit={handleSubmit} className="space-y-4">
-                    <div className="space-y-2">
-                        <Label htmlFor="name">Full Name</Label>
-                        <Input id="name" name="name" placeholder="John Doe" onChange={handleChange} className="bg-gray-700 border-gray-600" required />
+                
+                <form onSubmit={handleSubmit} className="grid gap-4 py-4">
+                    <div className="grid gap-2">
+                        <Label htmlFor="name">Full Name <span className="text-red-500">*</span></Label>
+                        <Input id="name" name="name" value={formData.name} onChange={handleChange} placeholder="Engineer Name" required />
                     </div>
-                    <div className="space-y-2">
-                        <Label htmlFor="email">Email</Label>
-                        <Input id="email" name="email" type="email" placeholder="john@example.com" onChange={handleChange} className="bg-gray-700 border-gray-600" required />
+                    
+                    <div className="grid grid-cols-2 gap-4">
+                        <div className="grid gap-2">
+                            <Label htmlFor="phone">Phone Number <span className="text-red-500">*</span></Label>
+                            <Input id="phone" name="phone" value={formData.phone} onChange={handleChange} placeholder="10-digit number" required />
+                        </div>
+                        <div className="grid gap-2">
+                            <Label htmlFor="email">Email (Optional)</Label>
+                            <Input id="email" name="email" type="email" value={formData.email} onChange={handleChange} placeholder="Email address" />
+                        </div>
                     </div>
-                    <div className="space-y-2">
-                        <Label htmlFor="phone">Phone</Label>
-                        <Input id="phone" name="phone" placeholder="9876543210" onChange={handleChange} className="bg-gray-700 border-gray-600" />
+
+                    <div className="grid gap-2">
+                        <Label htmlFor="password">Login Password <span className="text-red-500">*</span></Label>
+                        <Input id="password" name="password" type="password" value={formData.password} onChange={handleChange} placeholder="Enter a secure password" required />
                     </div>
-                    <div className="space-y-2">
-                        <Label htmlFor="address">Base Address (Mandatory)</Label>
-                        <Input id="address" name="address" placeholder="Sector 5, Gorakhpur" onChange={handleChange} className="bg-gray-700 border-gray-600" required />
-                        <p className="text-xs text-gray-400">Used for proximity assignment.</p>
+
+                    <div className="grid gap-2">
+                        <Label htmlFor="address">Home/Base Address</Label>
+                        <Textarea id="address" name="address" value={formData.address} onChange={handleChange} placeholder="Address for dispatch references..." />
                     </div>
-                    <div className="space-y-2">
-                        <Label htmlFor="password">Password</Label>
-                        <Input id="password" name="password" type="password" onChange={handleChange} className="bg-gray-700 border-gray-600" required />
-                    </div>
-                    <DialogFooter className="pt-4">
-                        <Button type="button" variant="ghost" onClick={onClose} className="text-gray-400 hover:text-white">Cancel</Button>
-                        <Button type="submit" className="bg-blue-600 hover:bg-blue-700" disabled={loading}>
-                            {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : "Enroll Engineer"}
+
+                    <DialogFooter className="mt-4">
+                        <Button type="button" variant="outline" onClick={onClose} disabled={loading}>Cancel</Button>
+                        <Button type="submit" disabled={loading} className="bg-green-600 hover:bg-green-700 text-white">
+                            {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                            Create Account
                         </Button>
                     </DialogFooter>
                 </form>

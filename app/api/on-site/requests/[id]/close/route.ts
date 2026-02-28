@@ -5,11 +5,23 @@ import { closeOnSiteRequest } from "@/lib/services/onSiteRequest.service";
 export const POST = withAuth(async (request, token, { params }) => {
     try {
         const body = await request.json();
-        // body contains: { otp, faultyParts, replacedParts, serviceCharge }
         
-        await closeOnSiteRequest(params.id, token.id, body);
+        if (!body.otp) {
+            return NextResponse.json({ error: "OTP is required to close the request." }, { status: 400 });
+        }
+
+        const result = await closeOnSiteRequest(params.id, token.id, {
+            otp: body.otp,
+            faultyParts: body.faultyParts,
+            replacedParts: body.replacedParts,
+            serviceCharge: body.serviceCharge ? Number(body.serviceCharge) : 0
+        });
         
-        return NextResponse.json({ success: true, message: "Request closed successfully." });
+        return NextResponse.json({ 
+            success: true, 
+            message: "Request closed successfully.",
+            fsrUrl: result.fsrUrl
+        });
     } catch (error: any) {
         return NextResponse.json({ error: error.message }, { status: 500 });
     }

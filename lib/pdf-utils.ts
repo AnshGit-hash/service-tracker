@@ -5,7 +5,7 @@ import { createCanvas } from 'canvas';
 import * as Minio from "minio";
 import { ObjectId } from "mongodb";
 import { ServiceRequest } from "@/lib/models/serviceRequest.model";
-import { Transaction } from "@/lib/models/transaction.model"; // Make sure to create this file first
+import { Transaction } from "@/lib/models/transaction.model";
 
 const minioClient = new Minio.Client({
     endPoint: process.env.MINIO_ENDPOINT || '127.0.0.1',
@@ -18,7 +18,7 @@ const minioClient = new Minio.Client({
 const BUCKET_NAME = 'smart-care';
 const MINIO_PUBLIC_URL = process.env.MINIO_PUBLIC_URL || `https://storage.ansh.ltd`;
 
-async function uploadPdfToMinio(buffer: Buffer, type: 'slips' | 'delivery-challans' | 'receipts', fileName: string): Promise<string> {
+async function uploadPdfToMinio(buffer: Buffer, type: 'slips' | 'delivery-challans' | 'receipts' | 'fsr', fileName: string): Promise<string> {
     const objectName = `${type}/${fileName}.pdf`;
     await minioClient.putObject(BUCKET_NAME, objectName, buffer, buffer.length, { 'Content-Type': 'application/pdf' });
     return `${MINIO_PUBLIC_URL}/${BUCKET_NAME}/${objectName}`;
@@ -35,15 +35,11 @@ export async function deletePdfFromMinio(type: 'slips' | 'delivery-challans', rm
     }
 }
 
-
 export const generateTransportChallan = async (firmDetails: any, serviceCenterDetails: any, challanData: any, creatorName: string) => {
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
     let currentY = 20;
 
-    // --- PAGE 1: CHALLAN DETAILS (Standard A4 Portrait) ---
-
-    // Header: Sender (Your Firm)
     doc.setFontSize(18);
     doc.setFont('helvetica', 'bold');
     doc.text(firmDetails.name, pageWidth / 2, currentY, { align: 'center' });
@@ -61,13 +57,11 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
     doc.line(14, currentY, pageWidth - 14, currentY);
     currentY += 10;
 
-    // Title
     doc.setFontSize(16);
     doc.setFont('helvetica', 'bold');
     doc.text("TRANSPORT CHALLAN / REPAIR ORDER", pageWidth / 2, currentY, { align: 'center' });
     currentY += 15;
 
-    // Challan Info & Receiver
     doc.setFontSize(10);
     doc.setFont('helvetica', 'bold');
     doc.text(`Challan No: ${challanData.challanNumber}`, 14, currentY);
@@ -88,7 +82,6 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
 
     currentY += 10;
 
-    // Items Table
     const tableBody = challanData.items.map((item: any, index: number) => [
         index + 1,
         `${item.productName}\nModel: ${item.modelNo}\n(Cust: ${item.customerName || 'N/A'})`,
@@ -113,7 +106,6 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
 
     let finalY = (doc as any).lastAutoTable.finalY + 10;
 
-    // Notes
     if (challanData.notes) {
         doc.setFont('helvetica', 'bold');
         doc.text("Notes / Instructions:", 14, finalY);
@@ -123,7 +115,6 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
         finalY += 15;
     }
 
-    // Signatures
     finalY += 20;
     doc.setFontSize(10);
     doc.text("Authorized Signatory (Sender)", 14, finalY);
@@ -132,51 +123,40 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
     doc.line(14, finalY - 5, 70, finalY - 5);
     doc.line(pageWidth - 70, finalY - 5, pageWidth - 14, finalY - 5);
 
-    // Branding
     doc.setFontSize(8);
     doc.setTextColor(150);
     doc.text("Powered by Smart Care", pageWidth / 2, doc.internal.pageSize.getHeight() - 10, { align: 'center' });
 
-    // ============================================================
-    // NEW: Page 2 - Label Box (4.125" x 9.5")
-    // ============================================================
     doc.addPage();
     const pHeight = doc.internal.pageSize.getHeight();
     const pWidth = doc.internal.pageSize.getWidth();
 
-    // 1. Convert Inches to MM (1 inch = 25.4 mm)
-    // Width: 4.125" ~ 104.8mm
-    // Height: 9.5" ~ 241.3mm
     const labelWidth = 4.5 * 25.4;
     const labelHeight = 4.125 * 25.4;
 
-    // 2. Calculate Center Position
     const startBoxX = (pWidth - labelWidth) / 2;
     const startBoxY = (pHeight - labelHeight) / 2;
     const padding = 10;
     const contentWidth = labelWidth - (padding * 2);
 
-    // 3. Draw Dashed Cutting Border
     doc.setDrawColor(100);
     doc.setLineWidth(0.5);
     doc.setLineDashPattern([4, 4], 0);
     doc.rect(startBoxX, startBoxY, labelWidth, labelHeight);
-    doc.setLineDashPattern([], 0); // Reset
+    doc.setLineDashPattern([], 0);
     doc.setTextColor(0);
 
     let labelY = startBoxY + 15;
     const textX = startBoxX + padding;
 
-    // --- FROM SECTION (Top) ---
     doc.setFontSize(10);
     doc.setFont('helvetica', 'bold');
-    doc.setTextColor(100); // Gray Label
+    doc.setTextColor(100);
     doc.text("FROM (SENDER):", textX, labelY);
     
     labelY += 8;
-    doc.setTextColor(0); // Black Text
+    doc.setTextColor(0);
     doc.setFontSize(12);
-    // Wrap text to fit the narrower 4.125" box
     const senderName = doc.splitTextToSize(firmDetails.name, contentWidth);
     doc.text(senderName, textX, labelY);
     labelY += (senderName.length * 6);
@@ -189,22 +169,20 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
     labelY += (fromAddr.length * 5) + 3;
     doc.text(`Phone: ${firmDetails.phone}`, textX, labelY);
 
-    // --- DIVIDER LINE ---
     labelY += 15;
     doc.setDrawColor(200);
     doc.setLineWidth(0.2);
     doc.line(startBoxX, labelY, startBoxX + labelWidth, labelY);
     labelY += 15;
 
-    // --- TO SECTION (Bottom) ---
     doc.setFontSize(12);
     doc.setFont('helvetica', 'bold');
-    doc.setTextColor(100); // Gray Label
+    doc.setTextColor(100);
     doc.text("TO (RECEIVER):", textX, labelY);
     
     labelY += 10;
-    doc.setTextColor(0); // Black Text
-    doc.setFontSize(16); // Larger Name
+    doc.setTextColor(0);
+    doc.setFontSize(16);
     const receiverName = doc.splitTextToSize(serviceCenterDetails.name, contentWidth);
     doc.text(receiverName, textX, labelY);
     labelY += (receiverName.length * 8) + 2;
@@ -220,10 +198,8 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
     
     doc.text(`Phone: ${serviceCenterDetails.phone}`, textX, labelY);
 
-    // --- Footer Ref (Inside Box) ---
     doc.setFontSize(8);
     doc.setTextColor(150);
-    // Place at bottom of the box
     doc.text(`Challan Ref: ${challanData.challanNumber}`, startBoxX + labelWidth - padding, startBoxY + labelHeight - 5, { align: 'right' });
 
     const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
@@ -455,22 +431,18 @@ export const generateSubscriptionReceipt = async (transaction: Transaction, firm
     const pageWidth = doc.internal.pageSize.getWidth();
     let currentY = 20;
 
-    // Header
     doc.setFontSize(22);
     doc.setFont('helvetica', 'bold');
     doc.text("PAYMENT RECEIPT", pageWidth / 2, currentY, { align: 'center' });
     currentY += 15;
 
-    // Company Info (Your company)
     doc.setFontSize(12);
     doc.setFont('helvetica', 'bold');
     doc.text("Smart Care Admin", 14, currentY);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(10);
     doc.text("Gorakhpur, Uttar Pradesh, India", 14, currentY + 5);
-    // doc.text("GSTIN: XXXXXXXXXX", 14, currentY + 10); 
     
-    // Receipt Info
     doc.text(`Receipt #: ${transaction.systemTransactionId}`, pageWidth - 14, currentY, { align: 'right' });
     doc.text(`Date: ${new Date(transaction.createdAt).toLocaleDateString()}`, pageWidth - 14, currentY + 5, { align: 'right' });
     
@@ -478,7 +450,6 @@ export const generateSubscriptionReceipt = async (transaction: Transaction, firm
     doc.line(14, currentY, pageWidth - 14, currentY);
     currentY += 10;
 
-    // Bill To
     doc.setFontSize(12);
     doc.setFont('helvetica', 'bold');
     doc.text("Bill To:", 14, currentY);
@@ -491,7 +462,6 @@ export const generateSubscriptionReceipt = async (transaction: Transaction, firm
     
     currentY += 20;
 
-    // Payment Details Table
     autoTable(doc, {
         startY: currentY,
         head: [['Description', 'Payment Mode', 'Bank Ref (if any)', 'Amount']],
@@ -508,14 +478,12 @@ export const generateSubscriptionReceipt = async (transaction: Transaction, firm
 
     currentY = (doc as any).lastAutoTable.finalY + 15;
 
-    // Total
     doc.setFontSize(12);
     doc.setFont('helvetica', 'bold');
     doc.text(`Total Amount Paid: ${transaction.currency} ${transaction.amount.toFixed(2)}`, pageWidth - 14, currentY, { align: 'right' });
 
     currentY += 30;
 
-    // Footer
     doc.setFontSize(10);
     doc.setFont('helvetica', 'normal');
     doc.text(`Received By: ${adminName}`, 14, currentY);
@@ -547,3 +515,96 @@ export async function regeneratePdfsForRequest(
         return await generateRmaSlip(db, firmDetails, contactDetails, serviceRequest, creatorDetails?.name || 'N/A');
     }
 }
+
+export const generateFieldServiceReport = async (firmDetails: any, onSiteRequest: any, engineerName: string) => {
+    const doc = new jsPDF();
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
+    let currentY = 20;
+
+    doc.setFontSize(20);
+    doc.setFont('helvetica', 'bold');
+    doc.text(firmDetails.name, pageWidth / 2, currentY, { align: 'center' });
+    currentY += 8;
+
+    doc.setFontSize(10);
+    doc.setFont('helvetica', 'normal');
+    const addressLines = doc.splitTextToSize(firmDetails.address, pageWidth - 40);
+    doc.text(addressLines, pageWidth / 2, currentY, { align: 'center' });
+    currentY += (addressLines.length * 5);
+    doc.text(`Email: ${firmDetails.email} | Phone: ${firmDetails.phone}`, pageWidth / 2, currentY, { align: 'center' });
+    
+    currentY += 5;
+    doc.setLineWidth(0.5);
+    doc.line(14, currentY, pageWidth - 14, currentY);
+    currentY += 10;
+
+    doc.setFontSize(16);
+    doc.setFont('helvetica', 'bold');
+    doc.text("Field Service Report (FSR)", pageWidth / 2, currentY, { align: 'center' });
+    currentY += 15;
+
+    autoTable(doc, {
+        startY: currentY,
+        head: [['Ticket Information', 'Customer Details']],
+        body: [[
+            `Ticket ID: ${onSiteRequest.ticketId}\nDate: ${new Date().toLocaleString()}\nAssigned Engineer: ${engineerName}`,
+            `Name: ${onSiteRequest.customerDetails.name}\nPhone: ${onSiteRequest.customerDetails.phone}\nAddress: ${onSiteRequest.customerDetails.address}`
+        ]],
+        theme: 'grid',
+        headStyles: { fillColor: [85, 85, 85], textColor: [255, 255, 255] },
+        styles: { lineColor: [0, 0, 0], lineWidth: 0.2, cellPadding: 3, fontSize: 10 }
+    });
+
+    currentY = (doc as any).lastAutoTable.finalY + 10;
+
+    autoTable(doc, {
+        startY: currentY,
+        head: [['Product Details', 'Service Details']],
+        body: [[
+            `Product: ${onSiteRequest.productDetails.name}\nModel: ${onSiteRequest.productDetails.model || 'N/A'}\nReported Issue: ${onSiteRequest.productDetails.problemDescription}`,
+            `Status: ${onSiteRequest.status.toUpperCase()}\nFaulty Parts: ${onSiteRequest.closureDetails.faultyParts || 'None'}\nReplaced Parts: ${onSiteRequest.closureDetails.replacedParts || 'None'}`
+        ]],
+        theme: 'grid',
+        headStyles: { fillColor: [85, 85, 85], textColor: [255, 255, 255] },
+        styles: { lineColor: [0, 0, 0], lineWidth: 0.2, cellPadding: 3, fontSize: 10 }
+    });
+
+    currentY = (doc as any).lastAutoTable.finalY + 10;
+
+    const serviceCharge = onSiteRequest.closureDetails.serviceCharge || 0;
+    
+    autoTable(doc, {
+        startY: currentY,
+        body: [
+            [{ content: 'Total Service Charge:', styles: { halign: 'right', fontStyle: 'bold' } }, { content: `Rs. ${serviceCharge.toFixed(2)}`, styles: { halign: 'right' } }]
+        ],
+        theme: 'grid',
+        styles: { lineColor: [0, 0, 0], lineWidth: 0.2 }
+    });
+
+    currentY = (doc as any).lastAutoTable.finalY + 15;
+
+    doc.setFontSize(10);
+    doc.setFont('helvetica', 'italic');
+    if (onSiteRequest.closureDetails.closureOtpUsed) {
+        doc.text(`✓ Job closed and verified digitally by customer via OTP: ${onSiteRequest.closureDetails.closureOtpUsed}`, 14, currentY);
+    } else {
+        doc.text("Job closed without digital OTP verification.", 14, currentY);
+    }
+    
+    currentY += 25;
+    doc.setFont('helvetica', 'normal');
+    doc.text(`Engineer Signature: ${engineerName}`, 14, currentY);
+    doc.line(14, currentY + 1, 80, currentY + 1);
+
+    doc.text("Customer Signature", pageWidth - 14, currentY, { align: 'right' });
+    doc.line(pageWidth - 80, currentY + 1, pageWidth - 14, currentY + 1);
+
+    doc.setFontSize(8);
+    doc.setTextColor(150);
+    doc.text("Powered by Smart Care", pageWidth / 2, pageHeight - 10, { align: 'center' });
+
+    const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
+    return await uploadPdfToMinio(pdfBuffer, 'fsr', onSiteRequest.ticketId);
+};
