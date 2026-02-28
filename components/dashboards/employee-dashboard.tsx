@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Edit, Search, Eye, Printer, X, Trash2, ShieldAlert, MessageSquare, RefreshCw, Phone, Mail, Settings }
+import { Plus, LogOut, Edit, Search, Eye, Printer, X, Trash2, ShieldAlert, MessageSquare, RefreshCw, Phone, Mail, Settings, Users }
   from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -36,7 +36,11 @@ import { EditContactModal } from "@/components/modals/edit-contact-modal"
 import { TallyBillingView } from "@/components/tally-billing-view"
 import { ServiceRequest, ServiceStatus, FirmDetails } from "@/lib/types"
 import { ProfileSettingsModal } from "@/components/modals/profile-settings-modal"
-import { TransportChallanView } from "@/components/transport-challan-view" // <-- IMPORTED
+import { TransportChallanView } from "@/components/transport-challan-view"
+
+// --- NEW IMPORTS FOR ON-SITE ---
+import { CreateOnSiteRequestModal } from "@/components/modals/create-on-site-request-modal"
+import { AssignEngineerModal } from "@/components/modals/assign-engineer-modal"
 
 interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
@@ -105,6 +109,7 @@ export function EmployeeDashboard() {
   const [companies, setCompanies] = useState<Company[]>([]);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>([]);
+  const [onSiteRequests, setOnSiteRequests] = useState<any[]>([]); // NEW
   const [resendingMessageId, setResendingMessageId] = useState<string | null>(null);
   const [requestSearchTerm, setRequestSearchTerm] = useState("");
   const [productSearchTerm, setProductSearchTerm] = useState("");
@@ -116,6 +121,8 @@ export function EmployeeDashboard() {
   const [showCreateCompany, setShowCreateCompany] = useState(false);
   const [showCreateContact, setShowCreateContact] = useState(false);
   const [showCreateRequest, setShowCreateRequest] = useState(false);
+  const [showCreateOnSiteRequest, setShowCreateOnSiteRequest] = useState(false); // NEW
+  const [assigningRequest, setAssigningRequest] = useState<any | null>(null); // NEW
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [editingCompany, setEditingCompany] = useState<Company | null>(null);
@@ -140,9 +147,10 @@ export function EmployeeDashboard() {
       fetchCompanies();
       fetchContacts();
       fetchServiceRequests();
+      fetchOnSiteRequests(); // NEW
       fetchFirmDetails();
     }
-  }, [user, refreshKey]); // Added refreshKey
+  }, [user, refreshKey]);
 
   const filteredRequests = useMemo(() => {
     let filtered = serviceRequests;
@@ -202,6 +210,7 @@ export function EmployeeDashboard() {
       }
     } catch (e) { console.error(e) }
   };
+  const fetchOnSiteRequests = async () => { try { const res = await fetch(`/api/on-site/requests`); if (res.ok) setOnSiteRequests(await res.json()) } catch (e) { console.error(e) } }; // NEW
   const fetchFirmDetails = async () => {
     if (!user?.firmId) return;
     try {
@@ -341,12 +350,12 @@ export function EmployeeDashboard() {
         <Tabs defaultValue="requests" className="space-y-6">
           <TabsList className="bg-gray-800 border-gray-700">
             <TabsTrigger value="requests" className="data-[state=active]:bg-red-600">Service Requests</TabsTrigger>
+            <TabsTrigger value="on-site" className="data-[state=active]:bg-red-600">On-Site Service</TabsTrigger> {/* NEW TAB */}
             <TabsTrigger value="contacts" className="data-[state=active]:bg-red-600">Contacts</TabsTrigger>
             <TabsTrigger value="products" className="data-[state=active]:bg-red-600">Products</TabsTrigger>
             <TabsTrigger value="companies" className="data-[state=active]:bg-red-600">Companies</TabsTrigger>
             <TabsTrigger value="stock" className="data-[state=active]:bg-red-600">Stock</TabsTrigger>
             <TabsTrigger value="tally-billing" className="data-[state=active]:bg-red-600">Tally Billing</TabsTrigger>
-            {/* NEW TAB */}
             <TabsTrigger value="transport-challans" className="data-[state=active]:bg-red-600">Transport Challans</TabsTrigger>
           </TabsList>
 
@@ -420,6 +429,48 @@ export function EmployeeDashboard() {
                 </Table>
               </CardContent>
             </Card>
+          </TabsContent>
+
+          {/* --- NEW ON-SITE TAB CONTENT --- */}
+          <TabsContent value="on-site" className="space-y-4">
+              <div className="flex justify-between items-center">
+                  <h3 className="text-lg font-medium text-white">Active On-Site Tasks</h3>
+                  <Button onClick={() => setShowCreateOnSiteRequest(true)} className="bg-blue-600 hover:bg-blue-700"><Plus className="h-4 w-4 mr-2"/> New On-Site Request</Button>
+              </div>
+
+              <Card className="bg-gray-800 border-gray-700">
+                  <CardContent className="p-0">
+                      <Table>
+                          <TableHeader>
+                              <TableRow className="border-gray-700"><TableHead className="text-white">Ticket</TableHead><TableHead className="text-white">Customer</TableHead><TableHead className="text-white">Address</TableHead><TableHead className="text-white">Engineer</TableHead><TableHead className="text-white">Status</TableHead><TableHead className="text-white text-right">Actions</TableHead></TableRow>
+                          </TableHeader>
+                          <TableBody>
+                              {onSiteRequests.map(req => (
+                                  <TableRow key={req._id} className="border-gray-700">
+                                      <TableCell className="text-gray-300 font-mono">{req.ticketId}</TableCell>
+                                      <TableCell className="text-gray-300">
+                                          <div>{req.customerDetails.name}</div>
+                                          <div className="text-xs text-gray-500">{req.customerDetails.phone}</div>
+                                      </TableCell>
+                                      <TableCell className="text-gray-300 max-w-xs truncate">{req.customerDetails.address}</TableCell>
+                                      <TableCell className="text-gray-300">
+                                          {req.assignedEngineerName !== 'Unassigned' ? (
+                                              <div className="flex items-center text-green-400"><Users className="h-3 w-3 mr-1"/> {req.assignedEngineerName}</div>
+                                          ) : <span className="text-yellow-500">Pending</span>}
+                                      </TableCell>
+                                      <TableCell><Badge className="bg-gray-600">{req.status.replace(/_/g, ' ')}</Badge></TableCell>
+                                      <TableCell className="text-right">
+                                          {req.status === 'open' && (
+                                              <Button size="sm" variant="outline" className="border-blue-500 text-blue-400" onClick={() => setAssigningRequest(req)}>Assign</Button>
+                                          )}
+                                      </TableCell>
+                                  </TableRow>
+                              ))}
+                              {onSiteRequests.length === 0 && <TableRow><TableCell colSpan={6} className="text-center text-gray-500 py-8">No on-site requests found.</TableCell></TableRow>}
+                          </TableBody>
+                      </Table>
+                  </CardContent>
+              </Card>
           </TabsContent>
 
           <TabsContent value="contacts" className="space-y-6">
@@ -598,6 +649,10 @@ export function EmployeeDashboard() {
           }}
         />
       )}
+
+      {/* NEW ON-SITE MODALS */}
+      {showCreateOnSiteRequest && <CreateOnSiteRequestModal onClose={() => setShowCreateOnSiteRequest(false)} onSubmit={() => { setShowCreateOnSiteRequest(false); fetchOnSiteRequests(); }} />}
+      {assigningRequest && <AssignEngineerModal request={assigningRequest} onClose={() => setAssigningRequest(null)} onSubmit={() => { setAssigningRequest(null); fetchOnSiteRequests(); }} />}
     </div>
   )
 }
