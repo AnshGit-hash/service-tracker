@@ -5,7 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
-import { X, Calendar, Phone, MapPin, AlertCircle, FileImage, ZoomIn, ZoomOut, RotateCcw, History, User, FileText, Pencil, Building, Printer, Wrench, Loader2, AlertTriangle, Warehouse, UserCheck, ExternalLink } from "lucide-react"
+import { X, Calendar, Phone, MapPin, AlertCircle, FileImage, ZoomIn, ZoomOut, RotateCcw, History, User, FileText, Pencil, Building, Printer, Wrench, Loader2, AlertTriangle, Warehouse, UserCheck, ExternalLink, Send } from "lucide-react"
 import { StatusUpdateDetailsModal } from "./status-update-details-modal"
 import { EditStatusUpdateModal } from "./edit-status-update-modal"
 import { useAuth } from "@/components/auth-provider"
@@ -16,6 +16,7 @@ import {
   InputOTPSlot,
 } from "@/components/ui/input-otp"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { ServiceRequest, ServiceStatus, ServicedItem, StatusUpdate, FirmDetails } from "@/lib/types"
 
 const OTP_TERMINAL_STATUSES: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
@@ -88,6 +89,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
   const [isSendingOtp, setIsSendingOtp] = useState(false);
   const [isVerifyingOtp, setIsVerifyingOtp] = useState(false);
   const [otpError, setOtpError] = useState<string | null>(null);
+  const [isResending, setIsResending] = useState(false);
 
   const currentStatusInfo = statusOptions.find((s) => s.value === service.status);
   const companyId = service.servicedProducts?.[0]?.companyId || null;
@@ -95,6 +97,11 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
   const sortedStatusUpdates = useMemo(() => {
     if (!service.statusUpdates) return [];
     return [...service.statusUpdates].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+  }, [service.statusUpdates]);
+
+  const reachedStatuses = useMemo(() => {
+    if (!service.statusUpdates) return new Set<string>();
+    return new Set(service.statusUpdates.map(u => u.status));
   }, [service.statusUpdates]);
 
   const sortedServiceCenterStatusUpdates = useMemo(() => {
@@ -110,6 +117,25 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
         details
       }]);
       setShowDetailsModal(null);
+    }
+  };
+
+  const handleResendNotification = async (targetStatus?: string) => {
+    setIsResending(true);
+    try {
+      const response = await fetch(`/api/employee/service-requests/${service.id}/resend-notification`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(targetStatus ? { targetStatus } : {})
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Failed to resend notification.");
+      
+      toast({ title: "Success", description: "WhatsApp notification resent successfully." });
+    } catch (error: any) {
+      toast({ title: "Error", description: error.message, variant: "destructive" });
+    } finally {
+      setIsResending(false);
     }
   };
 
@@ -196,9 +222,36 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
       <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50" onClick={onClose}>
         <Card className="w-full max-w-4xl max-h-[90vh] overflow-y-auto bg-gray-800 border-gray-700" onClick={(e) => e.stopPropagation()}>
           <CardHeader>
-            <div className="flex justify-between items-center">
-              <div>
-                <CardTitle className="text-white text-xl">Service Request Details</CardTitle>
+            <div className="flex justify-between items-start">
+              <div className="flex flex-col gap-2">
+                <div className="flex flex-col md:flex-row md:items-center gap-4">
+                  <CardTitle className="text-white text-xl">Service Request Details</CardTitle>
+                  
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="outline" size="sm" className="bg-blue-600 hover:bg-blue-700 text-white border-blue-500 gap-2 h-8" disabled={isResending}>
+                        {isResending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                        Resend Notification
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent className="bg-gray-800 border-gray-700 text-white w-56">
+                      <DropdownMenuItem onClick={() => handleResendNotification()} className="hover:bg-gray-700 cursor-pointer">
+                        Latest Status Update
+                      </DropdownMenuItem>
+                      <Separator className="bg-gray-700 my-1" />
+                      {statusOptions.map((option) => (
+                        <DropdownMenuItem 
+                          key={option.value}
+                          onClick={() => handleResendNotification(option.value)}
+                          disabled={!reachedStatuses.has(option.value)}
+                          className="hover:bg-gray-700 cursor-pointer data-[disabled]:opacity-50"
+                        >
+                          {option.label}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
                 <CardDescription className="text-gray-400">RMA Code: {service.rmaCode}</CardDescription>
               </div>
               <Button variant="ghost" size="sm" onClick={onClose} className="text-white hover:bg-gray-700"><X className="h-4 w-4" /></Button>
@@ -337,30 +390,25 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                   const approval = service.digitalApproval;
                   const isApprovedEvent = isTerminal && approval && new Date(approval.approvedAt).getTime() === new Date(update.updatedAt).getTime();
 
-                  // --- FIX: DETECT SPREAD STRINGS AND RECONSTRUCT THEM ---
                   let displayDetails = update.details;
                   if (typeof update.details === 'object' && update.details !== null) {
                     const keys = Object.keys(update.details);
-                    // Check if keys are mostly numeric (0, 1, 2...)
                     const numericKeys = keys.filter(k => !isNaN(Number(k)));
 
-                    if (numericKeys.length > 5) { // Threshold to determine if it's likely a spread string
+                    if (numericKeys.length > 5) {
                       const reconstructedMessage = numericKeys
                         .sort((a, b) => Number(a) - Number(b))
                         .map(k => update.details[k])
                         .join('');
 
-                      // Create a cleaner display object only for rendering
                       displayDetails = {
-                        ...update.details, // Keep original valid keys like 'item', 'from'
-                        reconstructedNote: reconstructedMessage // Add the fixed message
+                        ...update.details,
+                        reconstructedNote: reconstructedMessage
                       };
 
-                      // Remove the garbage numeric keys for display
                       numericKeys.forEach(k => delete displayDetails[k]);
                     }
                   }
-                  // -------------------------------------------------------
 
                   return (
                     <div key={update.id || index} className="flex items-start gap-4">
@@ -389,15 +437,12 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                           </div>
                         ) : (
                           <div className="text-xs text-gray-400 mt-2 space-y-1">
-                            {/* --- UPDATED DISPLAY LOGIC --- */}
                             {typeof displayDetails === 'string' ? (
                               <p><strong className="text-gray-300">Note: </strong> {displayDetails}</p>
                             ) : (
-                              // Object
                               Object.entries(displayDetails).map(([key, value]) => {
                                 if (['from', 'to', 'approvalOtp', 'changes'].includes(key)) return null;
 
-                                // --- LINK RENDERER ---
                                 if (key === 'challanUrl') {
                                   return (
                                     <p key={key} className="flex items-center gap-2 mt-1">
@@ -413,7 +458,6 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                                     </p>
                                   );
                                 }
-                                // ---------------------
 
                                 if (key === 'reconstructedNote') return <p key={key}><strong className="text-gray-300">Details: </strong> {String(value)}</p>;
                                 if (key === 'notes') return <p key={key}><strong className="text-gray-300">Note: </strong> {String(value)}</p>;

@@ -13,7 +13,6 @@ import { Combobox } from "@/components/ui/combobox";
 import { Separator } from "@/components/ui/separator";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-// REMOVED: InputOTP imports
 
 // --- ServiceStatus Type ---
 type ServiceStatus =
@@ -72,8 +71,6 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
     const [isLoadingStock, setIsLoadingStock] = useState(false);
     const [selectedStockId, setSelectedStockId] = useState<string>("");
 
-    // REMOVED: approvalOtp, otpSent, sendingOtp states
-
     useEffect(() => {
         const setupForm = async () => {
             setInitialLoading(true);
@@ -84,12 +81,14 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
             if (isReplacementStatus) {
                 setIsLoadingStock(true);
                 try {
-                    const res = await fetch(`/api/firm-admin/replacement-stock?status=available&productId=${productId}`);
+                    // CHANGED: Removed &productId=${productId} to fetch ALL available stock
+                    const res = await fetch(`/api/firm-admin/replacement-stock?status=available`);
                     if (res.ok) {
                         const stockData: any[] = await res.json();
+                        // CHANGED: Added productName to the label for better clarity since we now show all products
                         const stockOptions = stockData.map(s => ({
                             value: s.id,
-                            label: `${s.serialNumber} (Added: ${new Date(s.addedAt).toLocaleDateString()})`,
+                            label: `${s.productName} - ${s.serialNumber}`,
                             serial: s.serialNumber
                         }));
                         setAvailableStock(stockOptions);
@@ -146,7 +145,7 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
         };
         document.addEventListener('keydown', handleKeyDown);
         return () => document.removeEventListener('keydown', handleKeyDown);
-    }, [companyId, newStatus, onClose, serviceId, toast, productId]);
+    }, [companyId, newStatus, onClose, serviceId, toast]);
 
     const totalAmount = useMemo(() => {
         const partsTotal = parts.reduce((sum, part) => sum + (Number(part.cost) || 0), 0);
@@ -191,14 +190,10 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
     };
     const removeCustomField = (index: number) => setCustomFields(customFields.filter((_, i) => i !== index));
 
-    // REMOVED: handleSendOtp function
-
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
 
         let finalDetails: Record<string, any> = { ...details };
-
-        // REMOVED: OTP Validation logic here
 
         if (newStatus === 'closed') {
             finalDetails.handoverNotes = handoverNotes;
@@ -248,7 +243,6 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
         });
 
         // Pass the data back to the parent modal
-        // The parent modal will handle sending OTP if needed for this status
         onSubmit(finalDetails);
         onClose();
     };
@@ -280,7 +274,7 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
                             </Select>
                         </div>
                     ) : (
-                        !isLoadingStock && <p className="text-xs text-yellow-400">No available replacement stock found for this specific product.</p>
+                        !isLoadingStock && <p className="text-xs text-yellow-400">No available replacement stock found.</p>
                     )
                 ) : (
                     <div className="space-y-2">
@@ -291,8 +285,6 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
             </div>
         );
     };
-
-    // REMOVED: renderApprovalUI function
 
     const renderFormContent = () => {
         if (initialLoading) {
@@ -357,15 +349,12 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
                                 {renderReplacementUI()}
                             </>
                         )}
-                        
-                        {/* REMOVED: renderApprovalUI() call */}
                     </div>
                 );
             case 'same_day_replacement':
                 return (
                     <div className="space-y-4">
                         {renderReplacementUI()}
-                        {/* REMOVED: renderApprovalUI() call */}
                     </div>
                 );
             case 'rejected_for_service':

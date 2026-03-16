@@ -119,7 +119,6 @@ export async function createServiceRequest(
             console.log(`WhatsApp disabled for firm ${firmId}. Skipping rma_generation notification.`);
         }
         else if (contactDetails.phone && rmaSlipUrl) {
-            // Using Header Component for Document
             await sendWhatsAppMessage({
                 recipient_mobile_number: contactDetails.phone,
                 messages: [{
@@ -128,7 +127,6 @@ export async function createServiceRequest(
                         name: "rma_generation",
                         language: "en",
                         components: [
-                            // 1. HEADER COMPONENT (The PDF)
                             {
                                 type: "header",
                                 parameters: [
@@ -141,7 +139,6 @@ export async function createServiceRequest(
                                     }
                                 ]
                             },
-                            // 2. BODY COMPONENT (The Text Variables)
                             {
                                 type: "body",
                                 parameters: [
@@ -189,7 +186,7 @@ export async function updateServiceRequestItemStatus(
     newStatus: ServiceStatus,
     details: Record<string, any>,
     otp?: string,
-    notifyCustomer: boolean = true // <-- NEW PARAMETER
+    notifyCustomer: boolean = true
 ) {
     const { db } = await connectToDatabase();
     const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
@@ -275,7 +272,6 @@ export async function updateServiceRequestItemStatus(
             const challanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, { ...existingRequest, status: newStatus, statusUpdates: [...existingRequest.statusUpdates, newLogEntry] }, userDetails.name, allTerminalItems);
             updateOperation.$set.finalChallanUrl = challanUrl;
 
-            // Only send if notifications are enabled for this operation
             if (notifyCustomer && firmDetails.enableWhatsApp && challanUrl && contactDetails.phone) {
                 try {
                     await sendWhatsAppMessage({
@@ -316,7 +312,6 @@ export async function updateServiceRequestItemStatus(
             }
         }
     } else {
-        // Only send if notifications are enabled for this operation
         if (notifyCustomer && firmDetails.enableWhatsApp && contactDetails && contactDetails.phone) {
             const productForItem = updatedServicedProducts.find(p => p.items.some(i => i.serialNumber === serialNumber));
 
@@ -362,7 +357,7 @@ export async function batchUpdateServiceRequestItemStatus(
     userId: string,
     updates: { serialNumber: string, newStatus: ServiceStatus, details: Record<string, any> }[],
     otp?: string,
-    notifyCustomer: boolean = true // <-- NEW PARAMETER
+    notifyCustomer: boolean = true
 ) {
     const { db } = await connectToDatabase();
     const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
@@ -458,7 +453,6 @@ export async function batchUpdateServiceRequestItemStatus(
             const challanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, { ...existingRequest, servicedProducts: updatedServicedProducts, statusUpdates: [...existingRequest.statusUpdates, ...newLogEntries] }, userDetails.name, allTerminalItems);
             updateOperation.$set.finalChallanUrl = challanUrl;
 
-            // Only send if notifications are enabled
             if (notifyCustomer && firmDetails.enableWhatsApp && challanUrl && contactDetails.phone) {
                 try {
                     await sendWhatsAppMessage({
@@ -500,7 +494,6 @@ export async function batchUpdateServiceRequestItemStatus(
         }
     }
 
-    // Only send if notifications are enabled
     if (notifyCustomer && !anyTerminal && firmDetails.enableWhatsApp && contactDetails && contactDetails.phone) {
         const statusTexts = updates.map(update => {
             const { serialNumber, newStatus } = update;
@@ -564,23 +557,20 @@ export async function generateAndSendOtp(
     if (!contact) throw new Error("Contact not found.");
     if (!contact.phone) throw new Error("This contact does not have a phone number to send an OTP to.");
 
-    // Generate 6-digit OTP
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    const expiry = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes expiry
+    const expiry = new Date(Date.now() + 5 * 60 * 1000); 
 
     const pendingOtp: PendingOtp = {
         code: otp,
         expiry,
-        serialNumbers: serialNumbers.slice().sort() // Store sorted serials for consistent matching
+        serialNumbers: serialNumbers.slice().sort()
     };
 
-    // Save the pending OTP to the service request
     await serviceRequestCollection.updateOne(
         { _id: new ObjectId(serviceId) },
         { $set: { pendingOtp: pendingOtp } }
     );
 
-    // Send the OTP via WhatsApp
     try {
         await sendWhatsAppMessage({
             recipient_mobile_number: contact.phone,
@@ -896,7 +886,6 @@ export async function updateServiceRequestInfo(
 
     if (firmDetails?.enableWhatsApp && contactDetails.phone && newRmaSlipUrl) {
         try {
-            // UPDATED: Use Header Component for Info Update RMA
             await sendWhatsAppMessage({
                 recipient_mobile_number: contactDetails.phone,
                 messages: [{
@@ -1098,7 +1087,8 @@ export async function getDeletedServiceRequestsByFirm(firmId: string) {
 export async function resendWhatsAppNotification(
     serviceId: string,
     firmId: string,
-    userId: string
+    userId: string,
+    targetStatus?: string
 ): Promise<boolean> {
     const { db } = await connectToDatabase();
     const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
@@ -1126,17 +1116,27 @@ export async function resendWhatsAppNotification(
         throw new Error("Requester does not have a phone number.");
     }
 
-    const lastUpdateTime = existingRequest.updatedAt;
-    const lastUpdates = existingRequest.statusUpdates.filter(
-        upd => upd.updatedAt.getTime() === lastUpdateTime.getTime()
-    );
+    const sortedUpdates = [...existingRequest.statusUpdates].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+    let lastUpdates = [];
 
-    if (lastUpdates.length === 0) {
-        const sortedUpdates = [...existingRequest.statusUpdates].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-        if (sortedUpdates.length > 0) {
-            lastUpdates.push(sortedUpdates[0]);
-        } else {
-            throw new Error("No status updates found for this request.");
+    if (targetStatus) {
+        const specificUpdate = sortedUpdates.find(u => u.status === targetStatus);
+        if (!specificUpdate) {
+            throw new Error(`Status '${targetStatus}' has not been reached for this request.`);
+        }
+        lastUpdates = sortedUpdates.filter(u => u.updatedAt.getTime() === specificUpdate.updatedAt.getTime());
+    } else {
+        const lastUpdateTime = existingRequest.updatedAt;
+        lastUpdates = existingRequest.statusUpdates.filter(
+            upd => upd.updatedAt.getTime() === lastUpdateTime.getTime()
+        );
+
+        if (lastUpdates.length === 0) {
+            if (sortedUpdates.length > 0) {
+                lastUpdates.push(sortedUpdates[0]);
+            } else {
+                throw new Error("No status updates found for this request.");
+            }
         }
     }
 
@@ -1186,7 +1186,6 @@ export async function resendWhatsAppNotification(
             }
 
         } else if (firstOfLastUpdates.status === 'in_for_service' && existingRequest.rmaSlipUrl) {
-            // UPDATED: Use Header Component for RMA Resend
             await sendWhatsAppMessage({
                 recipient_mobile_number: contactDetails.phone,
                 messages: [{
@@ -1221,7 +1220,6 @@ export async function resendWhatsAppNotification(
             });
 
         } else if (firstOfLastUpdates.status === 'informationUpdated' && existingRequest.rmaSlipUrl) {
-            // UPDATED: Use Header Component for Info Update Resend
             await sendWhatsAppMessage({
                 recipient_mobile_number: contactDetails.phone,
                 messages: [{
@@ -1255,7 +1253,6 @@ export async function resendWhatsAppNotification(
             });
 
         } else if (OTP_TERMINAL_STATUSES.includes(firstOfLastUpdates.status as ServiceStatus) && existingRequest.finalChallanUrl) {
-            // UPDATED: Use Header Component for Delivery Resend
             await sendWhatsAppMessage({
                 recipient_mobile_number: contactDetails.phone,
                 messages: [{

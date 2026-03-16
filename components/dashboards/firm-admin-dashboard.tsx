@@ -144,7 +144,6 @@ export function FirmAdminDashboard() {
   const [contactSearchTerm, setContactSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
 
-  const [resendingMessageId, setResendingMessageId] = useState<string | null>(null);
   const [showCreateEmployee, setShowCreateEmployee] = useState(false);
   const [showCreateEngineer, setShowCreateEngineer] = useState(false); // NEW
   const [showCreateProduct, setShowCreateProduct] = useState(false);
@@ -261,19 +260,7 @@ export function FirmAdminDashboard() {
       } catch (e) { console.error(e); }
   }
 
-  const handleResendMessage = async (serviceId: string, rmaCode: string) => {
-    setResendingMessageId(serviceId);
-    try {
-      const response = await fetch(`/api/employee/service-requests/${serviceId}/resend-notification`, { method: 'POST' });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || `Failed to resend notification for RMA ${rmaCode}.`);
-      toast({ title: "Success", description: `WhatsApp notification for RMA ${rmaCode} has been queued for resending.` });
-    } catch (error: any) {
-      toast({ title: "Error Resending Message", description: error.message, variant: "destructive" });
-    } finally {
-      setResendingMessageId(null);
-    }
-  };
+  
 
   const handleExportXlsx = () => {
     const dataToExport = filteredRequests.length > 0 ? filteredRequests : serviceRequests;
@@ -450,9 +437,6 @@ export function FirmAdminDashboard() {
                           <TableCell className="py-2 px-4">
                             <div className="flex items-center justify-end space-x-2">
                               <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => handlePrintClick(req)} disabled={!req.rmaSlipUrl && !req.finalChallanUrl}><Printer className="h-4 w-4" /></Button>
-                              <Button size="sm" variant="outline" className="border-blue-600 text-blue-400 hover:bg-blue-600/20" onClick={() => handleResendMessage(req.id, req.rmaCode)} disabled={resendingMessageId === req.id || !req.requesterInfo?.phone} title={!req.requesterInfo?.phone ? "No phone number for requester" : "Resend Latest WhatsApp Notification"}>
-                                {resendingMessageId === req.id ? <RefreshCw className="h-4 w-4 animate-spin" /> : <MessageSquare className="h-4 w-4" />}
-                              </Button>
                               <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setViewingService(req)}><Eye className="h-4 w-4" /></Button>
                               <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setEditingService(req)} disabled={isLocked} title={isLocked ? "Digitally approved, cannot be edited" : "Edit Request"}><Edit className="h-4 w-4" /></Button>
                               <Button size="sm" variant="destructive" onClick={() => setRequestToDelete(req)}><Trash2 className="h-4 w-4" /></Button>

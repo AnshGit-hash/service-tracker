@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Edit, Search, Eye, Printer, X, Trash2, ShieldAlert, MessageSquare, RefreshCw, Phone, Mail, Settings, Users }
+import { Plus, LogOut, Edit, Search, Eye, Printer, X, Trash2, ShieldAlert, RefreshCw, Phone, Mail, Settings, Users, Download }
   from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -18,6 +18,7 @@ import { EditCompanyModal } from "@/components/modals/edit-company-modal"
 import { EditServiceRequestModal } from "@/components/modals/edit-service-request-modal"
 import { ServiceDetailsModal } from "@/components/modals/service-details-modal"
 import { Badge } from "@/components/ui/badge"
+import * as XLSX from "xlsx";
 import { StatusGroupModal } from "../modals/status-group-modal"
 import { useToast } from "@/hooks/use-toast"
 import { StockView } from "@/components/stock-view";
@@ -110,7 +111,6 @@ export function EmployeeDashboard() {
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>([]);
   const [onSiteRequests, setOnSiteRequests] = useState<any[]>([]); // NEW
-  const [resendingMessageId, setResendingMessageId] = useState<string | null>(null);
   const [requestSearchTerm, setRequestSearchTerm] = useState("");
   const [productSearchTerm, setProductSearchTerm] = useState("");
   const [companySearchTerm, setCompanySearchTerm] = useState("");
@@ -151,6 +151,17 @@ export function EmployeeDashboard() {
       fetchFirmDetails();
     }
   }, [user, refreshKey]);
+
+  const handleExportXlsx = () => {
+      const dataToExport = filteredRequests.length > 0 ? filteredRequests : serviceRequests;
+      const rows = dataToExport.flatMap(req => req.servicedProducts.flatMap(p => p.items.map(item => ({ "RMA Code": req.rmaCode, "Current Status": req.status, "Requester Name": req.requesterInfo.name, "Requester Phone": req.requesterInfo.phone, "Product Name": p.productName, "Model": p.modelNo || p.model, "Serial Number": item.serialNumber, "Purchase Date": new Date(item.purchaseDate).toLocaleDateString(), "In Warranty": item.inWarranty ? "Yes" : "No", "Problem Description": item.problemDescription, "Status History": req.statusUpdates.map(u => `${new Date(u.updatedAt).toLocaleString()}: ${u.status} by ${u.updatedBy}`).join("\n"), "Created Date": new Date(req.createdAt).toLocaleString(), "Last Updated": new Date(req.updatedAt).toLocaleString() }))));
+      const headers = ["RMA Code", "Current Status", "Requester Name", "Requester Phone", "Product Name", "Model", "Serial Number", "Purchase Date", "In Warranty", "Problem Description", "Status History", "Created Date", "Last Updated"];
+      const worksheet = XLSX.utils.json_to_sheet(rows, { header: headers });
+      worksheet['!cols'] = [{ wch: 15 }, { wch: 20 }, { wch: 25 }, { wch: 15 }, { wch: 30 }, { wch: 20 }, { wch: 25 }, { wch: 15 }, { wch: 12 }, { wch: 40 }, { wch: 50 }, { wch: 20 }, { wch: 20 }];
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, "Service Requests");
+      XLSX.writeFile(workbook, `service_requests_export_${new Date().toISOString().split('T')[0]}.xlsx`);
+    };
 
   const filteredRequests = useMemo(() => {
     let filtered = serviceRequests;
@@ -225,30 +236,7 @@ export function EmployeeDashboard() {
     setShowStatusGroup(true);
   };
 
-  const handleResendMessage = async (serviceId: string, rmaCode: string) => {
-    setResendingMessageId(serviceId);
-    try {
-      const response = await fetch(`/api/employee/service-requests/${serviceId}/resend-notification`, {
-        method: 'POST',
-      });
-      const result = await response.json();
-      if (!response.ok) {
-        throw new Error(result.error || `Failed to resend notification for RMA ${rmaCode}.`);
-      }
-      toast({
-        title: "Success",
-        description: `WhatsApp notification for RMA ${rmaCode} has been queued for resending.`,
-      });
-    } catch (error: any) {
-      toast({
-        title: "Error Resending Message",
-        description: error.message,
-        variant: "destructive",
-      });
-    } finally {
-      setResendingMessageId(null);
-    }
-  };
+  
 
   const handlePrintClick = (request: ServiceRequest) => {
     const hasSlip = !!request.rmaSlipUrl;
@@ -375,6 +363,7 @@ export function EmployeeDashboard() {
                     {Object.entries(statusLabels).map(([status, label]) => (<SelectItem key={status} value={status}>{label}</SelectItem>))}
                   </SelectContent>
                 </Select>
+                <Button onClick={handleExportXlsx} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent" disabled={filteredRequests.length === 0}><Download className="h-4 w-4 mr-2" />Export</Button>
                 <Button onClick={() => setShowCreateRequest(true)} className="bg-red-600 hover:bg-red-700" disabled={isRequestLimitReached}><Plus className="h-4 w-4 mr-2" />New Request</Button>
               </div>
             </div>
@@ -404,19 +393,6 @@ export function EmployeeDashboard() {
                           <TableCell className="px-2 py-2 text-gray-300">{new Date(req.createdAt).toLocaleDateString()}</TableCell>
                           <TableCell className="px-2 py-2 text-gray-300">{new Date(req.updatedAt).toLocaleDateString()}</TableCell>
                           <TableCell className="px-2 py-2 text-right space-x-1">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="border-blue-600 text-blue-400 hover:bg-blue-600/20"
-                              onClick={() => handleResendMessage(req.id, req.rmaCode)}
-                              disabled={resendingMessageId === req.id || !req.requesterInfo?.phone}
-                              title={!req.requesterInfo?.phone ? "No phone number for requester" : "Resend Latest WhatsApp Notification"}
-                            >
-                              {resendingMessageId === req.id
-                                ? <RefreshCw className="h-4 w-4 animate-spin" />
-                                : <MessageSquare className="h-4 w-4" />
-                              }
-                            </Button>
                             <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => handlePrintClick(req)} disabled={!req.rmaSlipUrl && !req.finalChallanUrl}><Printer className="h-4 w-4" /></Button>
                             <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setViewingService(req)}><Eye className="h-4 w-4" /></Button>
                             <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setEditingService(req)} disabled={isLocked} title={isLocked ? "Digitally approved, cannot be edited" : "Edit Request"}><Edit className="h-4 w-4" /></Button>
