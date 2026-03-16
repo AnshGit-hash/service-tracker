@@ -21,6 +21,7 @@ export interface ServicedItem {
     serviceCharge: number;
     status: ServiceStatus; // New status field for each item
     acceptedByServiceCenterId?: ObjectId;
+    closedAt?: Date | null;
 }
 
 // Represents a group of identical products being serviced

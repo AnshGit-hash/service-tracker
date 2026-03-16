@@ -395,10 +395,26 @@ export const generateDeliveryChallan = async (db: any, firmDetails: any, contact
     const tableBody = [];
     let totalCharge = 0;
 
+    // Replace the Resolution Details table building loop with this updated loop:
+    
     for (const serial of itemsToInclude ?? []) {
         const updatesForItem = serviceRequest.statusUpdates.filter((upd: any) => upd.details.item === serial);
         updatesForItem.sort((a: any, b: any) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
         const lastUpdate = updatesForItem[0];
+
+        // --- NEW: Find the specific item's closing date ---
+        let closedDateStr = 'Date Unavailable';
+        for (const p of serviceRequest.servicedProducts) {
+            const item = p.items.find((i: any) => i.serialNumber === serial);
+            if (item && item.closedAt) {
+                closedDateStr = new Date(item.closedAt).toLocaleDateString();
+                break;
+            } else if (item) {
+                 // Fallback to update date if it was closed before this feature
+                 closedDateStr = lastUpdate ? new Date(lastUpdate.updatedAt).toLocaleDateString() : new Date().toLocaleDateString();
+                 break;
+            }
+        }
 
         if (lastUpdate) {
             let detailsText = '';
@@ -421,9 +437,12 @@ export const generateDeliveryChallan = async (db: any, firmDetails: any, contact
             if (details.totalAmount) {
                 totalCharge += Number(details.totalAmount);
             }
-            tableBody.push([serial, detailsText.trim() || 'Status updated without details.']);
+            
+            // Format the left column to show Serial No and Date Closed
+            const leftColText = `SN: ${serial}\nClosed: ${closedDateStr}`;
+            tableBody.push([leftColText, detailsText.trim() || 'Status updated without details.']);
         } else {
-            tableBody.push([serial, 'Details not available.']);
+            tableBody.push([`SN: ${serial}\nClosed: ${closedDateStr}`, 'Details not available.']);
         }
     }
 
@@ -432,7 +451,8 @@ export const generateDeliveryChallan = async (db: any, firmDetails: any, contact
         finalY += 5;
         autoTable(doc, {
             startY: finalY,
-            head: [['Serial Number', 'Details']],
+            // Changed header to be more descriptive
+            head: [['Item & Date', 'Resolution Details']], 
             body: tableBody,
             theme: 'grid',
             headStyles: { fillColor: [85, 85, 85], textColor: [255, 255, 255] },

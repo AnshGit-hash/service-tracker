@@ -220,11 +220,17 @@ export async function updateServiceRequestItemStatus(
     }
 
     let itemUpdated = false;
+    const updateTime = new Date();
     const updatedServicedProducts = existingRequest.servicedProducts.map(product => {
         const updatedItems = product.items.map(item => {
             if (item.serialNumber === serialNumber) {
                 itemUpdated = true;
-                return { ...item, status: newStatus };
+               const updatedItem = { ...item, status: newStatus };
+                // --- NEW LOGIC: Stamp closedAt if terminal ---
+                if (OTP_TERMINAL_STATUSES.includes(newStatus)) {
+                    updatedItem.closedAt = updateTime;
+                }
+                return updatedItem;
             }
             return item;
         });
@@ -234,7 +240,6 @@ export async function updateServiceRequestItemStatus(
     if (!itemUpdated) throw new Error("Item with the specified serial number not found in this service request.");
 
     const overallStatus = calculateOverallStatus(updatedServicedProducts);
-    const updateTime = new Date();
 
     const newLogEntry: StatusUpdate = {
         _id: new ObjectId(),
@@ -415,7 +420,13 @@ export async function batchUpdateServiceRequestItemStatus(
                         updatedByUserId: new ObjectId(userId),
                         details: { ...details, item: serialNumber, from: fromStatus, to: newStatus },
                     });
-                    return { ...item, status: newStatus };
+                    
+                    const updatedItem = { ...item, status: newStatus };
+                    // --- NEW LOGIC: Stamp closedAt if terminal ---
+                    if (OTP_TERMINAL_STATUSES.includes(newStatus)) {
+                        updatedItem.closedAt = updateTime;
+                    }
+                    return updatedItem;
                 }
                 return item;
             });
@@ -765,6 +776,7 @@ const buildFullServiceRequestPipeline = (matchStage: Record<string, any>) => [
                                     inWarranty: '$$i.inWarranty',
                                     serviceCharge: '$$i.serviceCharge',
                                     status: '$$i.status',
+                                    closedAt: '$$i.closedAt',
                                     serviceCenterStatus: {
                                         $let: {
                                             vars: {

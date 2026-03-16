@@ -38,6 +38,7 @@ export interface ServicedItem {
     serviceCharge: number;
     status: ServiceStatus;
     serviceCenterStatus?: string;
+    closedAt?: Date | null;
 }
 
 export interface ServicedProduct {
