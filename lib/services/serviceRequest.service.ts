@@ -1152,7 +1152,11 @@ export async function resendWhatsAppNotification(
         }
     }
 
+   // Inside resendWhatsAppNotification, replace from here:
     const firstOfLastUpdates = lastUpdates[0];
+    
+    // --- NEW: Check if ANY of the updates being resent is a terminal status ---
+    const anyTerminal = lastUpdates.some(upd => OTP_TERMINAL_STATUSES.includes(upd.status as ServiceStatus));
 
     try {
         const isBatchItemUpdate = lastUpdates.length > 1 &&
@@ -1160,7 +1164,111 @@ export async function resendWhatsAppNotification(
                 upd.status !== 'in_for_service' &&
                 upd.status !== 'informationUpdated');
 
-        if (isBatchItemUpdate) {
+        // 1. Check for Initial RMA
+        if (firstOfLastUpdates.status === 'in_for_service' && existingRequest.rmaSlipUrl) {
+            await sendWhatsAppMessage({
+                recipient_mobile_number: contactDetails.phone,
+                messages: [{
+                    kind: "template",
+                    template: {
+                        name: "rma_generation",
+                        language: "en",
+                        components: [
+                            {
+                                type: "header",
+                                parameters: [
+                                    {
+                                        type: "document",
+                                        document: {
+                                            link: existingRequest.rmaSlipUrl,
+                                            filename: `RMA_${existingRequest.rmaCode}.pdf`
+                                        }
+                                    }
+                                ]
+                            },
+                            {
+                                type: "body",
+                                parameters: [
+                                    { type: "text", text: contactDetails.name },
+                                    { type: "text", text: firmDetails.name },
+                                    { type: "text", text: existingRequest.rmaCode }
+                                ]
+                            }
+                        ]
+                    }
+                }]
+            });
+
+        // 2. Check for Info Update
+        } else if (firstOfLastUpdates.status === 'informationUpdated' && existingRequest.rmaSlipUrl) {
+            await sendWhatsAppMessage({
+                recipient_mobile_number: contactDetails.phone,
+                messages: [{
+                    kind: "template",
+                    template: {
+                        name: "service_request_info_update_rma",
+                        language: "en",
+                        components: [
+                            {
+                                type: "header",
+                                parameters: [
+                                    {
+                                        type: "document",
+                                        document: {
+                                            link: existingRequest.rmaSlipUrl,
+                                            filename: `RMA_${existingRequest.rmaCode}.pdf`
+                                        }
+                                    }
+                                ]
+                            },
+                            {
+                                type: "body",
+                                parameters: [
+                                    { type: "text", text: contactDetails.name },
+                                    { type: "text", text: existingRequest.rmaCode }
+                                ]
+                            }
+                        ]
+                    }
+                }]
+            });
+
+        // 3. --- MOVED UP --- Check for Terminal Statuses (Delivery Challan)
+        } else if (anyTerminal && existingRequest.finalChallanUrl) {
+            await sendWhatsAppMessage({
+                recipient_mobile_number: contactDetails.phone,
+                messages: [{
+                    kind: "template",
+                    template: {
+                        name: "delivery",
+                        language: "en",
+                        components: [
+                            {
+                                type: "header",
+                                parameters: [
+                                    {
+                                        type: "document",
+                                        document: {
+                                            link: existingRequest.finalChallanUrl,
+                                            filename: `Delivery_Challan_${existingRequest.rmaCode}.pdf`
+                                        }
+                                    }
+                                ]
+                            },
+                            {
+                                type: "body",
+                                parameters: [
+                                    { type: "text", text: contactDetails.name },
+                                    { type: "text", text: existingRequest.rmaCode }
+                                ]
+                            }
+                        ]
+                    }
+                }]
+            });
+
+        // 4. Batch Status Update (Non-Terminal)
+        } else if (isBatchItemUpdate) {
             const statusTexts = lastUpdates.map(update => {
                 const serialNumber = update.details.item;
                 const productForItem = existingRequest.servicedProducts.find(p => p.items.some(i => i.serialNumber === serialNumber));
@@ -1197,106 +1305,7 @@ export async function resendWhatsAppNotification(
                 throw new Error("Could not construct batch item update message details.");
             }
 
-        } else if (firstOfLastUpdates.status === 'in_for_service' && existingRequest.rmaSlipUrl) {
-            await sendWhatsAppMessage({
-                recipient_mobile_number: contactDetails.phone,
-                messages: [{
-                    kind: "template",
-                    template: {
-                        name: "rma_generation",
-                        language: "en",
-                        components: [
-                            {
-                                type: "header",
-                                parameters: [
-                                    {
-                                        type: "document",
-                                        document: {
-                                            link: existingRequest.rmaSlipUrl,
-                                            filename: `RMA_${existingRequest.rmaCode}.pdf`
-                                        }
-                                    }
-                                ]
-                            },
-                            {
-                                type: "body",
-                                parameters: [
-                                    { type: "text", text: contactDetails.name },
-                                    { type: "text", text: firmDetails.name },
-                                    { type: "text", text: existingRequest.rmaCode }
-                                ]
-                            }
-                        ]
-                    }
-                }]
-            });
-
-        } else if (firstOfLastUpdates.status === 'informationUpdated' && existingRequest.rmaSlipUrl) {
-            await sendWhatsAppMessage({
-                recipient_mobile_number: contactDetails.phone,
-                messages: [{
-                    kind: "template",
-                    template: {
-                        name: "service_request_info_update_rma",
-                        language: "en",
-                        components: [
-                            {
-                                type: "header",
-                                parameters: [
-                                    {
-                                        type: "document",
-                                        document: {
-                                            link: existingRequest.rmaSlipUrl,
-                                            filename: `RMA_${existingRequest.rmaCode}.pdf`
-                                        }
-                                    }
-                                ]
-                            },
-                            {
-                                type: "body",
-                                parameters: [
-                                    { type: "text", text: contactDetails.name },
-                                    { type: "text", text: existingRequest.rmaCode }
-                                ]
-                            }
-                        ]
-                    }
-                }]
-            });
-
-        } else if (OTP_TERMINAL_STATUSES.includes(firstOfLastUpdates.status as ServiceStatus) && existingRequest.finalChallanUrl) {
-            await sendWhatsAppMessage({
-                recipient_mobile_number: contactDetails.phone,
-                messages: [{
-                    kind: "template",
-                    template: {
-                        name: "delivery",
-                        language: "en",
-                        components: [
-                            {
-                                type: "header",
-                                parameters: [
-                                    {
-                                        type: "document",
-                                        document: {
-                                            link: existingRequest.finalChallanUrl,
-                                            filename: `Delivery_Challan_${existingRequest.rmaCode}.pdf`
-                                        }
-                                    }
-                                ]
-                            },
-                            {
-                                type: "body",
-                                parameters: [
-                                    { type: "text", text: contactDetails.name },
-                                    { type: "text", text: existingRequest.rmaCode }
-                                ]
-                            }
-                        ]
-                    }
-                }]
-            });
-
+        // 5. Single Status Update (Non-Terminal)
         } else if (firstOfLastUpdates.details.item && firstOfLastUpdates.status !== 'in_for_service' && firstOfLastUpdates.status !== 'informationUpdated') {
             const serialNumber = firstOfLastUpdates.details.item;
             const productForItem = existingRequest.servicedProducts.find(p => p.items.some(i => i.serialNumber === serialNumber));
