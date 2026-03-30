@@ -76,49 +76,49 @@ export function CreateOnSiteRequestModal({ onClose, onSubmit }: CreateOnSiteRequ
 
     return (
         <Dialog open={true} onOpenChange={onClose}>
-            <DialogContent className="sm:max-w-[500px] bg-white text-gray-900 dark:bg-gray-900 dark:text-white">
+            <DialogContent className="sm:max-w-[560px] bg-gray-900 text-white border-gray-800 shadow-2xl">
                 <DialogHeader>
-                    <DialogTitle>Create On-Site Request</DialogTitle>
-                    <DialogDescription>
+                    <DialogTitle className="text-xl text-white">Create On-Site Request</DialogTitle>
+                    <DialogDescription className="text-gray-400">
                         Log a new field service visit. The customer will receive a WhatsApp confirmation.
                     </DialogDescription>
                 </DialogHeader>
                 
                 <form onSubmit={handleSubmit} className="grid gap-4 py-4">
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div className="grid gap-2">
-                            <Label htmlFor="customerName">Customer Name <span className="text-red-500">*</span></Label>
-                            <Input id="customerName" name="customerName" value={formData.customerName} onChange={handleChange} placeholder="John Doe" required />
+                            <Label htmlFor="customerName" className="text-gray-300">Customer Name <span className="text-red-500">*</span></Label>
+                            <Input id="customerName" name="customerName" value={formData.customerName} onChange={handleChange} placeholder="John Doe" className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500" required />
                         </div>
                         <div className="grid gap-2">
-                            <Label htmlFor="customerPhone">Phone Number <span className="text-red-500">*</span></Label>
-                            <Input id="customerPhone" name="customerPhone" value={formData.customerPhone} onChange={handleChange} placeholder="9876543210" required />
+                            <Label htmlFor="customerPhone" className="text-gray-300">Phone Number <span className="text-red-500">*</span></Label>
+                            <Input id="customerPhone" name="customerPhone" value={formData.customerPhone} onChange={handleChange} placeholder="9876543210" className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500" required />
                         </div>
                     </div>
                     
                     <div className="grid gap-2">
-                        <Label htmlFor="customerAddress">Site Address <span className="text-red-500">*</span></Label>
-                        <Textarea id="customerAddress" name="customerAddress" value={formData.customerAddress} onChange={handleChange} placeholder="Complete physical address..." required />
+                        <Label htmlFor="customerAddress" className="text-gray-300">Site Address <span className="text-red-500">*</span></Label>
+                        <Textarea id="customerAddress" name="customerAddress" value={formData.customerAddress} onChange={handleChange} placeholder="Complete physical address..." className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500 min-h-[88px]" required />
                     </div>
 
-                    <div className="grid grid-cols-2 gap-4 border-t pt-4 mt-2 border-gray-200 dark:border-gray-800">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 border-t pt-4 mt-2 border-gray-800">
                         <div className="grid gap-2">
-                            <Label htmlFor="productName">Product/System <span className="text-red-500">*</span></Label>
-                            <Input id="productName" name="productName" value={formData.productName} onChange={handleChange} placeholder="e.g. 8-Ch NVR System" required />
+                            <Label htmlFor="productName" className="text-gray-300">Product/System <span className="text-red-500">*</span></Label>
+                            <Input id="productName" name="productName" value={formData.productName} onChange={handleChange} placeholder="e.g. 8-Ch NVR System" className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500" required />
                         </div>
                         <div className="grid gap-2">
-                            <Label htmlFor="productModel">Model (Optional)</Label>
-                            <Input id="productModel" name="productModel" value={formData.productModel} onChange={handleChange} placeholder="Model Number" />
+                            <Label htmlFor="productModel" className="text-gray-300">Model (Optional)</Label>
+                            <Input id="productModel" name="productModel" value={formData.productModel} onChange={handleChange} placeholder="Model Number" className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500" />
                         </div>
                     </div>
 
                     <div className="grid gap-2">
-                        <Label htmlFor="problemDescription">Reported Issue <span className="text-red-500">*</span></Label>
-                        <Textarea id="problemDescription" name="problemDescription" value={formData.problemDescription} onChange={handleChange} placeholder="Describe the problem reported by the customer..." required />
+                        <Label htmlFor="problemDescription" className="text-gray-300">Reported Issue <span className="text-red-500">*</span></Label>
+                        <Textarea id="problemDescription" name="problemDescription" value={formData.problemDescription} onChange={handleChange} placeholder="Describe the problem reported by the customer..." className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500 min-h-[100px]" required />
                     </div>
 
                     <DialogFooter className="mt-4">
-                        <Button type="button" variant="outline" onClick={onClose} disabled={loading}>Cancel</Button>
+                        <Button type="button" variant="outline" onClick={onClose} disabled={loading} className="border-gray-700 bg-transparent text-white hover:bg-gray-800">Cancel</Button>
                         <Button type="submit" disabled={loading} className="bg-blue-600 hover:bg-blue-700 text-white">
                             {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                             Create Request

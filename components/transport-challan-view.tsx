@@ -115,7 +115,7 @@ export function TransportChallanView() {
     };
 
     const handleMarkAsSent = async (challan: any) => {
-        if (!confirm(`This will mark the Challan as SENT.\n\n- Valid items will be updated to "Gone for Service" and customers notified.\n- "Same Day Replacement" items will be ignored.\n\nThis action cannot be undone.`)) return;
+        if (!confirm(`This will mark the Challan as SENT.\n\n- Valid items will be updated to "Gone for Service" in the portal only.\n- Customers will not be notified.\n- "Same Day Replacement" items will be ignored.\n\nThis action cannot be undone.`)) return;
 
         setIsProcessing(true);
         setSendingId(challan._id);

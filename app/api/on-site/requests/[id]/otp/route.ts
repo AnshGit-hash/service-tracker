@@ -5,7 +5,7 @@ import { generateAndSendClosureOtp } from "@/lib/services/onSiteRequest.service"
 export const POST = withAuth(async (request, token, { params }) => {
     try {
         // Trigger the service to generate OTP and send via WhatsApp
-        await generateAndSendClosureOtp(params.id);
+        await generateAndSendClosureOtp(params.id, token);
         
         return NextResponse.json({ 
             success: true, 

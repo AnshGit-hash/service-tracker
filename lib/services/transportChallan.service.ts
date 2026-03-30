@@ -190,7 +190,8 @@ export async function updateTransportChallanStatus(id: string, firmId: string, s
     if (result.matchedCount === 0) throw new Error("Challan not found.");
 
     // 3. LOGIC: If marking as 'sent', automatically update the Service Request Items
-    //    BUT skip notifications for 'same_day_replacement'
+    //    for internal tracking only. Transport challan movements should not
+    //    trigger customer-facing notifications.
     if (status === 'sent') {
         const userId = challan.createdByUserId.toString(); 
 
@@ -203,7 +204,8 @@ export async function updateTransportChallanStatus(id: string, firmId: string, s
                 continue; 
             }
 
-            // For standard items (in_for_service), update status to 'gone_for_service' and NOTIFY
+            // For standard items (in_for_service), update status to 'gone_for_service'
+            // without notifying the customer.
             if (item.startingStatus === 'in_for_service') {
                 try {
                     await updateServiceRequestItemStatus(
@@ -217,7 +219,7 @@ export async function updateTransportChallanStatus(id: string, firmId: string, s
                             challanNumber: challan.challanNumber 
                         },
                         undefined,
-                        true // notifyCustomer: TRUE (Send WhatsApp)
+                        false
                     );
                 } catch (error) {
                     console.error(`Failed to auto-update item ${item.serialNumber} to gone_for_service:`, error);
@@ -317,7 +319,7 @@ export async function receiveTransportChallanItems(
                         serviceCenterAction: item.action
                     },
                     undefined,
-                    true
+                    false
                 );
             }
         }

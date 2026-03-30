@@ -42,6 +42,7 @@ import { TransportChallanView } from "@/components/transport-challan-view"
 // --- NEW IMPORTS FOR ON-SITE ---
 import { CreateOnSiteRequestModal } from "@/components/modals/create-on-site-request-modal"
 import { AssignEngineerModal } from "@/components/modals/assign-engineer-modal"
+import { OnSiteDetailsModal } from "@/components/modals/on-site-details-modal"
 
 interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
@@ -123,6 +124,7 @@ export function EmployeeDashboard() {
   const [showCreateRequest, setShowCreateRequest] = useState(false);
   const [showCreateOnSiteRequest, setShowCreateOnSiteRequest] = useState(false); // NEW
   const [assigningRequest, setAssigningRequest] = useState<any | null>(null); // NEW
+  const [viewingOnSiteRequest, setViewingOnSiteRequest] = useState<any | null>(null);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [editingCompany, setEditingCompany] = useState<Company | null>(null);
@@ -431,14 +433,26 @@ export function EmployeeDashboard() {
                                       <TableCell className="text-gray-300 max-w-xs truncate">{req.customerDetails.address}</TableCell>
                                       <TableCell className="text-gray-300">
                                           {req.assignedEngineerName !== 'Unassigned' ? (
-                                              <div className="flex items-center text-green-400"><Users className="h-3 w-3 mr-1"/> {req.assignedEngineerName}</div>
+                                              <div className="space-y-1">
+                                                  <div className="flex items-center text-green-400"><Users className="h-3 w-3 mr-1"/> {req.assignedEngineerName}</div>
+                                                  {req.assignmentDetails?.expectedVisitAt && (
+                                                      <div className="text-xs text-gray-500">{new Date(req.assignmentDetails.expectedVisitAt).toLocaleString()}</div>
+                                                  )}
+                                              </div>
                                           ) : <span className="text-yellow-500">Pending</span>}
                                       </TableCell>
                                       <TableCell><Badge className="bg-gray-600">{req.status.replace(/_/g, ' ')}</Badge></TableCell>
                                       <TableCell className="text-right">
-                                          {req.status === 'open' && (
-                                              <Button size="sm" variant="outline" className="border-blue-500 text-blue-400" onClick={() => setAssigningRequest(req)}>Assign</Button>
-                                          )}
+                                          <div className="flex justify-end gap-2">
+                                              <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-700" onClick={() => setViewingOnSiteRequest(req)}>
+                                                  <Eye className="h-4 w-4" />
+                                              </Button>
+                                              {req.status !== 'closed' && req.status !== 'cancelled' && (
+                                                  <Button size="sm" variant="outline" className="border-blue-500 text-blue-400" onClick={() => setAssigningRequest(req)}>
+                                                      {req.assignedEngineerName !== 'Unassigned' ? 'Reassign' : 'Assign'}
+                                                  </Button>
+                                              )}
+                                          </div>
                                       </TableCell>
                                   </TableRow>
                               ))}
@@ -629,6 +643,7 @@ export function EmployeeDashboard() {
       {/* NEW ON-SITE MODALS */}
       {showCreateOnSiteRequest && <CreateOnSiteRequestModal onClose={() => setShowCreateOnSiteRequest(false)} onSubmit={() => { setShowCreateOnSiteRequest(false); fetchOnSiteRequests(); }} />}
       {assigningRequest && <AssignEngineerModal request={assigningRequest} onClose={() => setAssigningRequest(null)} onSubmit={() => { setAssigningRequest(null); fetchOnSiteRequests(); }} />}
+      {viewingOnSiteRequest && <OnSiteDetailsModal request={viewingOnSiteRequest} onClose={() => setViewingOnSiteRequest(null)} />}
     </div>
   )
 }

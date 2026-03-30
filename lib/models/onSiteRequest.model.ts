@@ -14,6 +14,7 @@ export interface OnSiteLog {
     updatedAt: Date;
     updatedByUserId: ObjectId;
     notes?: string;
+    metadata?: Record<string, any>;
 }
 
 export interface OnSiteClosureDetails {
@@ -22,6 +23,27 @@ export interface OnSiteClosureDetails {
     serviceCharge?: number;
     holdReason?: string;
     closureOtpUsed?: string;
+    faultyPartsList?: string[];
+    replacedPartsList?: string[];
+    resolutionSummary?: string;
+    visitOutcome?: 'resolved_on_site' | 'escalated_to_rma';
+    followUpRequired?: boolean;
+    followUpNotes?: string;
+}
+
+export interface OnSiteAssignmentDetails {
+    assignedAt?: Date;
+    assignedByUserId?: ObjectId;
+    expectedVisitAt?: Date | null;
+    assignmentNotes?: string;
+}
+
+export interface OnSiteEscalationDetails {
+    escalationCode: string;
+    reason: string;
+    notes?: string;
+    escalatedAt: Date;
+    escalatedByUserId: ObjectId;
 }
 
 export interface OnSiteRequest {
@@ -42,6 +64,7 @@ export interface OnSiteRequest {
     };
 
     assignedEngineerId: ObjectId | null;
+    assignmentDetails?: OnSiteAssignmentDetails | null;
     
     status: OnSiteStatus;
     
@@ -50,12 +73,18 @@ export interface OnSiteRequest {
     pendingOtp?: {
         code: string;
         expiry: Date;
+        generatedAt?: Date;
+        generatedByUserId?: ObjectId;
+        resendCount?: number;
+        attempts?: number;
+        lastAttemptAt?: Date;
     } | null;
 
     logs: OnSiteLog[];
     
     fsrUrl?: string | null;
     escalatedToRma?: string | null;
+    escalationDetails?: OnSiteEscalationDetails | null;
 
     createdAt: Date;
     updatedAt: Date;

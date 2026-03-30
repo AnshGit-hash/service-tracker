@@ -10,11 +10,14 @@ export const POST = withAuth(async (request, token, { params }) => {
             return NextResponse.json({ error: "OTP is required to close the request." }, { status: 400 });
         }
 
-        const result = await closeOnSiteRequest(params.id, token.id, {
+        const result = await closeOnSiteRequest(params.id, token, {
             otp: body.otp,
             faultyParts: body.faultyParts,
             replacedParts: body.replacedParts,
-            serviceCharge: body.serviceCharge ? Number(body.serviceCharge) : 0
+            serviceCharge: body.serviceCharge ? Number(body.serviceCharge) : 0,
+            resolutionSummary: body.resolutionSummary,
+            followUpRequired: Boolean(body.followUpRequired),
+            followUpNotes: body.followUpNotes,
         });
         
         return NextResponse.json({ 

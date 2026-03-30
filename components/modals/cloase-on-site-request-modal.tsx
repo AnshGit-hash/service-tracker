@@ -19,16 +19,24 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit }: CloseOnS
     const { toast } = useToast();
     const [loading, setLoading] = useState(false);
     const [otpSent, setOtpSent] = useState(false);
+    const [isEscalating, setIsEscalating] = useState(false);
     
     const [formData, setFormData] = useState({
         faultyParts: "",
         replacedParts: "",
         serviceCharge: "",
-        otp: ""
+        otp: "",
+        resolutionSummary: "",
+        followUpRequired: false,
+        followUpNotes: "",
+        escalationReason: "",
+        escalationNotes: "",
     });
 
     const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-        setFormData({ ...formData, [e.target.name]: e.target.value });
+        const target = e.target as HTMLInputElement;
+        const value = target.type === "checkbox" ? target.checked : target.value;
+        setFormData({ ...formData, [target.name]: value });
     };
 
     const handleSendOtp = async () => {
@@ -77,11 +85,46 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit }: CloseOnS
         }
     };
 
+    const handleEscalate = async () => {
+        if (!formData.escalationReason.trim()) {
+            toast({ title: "Validation Error", description: "Please provide an escalation reason.", variant: "destructive" });
+            return;
+        }
+
+        setIsEscalating(true);
+        try {
+            const res = await fetch(`/api/on-site/requests/${request._id}/escalate`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    reason: formData.escalationReason,
+                    notes: formData.escalationNotes,
+                })
+            });
+
+            if (res.ok) {
+                const data = await res.json();
+                toast({
+                    title: "Escalated to RMA",
+                    description: `Escalation created with code ${data.escalationCode}.`,
+                });
+                onSubmit();
+            } else {
+                const data = await res.json();
+                toast({ title: "Escalation Failed", description: data.error || "Failed to escalate request.", variant: "destructive" });
+            }
+        } catch (error) {
+            toast({ title: "Error", description: "Network error", variant: "destructive" });
+        } finally {
+            setIsEscalating(false);
+        }
+    };
+
     return (
         <Dialog open={true} onOpenChange={onClose}>
-            <DialogContent className="sm:max-w-[425px] bg-gray-900 text-white border-gray-800">
+            <DialogContent className="sm:max-w-[560px] bg-gray-900 text-white border-gray-800 shadow-2xl">
                 <DialogHeader>
-                    <DialogTitle>Complete Service Job</DialogTitle>
+                    <DialogTitle className="text-xl text-white">Complete Service Job</DialogTitle>
                     <DialogDescription className="text-gray-400">
                         Fill in the service details. You must verify closure via OTP with the customer.
                     </DialogDescription>
@@ -102,6 +145,27 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit }: CloseOnS
                         <Label htmlFor="serviceCharge" className="text-gray-300">Total Service Charge (Rs.)</Label>
                         <Input id="serviceCharge" name="serviceCharge" type="number" value={formData.serviceCharge} onChange={handleChange} className="bg-gray-800 border-gray-700 text-white" placeholder="0" />
                     </div>
+                    <div className="grid gap-2">
+                        <Label htmlFor="resolutionSummary" className="text-gray-300">Resolution Summary</Label>
+                        <Textarea id="resolutionSummary" name="resolutionSummary" value={formData.resolutionSummary} onChange={handleChange} className="bg-gray-800 border-gray-700 text-white h-16" placeholder="Summarize the work completed on-site..." />
+                    </div>
+                    <div className="flex items-center gap-2">
+                        <input
+                            id="followUpRequired"
+                            name="followUpRequired"
+                            type="checkbox"
+                            checked={formData.followUpRequired}
+                            onChange={handleChange}
+                            className="h-4 w-4"
+                        />
+                        <Label htmlFor="followUpRequired" className="text-gray-300">Follow-up required</Label>
+                    </div>
+                    {formData.followUpRequired && (
+                        <div className="grid gap-2">
+                            <Label htmlFor="followUpNotes" className="text-gray-300">Follow-up Notes</Label>
+                            <Textarea id="followUpNotes" name="followUpNotes" value={formData.followUpNotes} onChange={handleChange} className="bg-gray-800 border-gray-700 text-white h-16" placeholder="Mention pending work or revisit requirements..." />
+                        </div>
+                    )}
 
                     <div className="pt-2 border-t border-gray-800">
                         {!otpSent ? (
@@ -121,6 +185,30 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit }: CloseOnS
                                 </Button>
                             </div>
                         )}
+                    </div>
+
+                    <div className="pt-4 border-t border-gray-800 space-y-3">
+                        <Label htmlFor="escalationReason" className="text-orange-400">Escalate To RMA</Label>
+                        <Textarea
+                            id="escalationReason"
+                            name="escalationReason"
+                            value={formData.escalationReason}
+                            onChange={handleChange}
+                            className="bg-gray-800 border-gray-700 text-white h-16"
+                            placeholder="Reason this issue must be escalated to workshop/RMA..."
+                        />
+                        <Textarea
+                            id="escalationNotes"
+                            name="escalationNotes"
+                            value={formData.escalationNotes}
+                            onChange={handleChange}
+                            className="bg-gray-800 border-gray-700 text-white h-16"
+                            placeholder="Optional escalation notes..."
+                        />
+                        <Button onClick={handleEscalate} disabled={isEscalating || loading} variant="outline" className="w-full border-orange-700 text-orange-400 bg-transparent hover:bg-orange-900/20">
+                            {isEscalating && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                            Escalate To RMA
+                        </Button>
                     </div>
                 </div>
             </DialogContent>

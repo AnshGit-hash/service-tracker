@@ -56,10 +56,10 @@ export async function notifyOnSiteCreation(phone: string, customerName: string, 
     await sendWhatsAppMessage({
         recipient_mobile_number: phone,
         messages: [{
-            type: "template",
+            kind: "template",
             template: {
                 name: "onsite_request_created",
-                language: { code: "en" },
+                language: "en",
                 components: [
                     { type: "body", parameters: [ { type: "text", text: customerName }, { type: "text", text: ticketId } ] }
                 ]
@@ -72,10 +72,10 @@ export async function notifyEngineerAssigned(phone: string, customerName: string
     await sendWhatsAppMessage({
         recipient_mobile_number: phone,
         messages: [{
-            type: "template",
+            kind: "template",
             template: {
                 name: "onsite_engineer_assigned",
-                language: { code: "en" },
+                language: "en",
                 components: [
                     { type: "body", parameters: [ 
                         { type: "text", text: customerName }, 
@@ -93,17 +93,106 @@ export async function notifyOnSiteOtp(phone: string, customerName: string, otp: 
     await sendWhatsAppMessage({
         recipient_mobile_number: phone,
         messages: [{
-            type: "template",
+            kind: "template",
             template: {
-                name: "onsite_closure_otp",
-                language: { code: "en" },
+                name: "service_closure_otp",
+                language: "en",
                 components: [
-                    { type: "body", parameters: [ 
-                        { type: "text", text: customerName }, 
-                        { type: "text", text: otp },
-                        { type: "text", text: ticketId }
-                    ] }
+                    {
+                        type: "body",
+                        parameters: [
+                            { type: "text", text: otp }
+                        ]
+                    },
+                    {
+                        type: "button",
+                        sub_type: "url",
+                        index: "0",
+                        parameters: [
+                            { type: "text", text: otp }
+                        ]
+                    }
                 ]
+            }
+        }]
+    });
+}
+
+export async function notifyEngineerAssignmentDetails(
+    phone: string,
+    engineerName: string,
+    customerName: string,
+    ticketId: string,
+    address: string,
+    expectedVisitAt?: string | null
+) {
+    const scheduleText = expectedVisitAt
+        ? `Scheduled visit: ${new Date(expectedVisitAt).toLocaleString()}`
+        : "Visit schedule: As soon as possible";
+
+    await sendWhatsAppMessage({
+        recipient_mobile_number: phone,
+        messages: [{
+            kind: "raw",
+            payload: {
+                type: "text",
+                text: {
+                    body: `Hello ${engineerName}, you have been assigned ticket ${ticketId} for ${customerName}. Address: ${address}. ${scheduleText}`
+                }
+            }
+        }]
+    });
+}
+
+export async function notifyOnSiteClosure(phone: string, customerName: string, ticketId: string, fsrUrl?: string | null) {
+    if (!fsrUrl) {
+        console.warn(`FSR URL missing for closed on-site ticket ${ticketId}. Skipping WhatsApp template send.`);
+        return;
+    }
+
+    await sendWhatsAppMessage({
+        recipient_mobile_number: phone,
+        messages: [{
+            kind: "template",
+            template: {
+                name: "onsite_request_closed",
+                language: "en",
+                components: [
+                    {
+                        type: "header",
+                        parameters: [
+                            {
+                                type: "document",
+                                document: {
+                                    link: fsrUrl,
+                                    filename: `FSR_${ticketId}.pdf`
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        type: "body",
+                        parameters: [
+                            { type: "text", text: customerName },
+                            { type: "text", text: ticketId }
+                        ]
+                    }
+                ]
+            }
+        }]
+    });
+}
+
+export async function notifyOnSiteEscalatedToRma(phone: string, customerName: string, ticketId: string, escalationCode: string) {
+    await sendWhatsAppMessage({
+        recipient_mobile_number: phone,
+        messages: [{
+            kind: "raw",
+            payload: {
+                type: "text",
+                text: {
+                    body: `Hello ${customerName}, your on-site ticket ${ticketId} needs workshop/service-center follow-up. Reference code: ${escalationCode}. Our team will guide you on the next steps.`
+                }
             }
         }]
     });

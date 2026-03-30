@@ -1,55 +1,22 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
-import { connectToDatabase } from "@/lib/mongodb";
-import { ObjectId } from "mongodb";
-import { notifyEngineerAssigned } from "@/lib/whatsapp-utils";
-import { OnSiteRequest } from "@/lib/models/onSiteRequest.model";
+import { notifyEngineerAssigned, notifyEngineerAssignmentDetails } from "@/lib/whatsapp-utils";
+import { assignEngineerToOnSiteRequest } from "@/lib/services/onSiteRequest.service";
 
 export const POST = withAuth(async (request, token, { params }) => {
     try {
         const body = await request.json();
-        const { db } = await connectToDatabase();
 
         if (!body.engineerId) {
             return NextResponse.json({ error: "Engineer ID is required." }, { status: 400 });
         }
 
-        const engineer = await db.collection('users').findOne({ 
-            _id: new ObjectId(body.engineerId),
-            role: 'engineer',
-            firmId: new ObjectId(token.firmId as string)
-        });
-
-        if (!engineer) {
-            return NextResponse.json({ error: "Invalid engineer selected." }, { status: 404 });
-        }
-
-        const onSiteRequest = await db.collection<OnSiteRequest>('onSiteRequests').findOne({ 
-            _id: new ObjectId(params.id),
-            firmId: new ObjectId(token.firmId as string)
-        });
-
-        if (!onSiteRequest) {
-            return NextResponse.json({ error: "Request not found." }, { status: 404 });
-        }
-
-        await db.collection<OnSiteRequest>('onSiteRequests').updateOne(
-            { _id: new ObjectId(params.id) },
-            {
-                $set: {
-                    assignedEngineerId: new ObjectId(body.engineerId),
-                    status: 'assigned',
-                    updatedAt: new Date()
-                },
-                $push: {
-                    logs: {
-                        status: 'assigned',
-                        updatedAt: new Date(),
-                        updatedByUserId: new ObjectId(token.id as string),
-                        notes: `Assigned to engineer ${engineer.name}.`
-                    }
-                }
-            }
+        const { engineer, request: onSiteRequest, expectedVisitAt } = await assignEngineerToOnSiteRequest(
+            params.id,
+            token,
+            body.engineerId,
+            body.expectedVisitAt,
+            body.assignmentNotes
         );
 
         await notifyEngineerAssigned(
@@ -59,6 +26,19 @@ export const POST = withAuth(async (request, token, { params }) => {
             engineer.phone,
             onSiteRequest.ticketId
         );
+
+        try {
+            await notifyEngineerAssignmentDetails(
+                engineer.phone,
+                engineer.name,
+                onSiteRequest.customerDetails.name,
+                onSiteRequest.ticketId,
+                onSiteRequest.customerDetails.address,
+                expectedVisitAt ? expectedVisitAt.toISOString() : null
+            );
+        } catch (notificationError) {
+            console.error("Engineer assignment notification failed:", notificationError);
+        }
 
         return NextResponse.json({ success: true, message: "Engineer assigned successfully." });
     } catch (error: any) {

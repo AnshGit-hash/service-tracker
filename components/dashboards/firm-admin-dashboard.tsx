@@ -50,6 +50,7 @@ import { Notification } from "@/lib/models/notification.model"
 import { CreateEngineerModal } from "@/components/modals/create-engineer-modal"
 import { CreateOnSiteRequestModal } from "@/components/modals/create-on-site-request-modal"
 import { AssignEngineerModal } from "@/components/modals/assign-engineer-modal"
+import { OnSiteDetailsModal } from "@/components/modals/on-site-details-modal"
 
 // Interfaces
 interface Employee { id: string; name: string; email: string; phone: string; role: string; status: "active" | "inactive"; createdAt: string; }
@@ -160,6 +161,7 @@ export function FirmAdminDashboard() {
   const [requestToDelete, setRequestToDelete] = useState<ServiceRequest | null>(null);
   const [printSelectionRequest, setPrintSelectionRequest] = useState<ServiceRequest | null>(null);
   const [assigningRequest, setAssigningRequest] = useState<any | null>(null); // NEW
+  const [viewingOnSiteRequest, setViewingOnSiteRequest] = useState<any | null>(null);
 
   const handleRefresh = () => {
     setIsRefreshing(true);
@@ -480,17 +482,29 @@ export function FirmAdminDashboard() {
                                                   <div className="text-xs text-gray-500">{req.customerDetails.phone}</div>
                                               </TableCell>
                                               <TableCell className="text-gray-300 max-w-xs truncate">{req.customerDetails.address}</TableCell>
-                                              <TableCell className="text-gray-300">
-                                                  {req.assignedEngineerName !== 'Unassigned' ? (
-                                                      <div className="flex items-center text-green-400"><Users className="h-3 w-3 mr-1"/> {req.assignedEngineerName}</div>
-                                                  ) : <span className="text-yellow-500">Pending</span>}
-                                              </TableCell>
-                                              <TableCell><Badge className="bg-gray-600">{req.status.replace(/_/g, ' ')}</Badge></TableCell>
-                                              <TableCell className="text-right">
-                                                  {req.status === 'open' && (
-                                                      <Button size="sm" variant="outline" className="border-blue-500 text-blue-400" onClick={() => setAssigningRequest(req)}>Assign</Button>
+                                      <TableCell className="text-gray-300">
+                                          {req.assignedEngineerName !== 'Unassigned' ? (
+                                              <div className="space-y-1">
+                                                  <div className="flex items-center text-green-400"><Users className="h-3 w-3 mr-1"/> {req.assignedEngineerName}</div>
+                                                  {req.assignmentDetails?.expectedVisitAt && (
+                                                      <div className="text-xs text-gray-500">{new Date(req.assignmentDetails.expectedVisitAt).toLocaleString()}</div>
                                                   )}
-                                              </TableCell>
+                                              </div>
+                                          ) : <span className="text-yellow-500">Pending</span>}
+                                      </TableCell>
+                                      <TableCell><Badge className="bg-gray-600">{req.status.replace(/_/g, ' ')}</Badge></TableCell>
+                                      <TableCell className="text-right">
+                                          <div className="flex justify-end gap-2">
+                                              <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-700" onClick={() => setViewingOnSiteRequest(req)}>
+                                                  <Eye className="h-4 w-4" />
+                                              </Button>
+                                              {req.status !== 'closed' && req.status !== 'cancelled' && (
+                                                  <Button size="sm" variant="outline" className="border-blue-500 text-blue-400" onClick={() => setAssigningRequest(req)}>
+                                                      {req.assignedEngineerName !== 'Unassigned' ? 'Reassign' : 'Assign'}
+                                                  </Button>
+                                              )}
+                                          </div>
+                                      </TableCell>
                                           </TableRow>
                                       ))}
                                       {onSiteRequests.length === 0 && <TableRow><TableCell colSpan={6} className="text-center text-gray-500 py-8">No on-site requests found.</TableCell></TableRow>}
@@ -737,6 +751,7 @@ export function FirmAdminDashboard() {
       {showCreateEngineer && <CreateEngineerModal onClose={() => setShowCreateEngineer(false)} onSubmit={() => { setShowCreateEngineer(false); fetchEngineers(); }} />}
       {showCreateOnSiteRequest && <CreateOnSiteRequestModal onClose={() => setShowCreateOnSiteRequest(false)} onSubmit={() => { setShowCreateOnSiteRequest(false); fetchOnSiteRequests(); }} />}
       {assigningRequest && <AssignEngineerModal request={assigningRequest} onClose={() => setAssigningRequest(null)} onSubmit={() => { setAssigningRequest(null); fetchOnSiteRequests(); }} />}
+      {viewingOnSiteRequest && <OnSiteDetailsModal request={viewingOnSiteRequest} onClose={() => setViewingOnSiteRequest(null)} />}
     </div>
   )
 }

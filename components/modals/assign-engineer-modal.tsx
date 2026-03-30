@@ -5,6 +5,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogD
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Label } from "@/components/ui/label"
+import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
 import { useToast } from "@/hooks/use-toast"
 import { Loader2 } from "lucide-react"
 
@@ -20,6 +22,8 @@ export function AssignEngineerModal({ request, onClose, onSubmit }: AssignEngine
     const [fetching, setFetching] = useState(true);
     const [engineers, setEngineers] = useState<any[]>([]);
     const [selectedEngineerId, setSelectedEngineerId] = useState<string>("");
+    const [expectedVisitAt, setExpectedVisitAt] = useState("");
+    const [assignmentNotes, setAssignmentNotes] = useState("");
 
     useEffect(() => {
         const fetchEngineers = async () => {
@@ -53,7 +57,11 @@ export function AssignEngineerModal({ request, onClose, onSubmit }: AssignEngine
             const res = await fetch(`/api/on-site/requests/${request._id}/assign`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ engineerId: selectedEngineerId })
+                body: JSON.stringify({
+                    engineerId: selectedEngineerId,
+                    expectedVisitAt: expectedVisitAt || null,
+                    assignmentNotes,
+                })
             });
 
             if (res.ok) {
@@ -72,27 +80,29 @@ export function AssignEngineerModal({ request, onClose, onSubmit }: AssignEngine
 
     return (
         <Dialog open={true} onOpenChange={onClose}>
-            <DialogContent className="sm:max-w-[425px] bg-white text-gray-900 dark:bg-gray-900 dark:text-white">
+            <DialogContent className="sm:max-w-[520px] bg-gray-900 text-white border-gray-800 shadow-2xl">
                 <DialogHeader>
-                    <DialogTitle>Assign Field Engineer</DialogTitle>
+                    <DialogTitle className="text-xl text-white">Assign Field Engineer</DialogTitle>
                     <DialogDescription>
-                        Assign an engineer to ticket <strong className="text-gray-900 dark:text-white">{request.ticketId}</strong>.
+                        <span className="text-gray-400">
+                            Assign an engineer to ticket <strong className="text-white">{request.ticketId}</strong>.
+                        </span>
                     </DialogDescription>
                 </DialogHeader>
                 
                 <div className="grid gap-4 py-4">
                     <div className="grid gap-2">
-                        <Label>Select Engineer</Label>
+                        <Label className="text-gray-300">Select Engineer</Label>
                         {fetching ? (
                             <div className="text-sm text-gray-500 flex items-center">
                                 <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Loading engineers...
                             </div>
                         ) : (
                             <Select value={selectedEngineerId} onValueChange={setSelectedEngineerId}>
-                                <SelectTrigger>
+                                <SelectTrigger className="bg-gray-800 border-gray-700 text-white">
                                     <SelectValue placeholder="Choose an engineer" />
                                 </SelectTrigger>
-                                <SelectContent>
+                                <SelectContent className="bg-gray-800 border-gray-700 text-white">
                                     {engineers.length === 0 ? (
                                         <SelectItem value="none" disabled>No engineers found</SelectItem>
                                     ) : (
@@ -106,10 +116,30 @@ export function AssignEngineerModal({ request, onClose, onSubmit }: AssignEngine
                             </Select>
                         )}
                     </div>
+                    <div className="grid gap-2">
+                        <Label htmlFor="expectedVisitAt" className="text-gray-300">Expected Visit Time</Label>
+                        <Input
+                            id="expectedVisitAt"
+                            type="datetime-local"
+                            value={expectedVisitAt}
+                            onChange={(e) => setExpectedVisitAt(e.target.value)}
+                            className="bg-gray-800 border-gray-700 text-white"
+                        />
+                    </div>
+                    <div className="grid gap-2">
+                        <Label htmlFor="assignmentNotes" className="text-gray-300">Assignment Notes</Label>
+                        <Textarea
+                            id="assignmentNotes"
+                            value={assignmentNotes}
+                            onChange={(e) => setAssignmentNotes(e.target.value)}
+                            placeholder="Optional scheduling or access notes..."
+                            className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500 min-h-[100px]"
+                        />
+                    </div>
                 </div>
 
                 <DialogFooter>
-                    <Button variant="outline" onClick={onClose} disabled={loading}>Cancel</Button>
+                    <Button variant="outline" onClick={onClose} disabled={loading} className="border-gray-700 bg-transparent text-white hover:bg-gray-800">Cancel</Button>
                     <Button onClick={handleAssign} disabled={loading || !selectedEngineerId} className="bg-blue-600 hover:bg-blue-700 text-white">
                         {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                         Confirm Assignment

@@ -13,9 +13,10 @@ export const POST = withAuth(async (request, token, { params }) => {
 
         await updateOnSiteStatus(
             params.id, 
-            token.id, 
+            token,
             body.status as OnSiteStatus, 
-            body.notes
+            body.notes,
+            body.holdReason
         );
         
         return NextResponse.json({ success: true, message: "Status updated successfully." });

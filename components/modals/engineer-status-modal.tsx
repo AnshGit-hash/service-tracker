@@ -19,16 +19,22 @@ export function EngineerStatusModal({ request, newStatus, onClose, onSubmit }: E
     const { toast } = useToast();
     const [loading, setLoading] = useState(false);
     const [notes, setNotes] = useState("");
+    const [holdReason, setHoldReason] = useState("");
 
     const formatStatus = (s: string) => s.replace(/_/g, " ").toUpperCase();
 
     const handleUpdateStatus = async () => {
+        if (newStatus === "on_hold" && !holdReason.trim()) {
+            toast({ title: "Validation Error", description: "Hold reason is required.", variant: "destructive" });
+            return;
+        }
+
         setLoading(true);
         try {
             const res = await fetch(`/api/on-site/requests/${request._id}/status`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ status: newStatus, notes })
+                body: JSON.stringify({ status: newStatus, notes, holdReason })
             });
 
             if (res.ok) {
@@ -47,14 +53,26 @@ export function EngineerStatusModal({ request, newStatus, onClose, onSubmit }: E
 
     return (
         <Dialog open={true} onOpenChange={onClose}>
-            <DialogContent className="sm:max-w-[425px] bg-gray-900 text-white border-gray-800">
+            <DialogContent className="sm:max-w-[460px] bg-gray-900 text-white border-gray-800 shadow-2xl">
                 <DialogHeader>
-                    <DialogTitle>Update Job Status</DialogTitle>
+                    <DialogTitle className="text-xl text-white">Update Job Status</DialogTitle>
                     <DialogDescription className="text-gray-400">
                         You are changing the status to <strong className="text-white">{formatStatus(newStatus)}</strong>.
                     </DialogDescription>
                 </DialogHeader>
                 <div className="grid gap-4 py-4">
+                    {newStatus === "on_hold" && (
+                        <div className="grid gap-2">
+                            <Label htmlFor="holdReason" className="text-gray-300">Hold Reason</Label>
+                            <Textarea
+                                id="holdReason"
+                                placeholder="Explain why this visit is being put on hold..."
+                                className="bg-gray-800 border-gray-700 text-white"
+                                value={holdReason}
+                                onChange={(e) => setHoldReason(e.target.value)}
+                            />
+                        </div>
+                    )}
                     <div className="grid gap-2">
                         <Label htmlFor="notes" className="text-gray-300">Notes / Remarks (Optional)</Label>
                         <Textarea 
