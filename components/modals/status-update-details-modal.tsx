@@ -12,7 +12,6 @@ import { useToast } from "@/components/ui/use-toast"; // Ensure correct import p
 import { Combobox } from "@/components/ui/combobox";
 import { Separator } from "@/components/ui/separator";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 // --- ServiceStatus Type ---
 type ServiceStatus =
@@ -203,16 +202,16 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
                 finalDetails.totalAmount = totalAmount;
             } else {
                 if (replacementChoice === 'stock') {
-                    if (!selectedStockId) {
+                    const stockItem = availableStock.find(s => s.value === selectedStockId);
+                    if (!selectedStockId || !stockItem) {
                         toast({ title: "Validation Error", description: "Please select a replacement unit from stock.", variant: "destructive" });
                         return;
                     }
-                    const stockItem = availableStock.find(s => s.value === selectedStockId);
                     finalDetails.replacementStockId = selectedStockId;
-                    finalDetails.replacements = [{ oldSerial: serialNumber, newSerial: stockItem?.serial }];
+                    finalDetails.replacements = [{ oldSerial: serialNumber, newSerial: stockItem.serial }];
                 } else {
                     if (!replacements[serialNumber]) {
-                         toast({ title: "Validation Error", description: "Please enter the new serial number.", variant: "destructive" });
+                        toast({ title: "Validation Error", description: "Please enter the new serial number.", variant: "destructive" });
                          return;
                     }
                     finalDetails.replacements = [{ oldSerial: serialNumber, newSerial: replacements[serialNumber] }];
@@ -220,16 +219,16 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
             }
         } else if (newStatus === 'same_day_replacement') {
              if (replacementChoice === 'stock') {
-                if (!selectedStockId) {
+                const stockItem = availableStock.find(s => s.value === selectedStockId);
+                if (!selectedStockId || !stockItem) {
                     toast({ title: "Validation Error", description: "Please select a replacement unit from stock.", variant: "destructive" });
                     return;
                 }
-                const stockItem = availableStock.find(s => s.value === selectedStockId);
                 finalDetails.replacementStockId = selectedStockId;
-                finalDetails.replacements = [{ oldSerial: serialNumber, newSerial: stockItem?.serial }];
+                finalDetails.replacements = [{ oldSerial: serialNumber, newSerial: stockItem.serial }];
             } else {
                 if (!replacements[serialNumber]) {
-                     toast({ title: "Validation Error", description: "Please enter the new serial number.", variant: "destructive" });
+                    toast({ title: "Validation Error", description: "Please enter the new serial number.", variant: "destructive" });
                      return;
                 }
                 finalDetails.replacements = [{ oldSerial: serialNumber, newSerial: replacements[serialNumber] }];
@@ -262,16 +261,17 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
                     availableStock.length > 0 ? (
                         <div className="space-y-2">
                             <Label htmlFor="stock-select" className="text-white">Available Replacement Stock *</Label>
-                            <Select value={selectedStockId} onValueChange={setSelectedStockId}>
-                                <SelectTrigger id="stock-select" className="bg-gray-700 border-gray-600 text-white">
-                                    <SelectValue placeholder="Select a replacement unit..." />
-                                </SelectTrigger>
-                                <SelectContent className="bg-gray-800 border-gray-600 text-white z-[100]">
-                                    {availableStock.map(opt => (
-                                        <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
+                            <Combobox
+                                options={availableStock.map(({ value, label }) => ({ value, label }))}
+                                value={selectedStockId}
+                                onChange={setSelectedStockId}
+                                onUnmatchedSubmit={() => undefined}
+                                placeholder="Search by product or serial number..."
+                                emptyText="No matching replacement stock found."
+                            />
+                            <p className="text-xs text-gray-400">
+                                Search by product name or serial number, then pick the exact replacement unit.
+                            </p>
                         </div>
                     ) : (
                         !isLoadingStock && <p className="text-xs text-yellow-400">No available replacement stock found.</p>
