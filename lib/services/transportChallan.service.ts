@@ -3,6 +3,7 @@ import { ObjectId } from "mongodb";
 import { TransportChallan, TransportChallanItemReceiveDetails } from "@/lib/models/transportChallan.model";
 import { ServiceRequest, ServiceStatus } from "@/lib/models/serviceRequest.model";
 import { updateServiceRequestItemStatus } from "./serviceRequest.service";
+import { addReturnedItemToReplacementStock } from "./replacementStock.service";
 
 // UPDATED: Accepts 'search' parameter for server-side filtering
 export async function getServiceStock(firmId: string, search: string = "") {
@@ -305,7 +306,27 @@ export async function receiveTransportChallanItems(
             ) || serviceItem.status === 'same_day_replacement';
 
             if (wasReplacement) {
-                console.log(`Item ${item.serialNumber} was Replacement Stock. Receive handled silently.`);
+                const returnedSerialNumber = item.action === 'replaced'
+                    ? item.newSerialNumber?.trim()
+                    : item.serialNumber;
+
+                if (!returnedSerialNumber) {
+                    throw new Error(`A new serial number is required for replaced item ${item.serialNumber}.`);
+                }
+
+                await addReturnedItemToReplacementStock({
+                    firmId,
+                    userId,
+                    productId: product.productId.toString(),
+                    productName: product.productName,
+                    modelNo: product.modelNo,
+                    companyName: product.companyName,
+                    serialNumber: returnedSerialNumber,
+                    serviceRequestId: serviceRequestId.toString(),
+                    originalSerialNumber: item.serialNumber
+                });
+
+                console.log(`Item ${item.serialNumber} was received into replacement stock as ${returnedSerialNumber}.`);
             } else {
                 await updateServiceRequestItemStatus(
                     serviceRequestId.toString(),

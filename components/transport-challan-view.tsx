@@ -170,7 +170,7 @@ export function TransportChallanView() {
 
             toast({
                 title: "Items Received",
-                description: `Successfully processed ${selectedItems.length} items. Inventory and Service Requests have been updated.`
+                description: `Successfully processed ${selectedItems.length} items. Service records and replacement stock have been updated where applicable.`
             });
 
             await fetchChallans();

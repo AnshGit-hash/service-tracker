@@ -71,6 +71,64 @@ export async function addReplacementStockItems(
     return result.insertedCount;
 }
 
+export async function addReturnedItemToReplacementStock(params: {
+    firmId: string;
+    userId: string;
+    productId: string;
+    productName: string;
+    modelNo: string;
+    companyName: string;
+    serialNumber: string;
+    serviceRequestId?: string;
+    originalSerialNumber?: string;
+}): Promise<ReplacementStockItem> {
+    const {
+        firmId,
+        userId,
+        productId,
+        productName,
+        modelNo,
+        companyName,
+        serialNumber,
+        serviceRequestId,
+        originalSerialNumber
+    } = params;
+
+    const cleanedSerial = serialNumber.trim();
+    if (!cleanedSerial) {
+        throw new Error("A serial number is required to move the returned item into replacement stock.");
+    }
+
+    const { db } = await connectToDatabase();
+    const stockCollection = db.collection<ReplacementStockItem>('replacementStock');
+
+    const existingItem = await stockCollection.findOne({
+        firmId: new ObjectId(firmId),
+        serialNumber: cleanedSerial
+    });
+
+    if (existingItem) {
+        throw new Error(`Serial number ${cleanedSerial} already exists in replacement stock.`);
+    }
+
+    const stockItem: Omit<ReplacementStockItem, '_id'> = {
+        firmId: new ObjectId(firmId),
+        productId: new ObjectId(productId),
+        productName,
+        modelNo,
+        companyName,
+        serialNumber: cleanedSerial,
+        status: 'available',
+        addedAt: new Date(),
+        addedByUserId: new ObjectId(userId),
+        serviceRequestId: serviceRequestId ? new ObjectId(serviceRequestId) : null,
+        originalSerialNumber: originalSerialNumber || null,
+    };
+
+    const result = await stockCollection.insertOne(stockItem as any);
+    return { ...stockItem, _id: result.insertedId };
+}
+
 /**
  * Retrieves available replacement stock items for a firm, optionally filtered by product.
  * @param firmId - ID of the firm.

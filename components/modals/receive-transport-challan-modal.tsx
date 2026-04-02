@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
+import { useToast } from "@/hooks/use-toast";
 
 interface ReceiveTransportChallanModalProps {
     sentChallans: any[];
@@ -26,6 +27,7 @@ interface ItemDetails {
 }
 
 export function ReceiveTransportChallanModal({ sentChallans, onClose, onSubmit }: ReceiveTransportChallanModalProps) {
+    const { toast } = useToast();
     const [searchTerm, setSearchTerm] = useState("");
     const [selectedSerials, setSelectedSerials] = useState<string[]>([]);
 
@@ -83,9 +85,32 @@ export function ReceiveTransportChallanModal({ sentChallans, onClose, onSubmit }
     };
 
     const handleSubmit = () => {
+        const selectedItems = allReceivableItems.filter(i => selectedSerials.includes(i.serialNumber));
+
+        for (const item of selectedItems) {
+            const details = itemDetails[item.serialNumber];
+
+            if (!details) {
+                toast({
+                    title: "Missing receive details",
+                    description: `Please fill in the receive details for serial ${item.serialNumber}.`,
+                    variant: "destructive"
+                });
+                return;
+            }
+
+            if (details.action === 'replaced' && !details.newSerialNumber.trim()) {
+                toast({
+                    title: "New serial number required",
+                    description: `Please enter the new serial number for replaced item ${item.serialNumber}.`,
+                    variant: "destructive"
+                });
+                return;
+            }
+        }
+
         // Merge the base item data with the user-entered details
-        const itemsToSubmit = allReceivableItems
-            .filter(i => selectedSerials.includes(i.serialNumber))
+        const itemsToSubmit = selectedItems
             .map(item => ({
                 ...item,
                 ...itemDetails[item.serialNumber]
@@ -155,6 +180,11 @@ export function ReceiveTransportChallanModal({ sentChallans, onClose, onSubmit }
                                                     <Badge variant="outline" className="font-mono text-xs border-gray-600 text-gray-300">
                                                         {item.serialNumber}
                                                     </Badge>
+                                                    {item.startingStatus === 'same_day_replacement' && (
+                                                        <div className="mt-2 text-xs text-emerald-400">
+                                                            Returned unit will go directly into replacement stock.
+                                                        </div>
+                                                    )}
                                                     <div className="mt-2 text-xs text-gray-500">
                                                         From: {item.serviceCenterName}<br />
                                                         Challan: {item.challanNumber}
