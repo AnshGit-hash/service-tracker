@@ -140,6 +140,7 @@ export function FirmAdminDashboard() {
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
 
   const [requestSearchTerm, setRequestSearchTerm] = useState("");
+  const [onSiteSearchTerm, setOnSiteSearchTerm] = useState("");
   const [productSearchTerm, setProductSearchTerm] = useState("");
   const [companySearchTerm, setCompanySearchTerm] = useState("");
   const [contactSearchTerm, setContactSearchTerm] = useState("");
@@ -223,6 +224,21 @@ export function FirmAdminDashboard() {
     const lowercasedFilter = contactSearchTerm.toLowerCase().trim();
     return contacts.filter(c => c.name.toLowerCase().includes(lowercasedFilter) || c.phone.toLowerCase().includes(lowercasedFilter) || c.email.toLowerCase().includes(lowercasedFilter));
   }, [contacts, contactSearchTerm]);
+
+  const filteredOnSiteRequests = useMemo(() => {
+    if (!onSiteSearchTerm.trim()) return onSiteRequests;
+    const lowercasedFilter = onSiteSearchTerm.toLowerCase().trim();
+    return onSiteRequests.filter((req) =>
+      req.ticketId?.toLowerCase().includes(lowercasedFilter) ||
+      req.customerDetails?.name?.toLowerCase().includes(lowercasedFilter) ||
+      req.customerDetails?.phone?.toLowerCase().includes(lowercasedFilter) ||
+      req.customerDetails?.address?.toLowerCase().includes(lowercasedFilter) ||
+      req.productDetails?.name?.toLowerCase().includes(lowercasedFilter) ||
+      req.productDetails?.model?.toLowerCase().includes(lowercasedFilter) ||
+      req.assignedEngineerName?.toLowerCase().includes(lowercasedFilter) ||
+      req.status?.toLowerCase().includes(lowercasedFilter)
+    );
+  }, [onSiteRequests, onSiteSearchTerm]);
 
   const fetchEmployees = async () => { try { const res = await fetch(`/api/firm-admin/employees`); if (res.ok) setEmployees(await res.json()) } catch (e) { console.error(e) } };
   const fetchEngineers = async () => { try { const res = await fetch(`/api/firm-admin/engineers`); if (res.ok) setEngineers(await res.json()) } catch (e) { console.error(e) } }; // NEW
@@ -463,9 +479,20 @@ export function FirmAdminDashboard() {
 
                   {/* ACTIVE TASKS SUB-TAB */}
                   <TabsContent value="active-tasks" className="space-y-4 pt-4">
-                      <div className="flex justify-between">
+                      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                           <h3 className="text-lg font-medium text-white">On-Site Requests</h3>
-                          <Button onClick={() => setShowCreateOnSiteRequest(true)} className="bg-blue-600 hover:bg-blue-700"><Plus className="h-4 w-4 mr-2"/> New On-Site Request</Button>
+                          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                              <div className="relative min-w-[280px]">
+                                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+                                  <Input
+                                      placeholder="Search by ticket, customer, phone, address, engineer, or status..."
+                                      value={onSiteSearchTerm}
+                                      onChange={(e) => setOnSiteSearchTerm(e.target.value)}
+                                      className="pl-10 bg-gray-800 border-gray-600 text-white"
+                                  />
+                              </div>
+                              <Button onClick={() => setShowCreateOnSiteRequest(true)} className="bg-blue-600 hover:bg-blue-700"><Plus className="h-4 w-4 mr-2"/> New On-Site Request</Button>
+                          </div>
                       </div>
                       <Card className="bg-gray-800 border-gray-700">
                           <CardContent className="p-0">
@@ -474,7 +501,7 @@ export function FirmAdminDashboard() {
                                       <TableRow className="border-gray-700"><TableHead className="text-white">Ticket</TableHead><TableHead className="text-white">Customer</TableHead><TableHead className="text-white">Address</TableHead><TableHead className="text-white">Engineer</TableHead><TableHead className="text-white">Status</TableHead><TableHead className="text-white text-right">Actions</TableHead></TableRow>
                                   </TableHeader>
                                   <TableBody>
-                                      {onSiteRequests.map(req => (
+                                      {filteredOnSiteRequests.map(req => (
                                           <TableRow key={req._id} className="border-gray-700">
                                               <TableCell className="text-gray-300 font-mono">{req.ticketId}</TableCell>
                                               <TableCell className="text-gray-300">
@@ -507,7 +534,7 @@ export function FirmAdminDashboard() {
                                       </TableCell>
                                           </TableRow>
                                       ))}
-                                      {onSiteRequests.length === 0 && <TableRow><TableCell colSpan={6} className="text-center text-gray-500 py-8">No on-site requests found.</TableCell></TableRow>}
+                                      {filteredOnSiteRequests.length === 0 && <TableRow><TableCell colSpan={6} className="text-center text-gray-500 py-8">No matching on-site requests found.</TableCell></TableRow>}
                                   </TableBody>
                               </Table>
                           </CardContent>

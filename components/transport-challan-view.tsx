@@ -2,12 +2,14 @@
 
 import { useState, useEffect, useMemo } from "react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"; // Imported Tabs
-import { FileText, Trash2, Plus, RefreshCw, Edit, Truck, PackageCheck, Lock, History, ArrowDownLeft } from "lucide-react";
+import { FileText, Trash2, Plus, RefreshCw, Edit, Truck, PackageCheck, Lock, History, ArrowDownLeft, Search, Eye } from "lucide-react";
 import { CreateTransportChallanModal } from "@/components/modals/create-transport-challan-modal";
 import { EditTransportChallanModal } from "@/components/modals/edit-transport-challan-modal";
 import { ReceiveTransportChallanModal } from "@/components/modals/receive-transport-challan-modal";
+import { TransportChallanDetailsModal } from "@/components/modals/transport-challan-details-modal";
 import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
@@ -18,10 +20,13 @@ export function TransportChallanView() {
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
     const [isReceiveModalOpen, setIsReceiveModalOpen] = useState(false);
     const [editingChallan, setEditingChallan] = useState<any | null>(null);
+    const [viewingChallan, setViewingChallan] = useState<any | null>(null);
     const [loading, setLoading] = useState(true);
     const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
     const [sendingId, setSendingId] = useState<string | null>(null);
     const [isProcessing, setIsProcessing] = useState(false);
+    const [challanSearchTerm, setChallanSearchTerm] = useState("");
+    const [historySearchTerm, setHistorySearchTerm] = useState("");
 
     // --- FETCH DATA ---
     const fetchChallans = async () => {
@@ -82,6 +87,33 @@ export function TransportChallanView() {
         // Sort by Received Date (Newest First)
         return history.sort((a, b) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime());
     }, [challans]);
+
+    const filteredChallans = useMemo(() => {
+        if (!challanSearchTerm.trim()) return challans;
+        const query = challanSearchTerm.toLowerCase().trim();
+        return challans.filter((challan) =>
+            challan.challanNumber?.toLowerCase().includes(query) ||
+            challan.serviceCenterName?.toLowerCase().includes(query) ||
+            challan.items?.some((item: any) =>
+                item.serialNumber?.toLowerCase().includes(query) ||
+                item.productName?.toLowerCase().includes(query) ||
+                item.customerName?.toLowerCase().includes(query) ||
+                item.rmaCode?.toLowerCase().includes(query)
+            )
+        );
+    }, [challans, challanSearchTerm]);
+
+    const filteredReceivedHistory = useMemo(() => {
+        if (!historySearchTerm.trim()) return receivedHistory;
+        const query = historySearchTerm.toLowerCase().trim();
+        return receivedHistory.filter((item) =>
+            item.challanNumber?.toLowerCase().includes(query) ||
+            item.serviceCenterName?.toLowerCase().includes(query) ||
+            item.productName?.toLowerCase().includes(query) ||
+            item.serialNumber?.toLowerCase().includes(query) ||
+            item.customerName?.toLowerCase().includes(query)
+        );
+    }, [receivedHistory, historySearchTerm]);
 
     // --- ACTIONS ---
 
@@ -241,6 +273,15 @@ export function TransportChallanView() {
 
                 {/* --- TAB 1: ALL CHALLANS --- */}
                 <TabsContent value="active">
+                    <div className="relative mb-4">
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500" />
+                        <Input
+                            placeholder="Search by challan no, service center, RMA, customer, product, or serial..."
+                            value={challanSearchTerm}
+                            onChange={(e) => setChallanSearchTerm(e.target.value)}
+                            className="pl-10 bg-gray-900 border-gray-800 text-white"
+                        />
+                    </div>
                     <div className="border border-gray-800 rounded-md bg-gray-900/50">
                         <Table>
                             <TableHeader className="bg-gray-800">
@@ -256,10 +297,10 @@ export function TransportChallanView() {
                             <TableBody>
                                 {loading ? (
                                     <TableRow><TableCell colSpan={6} className="text-center py-8">Loading...</TableCell></TableRow>
-                                ) : challans.length === 0 ? (
+                                ) : filteredChallans.length === 0 ? (
                                     <TableRow><TableCell colSpan={6} className="text-center py-8 text-gray-500">No challans generated yet.</TableCell></TableRow>
                                 ) : (
-                                    challans.map((challan) => {
+                                    filteredChallans.map((challan) => {
                                         const status = challan.status || 'open';
                                         const isLocked = status !== 'open';
 
@@ -284,6 +325,15 @@ export function TransportChallanView() {
                                                 </TableCell>
                                                 <TableCell className="text-right">
                                                     <div className="flex justify-end gap-2">
+                                                        <Button
+                                                            size="sm"
+                                                            variant="outline"
+                                                            className="h-8 border-gray-600 text-gray-300 hover:text-white"
+                                                            onClick={() => setViewingChallan(challan)}
+                                                            disabled={isProcessing}
+                                                        >
+                                                            <Eye className="h-3.5 w-3.5" />
+                                                        </Button>
                                                         {!isLocked && (
                                                             <Button
                                                                 size="sm"
@@ -335,6 +385,15 @@ export function TransportChallanView() {
 
                 {/* --- TAB 2: RECEIVED HISTORY --- */}
                 <TabsContent value="history">
+                    <div className="relative mb-4">
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500" />
+                        <Input
+                            placeholder="Search history by challan, service center, customer, product, or serial..."
+                            value={historySearchTerm}
+                            onChange={(e) => setHistorySearchTerm(e.target.value)}
+                            className="pl-10 bg-gray-900 border-gray-800 text-white"
+                        />
+                    </div>
                     <Card className="bg-gray-900/50 border-gray-800">
                         <CardContent className="p-0">
                             <Table>
@@ -349,7 +408,7 @@ export function TransportChallanView() {
                                     </TableRow>
                                 </TableHeader>
                                 <TableBody>
-                                    {receivedHistory.length === 0 ? (
+                                    {filteredReceivedHistory.length === 0 ? (
                                         <TableRow>
                                             <TableCell colSpan={6} className="text-center py-12 text-gray-500">
                                                 <div className="flex flex-col items-center justify-center gap-2">
@@ -360,7 +419,7 @@ export function TransportChallanView() {
                                             </TableCell>
                                         </TableRow>
                                     ) : (
-                                        receivedHistory.map((item) => (
+                                        filteredReceivedHistory.map((item) => (
                                             <TableRow key={item.id} className="border-gray-700 hover:bg-gray-800/50">
                                                 <TableCell className="text-white font-medium">
                                                     {new Date(item.receivedAt).toLocaleDateString()}
@@ -420,6 +479,13 @@ export function TransportChallanView() {
                     sentChallans={challans.filter(c => c.status === 'sent' || c.status === 'partially_received')}
                     onClose={() => setIsReceiveModalOpen(false)}
                     onSubmit={handleBatchReceive}
+                />
+            )}
+
+            {viewingChallan && (
+                <TransportChallanDetailsModal
+                    challan={viewingChallan}
+                    onClose={() => setViewingChallan(null)}
                 />
             )}
         </div>

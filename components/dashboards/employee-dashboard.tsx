@@ -113,6 +113,7 @@ export function EmployeeDashboard() {
   const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>([]);
   const [onSiteRequests, setOnSiteRequests] = useState<any[]>([]); // NEW
   const [requestSearchTerm, setRequestSearchTerm] = useState("");
+  const [onSiteSearchTerm, setOnSiteSearchTerm] = useState("");
   const [productSearchTerm, setProductSearchTerm] = useState("");
   const [companySearchTerm, setCompanySearchTerm] = useState("");
   const [contactSearchTerm, setContactSearchTerm] = useState("");
@@ -209,6 +210,21 @@ export function EmployeeDashboard() {
       c.email.toLowerCase().includes(lowercasedFilter)
     );
   }, [contacts, contactSearchTerm]);
+
+  const filteredOnSiteRequests = useMemo(() => {
+    if (!onSiteSearchTerm.trim()) return onSiteRequests;
+    const lowercasedFilter = onSiteSearchTerm.toLowerCase().trim();
+    return onSiteRequests.filter((req) =>
+      req.ticketId?.toLowerCase().includes(lowercasedFilter) ||
+      req.customerDetails?.name?.toLowerCase().includes(lowercasedFilter) ||
+      req.customerDetails?.phone?.toLowerCase().includes(lowercasedFilter) ||
+      req.customerDetails?.address?.toLowerCase().includes(lowercasedFilter) ||
+      req.productDetails?.name?.toLowerCase().includes(lowercasedFilter) ||
+      req.productDetails?.model?.toLowerCase().includes(lowercasedFilter) ||
+      req.assignedEngineerName?.toLowerCase().includes(lowercasedFilter) ||
+      req.status?.toLowerCase().includes(lowercasedFilter)
+    );
+  }, [onSiteRequests, onSiteSearchTerm]);
 
   const fetchProducts = async () => { try { const res = await fetch(`/api/firm-admin/products`); if (res.ok) setProducts(await res.json()) } catch (e) { console.error(e) } };
   const fetchCompanies = async () => { try { const res = await fetch(`/api/firm-admin/companies`); if (res.ok) setCompanies(await res.json()) } catch (e) { console.error(e) } };
@@ -411,9 +427,20 @@ export function EmployeeDashboard() {
 
           {/* --- NEW ON-SITE TAB CONTENT --- */}
           <TabsContent value="on-site" className="space-y-4">
-              <div className="flex justify-between items-center">
+              <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                   <h3 className="text-lg font-medium text-white">Active On-Site Tasks</h3>
-                  <Button onClick={() => setShowCreateOnSiteRequest(true)} className="bg-blue-600 hover:bg-blue-700"><Plus className="h-4 w-4 mr-2"/> New On-Site Request</Button>
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                      <div className="relative min-w-[280px]">
+                          <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
+                          <Input
+                              placeholder="Search by ticket, customer, phone, address, engineer, or status..."
+                              value={onSiteSearchTerm}
+                              onChange={(e) => setOnSiteSearchTerm(e.target.value)}
+                              className="pl-10 bg-gray-800 border-gray-600 text-white"
+                          />
+                      </div>
+                      <Button onClick={() => setShowCreateOnSiteRequest(true)} className="bg-blue-600 hover:bg-blue-700"><Plus className="h-4 w-4 mr-2"/> New On-Site Request</Button>
+                  </div>
               </div>
 
               <Card className="bg-gray-800 border-gray-700">
@@ -423,7 +450,7 @@ export function EmployeeDashboard() {
                               <TableRow className="border-gray-700"><TableHead className="text-white">Ticket</TableHead><TableHead className="text-white">Customer</TableHead><TableHead className="text-white">Address</TableHead><TableHead className="text-white">Engineer</TableHead><TableHead className="text-white">Status</TableHead><TableHead className="text-white text-right">Actions</TableHead></TableRow>
                           </TableHeader>
                           <TableBody>
-                              {onSiteRequests.map(req => (
+                              {filteredOnSiteRequests.map(req => (
                                   <TableRow key={req._id} className="border-gray-700">
                                       <TableCell className="text-gray-300 font-mono">{req.ticketId}</TableCell>
                                       <TableCell className="text-gray-300">
@@ -456,7 +483,7 @@ export function EmployeeDashboard() {
                                       </TableCell>
                                   </TableRow>
                               ))}
-                              {onSiteRequests.length === 0 && <TableRow><TableCell colSpan={6} className="text-center text-gray-500 py-8">No on-site requests found.</TableCell></TableRow>}
+                              {filteredOnSiteRequests.length === 0 && <TableRow><TableCell colSpan={6} className="text-center text-gray-500 py-8">No matching on-site requests found.</TableCell></TableRow>}
                           </TableBody>
                       </Table>
                   </CardContent>

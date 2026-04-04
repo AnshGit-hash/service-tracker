@@ -1,12 +1,13 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useMemo } from "react"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { useAuth } from "@/components/auth-provider"
 import { useToast } from "@/hooks/use-toast"
-import { LogOut, MapPin, Phone, Clock, Play, Pause, CheckCircle, RefreshCw, Box, Wrench } from "lucide-react"
+import { LogOut, MapPin, Phone, Clock, Play, Pause, CheckCircle, RefreshCw, Box, Wrench, Search } from "lucide-react"
 import { EngineerStatusModal } from "@/components/modals/engineer-status-modal"
 import { CloseOnSiteRequestModal } from "../modals/cloase-on-site-request-modal"
 
@@ -15,6 +16,7 @@ export function EngineerDashboard() {
     const { toast } = useToast();
     const [requests, setRequests] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
+    const [searchTerm, setSearchTerm] = useState("");
     
     // Modal States
     const [statusModal, setStatusModal] = useState<{ req: any, status: string } | null>(null);
@@ -51,6 +53,19 @@ export function EngineerDashboard() {
     const activeCount = requests.filter((req) => req.status !== "closed").length;
     const inProgressCount = requests.filter((req) => req.status === "work_in_progress").length;
     const holdCount = requests.filter((req) => req.status === "on_hold").length;
+    const filteredRequests = useMemo(() => {
+        if (!searchTerm.trim()) return requests;
+        const query = searchTerm.toLowerCase().trim();
+        return requests.filter((req) =>
+            req.ticketId?.toLowerCase().includes(query) ||
+            req.customerDetails?.name?.toLowerCase().includes(query) ||
+            req.customerDetails?.phone?.toLowerCase().includes(query) ||
+            req.customerDetails?.address?.toLowerCase().includes(query) ||
+            req.productDetails?.name?.toLowerCase().includes(query) ||
+            req.productDetails?.model?.toLowerCase().includes(query) ||
+            req.productDetails?.problemDescription?.toLowerCase().includes(query)
+        );
+    }, [requests, searchTerm]);
 
     return (
         <div className="min-h-screen bg-[radial-gradient(circle_at_top,_rgba(37,99,235,0.15),_transparent_35%),linear-gradient(180deg,#030712_0%,#0b1120_100%)] text-white pb-20">
@@ -89,15 +104,24 @@ export function EngineerDashboard() {
             </header>
 
             <main className="p-4 space-y-4">
+                <div className="relative">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500" />
+                    <Input
+                        value={searchTerm}
+                        onChange={(e) => setSearchTerm(e.target.value)}
+                        placeholder="Search by ticket, customer, phone, address, product, or issue..."
+                        className="pl-10 bg-white/5 border-white/10 text-white placeholder:text-gray-500"
+                    />
+                </div>
                 {loading ? (
                     <div className="text-center text-gray-500 mt-10">Loading tasks...</div>
-                ) : requests.length === 0 ? (
+                ) : filteredRequests.length === 0 ? (
                     <div className="text-center p-10 border border-dashed border-white/10 rounded-2xl bg-white/5 text-gray-500 mt-4">
                         <Box className="mx-auto h-12 w-12 opacity-50 mb-2"/>
-                        <p>No active assignments.</p>
+                        <p>No matching on-site tasks.</p>
                     </div>
                 ) : (
-                    requests.map((req) => (
+                    filteredRequests.map((req) => (
                         <Card key={req._id} className="bg-white/5 border-white/10 shadow-[0_24px_60px_rgba(0,0,0,0.35)] backdrop-blur-sm overflow-hidden">
                             <div className="h-1 w-full bg-gradient-to-r from-blue-500 via-cyan-400 to-emerald-400" />
                             <CardHeader className="pb-3">
