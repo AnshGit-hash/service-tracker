@@ -5,6 +5,8 @@ import { ServiceRequest, ServiceStatus } from "@/lib/models/serviceRequest.model
 import { updateServiceRequestItemStatus } from "./serviceRequest.service";
 import { addReturnedItemToReplacementStock } from "./replacementStock.service";
 
+const TERMINAL_ITEM_STATUSES: ServiceStatus[] = ['closed', 'rejected_for_service', 'same_day_replacement'];
+
 // UPDATED: Accepts 'search' parameter for server-side filtering
 export async function getServiceStock(firmId: string, search: string = "") {
     const { db } = await connectToDatabase();
@@ -301,6 +303,7 @@ export async function receiveTransportChallanItems(
 
             if (!serviceItem) continue;
 
+            const isCurrentlyTerminal = TERMINAL_ITEM_STATUSES.includes(serviceItem.status);
             const wasReplacement = serviceRequest.statusUpdates.some(u =>
                 u.details?.item === item.serialNumber && u.status === 'same_day_replacement'
             ) || serviceItem.status === 'same_day_replacement';
@@ -327,6 +330,10 @@ export async function receiveTransportChallanItems(
                 });
 
                 console.log(`Item ${item.serialNumber} was received into replacement stock as ${returnedSerialNumber}.`);
+            } else if (isCurrentlyTerminal) {
+                console.log(
+                    `Skipping status update for ${item.serialNumber} because its current status is terminal (${serviceItem.status}).`
+                );
             } else {
                 await updateServiceRequestItemStatus(
                     serviceRequestId.toString(),
