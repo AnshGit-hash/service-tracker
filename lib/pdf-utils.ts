@@ -16,7 +16,7 @@ const minioClient = new Minio.Client({
 });
 
 const BUCKET_NAME = 'smart-care';
-const MINIO_PUBLIC_URL = process.env.MINIO_PUBLIC_URL || `https://storage.ansh.ltd`;
+const MINIO_PUBLIC_URL = process.env.MINIO_PUBLIC_URL || `https://storage.smarttcare.com`;
 
 async function uploadPdfToMinio(buffer: Buffer, type: 'slips' | 'delivery-challans' | 'receipts' | 'fsr', fileName: string): Promise<string> {
     const objectName = `${type}/${fileName}.pdf`;

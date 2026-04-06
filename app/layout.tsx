@@ -10,7 +10,7 @@ const inter = Inter({ subsets: ["latin"] })
 export const metadata: Metadata = {
   title: "SmartCare Service Tracker",
   description: "Professional service status tracking and management system",
-  generator: "ansh.ltd",
+  generator: "smarttcare.com",
 }
 
 export default function RootLayout({
