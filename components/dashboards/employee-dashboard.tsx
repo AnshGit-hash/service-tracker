@@ -205,9 +205,9 @@ export function EmployeeDashboard() {
     if (!contactSearchTerm) return contacts;
     const lowercasedFilter = contactSearchTerm.toLowerCase().trim();
     return contacts.filter(c =>
-      c.name.toLowerCase().includes(lowercasedFilter) ||
-      c.phone.toLowerCase().includes(lowercasedFilter) ||
-      c.email.toLowerCase().includes(lowercasedFilter)
+      (c.name || "").toLowerCase().includes(lowercasedFilter) ||
+      (c.phone || "").toLowerCase().includes(lowercasedFilter) ||
+      (c.email || "").toLowerCase().includes(lowercasedFilter)
     );
   }, [contacts, contactSearchTerm]);
 
