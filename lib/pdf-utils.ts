@@ -186,7 +186,8 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
     const toNameHeight = receiverNameLines.length * 7;
     const toAddrHeight = receiverAddrLines.length > 0 ? (receiverAddrLines.length * 5) + 2 : 0;
     const toPhoneHeight = 6;
-    const toSectionHeight = toLabelHeight + toNameHeight + toAddrHeight + toPhoneHeight;
+    const toWeightHeight = challanData.weight ? 6 : 0;
+    const toSectionHeight = toLabelHeight + toNameHeight + toAddrHeight + toPhoneHeight + toWeightHeight;
 
     const fromLabelHeight = 6;
     const fromNameHeight = senderNameLines.length * 5;
@@ -220,6 +221,12 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
     }
     
     doc.text(`Phone: ${serviceCenterDetails.phone}`, textX, labelY);
+    if (challanData.weight) {
+        labelY += 6;
+        doc.setFont('helvetica', 'bold');
+        doc.text(`Weight: ${challanData.weight}`, textX, labelY);
+        doc.setFont('helvetica', 'normal');
+    }
     labelY += 4;
 
     // --- DIVIDER LINE ---
