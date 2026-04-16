@@ -22,6 +22,7 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
     const { toast } = useToast();
     const [loading, setLoading] = useState(false);
     const [notes, setNotes] = useState(challan.notes || "");
+    const [weight, setWeight] = useState(challan.weight || "");
 
     // Item Selection State
     const [stockItems, setStockItems] = useState<any[]>([]);
@@ -121,7 +122,7 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
     const handleSubmit = async () => {
         setLoading(true);
         try {
-            const payload: any = { notes };
+            const payload: any = { notes, weight };
 
             // Only update items if not locked
             if (!isLocked) {
@@ -314,6 +315,19 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
                                 {selectedItemKeys.length} items included in this challan
                             </div>
                         )}
+                    </div>
+
+                    <div className="space-y-2">
+                        <Label>Weight</Label>
+                        <Input
+                            value={weight}
+                            onChange={(e) => setWeight(e.target.value)}
+                            placeholder="e.g. 12 kg"
+                            className="bg-gray-800 border-gray-700"
+                        />
+                        <p className="text-xs text-gray-500">
+                            This will be printed on the transport challan address page after PDF regeneration.
+                        </p>
                     </div>
 
                     <div className="space-y-2">

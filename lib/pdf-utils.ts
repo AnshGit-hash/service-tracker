@@ -85,6 +85,12 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
     }
     doc.text(`Phone: ${serviceCenterDetails.phone}`, 14, currentY);
 
+    if (challanData.weight) {
+        doc.setFont('helvetica', 'bold');
+        doc.text(`Weight: ${challanData.weight}`, pageWidth - 14, currentY, { align: 'right' });
+        doc.setFont('helvetica', 'normal');
+    }
+
     currentY += 10;
 
     // Items Table

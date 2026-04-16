@@ -90,6 +90,10 @@ export function TransportChallanDetailsModal({ challan, onClose }: TransportChal
                                 <div className="text-gray-400">Received Items</div>
                                 <div>{challan.items?.filter((item: any) => item.received).length || 0}</div>
                             </div>
+                            <div>
+                                <div className="text-gray-400">Weight</div>
+                                <div>{challan.weight || "Not added"}</div>
+                            </div>
                             <div className="md:col-span-2">
                                 <div className="text-gray-400">Notes</div>
                                 <div>{challan.notes || "No notes added."}</div>

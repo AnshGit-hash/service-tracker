@@ -92,7 +92,7 @@ export async function getServiceStock(firmId: string, search: string = "") {
 export async function createTransportChallan(data: any, firmId: string, userId: string) {
     const { db } = await connectToDatabase();
 
-    const { serviceCenterId, serviceCenterName, items, notes } = data;
+    const { serviceCenterId, serviceCenterName, items, notes, weight } = data;
 
     if (!serviceCenterId || !items || items.length === 0) {
         throw new Error("Service Center and at least one item are required.");
@@ -119,6 +119,7 @@ export async function createTransportChallan(data: any, firmId: string, userId: 
             startingStatus: item.status
         })),
         notes: notes || "",
+        weight: weight || "",
         status: 'open',
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -139,7 +140,7 @@ export async function getTransportChallans(firmId: string) {
 
 export async function updateTransportChallan(id: string, firmId: string, data: any) {
     const { db } = await connectToDatabase();
-    const { items, serviceCenterId, serviceCenterName, notes } = data;
+    const { items, serviceCenterId, serviceCenterName, notes, weight } = data;
 
     // UPDATED: Invalidate the PDF when updating so the user is forced to regenerate it
     const updateDoc: any = {
@@ -151,6 +152,7 @@ export async function updateTransportChallan(id: string, firmId: string, data: a
     if (serviceCenterId) updateDoc.serviceCenterId = new ObjectId(serviceCenterId);
     if (serviceCenterName) updateDoc.serviceCenterName = serviceCenterName;
     if (notes !== undefined) updateDoc.notes = notes;
+    if (weight !== undefined) updateDoc.weight = weight;
 
     const result = await db.collection("transportChallans").updateOne(
         { _id: new ObjectId(id), firmId: new ObjectId(firmId) },

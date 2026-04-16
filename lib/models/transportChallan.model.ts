@@ -35,6 +35,7 @@ export interface TransportChallan {
     serviceCenterName: string;
     items: TransportChallanItem[];
     notes?: string;
+    weight?: string;
     status: 'open' | 'sent' | 'closed' | 'partially_received' | 'fully_received'; // Added received statuses
     pdfUrl?: string;
     createdAt: Date;
