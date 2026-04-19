@@ -48,6 +48,7 @@ import { Notification } from "@/lib/models/notification.model"
 
 // --- NEW IMPORTS FOR ON-SITE ---
 import { CreateEngineerModal } from "@/components/modals/create-engineer-modal"
+import { EditEngineerModal } from "@/components/modals/edit-engineer-modal"
 import { CreateOnSiteRequestModal } from "@/components/modals/create-on-site-request-modal"
 import { AssignEngineerModal } from "@/components/modals/assign-engineer-modal"
 import { OnSiteDetailsModal } from "@/components/modals/on-site-details-modal"
@@ -154,6 +155,7 @@ export function FirmAdminDashboard() {
   const [showCreateRequest, setShowCreateRequest] = useState(false);
   const [showCreateOnSiteRequest, setShowCreateOnSiteRequest] = useState(false); // NEW
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
+  const [editingEngineer, setEditingEngineer] = useState<Engineer | null>(null);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [editingCompany, setEditingCompany] = useState<Company | null>(null);
   const [editingContact, setEditingContact] = useState<Contact | null>(null);
@@ -273,13 +275,38 @@ export function FirmAdminDashboard() {
   const toggleEngineerStatus = async (id: string, currentStatus: string) => {
       const newStatus = currentStatus === 'active' ? 'inactive' : 'active';
       try {
-          await fetch(`/api/firm-admin/engineers/${id}/status`, {
+          const res = await fetch(`/api/firm-admin/engineers/${id}/status`, {
               method: 'PATCH',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ status: newStatus })
           });
+          if (!res.ok) {
+              const data = await res.json();
+              toast({ title: "Error", description: data.error || "Failed to update engineer status.", variant: "destructive" });
+              return;
+          }
+          toast({ title: "Engineer Updated", description: `Engineer ${newStatus === 'active' ? 'reactivated' : 'deactivated'} successfully.` });
           fetchEngineers();
       } catch (e) { console.error(e); }
+  }
+
+  const deleteEngineer = async (engineer: Engineer) => {
+      const confirmed = window.confirm(`Delete ${engineer.name} permanently? This cannot be undone.`);
+      if (!confirmed) return;
+
+      try {
+          const res = await fetch(`/api/firm-admin/engineers/${engineer._id}`, { method: "DELETE" });
+          if (!res.ok) {
+              const data = await res.json();
+              toast({ title: "Error", description: data.error || "Failed to delete engineer.", variant: "destructive" });
+              return;
+          }
+          toast({ title: "Engineer Deleted", description: "Engineer removed from your firm roster." });
+          fetchEngineers();
+      } catch (e) {
+          console.error(e);
+          toast({ title: "Error", description: "Network error deleting engineer.", variant: "destructive" });
+      }
   }
 
   
@@ -547,30 +574,49 @@ export function FirmAdminDashboard() {
 
                   {/* ENGINEERS SUB-TAB */}
                   <TabsContent value="engineers" className="space-y-4 pt-4">
-                      <div className="flex justify-between">
-                          <h3 className="text-lg font-medium text-white">Enrolled Engineers</h3>
+                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                          <div>
+                              <h3 className="text-lg font-medium text-white">Enrolled Engineers</h3>
+                              <p className="text-sm text-gray-400">Manage field engineers, login details, and active assignment availability.</p>
+                          </div>
                           <Button onClick={() => setShowCreateEngineer(true)} className="bg-green-600 hover:bg-green-700"><Plus className="h-4 w-4 mr-2"/> Enroll Engineer</Button>
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                           {engineers.map(eng => (
                               <Card key={eng._id} className="bg-gray-800 border-gray-700">
                                   <CardHeader className="pb-2">
-                                      <div className="flex justify-between">
-                                          <CardTitle className="text-md text-white">{eng.name}</CardTitle>
-                                          <Badge variant={eng.status === 'active' ? 'default' : 'secondary'}>{eng.status}</Badge>
+                                      <div className="flex justify-between gap-3">
+                                          <div>
+                                              <CardTitle className="text-md text-white">{eng.name}</CardTitle>
+                                              {eng.email && <CardDescription className="text-gray-500">{eng.email}</CardDescription>}
+                                          </div>
+                                          <Badge className={eng.status === 'active' ? 'bg-green-600 text-white' : 'bg-gray-600 text-gray-200'}>{eng.status}</Badge>
                                       </div>
                                       <CardDescription className="text-gray-400">{eng.phone}</CardDescription>
                                   </CardHeader>
-                                  <CardContent>
-                                      <div className="text-sm text-gray-300 mb-4 flex items-start">
-                                          <MapPin className="h-4 w-4 mr-2 mt-0.5 shrink-0 text-blue-400"/> {eng.address}
+                                  <CardContent className="space-y-4">
+                                      <div className="text-sm text-gray-300 flex items-start min-h-[40px]">
+                                          <MapPin className="h-4 w-4 mr-2 mt-0.5 shrink-0 text-blue-400"/> {eng.address || "No base address saved"}
                                       </div>
-                                      <Button variant="outline" size="sm" className="w-full border-gray-600 text-gray-300" onClick={() => toggleEngineerStatus(eng._id, eng.status)}>
-                                          {eng.status === 'active' ? 'Deactivate' : 'Activate'}
-                                      </Button>
+                                      <div className="grid grid-cols-3 gap-2">
+                                          <Button variant="outline" size="sm" className="border-gray-600 bg-gray-900/40 text-gray-200 hover:bg-gray-700" onClick={() => setEditingEngineer(eng)}>
+                                              <Edit className="h-4 w-4 mr-1" /> Edit
+                                          </Button>
+                                          <Button variant="outline" size="sm" className={eng.status === 'active' ? "border-amber-600 text-amber-300 hover:bg-amber-900/30" : "border-green-600 text-green-300 hover:bg-green-900/30"} onClick={() => toggleEngineerStatus(eng._id, eng.status)}>
+                                              {eng.status === 'active' ? 'Deactivate' : 'Reactivate'}
+                                          </Button>
+                                          <Button variant="outline" size="sm" className="border-red-700 text-red-300 hover:bg-red-900/30" onClick={() => deleteEngineer(eng)}>
+                                              <Trash2 className="h-4 w-4 mr-1" /> Delete
+                                          </Button>
+                                      </div>
                                   </CardContent>
                               </Card>
                           ))}
+                          {engineers.length === 0 && (
+                              <Card className="bg-gray-800 border-gray-700 md:col-span-2 lg:col-span-3">
+                                  <CardContent className="py-8 text-center text-gray-400">No engineers enrolled yet. Add your first field engineer to start assigning on-site jobs.</CardContent>
+                              </Card>
+                          )}
                       </div>
                   </TabsContent>
               </Tabs>
@@ -780,6 +826,7 @@ export function FirmAdminDashboard() {
 
       {/* NEW MODALS FOR ON-SITE */}
       {showCreateEngineer && <CreateEngineerModal onClose={() => setShowCreateEngineer(false)} onSubmit={() => { setShowCreateEngineer(false); fetchEngineers(); }} />}
+      {editingEngineer && <EditEngineerModal engineer={editingEngineer} onClose={() => setEditingEngineer(null)} onSubmit={() => { setEditingEngineer(null); fetchEngineers(); }} />}
       {showCreateOnSiteRequest && <CreateOnSiteRequestModal onClose={() => setShowCreateOnSiteRequest(false)} onSubmit={() => { setShowCreateOnSiteRequest(false); fetchOnSiteRequests(); }} />}
       {assigningRequest && <AssignEngineerModal request={assigningRequest} onClose={() => setAssigningRequest(null)} onSubmit={() => { setAssigningRequest(null); fetchOnSiteRequests(); }} />}
       {viewingOnSiteRequest && <OnSiteDetailsModal request={viewingOnSiteRequest} onClose={() => setViewingOnSiteRequest(null)} />}

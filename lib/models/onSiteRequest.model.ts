@@ -36,6 +36,8 @@ export interface OnSiteAssignmentDetails {
     assignedByUserId?: ObjectId;
     expectedVisitAt?: Date | null;
     assignmentNotes?: string;
+    engineerName?: string;
+    engineerPhone?: string;
 }
 
 export interface OnSiteEscalationDetails {

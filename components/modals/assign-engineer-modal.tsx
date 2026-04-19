@@ -33,7 +33,7 @@ export function AssignEngineerModal({ request, onClose, onSubmit }: AssignEngine
                 const res = await fetch("/api/firm-admin/engineers");
                 if (res.ok) {
                     const data = await res.json();
-                    setEngineers(data);
+                    setEngineers(data.filter((engineer: any) => engineer.status === "active"));
                 } else {
                     toast({ title: "Error", description: "Failed to load engineers.", variant: "destructive" });
                 }
@@ -104,7 +104,7 @@ export function AssignEngineerModal({ request, onClose, onSubmit }: AssignEngine
                                 </SelectTrigger>
                                 <SelectContent className="bg-gray-800 border-gray-700 text-white">
                                     {engineers.length === 0 ? (
-                                        <SelectItem value="none" disabled>No engineers found</SelectItem>
+                                        <SelectItem value="none" disabled>No active engineers found</SelectItem>
                                     ) : (
                                         engineers.map(eng => (
                                             <SelectItem key={eng._id} value={eng._id}>

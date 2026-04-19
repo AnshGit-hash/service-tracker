@@ -150,8 +150,8 @@ export async function getOnSiteRequestsForActor(actor: OnSiteActor) {
         },
         {
             $addFields: {
-                assignedEngineerName: { $ifNull: ["$assignedEngineer.name", "Unassigned"] },
-                assignedEngineerPhone: "$assignedEngineer.phone",
+                assignedEngineerName: { $ifNull: ["$assignedEngineer.name", { $ifNull: ["$assignmentDetails.engineerName", "Unassigned"] }] },
+                assignedEngineerPhone: { $ifNull: ["$assignedEngineer.phone", "$assignmentDetails.engineerPhone"] },
             },
         },
         {
@@ -259,6 +259,8 @@ export async function assignEngineerToOnSiteRequest(
                     assignedByUserId: new ObjectId(actor.id),
                     expectedVisitAt: expectedVisitDate,
                     assignmentNotes: assignmentNotes || "",
+                    engineerName: engineer.name,
+                    engineerPhone: engineer.phone,
                 },
                 status: nextStatus,
                 updatedAt: new Date(),

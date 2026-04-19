@@ -62,43 +62,43 @@ export function CreateEngineerModal({ onClose, onSubmit }: CreateEngineerModalPr
 
     return (
         <Dialog open={true} onOpenChange={onClose}>
-            <DialogContent className="sm:max-w-[425px] bg-white text-gray-900 dark:bg-gray-900 dark:text-white">
+            <DialogContent className="sm:max-w-[520px] bg-gray-900 text-white border-gray-800 shadow-2xl">
                 <DialogHeader>
-                    <DialogTitle>Enroll Field Engineer</DialogTitle>
+                    <DialogTitle className="text-xl text-white">Enroll Field Engineer</DialogTitle>
                     <DialogDescription>
-                        Create an account for a new on-site field engineer. They will use these credentials to log into the Engineer App.
+                        <span className="text-gray-400">Create an account for a new on-site field engineer. They will use these credentials to log into the Engineer App.</span>
                     </DialogDescription>
                 </DialogHeader>
                 
                 <form onSubmit={handleSubmit} className="grid gap-4 py-4">
                     <div className="grid gap-2">
-                        <Label htmlFor="name">Full Name <span className="text-red-500">*</span></Label>
-                        <Input id="name" name="name" value={formData.name} onChange={handleChange} placeholder="Engineer Name" required />
+                        <Label htmlFor="name" className="text-gray-300">Full Name <span className="text-red-400">*</span></Label>
+                        <Input id="name" name="name" value={formData.name} onChange={handleChange} placeholder="Engineer Name" required className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500" />
                     </div>
                     
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div className="grid gap-2">
-                            <Label htmlFor="phone">Phone Number <span className="text-red-500">*</span></Label>
-                            <Input id="phone" name="phone" value={formData.phone} onChange={handleChange} placeholder="10-digit number" required />
+                            <Label htmlFor="phone" className="text-gray-300">Phone Number <span className="text-red-400">*</span></Label>
+                            <Input id="phone" name="phone" value={formData.phone} onChange={handleChange} placeholder="10-digit number" required className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500" />
                         </div>
                         <div className="grid gap-2">
-                            <Label htmlFor="email">Email (Optional)</Label>
-                            <Input id="email" name="email" type="email" value={formData.email} onChange={handleChange} placeholder="Email address" />
+                            <Label htmlFor="email" className="text-gray-300">Email (Optional)</Label>
+                            <Input id="email" name="email" type="email" value={formData.email} onChange={handleChange} placeholder="Email address" className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500" />
                         </div>
                     </div>
 
                     <div className="grid gap-2">
-                        <Label htmlFor="password">Login Password <span className="text-red-500">*</span></Label>
-                        <Input id="password" name="password" type="password" value={formData.password} onChange={handleChange} placeholder="Enter a secure password" required />
+                        <Label htmlFor="password" className="text-gray-300">Login Password <span className="text-red-400">*</span></Label>
+                        <Input id="password" name="password" type="password" value={formData.password} onChange={handleChange} placeholder="Enter a secure password" required className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500" />
                     </div>
 
                     <div className="grid gap-2">
-                        <Label htmlFor="address">Home/Base Address</Label>
-                        <Textarea id="address" name="address" value={formData.address} onChange={handleChange} placeholder="Address for dispatch references..." />
+                        <Label htmlFor="address" className="text-gray-300">Home/Base Address</Label>
+                        <Textarea id="address" name="address" value={formData.address} onChange={handleChange} placeholder="Address for dispatch references..." className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500 min-h-[100px]" />
                     </div>
 
                     <DialogFooter className="mt-4">
-                        <Button type="button" variant="outline" onClick={onClose} disabled={loading}>Cancel</Button>
+                        <Button type="button" variant="outline" onClick={onClose} disabled={loading} className="border-gray-700 bg-transparent text-white hover:bg-gray-800">Cancel</Button>
                         <Button type="submit" disabled={loading} className="bg-green-600 hover:bg-green-700 text-white">
                             {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                             Create Account
