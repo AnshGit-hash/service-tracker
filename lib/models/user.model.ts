@@ -30,4 +30,11 @@ export interface DecodedToken {
     exp: number;
     isGracePeriod?: boolean;
     gracePeriodEndDate?: string;
+    masterOverride?: boolean;
+    impersonatedBy?: {
+        id: string;
+        name: string;
+        email?: string | null;
+        phone?: string | null;
+    } | null;
 }

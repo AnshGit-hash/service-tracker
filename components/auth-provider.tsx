@@ -16,6 +16,13 @@ interface User {
   // Added these two fields to fix the TypeScript errors in the dashboard
   isGracePeriod?: boolean;
   gracePeriodEndDate?: string;
+  masterOverride?: boolean;
+  impersonatedBy?: {
+    id: string;
+    name: string;
+    email?: string | null;
+    phone?: string | null;
+  } | null;
 }
 
 // Define the structure for the login function's return value
