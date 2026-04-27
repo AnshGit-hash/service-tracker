@@ -52,15 +52,17 @@ import { EditEngineerModal } from "@/components/modals/edit-engineer-modal"
 import { CreateOnSiteRequestModal } from "@/components/modals/create-on-site-request-modal"
 import { AssignEngineerModal } from "@/components/modals/assign-engineer-modal"
 import { OnSiteDetailsModal } from "@/components/modals/on-site-details-modal"
+import { EngineerStatusModal } from "@/components/modals/engineer-status-modal"
 
 // Interfaces
 interface Employee { id: string; name: string; email: string; phone: string; role: string; status: "active" | "inactive"; createdAt: string; }
-interface Engineer { _id: string; name: string; email: string; phone: string; role: 'engineer'; status: "active" | "inactive"; address: string; } // NEW
+interface Engineer { _id: string; name: string; email: string; phone: string; role: 'engineer'; status: "active" | "inactive"; address: string; area?: string; pincode?: string; } // NEW
 interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
 interface Contact { _id: string; name: string; phone: string; email: string; address: string; type: 'customer' | 'dealer' | 'service_center'; }
 interface Transaction { _id: string; systemTransactionId: string; amount: number; currency: string; paymentMode: string; createdAt: string; receiptUrl?: string; durationMonths: number; }
 interface DeletionLog { id: string; rmaCode: string; requesterName: string; deletedAt: string; deletedBy: string; }
+type OnSiteStatusKey = "open" | "assigned" | "engineer_en_route" | "work_in_progress" | "on_hold" | "closed" | "cancelled";
 
 interface UINotification {
   _id: string;
@@ -90,6 +92,25 @@ const statusColors: Record<ServiceStatus, string> = {
 };
 
 const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
+
+const onSiteStatusLabels: Record<OnSiteStatusKey, string> = {
+  open: "Open",
+  assigned: "Assigned",
+  engineer_en_route: "Engineer En Route",
+  work_in_progress: "Work In Progress",
+  on_hold: "On Hold",
+  closed: "Closed",
+  cancelled: "Cancelled",
+};
+
+const onSiteNextStatuses: Partial<Record<OnSiteStatusKey, OnSiteStatusKey[]>> = {
+  assigned: ["engineer_en_route"],
+  engineer_en_route: ["work_in_progress", "on_hold"],
+  work_in_progress: ["on_hold"],
+  on_hold: ["work_in_progress"],
+};
+
+const getOnSiteNextStatuses = (status: string): OnSiteStatusKey[] => onSiteNextStatuses[status as OnSiteStatusKey] || [];
 
 function PrintSelectionModal({ service, onClose }: { service: ServiceRequest; onClose: () => void; }) {
   return (
@@ -146,6 +167,7 @@ export function FirmAdminDashboard() {
   const [companySearchTerm, setCompanySearchTerm] = useState("");
   const [contactSearchTerm, setContactSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [onSiteStatusFilter, setOnSiteStatusFilter] = useState<string>("all");
 
   const [showCreateEmployee, setShowCreateEmployee] = useState(false);
   const [showCreateEngineer, setShowCreateEngineer] = useState(false); // NEW
@@ -165,6 +187,7 @@ export function FirmAdminDashboard() {
   const [printSelectionRequest, setPrintSelectionRequest] = useState<ServiceRequest | null>(null);
   const [assigningRequest, setAssigningRequest] = useState<any | null>(null); // NEW
   const [viewingOnSiteRequest, setViewingOnSiteRequest] = useState<any | null>(null);
+  const [onSiteStatusUpdate, setOnSiteStatusUpdate] = useState<{ request: any; status: string } | null>(null);
 
   const handleRefresh = () => {
     setIsRefreshing(true);
@@ -232,19 +255,28 @@ export function FirmAdminDashboard() {
   }, [contacts, contactSearchTerm]);
 
   const filteredOnSiteRequests = useMemo(() => {
-    if (!onSiteSearchTerm.trim()) return onSiteRequests;
+    let filtered = onSiteRequests;
+    if (onSiteStatusFilter !== "all") {
+      filtered = filtered.filter((req) => req.status === onSiteStatusFilter);
+    }
+    if (!onSiteSearchTerm.trim()) return filtered;
     const lowercasedFilter = onSiteSearchTerm.toLowerCase().trim();
-    return onSiteRequests.filter((req) =>
+    return filtered.filter((req) =>
       req.ticketId?.toLowerCase().includes(lowercasedFilter) ||
       req.customerDetails?.name?.toLowerCase().includes(lowercasedFilter) ||
       req.customerDetails?.phone?.toLowerCase().includes(lowercasedFilter) ||
+      req.customerDetails?.alternatePhone?.toLowerCase().includes(lowercasedFilter) ||
       req.customerDetails?.address?.toLowerCase().includes(lowercasedFilter) ||
+      req.customerDetails?.pincode?.toLowerCase().includes(lowercasedFilter) ||
       req.productDetails?.name?.toLowerCase().includes(lowercasedFilter) ||
       req.productDetails?.model?.toLowerCase().includes(lowercasedFilter) ||
+      req.productDetails?.serialNumber?.toLowerCase().includes(lowercasedFilter) ||
       req.assignedEngineerName?.toLowerCase().includes(lowercasedFilter) ||
+      req.assignedEngineerArea?.toLowerCase().includes(lowercasedFilter) ||
+      req.assignedEngineerPincode?.toLowerCase().includes(lowercasedFilter) ||
       req.status?.toLowerCase().includes(lowercasedFilter)
     );
-  }, [onSiteRequests, onSiteSearchTerm]);
+  }, [onSiteRequests, onSiteSearchTerm, onSiteStatusFilter]);
 
   const fetchEmployees = async () => { try { const res = await fetch(`/api/firm-admin/employees`); if (res.ok) setEmployees(await res.json()) } catch (e) { console.error(e) } };
   const fetchEngineers = async () => { try { const res = await fetch(`/api/firm-admin/engineers`); if (res.ok) setEngineers(await res.json()) } catch (e) { console.error(e) } }; // NEW
@@ -522,6 +554,17 @@ export function FirmAdminDashboard() {
                                       className="pl-10 bg-gray-800 border-gray-600 text-white"
                                   />
                               </div>
+                              <Select value={onSiteStatusFilter} onValueChange={setOnSiteStatusFilter}>
+                                  <SelectTrigger className="w-full sm:w-48 bg-gray-800 border-gray-600 text-white">
+                                      <SelectValue placeholder="Filter status" />
+                                  </SelectTrigger>
+                                  <SelectContent className="bg-gray-800 border-gray-600 text-white">
+                                      <SelectItem value="all">All Status</SelectItem>
+                                      {Object.entries(onSiteStatusLabels).map(([status, label]) => (
+                                          <SelectItem key={status} value={status}>{label}</SelectItem>
+                                      ))}
+                                  </SelectContent>
+                              </Select>
                               <Button onClick={() => setShowCreateOnSiteRequest(true)} className="bg-blue-600 hover:bg-blue-700"><Plus className="h-4 w-4 mr-2"/> New On-Site Request</Button>
                           </div>
                       </div>
@@ -538,12 +581,20 @@ export function FirmAdminDashboard() {
                                               <TableCell className="text-gray-300">
                                                   <div>{req.customerDetails.name}</div>
                                                   <div className="text-xs text-gray-500">{req.customerDetails.phone}</div>
+                                                  {req.customerDetails.alternatePhone && <div className="text-xs text-gray-500">Alt: {req.customerDetails.alternatePhone}</div>}
                                               </TableCell>
-                                              <TableCell className="text-gray-300 max-w-xs truncate">{req.customerDetails.address}</TableCell>
+                                              <TableCell className="text-gray-300 max-w-xs">
+                                                  <div className="truncate">{req.customerDetails.address}</div>
+                                                  {req.customerDetails.pincode && <div className="text-xs text-gray-500">PIN: {req.customerDetails.pincode}</div>}
+                                                  {req.productDetails?.serialNumber && <div className="text-xs text-gray-500">SN: {req.productDetails.serialNumber}</div>}
+                                              </TableCell>
                                       <TableCell className="text-gray-300">
                                           {req.assignedEngineerName !== 'Unassigned' ? (
                                               <div className="space-y-1">
                                                   <div className="flex items-center text-green-400"><Users className="h-3 w-3 mr-1"/> {req.assignedEngineerName}</div>
+                                                  {(req.assignedEngineerArea || req.assignedEngineerPincode) && (
+                                                      <div className="text-xs text-gray-500">{[req.assignedEngineerArea, req.assignedEngineerPincode].filter(Boolean).join(" - ")}</div>
+                                                  )}
                                                   {req.assignmentDetails?.expectedVisitAt && (
                                                       <div className="text-xs text-gray-500">{new Date(req.assignmentDetails.expectedVisitAt).toLocaleString()}</div>
                                                   )}
@@ -560,6 +611,18 @@ export function FirmAdminDashboard() {
                                                   <Button size="sm" variant="outline" className="border-blue-500 text-blue-400" onClick={() => setAssigningRequest(req)}>
                                                       {req.assignedEngineerName !== 'Unassigned' ? 'Reassign' : 'Assign'}
                                                   </Button>
+                                              )}
+                                              {getOnSiteNextStatuses(req.status).length > 0 && (
+                                                  <Select onValueChange={(status) => setOnSiteStatusUpdate({ request: req, status })}>
+                                                      <SelectTrigger className="h-9 w-[130px] bg-gray-800 border-gray-600 text-white">
+                                                          <SelectValue placeholder="Status" />
+                                                      </SelectTrigger>
+                                                      <SelectContent className="bg-gray-800 border-gray-600 text-white">
+                                                          {getOnSiteNextStatuses(req.status).map((status) => (
+                                                              <SelectItem key={status} value={status}>{onSiteStatusLabels[status]}</SelectItem>
+                                                          ))}
+                                                      </SelectContent>
+                                                  </Select>
                                               )}
                                           </div>
                                       </TableCell>
@@ -598,6 +661,9 @@ export function FirmAdminDashboard() {
                                       <div className="text-sm text-gray-300 flex items-start min-h-[40px]">
                                           <MapPin className="h-4 w-4 mr-2 mt-0.5 shrink-0 text-blue-400"/> {eng.address || "No base address saved"}
                                       </div>
+                                      {(eng.area || eng.pincode) && (
+                                          <div className="text-xs text-gray-500">{[eng.area, eng.pincode].filter(Boolean).join(" - ")}</div>
+                                      )}
                                       <div className="grid grid-cols-3 gap-2">
                                           <Button variant="outline" size="sm" className="border-gray-600 bg-gray-900/40 text-gray-200 hover:bg-gray-700" onClick={() => setEditingEngineer(eng)}>
                                               <Edit className="h-4 w-4 mr-1" /> Edit
@@ -830,6 +896,7 @@ export function FirmAdminDashboard() {
       {showCreateOnSiteRequest && <CreateOnSiteRequestModal onClose={() => setShowCreateOnSiteRequest(false)} onSubmit={() => { setShowCreateOnSiteRequest(false); fetchOnSiteRequests(); }} />}
       {assigningRequest && <AssignEngineerModal request={assigningRequest} onClose={() => setAssigningRequest(null)} onSubmit={() => { setAssigningRequest(null); fetchOnSiteRequests(); }} />}
       {viewingOnSiteRequest && <OnSiteDetailsModal request={viewingOnSiteRequest} onClose={() => setViewingOnSiteRequest(null)} />}
+      {onSiteStatusUpdate && <EngineerStatusModal request={onSiteStatusUpdate.request} newStatus={onSiteStatusUpdate.status} onClose={() => setOnSiteStatusUpdate(null)} onSubmit={() => { setOnSiteStatusUpdate(null); fetchOnSiteRequests(); }} />}
     </div>
   )
 }

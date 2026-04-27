@@ -23,7 +23,9 @@ export function CreateEngineerModal({ onClose, onSubmit }: CreateEngineerModalPr
         email: "",
         phone: "",
         password: "",
-        address: ""
+        address: "",
+        area: "",
+        pincode: ""
     });
 
     const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
@@ -95,6 +97,17 @@ export function CreateEngineerModal({ onClose, onSubmit }: CreateEngineerModalPr
                     <div className="grid gap-2">
                         <Label htmlFor="address" className="text-gray-300">Home/Base Address</Label>
                         <Textarea id="address" name="address" value={formData.address} onChange={handleChange} placeholder="Address for dispatch references..." className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500 min-h-[100px]" />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div className="grid gap-2">
+                            <Label htmlFor="area" className="text-gray-300">Engineer Area</Label>
+                            <Input id="area" name="area" value={formData.area} onChange={handleChange} placeholder="e.g. Gomti Nagar" className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500" />
+                        </div>
+                        <div className="grid gap-2">
+                            <Label htmlFor="pincode" className="text-gray-300">Engineer Pincode</Label>
+                            <Input id="pincode" name="pincode" value={formData.pincode} onChange={handleChange} placeholder="e.g. 226010" className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500" />
+                        </div>
                     </div>
 
                     <DialogFooter className="mt-4">

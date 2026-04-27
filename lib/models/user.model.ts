@@ -14,6 +14,8 @@ export interface User {
     createdAt: Date;
     // Added address field (Mandatory for engineers)
     address?: string; 
+    area?: string;
+    pincode?: string;
 }
 
 // Represents the payload decoded from a JWT

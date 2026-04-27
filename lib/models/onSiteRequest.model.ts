@@ -38,6 +38,8 @@ export interface OnSiteAssignmentDetails {
     assignmentNotes?: string;
     engineerName?: string;
     engineerPhone?: string;
+    engineerArea?: string;
+    engineerPincode?: string;
 }
 
 export interface OnSiteEscalationDetails {
@@ -56,13 +58,21 @@ export interface OnSiteRequest {
     customerDetails: {
         name: string;
         phone: string;
+        alternatePhone?: string;
         address: string;
+        pincode?: string;
     };
 
     productDetails: {
         name: string;
         model?: string;
+        serialNumber?: string;
         problemDescription: string;
+    };
+
+    billingDetails?: {
+        billerName?: string;
+        billingDate?: Date | null;
     };
 
     assignedEngineerId: ObjectId | null;

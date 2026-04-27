@@ -15,6 +15,8 @@ interface Engineer {
     email?: string | null;
     phone: string;
     address?: string;
+    area?: string;
+    pincode?: string;
     status: "active" | "inactive";
 }
 
@@ -33,6 +35,8 @@ export function EditEngineerModal({ engineer, onClose, onSubmit }: EditEngineerM
         phone: engineer.phone || "",
         password: "",
         address: engineer.address || "",
+        area: engineer.area || "",
+        pincode: engineer.pincode || "",
     });
 
     const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
@@ -104,6 +108,17 @@ export function EditEngineerModal({ engineer, onClose, onSubmit }: EditEngineerM
                     <div className="grid gap-2">
                         <Label htmlFor="edit-engineer-address" className="text-gray-300">Home/Base Address</Label>
                         <Textarea id="edit-engineer-address" name="address" value={formData.address} onChange={handleChange} className="bg-gray-800 border-gray-700 text-white min-h-[90px]" />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div className="grid gap-2">
+                            <Label htmlFor="edit-engineer-area" className="text-gray-300">Engineer Area</Label>
+                            <Input id="edit-engineer-area" name="area" value={formData.area} onChange={handleChange} className="bg-gray-800 border-gray-700 text-white" />
+                        </div>
+                        <div className="grid gap-2">
+                            <Label htmlFor="edit-engineer-pincode" className="text-gray-300">Engineer Pincode</Label>
+                            <Input id="edit-engineer-pincode" name="pincode" value={formData.pincode} onChange={handleChange} className="bg-gray-800 border-gray-700 text-white" />
+                        </div>
                     </div>
 
                     <DialogFooter className="mt-2">

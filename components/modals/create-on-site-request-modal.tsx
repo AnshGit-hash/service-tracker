@@ -21,10 +21,15 @@ export function CreateOnSiteRequestModal({ onClose, onSubmit }: CreateOnSiteRequ
     const [formData, setFormData] = useState({
         customerName: "",
         customerPhone: "",
+        alternatePhone: "",
         customerAddress: "",
+        customerPincode: "",
         productName: "",
         productModel: "",
-        problemDescription: ""
+        productSerialNumber: "",
+        problemDescription: "",
+        billerName: "",
+        billingDate: "",
     });
 
     const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
@@ -45,13 +50,20 @@ export function CreateOnSiteRequestModal({ onClose, onSubmit }: CreateOnSiteRequ
                 customerDetails: {
                     name: formData.customerName,
                     phone: formData.customerPhone,
-                    address: formData.customerAddress
+                    alternatePhone: formData.alternatePhone,
+                    address: formData.customerAddress,
+                    pincode: formData.customerPincode,
                 },
                 productDetails: {
                     name: formData.productName,
                     model: formData.productModel,
+                    serialNumber: formData.productSerialNumber,
                     problemDescription: formData.problemDescription
-                }
+                },
+                billingDetails: {
+                    billerName: formData.billerName,
+                    billingDate: formData.billingDate || null,
+                },
             };
 
             const res = await fetch("/api/on-site/requests", {
@@ -76,7 +88,7 @@ export function CreateOnSiteRequestModal({ onClose, onSubmit }: CreateOnSiteRequ
 
     return (
         <Dialog open={true} onOpenChange={onClose}>
-            <DialogContent className="sm:max-w-[560px] bg-gray-900 text-white border-gray-800 shadow-2xl">
+            <DialogContent className="sm:max-w-[640px] max-h-[90vh] overflow-y-auto bg-gray-900 text-white border-gray-800 shadow-2xl">
                 <DialogHeader>
                     <DialogTitle className="text-xl text-white">Create On-Site Request</DialogTitle>
                     <DialogDescription className="text-gray-400">
@@ -94,6 +106,14 @@ export function CreateOnSiteRequestModal({ onClose, onSubmit }: CreateOnSiteRequ
                             <Label htmlFor="customerPhone" className="text-gray-300">Phone Number <span className="text-red-500">*</span></Label>
                             <Input id="customerPhone" name="customerPhone" value={formData.customerPhone} onChange={handleChange} placeholder="9876543210" className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500" required />
                         </div>
+                        <div className="grid gap-2">
+                            <Label htmlFor="alternatePhone" className="text-gray-300">Alternate Phone</Label>
+                            <Input id="alternatePhone" name="alternatePhone" value={formData.alternatePhone} onChange={handleChange} placeholder="Optional backup number" className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500" />
+                        </div>
+                        <div className="grid gap-2">
+                            <Label htmlFor="customerPincode" className="text-gray-300">Customer Pincode</Label>
+                            <Input id="customerPincode" name="customerPincode" value={formData.customerPincode} onChange={handleChange} placeholder="e.g. 226010" className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500" />
+                        </div>
                     </div>
                     
                     <div className="grid gap-2">
@@ -110,11 +130,26 @@ export function CreateOnSiteRequestModal({ onClose, onSubmit }: CreateOnSiteRequ
                             <Label htmlFor="productModel" className="text-gray-300">Model (Optional)</Label>
                             <Input id="productModel" name="productModel" value={formData.productModel} onChange={handleChange} placeholder="Model Number" className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500" />
                         </div>
+                        <div className="grid gap-2 md:col-span-2">
+                            <Label htmlFor="productSerialNumber" className="text-gray-300">Serial Number</Label>
+                            <Input id="productSerialNumber" name="productSerialNumber" value={formData.productSerialNumber} onChange={handleChange} placeholder="Product serial number" className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500" />
+                        </div>
                     </div>
 
                     <div className="grid gap-2">
                         <Label htmlFor="problemDescription" className="text-gray-300">Reported Issue <span className="text-red-500">*</span></Label>
                         <Textarea id="problemDescription" name="problemDescription" value={formData.problemDescription} onChange={handleChange} placeholder="Describe the problem reported by the customer..." className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500 min-h-[100px]" required />
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 border-t pt-4 mt-2 border-gray-800">
+                        <div className="grid gap-2">
+                            <Label htmlFor="billerName" className="text-gray-300">Biller Name</Label>
+                            <Input id="billerName" name="billerName" value={formData.billerName} onChange={handleChange} placeholder="Billing party or operator" className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500" />
+                        </div>
+                        <div className="grid gap-2">
+                            <Label htmlFor="billingDate" className="text-gray-300">Billing Date</Label>
+                            <Input id="billingDate" name="billingDate" type="date" value={formData.billingDate} onChange={handleChange} className="bg-gray-800 border-gray-700 text-white" />
+                        </div>
                     </div>
 
                     <DialogFooter className="mt-4">

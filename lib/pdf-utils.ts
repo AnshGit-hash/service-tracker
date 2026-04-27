@@ -627,8 +627,8 @@ export const generateFieldServiceReport = async (firmDetails: any, onSiteRequest
         startY: currentY,
         head: [['Ticket Information', 'Customer Details']],
         body: [[
-            `Ticket ID: ${onSiteRequest.ticketId}\nDate: ${new Date().toLocaleString()}\nAssigned Engineer: ${engineerName}`,
-            `Name: ${onSiteRequest.customerDetails.name}\nPhone: ${onSiteRequest.customerDetails.phone}\nAddress: ${onSiteRequest.customerDetails.address}`
+            `Ticket ID: ${onSiteRequest.ticketId}\nDate: ${new Date().toLocaleString()}\nAssigned Engineer: ${engineerName}\nBiller: ${onSiteRequest.billingDetails?.billerName || 'N/A'}\nBilling Date: ${onSiteRequest.billingDetails?.billingDate ? new Date(onSiteRequest.billingDetails.billingDate).toLocaleDateString() : 'N/A'}`,
+            `Name: ${onSiteRequest.customerDetails.name}\nPhone: ${onSiteRequest.customerDetails.phone}\nAlternate Phone: ${onSiteRequest.customerDetails.alternatePhone || 'N/A'}\nPincode: ${onSiteRequest.customerDetails.pincode || 'N/A'}\nAddress: ${onSiteRequest.customerDetails.address}`
         ]],
         theme: 'grid',
         headStyles: { fillColor: [85, 85, 85], textColor: [255, 255, 255] },
@@ -641,7 +641,7 @@ export const generateFieldServiceReport = async (firmDetails: any, onSiteRequest
         startY: currentY,
         head: [['Product Details', 'Service Details']],
         body: [[
-            `Product: ${onSiteRequest.productDetails.name}\nModel: ${onSiteRequest.productDetails.model || 'N/A'}\nReported Issue: ${onSiteRequest.productDetails.problemDescription}`,
+            `Product: ${onSiteRequest.productDetails.name}\nModel: ${onSiteRequest.productDetails.model || 'N/A'}\nSerial Number: ${onSiteRequest.productDetails.serialNumber || 'N/A'}\nReported Issue: ${onSiteRequest.productDetails.problemDescription}`,
             `Status: ${onSiteRequest.status.toUpperCase()}\nFaulty Parts: ${onSiteRequest.closureDetails.faultyParts || 'None'}\nReplaced Parts: ${onSiteRequest.closureDetails.replacedParts || 'None'}`
         ]],
         theme: 'grid',

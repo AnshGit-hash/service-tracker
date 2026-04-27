@@ -108,7 +108,7 @@ export function AssignEngineerModal({ request, onClose, onSubmit }: AssignEngine
                                     ) : (
                                         engineers.map(eng => (
                                             <SelectItem key={eng._id} value={eng._id}>
-                                                {eng.name} ({eng.phone})
+                                                {eng.name} ({eng.phone}){eng.area ? ` - ${eng.area}` : ""}{eng.pincode ? ` ${eng.pincode}` : ""}
                                             </SelectItem>
                                         ))
                                     )}

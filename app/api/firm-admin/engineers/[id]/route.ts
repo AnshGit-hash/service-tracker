@@ -25,6 +25,8 @@ export const PATCH = withAuth(async (request, token, { params }) => {
         if (typeof body.phone === "string") updateDoc.phone = body.phone.trim();
         if (typeof body.email === "string") updateDoc.email = body.email.trim() || null;
         if (typeof body.address === "string") updateDoc.address = body.address.trim();
+        if (typeof body.area === "string") updateDoc.area = body.area.trim();
+        if (typeof body.pincode === "string") updateDoc.pincode = body.pincode.trim();
 
         if (!updateDoc.name || !updateDoc.phone) {
             return NextResponse.json({ error: "Engineer name and phone are required." }, { status: 400 });
@@ -112,6 +114,8 @@ export const DELETE = withAuth(async (request, token, { params }) => {
                 $set: {
                     "assignmentDetails.engineerName": engineer.name,
                     "assignmentDetails.engineerPhone": engineer.phone,
+                    "assignmentDetails.engineerArea": engineer.area || "",
+                    "assignmentDetails.engineerPincode": engineer.pincode || "",
                 },
             }
         );

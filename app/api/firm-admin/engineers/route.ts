@@ -55,6 +55,8 @@ export const POST = withAuth(async (request, token) => {
             firmId: new ObjectId(token.firmId as string),
             status: 'active',
             address: body.address || "",
+            area: body.area || "",
+            pincode: body.pincode || "",
             createdAt: new Date(),
             updatedAt: new Date(),
         };

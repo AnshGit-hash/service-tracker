@@ -60,9 +60,12 @@ export function EngineerDashboard() {
             req.ticketId?.toLowerCase().includes(query) ||
             req.customerDetails?.name?.toLowerCase().includes(query) ||
             req.customerDetails?.phone?.toLowerCase().includes(query) ||
+            req.customerDetails?.alternatePhone?.toLowerCase().includes(query) ||
             req.customerDetails?.address?.toLowerCase().includes(query) ||
+            req.customerDetails?.pincode?.toLowerCase().includes(query) ||
             req.productDetails?.name?.toLowerCase().includes(query) ||
             req.productDetails?.model?.toLowerCase().includes(query) ||
+            req.productDetails?.serialNumber?.toLowerCase().includes(query) ||
             req.productDetails?.problemDescription?.toLowerCase().includes(query)
         );
     }, [requests, searchTerm]);
@@ -145,13 +148,20 @@ export function EngineerDashboard() {
                                     )}
                                     <div className="flex items-start rounded-xl bg-black/20 border border-white/5 px-3 py-2 text-gray-300">
                                         <MapPin className="h-4 w-4 mr-2 mt-0.5 text-blue-400 shrink-0"/>
-                                        <span>{req.customerDetails.address}</span>
+                                        <span>{req.customerDetails.address}{req.customerDetails.pincode ? ` - ${req.customerDetails.pincode}` : ""}</span>
                                     </div>
                                     <div className="flex items-center rounded-xl bg-black/20 border border-white/5 px-3 py-2 text-gray-300">
                                         <Phone className="h-4 w-4 mr-2 text-green-400 shrink-0"/>
-                                        <a href={`tel:${req.customerDetails.phone}`} className="underline decoration-dotted">
-                                            {req.customerDetails.phone}
-                                        </a>
+                                        <div className="flex flex-wrap gap-x-3 gap-y-1">
+                                            <a href={`tel:${req.customerDetails.phone}`} className="underline decoration-dotted">
+                                                {req.customerDetails.phone}
+                                            </a>
+                                            {req.customerDetails.alternatePhone && (
+                                                <a href={`tel:${req.customerDetails.alternatePhone}`} className="underline decoration-dotted text-gray-400">
+                                                    Alt: {req.customerDetails.alternatePhone}
+                                                </a>
+                                            )}
+                                        </div>
                                     </div>
                                     <div className="rounded-2xl bg-gray-950/70 border border-white/5 p-3 text-sm text-gray-300">
                                         <div className="text-[11px] uppercase tracking-wide text-gray-500 mb-1">Reported Issue</div>
@@ -159,6 +169,9 @@ export function EngineerDashboard() {
                                         <br/>
                                         <div className="text-[11px] uppercase tracking-wide text-gray-500 mb-1">Product</div>
                                         <div>{req.productDetails.name}</div>
+                                        {req.productDetails.serialNumber && (
+                                            <div className="text-xs text-gray-500 mt-1">Serial: {req.productDetails.serialNumber}</div>
+                                        )}
                                         {req.escalatedToRma && (
                                             <>
                                                 <br/>

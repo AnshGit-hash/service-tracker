@@ -152,6 +152,8 @@ export async function getOnSiteRequestsForActor(actor: OnSiteActor) {
             $addFields: {
                 assignedEngineerName: { $ifNull: ["$assignedEngineer.name", { $ifNull: ["$assignmentDetails.engineerName", "Unassigned"] }] },
                 assignedEngineerPhone: { $ifNull: ["$assignedEngineer.phone", "$assignmentDetails.engineerPhone"] },
+                assignedEngineerArea: { $ifNull: ["$assignedEngineer.area", "$assignmentDetails.engineerArea"] },
+                assignedEngineerPincode: { $ifNull: ["$assignedEngineer.pincode", "$assignmentDetails.engineerPincode"] },
             },
         },
         {
@@ -179,12 +181,19 @@ export async function createOnSiteRequest(actor: OnSiteActor, body: any) {
         customerDetails: {
             name: body.customerDetails.name,
             phone: body.customerDetails.phone,
+            alternatePhone: body.customerDetails.alternatePhone || "",
             address: body.customerDetails.address,
+            pincode: body.customerDetails.pincode || "",
         },
         productDetails: {
             name: body.productDetails.name,
             model: body.productDetails.model || "",
+            serialNumber: body.productDetails.serialNumber || "",
             problemDescription: body.productDetails.problemDescription,
+        },
+        billingDetails: {
+            billerName: body.billingDetails?.billerName || "",
+            billingDate: body.billingDetails?.billingDate ? new Date(body.billingDetails.billingDate) : null,
         },
         assignedEngineerId: null,
         assignmentDetails: null,
@@ -261,6 +270,8 @@ export async function assignEngineerToOnSiteRequest(
                     assignmentNotes: assignmentNotes || "",
                     engineerName: engineer.name,
                     engineerPhone: engineer.phone,
+                    engineerArea: engineer.area || "",
+                    engineerPincode: engineer.pincode || "",
                 },
                 status: nextStatus,
                 updatedAt: new Date(),
@@ -274,6 +285,8 @@ export async function assignEngineerToOnSiteRequest(
                     metadata: {
                         expectedVisitAt: expectedVisitDate,
                         assignmentNotes: assignmentNotes || "",
+                        engineerArea: engineer.area || "",
+                        engineerPincode: engineer.pincode || "",
                     },
                 },
             },

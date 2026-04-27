@@ -72,9 +72,19 @@ export function OnSiteDetailsModal({ request, onClose }: OnSiteDetailsModalProps
                                 <Phone className="h-4 w-4 mt-0.5 text-green-400 shrink-0" />
                                 <div>{request.customerDetails?.phone || "N/A"}</div>
                             </div>
+                            {request.customerDetails?.alternatePhone && (
+                                <div className="flex items-start gap-2">
+                                    <Phone className="h-4 w-4 mt-0.5 text-emerald-400 shrink-0" />
+                                    <div>Alt: {request.customerDetails.alternatePhone}</div>
+                                </div>
+                            )}
                             <div className="flex items-start gap-2">
                                 <MapPin className="h-4 w-4 mt-0.5 text-yellow-400 shrink-0" />
                                 <div>{request.customerDetails?.address || "N/A"}</div>
+                            </div>
+                            <div>
+                                <div className="text-gray-400">Pincode</div>
+                                <div>{request.customerDetails?.pincode || "N/A"}</div>
                             </div>
                         </CardContent>
                     </Card>
@@ -91,6 +101,10 @@ export function OnSiteDetailsModal({ request, onClose }: OnSiteDetailsModalProps
                             <div>
                                 <div className="text-gray-400">Model</div>
                                 <div>{request.productDetails?.model || "N/A"}</div>
+                            </div>
+                            <div>
+                                <div className="text-gray-400">Serial Number</div>
+                                <div>{request.productDetails?.serialNumber || "N/A"}</div>
                             </div>
                             <div>
                                 <div className="text-gray-400">Reported Issue</div>
@@ -113,6 +127,14 @@ export function OnSiteDetailsModal({ request, onClose }: OnSiteDetailsModalProps
                                 <div>{request.assignedEngineerPhone || "N/A"}</div>
                             </div>
                             <div>
+                                <div className="text-gray-400">Engineer Area</div>
+                                <div>{request.assignedEngineerArea || request.assignmentDetails?.engineerArea || "N/A"}</div>
+                            </div>
+                            <div>
+                                <div className="text-gray-400">Engineer Pincode</div>
+                                <div>{request.assignedEngineerPincode || request.assignmentDetails?.engineerPincode || "N/A"}</div>
+                            </div>
+                            <div>
                                 <div className="text-gray-400">Assigned At</div>
                                 <div>{formatDate(request.assignmentDetails?.assignedAt)}</div>
                             </div>
@@ -132,6 +154,14 @@ export function OnSiteDetailsModal({ request, onClose }: OnSiteDetailsModalProps
                             <CardTitle className="text-white text-base">System State</CardTitle>
                         </CardHeader>
                         <CardContent className="space-y-3 text-sm text-gray-300">
+                            <div>
+                                <div className="text-gray-400">Biller Name</div>
+                                <div>{request.billingDetails?.billerName || "N/A"}</div>
+                            </div>
+                            <div>
+                                <div className="text-gray-400">Billing Date</div>
+                                <div>{formatDate(request.billingDetails?.billingDate)}</div>
+                            </div>
                             <div>
                                 <div className="text-gray-400">Created</div>
                                 <div>{formatDate(request.createdAt)}</div>
