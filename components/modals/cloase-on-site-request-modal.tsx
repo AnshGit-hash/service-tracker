@@ -13,9 +13,10 @@ interface CloseOnSiteRequestModalProps {
     request: any;
     onClose: () => void;
     onSubmit: () => void;
+    allowOtpBypass?: boolean;
 }
 
-export function CloseOnSiteRequestModal({ request, onClose, onSubmit }: CloseOnSiteRequestModalProps) {
+export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBypass = false }: CloseOnSiteRequestModalProps) {
     const { toast } = useToast();
     const [loading, setLoading] = useState(false);
     const [otpSent, setOtpSent] = useState(false);
@@ -57,8 +58,8 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit }: CloseOnS
         }
     };
 
-    const handleCloseJob = async () => {
-        if (!formData.otp || formData.otp.length !== 6) {
+    const handleCloseJob = async (bypassOtp = false) => {
+        if (!bypassOtp && (!formData.otp || formData.otp.length !== 6)) {
             toast({ title: "Validation Error", description: "Please enter a valid 6-digit OTP.", variant: "destructive" });
             return;
         }
@@ -68,7 +69,11 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit }: CloseOnS
             const res = await fetch(`/api/on-site/requests/${request._id}/close`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(formData)
+                body: JSON.stringify({
+                    ...formData,
+                    otp: bypassOtp ? "" : formData.otp,
+                    bypassOtp,
+                })
             });
 
             if (res.ok) {
@@ -127,6 +132,7 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit }: CloseOnS
                     <DialogTitle className="text-xl text-white">Complete Service Job</DialogTitle>
                     <DialogDescription className="text-gray-400">
                         Fill in the service details. You must verify closure via OTP with the customer.
+                        {allowOtpBypass ? " Firm admins may also close directly when OTP is not possible." : ""}
                     </DialogDescription>
                 </DialogHeader>
                 
@@ -179,11 +185,22 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit }: CloseOnS
                                     <Label htmlFor="otp" className="text-green-400">Enter 6-Digit OTP from Customer</Label>
                                     <Input id="otp" name="otp" type="text" maxLength={6} value={formData.otp} onChange={handleChange} className="bg-gray-800 border-green-800 text-white text-center tracking-[0.5em] font-mono text-lg" placeholder="------" />
                                 </div>
-                                <Button onClick={handleCloseJob} disabled={loading} className="w-full bg-green-600 hover:bg-green-700">
+                                <Button onClick={() => handleCloseJob(false)} disabled={loading} className="w-full bg-green-600 hover:bg-green-700">
                                     {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                                     <CheckCircle className="mr-2 h-4 w-4" /> Verify & Close Job
                                 </Button>
                             </div>
+                        )}
+                        {allowOtpBypass && (
+                            <Button
+                                onClick={() => handleCloseJob(true)}
+                                disabled={loading}
+                                variant="outline"
+                                className="mt-3 w-full border-emerald-700 bg-emerald-950/40 text-emerald-300 hover:bg-emerald-900/60"
+                            >
+                                {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                                Close Directly Without OTP
+                            </Button>
                         )}
                     </div>
 

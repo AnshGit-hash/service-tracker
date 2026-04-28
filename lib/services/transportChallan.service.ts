@@ -7,6 +7,16 @@ import { addReturnedItemToReplacementStock } from "./replacementStock.service";
 
 const TERMINAL_ITEM_STATUSES: ServiceStatus[] = ['closed', 'rejected_for_service', 'same_day_replacement'];
 
+function getReturnedSerialNumber(item: {
+    action: 'repaired' | 'replaced' | 'returned_unrepaired';
+    newSerialNumber?: string;
+    serialNumber: string;
+}) {
+    return item.action === 'replaced'
+        ? item.newSerialNumber?.trim()
+        : item.serialNumber;
+}
+
 // UPDATED: Accepts 'search' parameter for server-side filtering
 export async function getServiceStock(firmId: string, search: string = "") {
     const { db } = await connectToDatabase();
@@ -201,17 +211,28 @@ export async function updateTransportChallanStatus(id: string, firmId: string, s
         const userId = challan.createdByUserId.toString(); 
 
         for (const item of challan.items) {
-            
-            // CHECK: Skip updates/notifications if the item is already a "same_day_replacement"
-            // The customer already has a new unit, so they don't need to know the old one is "gone for service".
-            if (item.startingStatus === 'same_day_replacement') {
-                console.log(`Skipping notification for ${item.serialNumber} as it is Same Day Replacement.`);
+
+            const serviceRequest = await db.collection<ServiceRequest>("serviceRequests").findOne({
+                _id: item.serviceRequestId,
+                firmId: new ObjectId(firmId)
+            });
+            const currentServiceItem = serviceRequest?.servicedProducts
+                .flatMap(product => product.items)
+                .find(serviceItem => serviceItem.serialNumber === item.serialNumber);
+
+            if (!currentServiceItem) {
+                console.log(`Skipping ${item.serialNumber}; current service item was not found.`);
+                continue;
+            }
+
+            if (TERMINAL_ITEM_STATUSES.includes(currentServiceItem.status)) {
+                console.log(`Skipping sent-status update for ${item.serialNumber}; current status is terminal (${currentServiceItem.status}).`);
                 continue; 
             }
 
-            // For standard items (in_for_service), update status to 'gone_for_service'
+            // For standard active items, update status to 'gone_for_service'
             // without notifying the customer.
-            if (item.startingStatus === 'in_for_service') {
+            if (currentServiceItem.status === 'in_for_service') {
                 try {
                     await updateServiceRequestItemStatus(
                         item.serviceRequestId.toString(),
@@ -230,6 +251,8 @@ export async function updateTransportChallanStatus(id: string, firmId: string, s
                     console.error(`Failed to auto-update item ${item.serialNumber} to gone_for_service:`, error);
                     // Continue to next item even if one fails
                 }
+            } else {
+                console.log(`Skipping sent-status update for ${item.serialNumber}; current status is ${currentServiceItem.status}.`);
             }
         }
     }
@@ -310,10 +333,8 @@ export async function receiveTransportChallanItems(
                 u.details?.item === item.serialNumber && u.status === 'same_day_replacement'
             ) || serviceItem.status === 'same_day_replacement';
 
-            if (wasReplacement) {
-                const returnedSerialNumber = item.action === 'replaced'
-                    ? item.newSerialNumber?.trim()
-                    : item.serialNumber;
+            if (wasReplacement || isCurrentlyTerminal) {
+                const returnedSerialNumber = getReturnedSerialNumber(item);
 
                 if (!returnedSerialNumber) {
                     throw new Error(`A new serial number is required for replaced item ${item.serialNumber}.`);
@@ -331,11 +352,7 @@ export async function receiveTransportChallanItems(
                     originalSerialNumber: item.serialNumber
                 });
 
-                console.log(`Item ${item.serialNumber} was received into replacement stock as ${returnedSerialNumber}.`);
-            } else if (isCurrentlyTerminal) {
-                console.log(
-                    `Skipping status update for ${item.serialNumber} because its current status is terminal (${serviceItem.status}).`
-                );
+                console.log(`Terminal item ${item.serialNumber} (${serviceItem.status}) was received into replacement stock as ${returnedSerialNumber}.`);
             } else {
                 await updateServiceRequestItemStatus(
                     serviceRequestId.toString(),

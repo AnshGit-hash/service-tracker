@@ -53,6 +53,7 @@ import { CreateOnSiteRequestModal } from "@/components/modals/create-on-site-req
 import { AssignEngineerModal } from "@/components/modals/assign-engineer-modal"
 import { OnSiteDetailsModal } from "@/components/modals/on-site-details-modal"
 import { EngineerStatusModal } from "@/components/modals/engineer-status-modal"
+import { CloseOnSiteRequestModal } from "@/components/modals/cloase-on-site-request-modal"
 
 // Interfaces
 interface Employee { id: string; name: string; email: string; phone: string; role: string; status: "active" | "inactive"; createdAt: string; }
@@ -103,14 +104,23 @@ const onSiteStatusLabels: Record<OnSiteStatusKey, string> = {
   cancelled: "Cancelled",
 };
 
-const onSiteNextStatuses: Partial<Record<OnSiteStatusKey, OnSiteStatusKey[]>> = {
-  assigned: ["engineer_en_route"],
-  engineer_en_route: ["work_in_progress", "on_hold"],
-  work_in_progress: ["on_hold"],
-  on_hold: ["work_in_progress"],
-};
+const onSiteEditableStatuses: OnSiteStatusKey[] = [
+  "open",
+  "assigned",
+  "engineer_en_route",
+  "work_in_progress",
+  "on_hold",
+  "closed",
+  "cancelled",
+];
 
-const getOnSiteNextStatuses = (status: string): OnSiteStatusKey[] => onSiteNextStatuses[status as OnSiteStatusKey] || [];
+const getOnSiteEditableStatuses = (status: string): OnSiteStatusKey[] => {
+  if (status === "closed" || status === "cancelled") {
+    return [];
+  }
+
+  return onSiteEditableStatuses.filter((editableStatus) => editableStatus !== status);
+};
 
 function PrintSelectionModal({ service, onClose }: { service: ServiceRequest; onClose: () => void; }) {
   return (
@@ -187,6 +197,7 @@ export function FirmAdminDashboard() {
   const [printSelectionRequest, setPrintSelectionRequest] = useState<ServiceRequest | null>(null);
   const [assigningRequest, setAssigningRequest] = useState<any | null>(null); // NEW
   const [viewingOnSiteRequest, setViewingOnSiteRequest] = useState<any | null>(null);
+  const [closingOnSiteRequest, setClosingOnSiteRequest] = useState<any | null>(null);
   const [onSiteStatusUpdate, setOnSiteStatusUpdate] = useState<{ request: any; status: string } | null>(null);
 
   const handleRefresh = () => {
@@ -612,13 +623,13 @@ export function FirmAdminDashboard() {
                                                       {req.assignedEngineerName !== 'Unassigned' ? 'Reassign' : 'Assign'}
                                                   </Button>
                                               )}
-                                              {getOnSiteNextStatuses(req.status).length > 0 && (
-                                                  <Select onValueChange={(status) => setOnSiteStatusUpdate({ request: req, status })}>
+                                              {getOnSiteEditableStatuses(req.status).length > 0 && (
+                                                  <Select onValueChange={(status) => status === "closed" ? setClosingOnSiteRequest(req) : setOnSiteStatusUpdate({ request: req, status })}>
                                                       <SelectTrigger className="h-9 w-[130px] bg-gray-800 border-gray-600 text-white">
                                                           <SelectValue placeholder="Status" />
                                                       </SelectTrigger>
                                                       <SelectContent className="bg-gray-800 border-gray-600 text-white">
-                                                          {getOnSiteNextStatuses(req.status).map((status) => (
+                                                          {getOnSiteEditableStatuses(req.status).map((status) => (
                                                               <SelectItem key={status} value={status}>{onSiteStatusLabels[status]}</SelectItem>
                                                           ))}
                                                       </SelectContent>
@@ -896,6 +907,7 @@ export function FirmAdminDashboard() {
       {showCreateOnSiteRequest && <CreateOnSiteRequestModal onClose={() => setShowCreateOnSiteRequest(false)} onSubmit={() => { setShowCreateOnSiteRequest(false); fetchOnSiteRequests(); }} />}
       {assigningRequest && <AssignEngineerModal request={assigningRequest} onClose={() => setAssigningRequest(null)} onSubmit={() => { setAssigningRequest(null); fetchOnSiteRequests(); }} />}
       {viewingOnSiteRequest && <OnSiteDetailsModal request={viewingOnSiteRequest} onClose={() => setViewingOnSiteRequest(null)} />}
+      {closingOnSiteRequest && <CloseOnSiteRequestModal request={closingOnSiteRequest} allowOtpBypass onClose={() => setClosingOnSiteRequest(null)} onSubmit={() => { setClosingOnSiteRequest(null); fetchOnSiteRequests(); }} />}
       {onSiteStatusUpdate && <EngineerStatusModal request={onSiteStatusUpdate.request} newStatus={onSiteStatusUpdate.status} onClose={() => setOnSiteStatusUpdate(null)} onSubmit={() => { setOnSiteStatusUpdate(null); fetchOnSiteRequests(); }} />}
     </div>
   )

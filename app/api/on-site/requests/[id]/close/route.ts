@@ -6,7 +6,7 @@ export const POST = withAuth(async (request, token, { params }) => {
     try {
         const body = await request.json();
         
-        if (!body.otp) {
+        if (!body.otp && token.role !== "firmAdmin") {
             return NextResponse.json({ error: "OTP is required to close the request." }, { status: 400 });
         }
 

@@ -17,7 +17,7 @@ const OTP_MAX_ATTEMPTS = 5;
 type OnSiteActor = Pick<DecodedToken, "id" | "role" | "firmId" | "name">;
 
 type CloseRequestData = {
-    otp: string;
+    otp?: string;
     faultyParts?: string;
     replacedParts?: string;
     serviceCharge?: number;
@@ -92,6 +92,16 @@ function assertAllowedStatusTransition(currentStatus: OnSiteStatus, newStatus: O
         throw new Error(`Invalid status transition from ${currentStatus} to ${newStatus}.`);
     }
 }
+
+const OPERATOR_EDITABLE_ON_SITE_STATUSES: OnSiteStatus[] = [
+    "open",
+    "assigned",
+    "engineer_en_route",
+    "work_in_progress",
+    "on_hold",
+    "closed",
+    "cancelled",
+];
 
 async function getAuthorizedOnSiteRequest(
     requestId: string,
@@ -320,11 +330,23 @@ export async function updateOnSiteStatus(
         throw new Error("This request is already completed.");
     }
 
+    const canOverrideStatusFlow = actor.role === "firmAdmin" || actor.role === "employee";
+
     if (newStatus === "closed") {
-        throw new Error("Use the closure flow to close this request.");
+        if (canOverrideStatusFlow) {
+            throw new Error("Use the closure flow to close this request.");
+        }
+
+        throw new Error("Use the customer OTP closure flow to close this request.");
     }
 
-    assertAllowedStatusTransition(request.status, newStatus);
+    if (canOverrideStatusFlow) {
+        if (!OPERATOR_EDITABLE_ON_SITE_STATUSES.includes(newStatus)) {
+            throw new Error("This status cannot be set from the operator dashboard.");
+        }
+    } else {
+        assertAllowedStatusTransition(request.status, newStatus);
+    }
 
     const metadata = newStatus === "on_hold" ? { holdReason: holdReason || notes || "" } : undefined;
     const updatePayload: any = {
@@ -359,7 +381,12 @@ export async function generateAndSendClosureOtp(requestId: string, actor: OnSite
     const { db } = await connectToDatabase();
     const request = await getAuthorizedOnSiteRequest(requestId, actor);
 
-    if (!["work_in_progress", "on_hold"].includes(request.status)) {
+    if (request.status === "closed" || request.status === "cancelled") {
+        throw new Error("OTP cannot be generated for a completed request.");
+    }
+
+    const canOperatorRequestClosureOtp = actor.role === "firmAdmin" || actor.role === "employee";
+    if (!canOperatorRequestClosureOtp && !["work_in_progress", "on_hold"].includes(request.status)) {
         throw new Error("OTP can only be generated after work has started.");
     }
 
@@ -424,14 +451,20 @@ export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, 
         throw new Error("Request is already closed.");
     }
 
-    if (!request.pendingOtp) {
+    if (request.status === "cancelled") {
+        throw new Error("Cancelled requests cannot be closed.");
+    }
+
+    const isFirmAdminOtpBypass = actor.role === "firmAdmin" && !data.otp;
+
+    if (!isFirmAdminOtpBypass && !request.pendingOtp) {
         throw new Error("No OTP requested for this job closure.");
     }
 
     const pendingOtp = request.pendingOtp;
-    const attemptCount = (pendingOtp.attempts ?? 0) + 1;
+    const attemptCount = (pendingOtp?.attempts ?? 0) + 1;
 
-    if (pendingOtp.code !== data.otp) {
+    if (!isFirmAdminOtpBypass && pendingOtp?.code !== data.otp) {
         const shouldInvalidate = attemptCount >= OTP_MAX_ATTEMPTS;
         await db.collection<OnSiteRequest>("onSiteRequests").updateOne(
             { _id: request._id },
@@ -452,7 +485,7 @@ export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, 
         );
     }
 
-    if (new Date() > new Date(pendingOtp.expiry)) {
+    if (!isFirmAdminOtpBypass && pendingOtp && new Date() > new Date(pendingOtp.expiry)) {
         await db.collection<OnSiteRequest>("onSiteRequests").updateOne(
             { _id: request._id },
             { $set: { pendingOtp: null, updatedAt: new Date() } }
@@ -473,7 +506,7 @@ export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, 
         faultyPartsList: splitToList(data.faultyParts),
         replacedPartsList: splitToList(data.replacedParts),
         serviceCharge: data.serviceCharge || 0,
-        closureOtpUsed: data.otp,
+        closureOtpUsed: isFirmAdminOtpBypass ? "FIRM_ADMIN_BYPASS" : data.otp,
         resolutionSummary: data.resolutionSummary || "",
         visitOutcome: "resolved_on_site" as const,
         followUpRequired: Boolean(data.followUpRequired),
@@ -503,10 +536,13 @@ export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, 
                     status: "closed",
                     updatedAt: new Date(),
                     updatedByUserId: new ObjectId(actor.id),
-                    notes: "Job closed successfully with OTP verification.",
+                    notes: isFirmAdminOtpBypass
+                        ? "Job closed directly by firm admin without OTP verification."
+                        : "Job closed successfully with OTP verification.",
                     metadata: {
                         serviceCharge: closureDetails.serviceCharge,
                         resolutionSummary: closureDetails.resolutionSummary,
+                        otpBypassedByFirmAdmin: isFirmAdminOtpBypass,
                     },
                 },
             },
