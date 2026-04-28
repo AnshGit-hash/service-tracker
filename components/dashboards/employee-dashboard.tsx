@@ -45,6 +45,7 @@ import { AssignEngineerModal } from "@/components/modals/assign-engineer-modal"
 import { OnSiteDetailsModal } from "@/components/modals/on-site-details-modal"
 import { EngineerStatusModal } from "@/components/modals/engineer-status-modal"
 import { CloseOnSiteRequestModal } from "@/components/modals/cloase-on-site-request-modal"
+import { EditOnSiteRequestModal } from "@/components/modals/edit-on-site-request-modal"
 
 interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
@@ -158,6 +159,7 @@ export function EmployeeDashboard() {
   const [showCreateOnSiteRequest, setShowCreateOnSiteRequest] = useState(false); // NEW
   const [assigningRequest, setAssigningRequest] = useState<any | null>(null); // NEW
   const [viewingOnSiteRequest, setViewingOnSiteRequest] = useState<any | null>(null);
+  const [editingOnSiteRequest, setEditingOnSiteRequest] = useState<any | null>(null);
   const [closingOnSiteRequest, setClosingOnSiteRequest] = useState<any | null>(null);
   const [onSiteStatusUpdate, setOnSiteStatusUpdate] = useState<{ request: any; status: string } | null>(null);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
@@ -537,6 +539,11 @@ export function EmployeeDashboard() {
                                                   <Eye className="h-4 w-4" />
                                               </Button>
                                               {req.status !== 'closed' && req.status !== 'cancelled' && (
+                                                  <Button size="sm" variant="outline" className="border-amber-500 text-amber-400" onClick={() => setEditingOnSiteRequest(req)}>
+                                                      <Edit className="h-4 w-4" />
+                                                  </Button>
+                                              )}
+                                              {req.status !== 'closed' && req.status !== 'cancelled' && (
                                                   <Button size="sm" variant="outline" className="border-blue-500 text-blue-400" onClick={() => setAssigningRequest(req)}>
                                                       {req.assignedEngineerName !== 'Unassigned' ? 'Reassign' : 'Assign'}
                                                   </Button>
@@ -745,6 +752,7 @@ export function EmployeeDashboard() {
       {showCreateOnSiteRequest && <CreateOnSiteRequestModal onClose={() => setShowCreateOnSiteRequest(false)} onSubmit={() => { setShowCreateOnSiteRequest(false); fetchOnSiteRequests(); }} />}
       {assigningRequest && <AssignEngineerModal request={assigningRequest} onClose={() => setAssigningRequest(null)} onSubmit={() => { setAssigningRequest(null); fetchOnSiteRequests(); }} />}
       {viewingOnSiteRequest && <OnSiteDetailsModal request={viewingOnSiteRequest} onClose={() => setViewingOnSiteRequest(null)} />}
+      {editingOnSiteRequest && <EditOnSiteRequestModal request={editingOnSiteRequest} onClose={() => setEditingOnSiteRequest(null)} onSubmit={() => { setEditingOnSiteRequest(null); fetchOnSiteRequests(); }} />}
       {closingOnSiteRequest && <CloseOnSiteRequestModal request={closingOnSiteRequest} onClose={() => setClosingOnSiteRequest(null)} onSubmit={() => { setClosingOnSiteRequest(null); fetchOnSiteRequests(); }} />}
       {onSiteStatusUpdate && <EngineerStatusModal request={onSiteStatusUpdate.request} newStatus={onSiteStatusUpdate.status} onClose={() => setOnSiteStatusUpdate(null)} onSubmit={() => { setOnSiteStatusUpdate(null); fetchOnSiteRequests(); }} />}
     </div>

@@ -228,6 +228,72 @@ export async function createOnSiteRequest(actor: OnSiteActor, body: any) {
     return { id: result.insertedId, ticketId };
 }
 
+export async function updateOnSiteRequestDetails(requestId: string, actor: OnSiteActor, body: any) {
+    if (!actor.firmId) {
+        throw new Error("Firm information is missing.");
+    }
+
+    if (actor.role !== "firmAdmin" && actor.role !== "employee") {
+        throw new Error("You are not allowed to edit on-site request details.");
+    }
+
+    const request = await getAuthorizedOnSiteRequest(requestId, actor);
+
+    if (request.status === "closed" || request.status === "cancelled") {
+        throw new Error("Completed requests cannot be edited.");
+    }
+
+    if (!body.customerDetails?.name || !body.customerDetails?.phone || !body.customerDetails?.address) {
+        throw new Error("Customer name, phone, and address are required.");
+    }
+
+    if (!body.productDetails?.name || !body.productDetails?.problemDescription) {
+        throw new Error("Product name and reported issue are required.");
+    }
+
+    const { db } = await connectToDatabase();
+    const now = new Date();
+
+    await db.collection<OnSiteRequest>("onSiteRequests").updateOne(
+        { _id: request._id, firmId: new ObjectId(actor.firmId) },
+        {
+            $set: {
+                customerDetails: {
+                    name: body.customerDetails.name,
+                    phone: body.customerDetails.phone,
+                    alternatePhone: body.customerDetails.alternatePhone || "",
+                    address: body.customerDetails.address,
+                    pincode: body.customerDetails.pincode || "",
+                },
+                productDetails: {
+                    name: body.productDetails.name,
+                    model: body.productDetails.model || "",
+                    serialNumber: body.productDetails.serialNumber || "",
+                    problemDescription: body.productDetails.problemDescription,
+                },
+                billingDetails: {
+                    billerName: body.billingDetails?.billerName || "",
+                    billingDate: body.billingDetails?.billingDate ? new Date(body.billingDetails.billingDate) : null,
+                },
+                updatedAt: now,
+            },
+            $push: {
+                logs: {
+                    status: request.status,
+                    updatedAt: now,
+                    updatedByUserId: new ObjectId(actor.id),
+                    notes: "On-site request details edited.",
+                    metadata: {
+                        editedFields: ["customerDetails", "productDetails", "billingDetails"],
+                    },
+                },
+            },
+        }
+    );
+
+    return true;
+}
+
 export async function assignEngineerToOnSiteRequest(
     requestId: string,
     actor: OnSiteActor,
