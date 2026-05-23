@@ -17,6 +17,25 @@ function getReturnedSerialNumber(item: {
         : item.serialNumber;
 }
 
+function statusUpdateBelongsToSerial(update: ServiceRequest['statusUpdates'][number], serialNumber: string) {
+    const replacements = Array.isArray(update.details?.replacements) ? update.details.replacements : [];
+
+    return update.details?.item === serialNumber
+        || update.details?.serialNumber === serialNumber
+        || update.details?.originalSerialNumber === serialNumber
+        || replacements.some((replacement: any) =>
+            replacement?.oldSerial === serialNumber
+            || replacement?.originalSerialNumber === serialNumber
+        );
+}
+
+function hasTerminalHistory(serviceRequest: ServiceRequest, serialNumber: string) {
+    return serviceRequest.statusUpdates.some(update =>
+        TERMINAL_ITEM_STATUSES.includes(update.status as ServiceStatus)
+        && statusUpdateBelongsToSerial(update, serialNumber)
+    );
+}
+
 // UPDATED: Accepts 'search' parameter for server-side filtering
 export async function getServiceStock(firmId: string, search: string = "") {
     const { db } = await connectToDatabase();
@@ -329,11 +348,15 @@ export async function receiveTransportChallanItems(
             if (!serviceItem) continue;
 
             const isCurrentlyTerminal = TERMINAL_ITEM_STATUSES.includes(serviceItem.status);
-            const wasReplacement = serviceRequest.statusUpdates.some(u =>
-                u.details?.item === item.serialNumber && u.status === 'same_day_replacement'
-            ) || serviceItem.status === 'same_day_replacement';
+            const startedAsTerminal = originalItem.startingStatus ? TERMINAL_ITEM_STATUSES.includes(originalItem.startingStatus) : false;
+            const hasTerminalStatusHistory = hasTerminalHistory(serviceRequest, item.serialNumber);
+            const wasReplacement = serviceItem.status === 'same_day_replacement'
+                || originalItem.startingStatus === 'same_day_replacement'
+                || serviceRequest.statusUpdates.some(u =>
+                    u.status === 'same_day_replacement' && statusUpdateBelongsToSerial(u, item.serialNumber)
+                );
 
-            if (wasReplacement || isCurrentlyTerminal) {
+            if (wasReplacement || isCurrentlyTerminal || startedAsTerminal || hasTerminalStatusHistory) {
                 const returnedSerialNumber = getReturnedSerialNumber(item);
 
                 if (!returnedSerialNumber) {
@@ -352,7 +375,7 @@ export async function receiveTransportChallanItems(
                     originalSerialNumber: item.serialNumber
                 });
 
-                console.log(`Terminal item ${item.serialNumber} (${serviceItem.status}) was received into replacement stock as ${returnedSerialNumber}.`);
+                console.log(`Terminal/replacement item ${item.serialNumber} (current: ${serviceItem.status}, starting: ${originalItem.startingStatus || "unknown"}) was received into replacement stock as ${returnedSerialNumber}.`);
             } else {
                 await updateServiceRequestItemStatus(
                     serviceRequestId.toString(),
