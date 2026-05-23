@@ -126,19 +126,30 @@ export async function notifyEngineerAssignmentDetails(
     address: string,
     expectedVisitAt?: string | null
 ) {
-    const scheduleText = expectedVisitAt
-        ? `Scheduled visit: ${new Date(expectedVisitAt).toLocaleString()}`
-        : "Visit schedule: As soon as possible";
+    const expectedVisitText = expectedVisitAt
+        ? new Date(expectedVisitAt).toLocaleString()
+        : "As soon as possible";
+    const templateName = process.env.CHATMITRA_ONSITE_ENGINEER_ASSIGNMENT_TEMPLATE || "onsite_engineer_assignment_internal";
 
     await sendWhatsAppMessage({
         recipient_mobile_number: phone,
         messages: [{
-            kind: "raw",
-            payload: {
-                type: "text",
-                text: {
-                    body: `Hello ${engineerName}, you have been assigned ticket ${ticketId} for ${customerName}. Address: ${address}. ${scheduleText}`
-                }
+            kind: "template",
+            template: {
+                name: templateName,
+                language: "en",
+                components: [
+                    {
+                        type: "body",
+                        parameters: [
+                            { type: "text", text: engineerName },
+                            { type: "text", text: customerName },
+                            { type: "text", text: ticketId },
+                            { type: "text", text: address },
+                            { type: "text", text: expectedVisitText },
+                        ]
+                    }
+                ]
             }
         }]
     });
