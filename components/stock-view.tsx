@@ -8,12 +8,13 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
-import { Search, Package, Send, Loader2, AlertCircle, X, Plus, Trash2 } from "lucide-react"; // Import Plus, Trash2
+import { Search, Package, Send, Loader2, AlertCircle, X, Plus, Trash2, Receipt } from "lucide-react"; // Import Plus, Trash2
 import { useToast } from "@/hooks/use-toast";
 import { ServiceStatus } from "@/lib/models/serviceRequest.model";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { CreateReplacementStockModal } from "@/components/modals/create-replacement-stock-modal"; // Import the modal
+import { DirectStockBillModal } from "@/components/modals/direct-stock-bill-modal";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"; // Import AlertDialog components
 
 // Mapping from status keys to labels and colors (reuse from dashboards)
@@ -38,6 +39,8 @@ interface StockItem {
     addedBy?: string | null; // User for replacement stock
     usedAt?: string | null; // Date for used replacement stock
     usedInRma?: string | null; // RMA for used replacement stock
+    usedInDirectBill?: string | null; // Direct stock bill number
+    usedByCustomerName?: string | null; // Direct billed customer
     originalSerialNumber?: string | null; // Original SN for used replacement stock
     companyName?: string; // From replacement stock
 }
@@ -73,6 +76,7 @@ export function StockView() {
     // --- State for Add/Delete Replacement Stock ---
     const [showAddReplacementModal, setShowAddReplacementModal] = useState(false);
     const [itemToDelete, setItemToDelete] = useState<{ id: string; serialNumber: string } | null>(null);
+    const [itemToBill, setItemToBill] = useState<StockItem | null>(null);
     const [deleting, setDeleting] = useState(false);
 
     useEffect(() => {
@@ -262,6 +266,8 @@ export function StockView() {
                                      {item.status === 'used' ? (
                                          <>
                                              RMA: {item.usedInRma || 'N/A'} <br />
+                                             Bill: {item.usedInDirectBill || 'N/A'} <br />
+                                             Customer: {item.usedByCustomerName || 'N/A'} <br />
                                              Replaced: {item.originalSerialNumber || 'N/A'} <br />
                                              Date: {item.usedAt ? new Date(item.usedAt).toLocaleDateString() : 'N/A'}
                                          </>
@@ -271,15 +277,26 @@ export function StockView() {
                             {isReplacementTab && (
                                 <TableCell className="text-right">
                                     {item.status === 'available' && (
-                                        <Button
-                                            variant="destructive"
-                                            size="sm"
-                                            onClick={() => setItemToDelete({ id: item.id, serialNumber: item.serialNumber })}
-                                            disabled={deleting}
-                                            title="Delete Item"
-                                        >
-                                            <Trash2 className="h-4 w-4" />
-                                        </Button>
+                                        <div className="flex justify-end gap-2">
+                                            <Button
+                                                variant="outline"
+                                                size="sm"
+                                                onClick={() => setItemToBill(item)}
+                                                className="border-emerald-600 text-emerald-300 hover:bg-emerald-600 hover:text-white bg-transparent"
+                                                title="Bill this stock item"
+                                            >
+                                                <Receipt className="h-4 w-4" />
+                                            </Button>
+                                            <Button
+                                                variant="destructive"
+                                                size="sm"
+                                                onClick={() => setItemToDelete({ id: item.id, serialNumber: item.serialNumber })}
+                                                disabled={deleting}
+                                                title="Delete Item"
+                                            >
+                                                <Trash2 className="h-4 w-4" />
+                                            </Button>
+                                        </div>
                                     )}
                                 </TableCell>
                             )}
@@ -448,6 +465,13 @@ export function StockView() {
                         </AlertDialogFooter>
                     </AlertDialogContent>
                 </AlertDialog>
+            )}
+            {itemToBill && (
+                <DirectStockBillModal
+                    stockItem={itemToBill}
+                    onClose={() => setItemToBill(null)}
+                    onSuccess={fetchStockData}
+                />
             )}
         </> // Close Fragment
     );

@@ -16,8 +16,10 @@ export interface ReplacementStockItem {
     addedAt: Date;
     addedByUserId: ObjectId;
     serviceRequestId?: ObjectId | null; // ID of the request where it was used
+    directStockBillId?: ObjectId | null; // ID of the direct bill where it was sold without RMA
     originalSerialNumber?: string | null; // Serial number of the item it replaced
     usedAt?: Date | null;          // Timestamp when marked as used
+    usedByCustomerName?: string | null;
 }
 
 // Projection type for frontend display (excluding sensitive/internal IDs)
@@ -32,4 +34,6 @@ export interface ReplacementStockItemDisplay {
     addedBy: string; // User name
     usedAt?: string | null; // Date as string
     usedInRma?: string | null; // RMA code
+    usedInDirectBill?: string | null; // Direct stock bill number
+    usedByCustomerName?: string | null;
 }

@@ -292,6 +292,15 @@ export async function getAllReplacementStockForFirm(firmId: string): Promise<Rep
         },
         { $unwind: { path: '$requestInfo', preserveNullAndEmptyArrays: true } },
         {
+            $lookup: {
+                from: 'directStockBills',
+                localField: 'directStockBillId',
+                foreignField: '_id',
+                as: 'directBillInfo'
+            }
+        },
+        { $unwind: { path: '$directBillInfo', preserveNullAndEmptyArrays: true } },
+        {
             $project: {
                 _id: 0,
                 id: { $toString: '$_id' },
@@ -310,6 +319,8 @@ export async function getAllReplacementStockForFirm(firmId: string): Promise<Rep
                     }
                 },
                 usedInRma: { $ifNull: ['$requestInfo.rmaCode', null] },
+                usedInDirectBill: { $ifNull: ['$directBillInfo.billNumber', null] },
+                usedByCustomerName: 1,
                  originalSerialNumber: 1 // Include the original SN it replaced
             }
         }

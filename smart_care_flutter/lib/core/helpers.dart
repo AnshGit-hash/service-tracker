@@ -1,0 +1,152 @@
+part of '../main.dart';
+
+void push(BuildContext context, Widget page) =>
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
+
+void showSnack(BuildContext context, String message, {bool error = false}) {
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: Text(message),
+      backgroundColor: error ? Colors.red.shade700 : Colors.green.shade700,
+    ),
+  );
+}
+
+List<Map<String, dynamic>> normalizeItems(dynamic data) {
+  if (data == null) return [];
+  if (data is List) {
+    return data
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+  }
+  if (data is Map<String, dynamic>) {
+    for (final value in data.values) {
+      if (value is List) {
+        return value
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+    }
+    return [data];
+  }
+  return [];
+}
+
+Map<String, dynamic> flatten(
+  Map<String, dynamic> source, [
+  String prefix = '',
+]) {
+  final out = <String, dynamic>{};
+  source.forEach((key, value) {
+    final path = prefix.isEmpty ? key : '$prefix.$key';
+    if (value is Map<String, dynamic>) {
+      out.addAll(flatten(value, path));
+    } else if (value is List) {
+      out[path] = '${value.length} item${value.length == 1 ? '' : 's'}';
+    } else {
+      out[path] = value;
+    }
+  });
+  return out;
+}
+
+Object? valueOf(Map<String, dynamic> item, String key) {
+  dynamic current = item;
+  for (final part in key.split('.')) {
+    if (current is Map && current.containsKey(part)) {
+      current = current[part];
+    } else if (current is List && current.isNotEmpty && current.first is Map) {
+      current = current.first[part];
+    } else {
+      return null;
+    }
+  }
+  return current;
+}
+
+String recordId(Map<String, dynamic> item) =>
+    '${item['id'] ?? item['_id'] ?? ''}';
+
+String formatDate(dynamic value) {
+  if (value == null || '$value'.isEmpty) return 'N/A';
+  final parsed = DateTime.tryParse('$value');
+  if (parsed == null) return '$value';
+  return '${parsed.day.toString().padLeft(2, '0')}/${parsed.month.toString().padLeft(2, '0')}/${parsed.year}';
+}
+
+String dateInput(dynamic value) {
+  if (value == null || '$value'.isEmpty) return '';
+  final parsed = DateTime.tryParse('$value');
+  if (parsed == null) return '';
+  return '${parsed.year.toString().padLeft(4, '0')}-${parsed.month.toString().padLeft(2, '0')}-${parsed.day.toString().padLeft(2, '0')}';
+}
+
+Map<String, dynamic>? firstRecordWhere(
+  List<Map<String, dynamic>> records,
+  bool Function(Map<String, dynamic> record) test,
+) {
+  for (final record in records) {
+    if (test(record)) return record;
+  }
+  return null;
+}
+
+String? firstText(Map<String, dynamic> item, List<String> keys) {
+  for (final key in keys) {
+    final value = valueOf(item, key);
+    if (value != null && '$value'.trim().isNotEmpty) return '$value';
+  }
+  return null;
+}
+
+String? statusText(Map<String, dynamic> item) {
+  final status = valueOf(item, 'status') ?? valueOf(item, 'currentStatus');
+  return status == null ? null : '$status';
+}
+
+String fillTemplate(
+  String template,
+  UserSession user,
+  Map<String, dynamic>? item,
+) {
+  String out = template
+      .replaceAll('{user.id}', Uri.encodeComponent(user.id))
+      .replaceAll('{user.phone}', Uri.encodeComponent(user.phone ?? ''))
+      .replaceAll('{firmId}', Uri.encodeComponent(user.firmId ?? ''));
+  final merged = <String, dynamic>{};
+  if (item != null) {
+    merged.addAll(flatten(item));
+    merged.addAll(item);
+  }
+  for (final entry in merged.entries) {
+    out = out.replaceAll(
+      '{${entry.key}}',
+      Uri.encodeComponent('${entry.value}'),
+    );
+  }
+  out = out.replaceAll(RegExp(r'\{[^}]+\}'), '');
+  return out;
+}
+
+String labelize(String text) {
+  final spaced = text
+      .replaceAll('_', ' ')
+      .replaceAllMapped(RegExp(r'([a-z])([A-Z])'), (m) => '${m[1]} ${m[2]}');
+  return spaced
+      .split('.')
+      .last
+      .split(' ')
+      .map((w) => w.isEmpty ? w : '${w[0].toUpperCase()}${w.substring(1)}')
+      .join(' ');
+}
+
+String roleLabel(String role) => labelize(
+  role
+      .replaceAll('firmAdmin', 'Firm Admin')
+      .replaceAll('masterAdmin', 'Master Admin'),
+);
+
+String prettyJson(Object object) =>
+    const JsonEncoder.withIndent('  ').convert(object);

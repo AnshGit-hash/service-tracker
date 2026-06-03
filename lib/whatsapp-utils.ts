@@ -1,9 +1,9 @@
-export async function sendWhatsAppMessage(payload: any) {
+export async function sendWhatsAppMessage(payload: any): Promise<boolean> {
     try {
         const authToken = process.env.CHATMITRA_AUTH_TOKEN;
         if (!authToken) {
             console.error("CHATMITRA_AUTH_TOKEN is not set in environment variables. Cannot send WhatsApp message.");
-            return;
+            return false;
         }
 
         const rawPhone = String(payload.phoneNumber || payload.recipient_mobile_number || '').trim();
@@ -37,6 +37,7 @@ export async function sendWhatsAppMessage(payload: any) {
         if (!response.ok) {
             const errorBody = await response.text();
             console.error(`Failed to send WhatsApp message. Status: ${response.status}. Body: ${errorBody}`);
+            return false;
         } else {
             const responseData = await response.json();
             
@@ -45,10 +46,12 @@ export async function sendWhatsAppMessage(payload: any) {
             else if (payload.messages && payload.messages[0]?.template) messageType = payload.messages[0].template.name;
 
             console.log(`WhatsApp message sent successfully. Type: ${messageType}, JobID: ${responseData.jobId}`);
+            return true;
         }
 
     } catch (error) {
         console.error("An exception occurred while trying to send a WhatsApp message:", error);
+        return false;
     }
 }
 
@@ -204,6 +207,42 @@ export async function notifyOnSiteEscalatedToRma(phone: string, customerName: st
                 text: {
                     body: `Hello ${customerName}, your on-site ticket ${ticketId} needs workshop/service-center follow-up. Reference code: ${escalationCode}. Our team will guide you on the next steps.`
                 }
+            }
+        }]
+    });
+}
+
+export async function notifyDirectStockBill(phone: string, customerName: string, billNumber: string, invoiceUrl: string): Promise<boolean> {
+    const templateName = process.env.CHATMITRA_DIRECT_STOCK_BILL_TEMPLATE || "direct_stock_bill_20260603002503";
+
+    return await sendWhatsAppMessage({
+        recipient_mobile_number: phone,
+        messages: [{
+            kind: "template",
+            template: {
+                name: templateName,
+                language: "en",
+                components: [
+                    {
+                        type: "header",
+                        parameters: [
+                            {
+                                type: "document",
+                                document: {
+                                    link: invoiceUrl,
+                                    filename: `Invoice_${billNumber}.pdf`
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        type: "body",
+                        parameters: [
+                            { type: "text", text: customerName },
+                            { type: "text", text: billNumber }
+                        ]
+                    }
+                ]
             }
         }]
     });

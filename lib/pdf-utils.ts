@@ -6,6 +6,7 @@ import * as Minio from "minio";
 import { ObjectId } from "mongodb";
 import { ServiceRequest } from "@/lib/models/serviceRequest.model";
 import { Transaction } from "@/lib/models/transaction.model";
+import { DirectStockBill } from "@/lib/models/directStockBill.model";
 
 const minioClient = new Minio.Client({
     endPoint: process.env.MINIO_ENDPOINT || '127.0.0.1',
@@ -18,7 +19,7 @@ const minioClient = new Minio.Client({
 const BUCKET_NAME = 'smart-care';
 const MINIO_PUBLIC_URL = process.env.MINIO_PUBLIC_URL || `https://storage.smarttcare.com`;
 
-async function uploadPdfToMinio(buffer: Buffer, type: 'slips' | 'delivery-challans' | 'receipts' | 'fsr', fileName: string): Promise<string> {
+async function uploadPdfToMinio(buffer: Buffer, type: 'slips' | 'delivery-challans' | 'receipts' | 'fsr' | 'direct-stock-bills', fileName: string): Promise<string> {
     const objectName = `${type}/${fileName}.pdf`;
     await minioClient.putObject(BUCKET_NAME, objectName, buffer, buffer.length, { 'Content-Type': 'application/pdf' });
     return `${MINIO_PUBLIC_URL}/${BUCKET_NAME}/${objectName}`;
@@ -686,4 +687,110 @@ export const generateFieldServiceReport = async (firmDetails: any, onSiteRequest
 
     const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
     return await uploadPdfToMinio(pdfBuffer, 'fsr', onSiteRequest.ticketId);
+};
+
+export const generateDirectStockBillInvoice = async (firmDetails: any, bill: DirectStockBill) => {
+    const doc = new jsPDF();
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
+    let currentY = 18;
+
+    doc.setFontSize(20);
+    doc.setFont('helvetica', 'bold');
+    doc.text(firmDetails.name || 'Smart Care', pageWidth / 2, currentY, { align: 'center' });
+    currentY += 7;
+
+    doc.setFontSize(9);
+    doc.setFont('helvetica', 'normal');
+    if (firmDetails.address) {
+        const addressLines = doc.splitTextToSize(firmDetails.address, pageWidth - 36);
+        doc.text(addressLines, pageWidth / 2, currentY, { align: 'center' });
+        currentY += addressLines.length * 4.5;
+    }
+    doc.text(`Phone: ${firmDetails.phone || 'N/A'} | Email: ${firmDetails.email || 'N/A'}`, pageWidth / 2, currentY, { align: 'center' });
+
+    currentY += 6;
+    doc.line(14, currentY, pageWidth - 14, currentY);
+    currentY += 10;
+
+    doc.setFontSize(16);
+    doc.setFont('helvetica', 'bold');
+    doc.text("SERVICE STOCK BILL / INVOICE", pageWidth / 2, currentY, { align: 'center' });
+    currentY += 12;
+
+    autoTable(doc, {
+        startY: currentY,
+        head: [['Bill Details', 'Customer Details']],
+        body: [[
+            `Bill No: ${bill.billNumber}\nBill Date: ${new Date(bill.billing.billDate).toLocaleDateString()}\nGenerated On: ${new Date(bill.createdAt).toLocaleString()}\nCreated By: ${bill.createdByName}`,
+            `Name: ${bill.customer.name}\nPhone: ${bill.customer.phone}\nAlternate Phone: ${bill.customer.alternatePhone || 'N/A'}\nGST No: ${bill.customer.gstNumber || 'N/A'}\nAddress: ${bill.customer.address || 'N/A'}`
+        ]],
+        theme: 'grid',
+        headStyles: { fillColor: [45, 45, 45], textColor: [255, 255, 255] },
+        styles: { fontSize: 9.5, cellPadding: 3, lineColor: [180, 180, 180], lineWidth: 0.2 }
+    });
+
+    currentY = (doc as any).lastAutoTable.finalY + 10;
+
+    autoTable(doc, {
+        startY: currentY,
+        head: [['#', 'Product', 'Model', 'Company', 'Serial No.', 'Qty', 'Unit Price', 'Total']],
+        body: [[
+            1,
+            bill.productName,
+            bill.modelNo || 'N/A',
+            bill.companyName || 'N/A',
+            bill.serialNumber,
+            bill.billing.quantity,
+            `Rs. ${bill.billing.unitPrice.toFixed(2)}`,
+            `Rs. ${(bill.billing.unitPrice * bill.billing.quantity).toFixed(2)}`
+        ]],
+        theme: 'grid',
+        headStyles: { fillColor: [65, 65, 65], textColor: [255, 255, 255] },
+        styles: { fontSize: 9, cellPadding: 3, lineColor: [180, 180, 180], lineWidth: 0.2 },
+        columnStyles: {
+            0: { cellWidth: 10 },
+            5: { halign: 'right' },
+            6: { halign: 'right' },
+            7: { halign: 'right' }
+        }
+    });
+
+    currentY = (doc as any).lastAutoTable.finalY + 8;
+    const subtotal = bill.billing.unitPrice * bill.billing.quantity;
+
+    autoTable(doc, {
+        startY: currentY,
+        body: [
+            ['Subtotal', `Rs. ${subtotal.toFixed(2)}`],
+            ['Discount', `Rs. ${bill.billing.discount.toFixed(2)}`],
+            [`Tax (${bill.billing.taxPercent.toFixed(2)}%)`, `Rs. ${bill.billing.taxAmount.toFixed(2)}`],
+            [{ content: 'Total Amount', styles: { fontStyle: 'bold' } }, { content: `Rs. ${bill.billing.totalAmount.toFixed(2)}`, styles: { fontStyle: 'bold' } }],
+            ['Payment Mode', bill.billing.paymentMode.replace('_', ' ').toUpperCase()],
+            ['Payment Reference', bill.billing.paymentReference || 'N/A']
+        ],
+        theme: 'grid',
+        margin: { left: pageWidth - 90 },
+        styles: { fontSize: 9.5, cellPadding: 3, lineColor: [180, 180, 180], lineWidth: 0.2 },
+        columnStyles: {
+            0: { cellWidth: 42, halign: 'right' },
+            1: { cellWidth: 34, halign: 'right' }
+        }
+    });
+
+    currentY = (doc as any).lastAutoTable.finalY + 12;
+    if (bill.billing.notes) {
+        doc.setFontSize(9);
+        doc.setFont('helvetica', 'bold');
+        doc.text("Notes:", 14, currentY);
+        doc.setFont('helvetica', 'normal');
+        doc.text(doc.splitTextToSize(bill.billing.notes, pageWidth - 28), 14, currentY + 5);
+    }
+
+    doc.setFontSize(9);
+    doc.setTextColor(120);
+    doc.text("This is a system generated invoice for direct service-stock billing.", pageWidth / 2, pageHeight - 14, { align: 'center' });
+
+    const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
+    return await uploadPdfToMinio(pdfBuffer, 'direct-stock-bills', bill.billNumber);
 };
