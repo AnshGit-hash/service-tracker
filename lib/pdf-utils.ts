@@ -765,6 +765,7 @@ export const generateDirectStockBillInvoice = async (firmDetails: any, bill: Dir
             ['Subtotal', `Rs. ${subtotal.toFixed(2)}`],
             ['Discount', `Rs. ${bill.billing.discount.toFixed(2)}`],
             [`Tax (${bill.billing.taxPercent.toFixed(2)}%)`, `Rs. ${bill.billing.taxAmount.toFixed(2)}`],
+            ['Round Off', `Rs. ${(bill.billing.roundOff || 0).toFixed(2)}`],
             [{ content: 'Total Amount', styles: { fontStyle: 'bold' } }, { content: `Rs. ${bill.billing.totalAmount.toFixed(2)}`, styles: { fontStyle: 'bold' } }],
             ['Payment Mode', bill.billing.paymentMode.replace('_', ' ').toUpperCase()],
             ['Payment Reference', bill.billing.paymentReference || 'N/A']

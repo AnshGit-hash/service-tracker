@@ -37,6 +37,7 @@ export function DirectStockBillModal({ stockItem, onClose, onSuccess }: DirectSt
     const [unitPrice, setUnitPrice] = useState("");
     const [discount, setDiscount] = useState("0");
     const [taxPercent, setTaxPercent] = useState("0");
+    const [roundOff, setRoundOff] = useState("0");
     const [paymentMode, setPaymentMode] = useState("cash");
     const [paymentReference, setPaymentReference] = useState("");
     const [notes, setNotes] = useState("");
@@ -45,9 +46,10 @@ export function DirectStockBillModal({ stockItem, onClose, onSuccess }: DirectSt
         const price = Number(unitPrice || 0);
         const discountAmount = Number(discount || 0);
         const tax = Number(taxPercent || 0);
+        const round = Number(roundOff || 0);
         const taxable = Math.max(price - discountAmount, 0);
-        return taxable + ((taxable * tax) / 100);
-    }, [unitPrice, discount, taxPercent]);
+        return taxable + ((taxable * tax) / 100) + round;
+    }, [unitPrice, discount, taxPercent, roundOff]);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -73,6 +75,7 @@ export function DirectStockBillModal({ stockItem, onClose, onSuccess }: DirectSt
                     unitPrice: Number(unitPrice),
                     discount: Number(discount || 0),
                     taxPercent: Number(taxPercent || 0),
+                    roundOff: Number(roundOff || 0),
                     paymentMode,
                     paymentReference,
                     notes,
@@ -168,6 +171,10 @@ export function DirectStockBillModal({ stockItem, onClose, onSuccess }: DirectSt
                                 <Input type="number" min="0" step="0.01" value={taxPercent} onChange={(e) => setTaxPercent(e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
                             </div>
                             <div className="space-y-2">
+                                <Label className="text-white">Round Off</Label>
+                                <Input type="number" step="0.01" value={roundOff} onChange={(e) => setRoundOff(e.target.value)} placeholder="Use -0.50 or 0.50" className="bg-gray-700 border-gray-600 text-white" />
+                            </div>
+                            <div className="space-y-2">
                                 <Label className="text-white">Payment Mode</Label>
                                 <Select value={paymentMode} onValueChange={setPaymentMode}>
                                     <SelectTrigger className="bg-gray-700 border-gray-600 text-white">
@@ -178,6 +185,8 @@ export function DirectStockBillModal({ stockItem, onClose, onSuccess }: DirectSt
                                         <SelectItem value="upi">UPI</SelectItem>
                                         <SelectItem value="card">Card</SelectItem>
                                         <SelectItem value="bank_transfer">Bank Transfer</SelectItem>
+                                        <SelectItem value="e_fund_transfer">E-Fund Transfer</SelectItem>
+                                        <SelectItem value="cheque">Cheque</SelectItem>
                                         <SelectItem value="credit">Credit</SelectItem>
                                         <SelectItem value="other">Other</SelectItem>
                                     </SelectContent>

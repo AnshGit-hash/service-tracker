@@ -1,6 +1,6 @@
 import { ObjectId } from "mongodb";
 
-export type DirectStockBillPaymentMode = "cash" | "upi" | "card" | "bank_transfer" | "credit" | "other";
+export type DirectStockBillPaymentMode = "cash" | "upi" | "card" | "bank_transfer" | "e_fund_transfer" | "cheque" | "credit" | "other";
 
 export interface DirectStockBill {
     _id: ObjectId;
@@ -26,6 +26,7 @@ export interface DirectStockBill {
         discount: number;
         taxPercent: number;
         taxAmount: number;
+        roundOff: number;
         totalAmount: number;
         paymentMode: DirectStockBillPaymentMode;
         paymentReference?: string | null;

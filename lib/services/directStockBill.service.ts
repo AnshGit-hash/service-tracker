@@ -17,6 +17,7 @@ export interface CreateDirectStockBillInput {
     unitPrice: number;
     discount?: number;
     taxPercent?: number;
+    roundOff?: number;
     paymentMode: DirectStockBillPaymentMode;
     paymentReference?: string;
     notes?: string;
@@ -61,6 +62,7 @@ export async function createDirectStockBill(
     const unitPrice = Number(input.unitPrice);
     const discount = Number(input.discount || 0);
     const taxPercent = Number(input.taxPercent || 0);
+    const roundOff = Number(input.roundOff || 0);
     if (!Number.isFinite(unitPrice) || unitPrice < 0) {
         throw new Error("Unit price must be a valid amount.");
     }
@@ -70,11 +72,14 @@ export async function createDirectStockBill(
     if (!Number.isFinite(taxPercent) || taxPercent < 0) {
         throw new Error("Tax percent cannot be negative.");
     }
+    if (!Number.isFinite(roundOff)) {
+        throw new Error("Round off must be a valid amount.");
+    }
 
     const subtotal = unitPrice;
     const taxableAmount = Math.max(subtotal - discount, 0);
     const taxAmount = Number(((taxableAmount * taxPercent) / 100).toFixed(2));
-    const totalAmount = Number((taxableAmount + taxAmount).toFixed(2));
+    const totalAmount = Number((taxableAmount + taxAmount + roundOff).toFixed(2));
 
     const { db } = await connectToDatabase();
     const stockCollection = db.collection<ReplacementStockItem>("replacementStock");
@@ -124,6 +129,7 @@ export async function createDirectStockBill(
             discount,
             taxPercent,
             taxAmount,
+            roundOff,
             totalAmount,
             paymentMode: input.paymentMode,
             paymentReference: cleanText(input.paymentReference) || null,

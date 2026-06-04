@@ -43,6 +43,7 @@ const postHandler = async (request: NextRequest, token: DecodedToken) => {
             "Unit price",
             "Discount",
             "Tax percent",
+            "Round off",
             "Selected stock item",
             "Bill date",
             "Stock item was already used"

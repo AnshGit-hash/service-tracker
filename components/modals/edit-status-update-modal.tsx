@@ -290,8 +290,8 @@ export function EditStatusUpdateModal({ companyId, serviceId, statusUpdate, onCl
 
     return (
         <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center p-4 z-[70]" onClick={onClose}>
-            <Card className="w-full max-w-lg bg-gray-800 border-gray-700" onClick={(e) => e.stopPropagation()}>
-                <CardHeader>
+            <Card className="w-full max-w-lg bg-gray-800 border-gray-700 max-h-[90vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
+                <CardHeader className="shrink-0">
                     <div className="flex justify-between items-center">
                         <div>
                             <CardTitle className="text-white">Edit Status Details</CardTitle>
@@ -300,7 +300,7 @@ export function EditStatusUpdateModal({ companyId, serviceId, statusUpdate, onCl
                         <Button variant="ghost" size="sm" onClick={onClose} className="text-white hover:bg-gray-700"><X className="h-4 w-4" /></Button>
                     </div>
                 </CardHeader>
-                <CardContent>
+                <CardContent className="overflow-y-auto pr-3">
                     <form onSubmit={handleSubmit} className="space-y-6">
                         <div className="space-y-4">
                             {renderFormContent()}
