@@ -221,7 +221,7 @@ export async function notifyDirectStockBill(phone: string, customerName: string,
             kind: "template",
             template: {
                 name: templateName,
-                language: "en",
+                language: "en_US",
                 components: [
                     {
                         type: "header",
