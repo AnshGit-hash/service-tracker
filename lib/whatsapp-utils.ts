@@ -213,7 +213,7 @@ export async function notifyOnSiteEscalatedToRma(phone: string, customerName: st
 }
 
 export async function notifyDirectStockBill(phone: string, customerName: string, billNumber: string, invoiceUrl: string): Promise<boolean> {
-    const templateName = process.env.CHATMITRA_DIRECT_STOCK_BILL_TEMPLATE || "direct_stock_bill_20260603002503";
+    const templateName = process.env.CHATMITRA_DIRECT_STOCK_BILL_TEMPLATE || "direct_stock_bill";
 
     return await sendWhatsAppMessage({
         recipient_mobile_number: phone,
