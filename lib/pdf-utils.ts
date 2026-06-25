@@ -445,6 +445,13 @@ export const generateDeliveryChallan = async (db: any, firmDetails: any, contact
             if (details.replacements && details.replacements.length > 0) {
                 detailsText += `Replacements: ${details.replacements.map((r: any) => `${r.oldSerial} -> ${r.newSerial}`).join(', ')}\n`;
             }
+            if (details.customerPayableCharge) {
+                detailsText += `Payable Charge: Rs. ${Number(details.customerPayableCharge).toFixed(2)}\n`;
+                totalCharge += Number(details.customerPayableCharge);
+            }
+            if (details.chargeNotes) {
+                detailsText += `Charge Notes: ${details.chargeNotes}\n`;
+            }
             if (details.reason) {
                 detailsText += `Reason: ${details.reason}\n`;
             }

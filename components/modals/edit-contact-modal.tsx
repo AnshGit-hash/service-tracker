@@ -18,7 +18,7 @@ interface Contact {
   phone: string;
   email: string;
   address: string;
-  type: 'customer' | 'dealer' | 'service_center'; // Added service_center
+  type: 'customer' | 'dealer';
 }
 
 interface EditContactModalProps {
@@ -125,11 +125,6 @@ export function EditContactModal({ contact, onClose, onSubmit }: EditContactModa
                   <div className="flex items-center space-x-2">
                     <RadioGroupItem value="dealer" id="dealer-edit" className="text-red-600 border-gray-600" />
                     <Label htmlFor="dealer-edit" className="text-white">Dealer</Label>
-                  </div>
-                  {/* --- ADDED OPTION --- */}
-                  <div className="flex items-center space-x-2">
-                    <RadioGroupItem value="service_center" id="sc-edit" className="text-red-600 border-gray-600" />
-                    <Label htmlFor="sc-edit" className="text-white">Service Center</Label>
                   </div>
                 </RadioGroup>
               </div>

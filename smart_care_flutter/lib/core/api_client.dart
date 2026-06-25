@@ -52,6 +52,32 @@ class ApiClient {
     }
     return ApiResult(response.statusCode, data);
   }
+
+  Future<ApiResult> uploadBytes({
+    required String path,
+    required String fieldName,
+    required String fileName,
+    required List<int> bytes,
+    required Map<String, String> fields,
+  }) async {
+    final request = http.MultipartRequest('POST', uri(path));
+    if (token != null) request.headers['Authorization'] = 'Bearer $token';
+    request.fields.addAll(fields);
+    request.files.add(
+      http.MultipartFile.fromBytes(fieldName, bytes, filename: fileName),
+    );
+    final streamed = await request.send();
+    final response = await http.Response.fromStream(streamed);
+    final text = response.body.trim();
+    final data = text.isEmpty ? null : jsonDecode(text);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      final message = data is Map
+          ? data['error'] ?? data['message'] ?? text
+          : text;
+      throw ApiException(message.toString(), response.statusCode);
+    }
+    return ApiResult(response.statusCode, data);
+  }
 }
 
 class ApiResult {

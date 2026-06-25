@@ -1,12 +1,20 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'package:image_picker/image_picker.dart';
 
 part 'auth/login_screen.dart';
 part 'core/api_client.dart';
 part 'core/helpers.dart';
 part 'dashboard/dashboard_screen.dart';
+part 'dashboard/employee_dashboard.dart';
+part 'dashboard/firm_admin_dashboard.dart';
+part 'dashboard/stock_challan_pages.dart';
+part 'dashboard/engineer_dashboard.dart';
+part 'dashboard/customer_dashboard.dart';
+part 'dashboard/service_center_dashboard.dart';
 part 'dashboard/master_admin_dashboard.dart';
 part 'forms/product_request_dialog.dart';
 part 'modules/data_card.dart';

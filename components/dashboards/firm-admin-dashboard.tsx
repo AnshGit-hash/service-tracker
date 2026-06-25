@@ -61,7 +61,7 @@ interface Employee { id: string; name: string; email: string; phone: string; rol
 interface Engineer { _id: string; name: string; email: string; phone: string; role: 'engineer'; status: "active" | "inactive"; address: string; area?: string; pincode?: string; } // NEW
 interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
-interface Contact { _id: string; name: string; phone: string; email: string; address: string; type: 'customer' | 'dealer' | 'service_center'; }
+interface Contact { _id: string; name: string; phone: string; email: string; address: string; type: 'customer' | 'dealer'; }
 interface Transaction { _id: string; systemTransactionId: string; amount: number; currency: string; paymentMode: string; createdAt: string; receiptUrl?: string; durationMonths: number; }
 interface DeletionLog { id: string; rmaCode: string; requesterName: string; deletedAt: string; deletedBy: string; }
 type OnSiteStatusKey = "open" | "assigned" | "engineer_en_route" | "work_in_progress" | "on_hold" | "closed" | "cancelled";

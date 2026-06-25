@@ -23,7 +23,8 @@ const postHandler = async (request: NextRequest, token: DecodedToken, context: {
         const firm = await db.collection("firms").findOne({ _id: new ObjectId(token.firmId) });
         
         // 3. Fetch Service Center Details (Receiver)
-        const serviceCenter = await db.collection("contacts").findOne({ _id: new ObjectId(challan.serviceCenterId) });
+        const serviceCenter = await db.collection("service_contacts").findOne({ _id: new ObjectId(challan.serviceCenterId) })
+            || await db.collection("contacts").findOne({ _id: new ObjectId(challan.serviceCenterId), type: "service_center" });
 
         if (!firm || !serviceCenter) return NextResponse.json({ error: "Firm or Service Center details missing" }, { status: 400 });
 

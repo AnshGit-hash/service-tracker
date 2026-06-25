@@ -28,7 +28,7 @@ interface Contact {
     name: string;
     phone: string;
     address: string;
-    type: string;
+    email?: string;
 }
 
 interface CreateTransportChallanModalProps {
@@ -67,10 +67,10 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
     useEffect(() => {
         const loadContacts = async () => {
             try {
-                const res = await fetch('/api/firm-admin/contacts');
+                const res = await fetch('/api/firm-admin/service-contacts');
                 if (res.ok) {
                     const contacts: Contact[] = await res.json();
-                    setServiceCenters(contacts.filter(c => c.type === 'service_center'));
+                    setServiceCenters(contacts);
                 }
             } catch (error) {
                 console.error("Failed to load contacts", error);
@@ -188,10 +188,10 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
 
             // 1. Create Service Center if new
             if (isNewCenter) {
-                const createRes = await fetch('/api/firm-admin/contacts', {
+                const createRes = await fetch('/api/firm-admin/service-contacts', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ ...newCenterData, type: 'service_center' })
+                    body: JSON.stringify(newCenterData)
                 });
 
                 if (!createRes.ok) {

@@ -29,7 +29,8 @@ const postHandler = async (request: NextRequest, token: DecodedToken) => {
         try {
             const { db } = await connectToDatabase();
             const firm = await db.collection("firms").findOne({ _id: new ObjectId(token.firmId) });
-            const serviceCenter = await db.collection("contacts").findOne({ _id: new ObjectId(body.serviceCenterId) });
+            const serviceCenter = await db.collection("service_contacts").findOne({ _id: new ObjectId(body.serviceCenterId) })
+                || await db.collection("contacts").findOne({ _id: new ObjectId(body.serviceCenterId), type: "service_center" });
             
             if (firm && serviceCenter) {
                 const pdfUrl = await generateTransportChallan(firm, serviceCenter, newChallan, token.name || "Admin");

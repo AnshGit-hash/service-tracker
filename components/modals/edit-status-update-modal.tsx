@@ -10,6 +10,7 @@ import { X, Plus, Trash2, Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { Combobox } from "@/components/ui/combobox";
 import { Separator } from "@/components/ui/separator";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 
 // --- Interfaces ---
 type ServiceStatus = "closed" | "same_day_replacement" | "rejected_for_service" | string;
@@ -24,6 +25,14 @@ interface ServiceRequest {
     servicedProducts: {
         items: { serialNumber: string }[];
     }[];
+}
+
+interface ServiceCenterContact {
+    _id: string;
+    name: string;
+    phone?: string;
+    address?: string;
+    email?: string;
 }
 
 interface EditStatusUpdateModalProps {
@@ -50,11 +59,17 @@ export function EditStatusUpdateModal({ companyId, serviceId, statusUpdate, onCl
     const [replacements, setReplacements] = useState<Record<string, string>>({});
     const [rejectionReason, setRejectionReason] = useState("");
     const [handoverNotes, setHandoverNotes] = useState("");
+    const [customerPayableCharge, setCustomerPayableCharge] = useState("");
+    const [chargeNotes, setChargeNotes] = useState("");
 
     // State for generic forms
     const [details, setDetails] = useState<Record<string, any>>({});
     const [customFields, setCustomFields] = useState<{ key: string, value: string }[]>([]);
     const [suggestions, setSuggestions] = useState<Record<string, string[]>>({});
+    const [serviceCenters, setServiceCenters] = useState<ServiceCenterContact[]>([]);
+    const [serviceCenterMode, setServiceCenterMode] = useState<'registered' | 'manual'>('registered');
+    const [selectedServiceCenterId, setSelectedServiceCenterId] = useState("");
+    const [manualServiceCenter, setManualServiceCenter] = useState({ name: "", phone: "", address: "" });
 
     useEffect(() => {
         const setupForm = async () => {
@@ -65,6 +80,16 @@ export function EditStatusUpdateModal({ companyId, serviceId, statusUpdate, onCl
             if (status === 'closed') {
                 setHandoverNotes(existingDetails.handoverNotes || "");
                 setParts(existingDetails.partsAndServices || [{ name: '', cost: '' }]);
+                setCustomerPayableCharge(existingDetails.customerPayableCharge ? String(existingDetails.customerPayableCharge) : "");
+                setChargeNotes(existingDetails.chargeNotes || "");
+            } else if (status === 'gone_for_service' || status === 'in_house_repair') {
+                setSelectedServiceCenterId(existingDetails.serviceCenterId || "");
+                setServiceCenterMode(existingDetails.serviceCenterSource === 'manual' || !existingDetails.serviceCenterId ? 'manual' : 'registered');
+                setManualServiceCenter({
+                    name: existingDetails.serviceCenterName || existingDetails.engineerName || "",
+                    phone: existingDetails.serviceCenterPhone || "",
+                    address: existingDetails.serviceCenterAddress || existingDetails.address || "",
+                });
             } else if (status === 'same_day_replacement') {
                 try {
                     const response = await fetch(`/api/employee/service-requests/${serviceId}`);
@@ -79,6 +104,8 @@ export function EditStatusUpdateModal({ companyId, serviceId, statusUpdate, onCl
                         });
                     }
                     setReplacements(initialReplacements);
+                    setCustomerPayableCharge(existingDetails.customerPayableCharge ? String(existingDetails.customerPayableCharge) : "");
+                    setChargeNotes(existingDetails.chargeNotes || "");
                 } catch (error) {
                     toast({ title: "Error", description: "Could not load request details for replacement editing.", variant: "destructive" });
                 }
@@ -97,7 +124,7 @@ export function EditStatusUpdateModal({ companyId, serviceId, statusUpdate, onCl
             }
 
             // Separate any other details into custom fields
-            const primaryKeys = ['handoverNotes', 'partsAndServices', 'serviceCharge', 'totalAmount', 'replacements', 'reason', 'from', 'to', 'notes', 'address', 'engineerName', 'billDetails', 'finalEstimate', 'item'];
+            const primaryKeys = ['handoverNotes', 'partsAndServices', 'serviceCharge', 'totalAmount', 'customerPayableCharge', 'chargeNotes', 'replacements', 'reason', 'from', 'to', 'notes', 'address', 'engineerName', 'billDetails', 'finalEstimate', 'item', 'serviceCenterSource', 'serviceCenterId', 'serviceCenterName', 'serviceCenterPhone', 'serviceCenterAddress'];
             const customDetails = Object.entries(existingDetails)
                 .filter(([key]) => !primaryKeys.includes(key))
                 .map(([key, value]) => ({ key, value: String(value) }));
@@ -130,6 +157,27 @@ export function EditStatusUpdateModal({ companyId, serviceId, statusUpdate, onCl
         setupForm();
     }, [serviceId, statusUpdate, companyId, toast]);
 
+    useEffect(() => {
+        if (statusUpdate.status !== 'gone_for_service' && statusUpdate.status !== 'in_house_repair') return;
+
+        const loadServiceCenters = async () => {
+            try {
+                const res = await fetch('/api/firm-admin/service-contacts');
+                if (res.ok) {
+                    const contacts: ServiceCenterContact[] = await res.json();
+                    setServiceCenters(contacts);
+                    if (!statusUpdate.details.serviceCenterSource && !statusUpdate.details.serviceCenterId && contacts.length > 0) {
+                        setServiceCenterMode('registered');
+                    }
+                }
+            } catch (error) {
+                console.error("Failed to load service centers", error);
+            }
+        };
+
+        loadServiceCenters();
+    }, [statusUpdate]);
+
     const totalAmount = useMemo(() => {
         const partsTotal = parts.reduce((sum, part) => sum + (Number(part.cost) || 0), 0);
         return (partsTotal).toFixed(2);
@@ -157,6 +205,40 @@ export function EditStatusUpdateModal({ companyId, serviceId, statusUpdate, onCl
     };
     const removeCustomField = (index: number) => setCustomFields(customFields.filter((_, i) => i !== index));
 
+    const buildServiceCenterDetails = () => {
+        if (serviceCenterMode === 'registered') {
+            const selected = serviceCenters.find(sc => sc._id === selectedServiceCenterId);
+            if (!selected) {
+                toast({ title: "Validation Error", description: "Please select a registered service center.", variant: "destructive" });
+                return null;
+            }
+
+            return {
+                serviceCenterSource: 'registered',
+                serviceCenterId: selected._id,
+                serviceCenterName: selected.name,
+                serviceCenterPhone: selected.phone || "",
+                serviceCenterAddress: selected.address || "",
+                address: selected.address || "",
+                engineerName: selected.name,
+            };
+        }
+
+        if (!manualServiceCenter.name.trim()) {
+            toast({ title: "Validation Error", description: "Please enter the service center name.", variant: "destructive" });
+            return null;
+        }
+
+        return {
+            serviceCenterSource: 'manual',
+            serviceCenterName: manualServiceCenter.name.trim(),
+            serviceCenterPhone: manualServiceCenter.phone.trim(),
+            serviceCenterAddress: manualServiceCenter.address.trim(),
+            address: manualServiceCenter.address.trim(),
+            engineerName: manualServiceCenter.name.trim(),
+        };
+    };
+
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         setLoading(true);
@@ -167,12 +249,23 @@ export function EditStatusUpdateModal({ companyId, serviceId, statusUpdate, onCl
             finalDetails.handoverNotes = handoverNotes;
             finalDetails.partsAndServices = parts.filter(p => p.name && p.cost);
             finalDetails.totalAmount = totalAmount;
+            finalDetails.customerPayableCharge = Number(customerPayableCharge || 0);
+            finalDetails.chargeNotes = chargeNotes.trim();
         } else if (statusUpdate.status === 'same_day_replacement') {
             finalDetails.replacements = Object.entries(replacements)
                 .filter(([_, newSn]) => newSn.trim() !== "")
                 .map(([oldSn, newSn]) => ({ oldSerial: oldSn, newSerial: newSn }));
+            finalDetails.customerPayableCharge = Number(customerPayableCharge || 0);
+            finalDetails.chargeNotes = chargeNotes.trim();
         } else if (statusUpdate.status === 'rejected_for_service') {
             finalDetails.reason = rejectionReason;
+        } else if (statusUpdate.status === 'gone_for_service' || statusUpdate.status === 'in_house_repair') {
+            const serviceCenterDetails = buildServiceCenterDetails();
+            if (!serviceCenterDetails) {
+                setLoading(false);
+                return;
+            }
+            finalDetails = { ...finalDetails, ...serviceCenterDetails };
         }
 
         customFields.forEach(field => {
@@ -215,6 +308,81 @@ export function EditStatusUpdateModal({ companyId, serviceId, statusUpdate, onCl
         }
 
         switch (statusUpdate.status) {
+            case 'gone_for_service':
+            case 'in_house_repair':
+                const serviceCenterOptions = serviceCenters.map(sc => ({
+                    value: sc._id,
+                    label: `${sc.name}${sc.phone ? ` (${sc.phone})` : ""}`
+                }));
+                const selectedCenter = serviceCenters.find(sc => sc._id === selectedServiceCenterId);
+                const handleRegisteredCenterChange = (value: string) => {
+                    if (serviceCenters.some(sc => sc._id === value)) {
+                        setSelectedServiceCenterId(value);
+                        return;
+                    }
+
+                    setManualServiceCenter(prev => ({ ...prev, name: value }));
+                    setSelectedServiceCenterId("");
+                    setServiceCenterMode('manual');
+                };
+                return (
+                    <div className="space-y-4">
+                        <Label className="text-white font-semibold">
+                            {statusUpdate.status === 'gone_for_service' ? 'Sent To Service Center' : 'Repairing Service Center'}
+                        </Label>
+                        <RadioGroup value={serviceCenterMode} onValueChange={(v) => setServiceCenterMode(v as 'registered' | 'manual')} className="flex flex-col sm:flex-row gap-3">
+                            <div className="flex items-center space-x-2">
+                                <RadioGroupItem value="registered" id="edit-sc-registered" disabled={serviceCenters.length === 0} />
+                                <Label htmlFor="edit-sc-registered" className="text-white">Choose Registered</Label>
+                            </div>
+                            <div className="flex items-center space-x-2">
+                                <RadioGroupItem value="manual" id="edit-sc-manual" />
+                                <Label htmlFor="edit-sc-manual" className="text-white">Manual Entry</Label>
+                            </div>
+                        </RadioGroup>
+
+                        {serviceCenterMode === 'registered' ? (
+                            <div className="space-y-3">
+                                <div className="space-y-2">
+                                    <Label className="text-white">Registered Service Center *</Label>
+                                    <Combobox
+                                        options={serviceCenterOptions}
+                                        value={selectedServiceCenterId}
+                                        onChange={handleRegisteredCenterChange}
+                                        onUnmatchedSubmit={(input) => {
+                                            setManualServiceCenter(prev => ({ ...prev, name: input }));
+                                            setSelectedServiceCenterId("");
+                                            setServiceCenterMode('manual');
+                                        }}
+                                        placeholder="Search and select service center..."
+                                        emptyText="No matching service center found."
+                                    />
+                                </div>
+                                {selectedCenter && (
+                                    <div className="rounded-md border border-gray-700 bg-gray-900/60 p-3 text-xs text-gray-300 space-y-1">
+                                        <div><span className="text-gray-500">Phone:</span> {selectedCenter.phone || "N/A"}</div>
+                                        <div><span className="text-gray-500">Address:</span> {selectedCenter.address || "N/A"}</div>
+                                    </div>
+                                )}
+                            </div>
+                        ) : (
+                            <div className="space-y-3 rounded-md border border-gray-700 bg-gray-900/40 p-3">
+                                <div className="space-y-2">
+                                    <Label className="text-white">Service Center Name *</Label>
+                                    <Input value={manualServiceCenter.name} onChange={(e) => setManualServiceCenter(prev => ({ ...prev, name: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" />
+                                </div>
+                                <div className="space-y-2">
+                                    <Label className="text-white">Phone</Label>
+                                    <Input value={manualServiceCenter.phone} onChange={(e) => setManualServiceCenter(prev => ({ ...prev, phone: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" />
+                                </div>
+                                <div className="space-y-2">
+                                    <Label className="text-white">Address</Label>
+                                    <Textarea value={manualServiceCenter.address} onChange={(e) => setManualServiceCenter(prev => ({ ...prev, address: e.target.value }))} className="bg-gray-700 border-gray-600 text-white min-h-[80px]" />
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                );
             case 'closed':
                 return (
                     <div className="space-y-4">
@@ -236,6 +404,16 @@ export function EditStatusUpdateModal({ companyId, serviceId, statusUpdate, onCl
                             <Label className="text-white">Total Amount</Label>
                             <span className="text-green-400">Rs. {totalAmount}</span>
                         </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 rounded-md border border-gray-700 bg-gray-900/40 p-3">
+                            <div className="space-y-2">
+                                <Label className="text-white">Additional Payable Charge (Rs.)</Label>
+                                <Input type="number" min="0" step="0.01" value={customerPayableCharge} onChange={(e) => setCustomerPayableCharge(e.target.value)} placeholder="0" className="bg-gray-700 border-gray-600 text-white" />
+                            </div>
+                            <div className="space-y-2">
+                                <Label className="text-white">Charge Notes</Label>
+                                <Input value={chargeNotes} onChange={(e) => setChargeNotes(e.target.value)} placeholder="e.g., replacement/service charge" className="bg-gray-700 border-gray-600 text-white" />
+                            </div>
+                        </div>
                     </div>
                 );
             case 'same_day_replacement':
@@ -248,6 +426,16 @@ export function EditStatusUpdateModal({ companyId, serviceId, statusUpdate, onCl
                                 <Input value={replacements[item.serialNumber] || ''} onChange={(e) => handleReplacementChange(item.serialNumber, e.target.value)} placeholder="Enter new serial number" className="bg-gray-700 border-gray-600" required />
                             </div>
                         ))}
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 rounded-md border border-gray-700 bg-gray-900/40 p-3">
+                            <div className="space-y-2">
+                                <Label className="text-white">Charge Incurred / Payable (Rs.)</Label>
+                                <Input type="number" min="0" step="0.01" value={customerPayableCharge} onChange={(e) => setCustomerPayableCharge(e.target.value)} placeholder="0" className="bg-gray-700 border-gray-600 text-white" />
+                            </div>
+                            <div className="space-y-2">
+                                <Label className="text-white">Charge Notes</Label>
+                                <Input value={chargeNotes} onChange={(e) => setChargeNotes(e.target.value)} placeholder="e.g., replacement/service charge" className="bg-gray-700 border-gray-600 text-white" />
+                            </div>
+                        </div>
                     </div>
                 );
             case 'rejected_for_service':

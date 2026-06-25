@@ -39,14 +39,20 @@ interface StockOption {
     serial: string;
 }
 
+interface ServiceCenterContact {
+    _id: string;
+    name: string;
+    phone?: string;
+    address?: string;
+    email?: string;
+}
+
 const createLabel = (key: string) => {
     const result = key.replace(/([A-Z])/g, ' $1');
     return result.charAt(0).toUpperCase() + result.slice(1);
 };
 
 const primaryFields: Partial<Record<ServiceStatus, string[]>> = {
-    gone_for_service: ['address'],
-    in_house_repair: ['engineerName'],
     back_from_service: ['billDetails', 'finalEstimate'],
     rejected_for_service: ['reason'],
 };
@@ -63,12 +69,18 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
     const [replacements, setReplacements] = useState<Record<string, string>>({ [serialNumber]: '' });
     const [rejectionReason, setRejectionReason] = useState("");
     const [handoverNotes, setHandoverNotes] = useState("");
+    const [customerPayableCharge, setCustomerPayableCharge] = useState("");
+    const [chargeNotes, setChargeNotes] = useState("");
     
     const [resolutionAction, setResolutionAction] = useState<'repaired' | 'replaced'>('repaired');
     const [replacementChoice, setReplacementChoice] = useState<'manual' | 'stock'>('manual');
     const [availableStock, setAvailableStock] = useState<StockOption[]>([]);
     const [isLoadingStock, setIsLoadingStock] = useState(false);
     const [selectedStockId, setSelectedStockId] = useState<string>("");
+    const [serviceCenters, setServiceCenters] = useState<ServiceCenterContact[]>([]);
+    const [serviceCenterMode, setServiceCenterMode] = useState<'registered' | 'manual'>('registered');
+    const [selectedServiceCenterId, setSelectedServiceCenterId] = useState("");
+    const [manualServiceCenter, setManualServiceCenter] = useState({ name: "", phone: "", address: "" });
 
     useEffect(() => {
         const setupForm = async () => {
@@ -100,6 +112,20 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
                     toast({ title: "Error", description: "Could not load replacement stock.", variant: "destructive" });
                 } finally {
                     setIsLoadingStock(false);
+                }
+            }
+
+            if (newStatus === 'gone_for_service' || newStatus === 'in_house_repair') {
+                try {
+                    const res = await fetch('/api/firm-admin/service-contacts');
+                    if (res.ok) {
+                        const contacts: ServiceCenterContact[] = await res.json();
+                        setServiceCenters(contacts);
+                        setServiceCenterMode(contacts.length > 0 ? 'registered' : 'manual');
+                    }
+                } catch (error) {
+                    console.error("Failed to load service centers", error);
+                    setServiceCenterMode('manual');
                 }
             }
 
@@ -189,6 +215,40 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
     };
     const removeCustomField = (index: number) => setCustomFields(customFields.filter((_, i) => i !== index));
 
+    const buildServiceCenterDetails = () => {
+        if (serviceCenterMode === 'registered') {
+            const selected = serviceCenters.find(sc => sc._id === selectedServiceCenterId);
+            if (!selected) {
+                toast({ title: "Validation Error", description: "Please select a registered service center.", variant: "destructive" });
+                return null;
+            }
+
+            return {
+                serviceCenterSource: 'registered',
+                serviceCenterId: selected._id,
+                serviceCenterName: selected.name,
+                serviceCenterPhone: selected.phone || "",
+                serviceCenterAddress: selected.address || "",
+                address: selected.address || "",
+                engineerName: selected.name,
+            };
+        }
+
+        if (!manualServiceCenter.name.trim()) {
+            toast({ title: "Validation Error", description: "Please enter the service center name.", variant: "destructive" });
+            return null;
+        }
+
+        return {
+            serviceCenterSource: 'manual',
+            serviceCenterName: manualServiceCenter.name.trim(),
+            serviceCenterPhone: manualServiceCenter.phone.trim(),
+            serviceCenterAddress: manualServiceCenter.address.trim(),
+            address: manualServiceCenter.address.trim(),
+            engineerName: manualServiceCenter.name.trim(),
+        };
+    };
+
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
 
@@ -201,6 +261,8 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
                 finalDetails.partsAndServices = parts.filter(p => p.name && p.cost);
                 finalDetails.totalAmount = totalAmount;
             } else {
+                finalDetails.customerPayableCharge = Number(customerPayableCharge || 0);
+                finalDetails.chargeNotes = chargeNotes.trim();
                 if (replacementChoice === 'stock') {
                     const stockItem = availableStock.find(s => s.value === selectedStockId);
                     if (!selectedStockId || !stockItem) {
@@ -218,6 +280,8 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
                 }
             }
         } else if (newStatus === 'same_day_replacement') {
+            finalDetails.customerPayableCharge = Number(customerPayableCharge || 0);
+            finalDetails.chargeNotes = chargeNotes.trim();
              if (replacementChoice === 'stock') {
                 const stockItem = availableStock.find(s => s.value === selectedStockId);
                 if (!selectedStockId || !stockItem) {
@@ -235,6 +299,10 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
             }
         } else if (newStatus === 'rejected_for_service') {
             finalDetails.reason = rejectionReason;
+        } else if (newStatus === 'gone_for_service' || newStatus === 'in_house_repair') {
+            const serviceCenterDetails = buildServiceCenterDetails();
+            if (!serviceCenterDetails) return;
+            finalDetails = { ...finalDetails, ...serviceCenterDetails };
         }
 
         customFields.forEach(field => {
@@ -282,6 +350,107 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
                         <Input value={replacements[serialNumber]} onChange={(e) => handleManualReplacementChange(serialNumber, e.target.value)} placeholder="Enter new serial number manually" className="bg-gray-700 border-gray-600" required />
                     </div>
                 )}
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 rounded-md border border-gray-700 bg-gray-900/40 p-3">
+                    <div className="space-y-2">
+                        <Label className="text-white">Charge Incurred / Payable (Rs.)</Label>
+                        <Input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={customerPayableCharge}
+                            onChange={(e) => setCustomerPayableCharge(e.target.value)}
+                            placeholder="0"
+                            className="bg-gray-700 border-gray-600 text-white"
+                        />
+                    </div>
+                    <div className="space-y-2">
+                        <Label className="text-white">Charge Notes</Label>
+                        <Input
+                            value={chargeNotes}
+                            onChange={(e) => setChargeNotes(e.target.value)}
+                            placeholder="e.g., replacement/service charge"
+                            className="bg-gray-700 border-gray-600 text-white"
+                        />
+                    </div>
+                </div>
+            </div>
+        );
+    };
+
+    const renderServiceCenterPicker = () => {
+        const serviceCenterOptions = serviceCenters.map(sc => ({
+            value: sc._id,
+            label: `${sc.name}${sc.phone ? ` (${sc.phone})` : ""}`
+        }));
+        const selectedCenter = serviceCenters.find(sc => sc._id === selectedServiceCenterId);
+        const handleRegisteredCenterChange = (value: string) => {
+            if (serviceCenters.some(sc => sc._id === value)) {
+                setSelectedServiceCenterId(value);
+                return;
+            }
+
+            setManualServiceCenter(prev => ({ ...prev, name: value }));
+            setSelectedServiceCenterId("");
+            setServiceCenterMode('manual');
+        };
+
+        return (
+            <div className="space-y-4">
+                <Label className="text-white font-semibold">
+                    {newStatus === 'gone_for_service' ? 'Send To Service Center' : 'Repairing Service Center'}
+                </Label>
+                <RadioGroup value={serviceCenterMode} onValueChange={(v) => setServiceCenterMode(v as 'registered' | 'manual')} className="flex flex-col sm:flex-row gap-3">
+                    <div className="flex items-center space-x-2">
+                        <RadioGroupItem value="registered" id="sc-registered" disabled={serviceCenters.length === 0} />
+                        <Label htmlFor="sc-registered" className="text-white">Choose Registered</Label>
+                    </div>
+                    <div className="flex items-center space-x-2">
+                        <RadioGroupItem value="manual" id="sc-manual" />
+                        <Label htmlFor="sc-manual" className="text-white">Manual Entry</Label>
+                    </div>
+                </RadioGroup>
+
+                {serviceCenterMode === 'registered' ? (
+                    <div className="space-y-3">
+                        <div className="space-y-2">
+                            <Label className="text-white">Registered Service Center *</Label>
+                            <Combobox
+                                options={serviceCenterOptions}
+                                value={selectedServiceCenterId}
+                                onChange={handleRegisteredCenterChange}
+                                onUnmatchedSubmit={(input) => {
+                                    setManualServiceCenter(prev => ({ ...prev, name: input }));
+                                    setSelectedServiceCenterId("");
+                                    setServiceCenterMode('manual');
+                                }}
+                                placeholder="Search and select service center..."
+                                emptyText="No matching service center found."
+                            />
+                        </div>
+                        {selectedCenter && (
+                            <div className="rounded-md border border-gray-700 bg-gray-900/60 p-3 text-xs text-gray-300 space-y-1">
+                                <div><span className="text-gray-500">Phone:</span> {selectedCenter.phone || "N/A"}</div>
+                                <div><span className="text-gray-500">Address:</span> {selectedCenter.address || "N/A"}</div>
+                            </div>
+                        )}
+                    </div>
+                ) : (
+                    <div className="space-y-3 rounded-md border border-gray-700 bg-gray-900/40 p-3">
+                        <div className="space-y-2">
+                            <Label className="text-white">Service Center Name *</Label>
+                            <Input value={manualServiceCenter.name} onChange={(e) => setManualServiceCenter(prev => ({ ...prev, name: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" />
+                        </div>
+                        <div className="space-y-2">
+                            <Label className="text-white">Phone</Label>
+                            <Input value={manualServiceCenter.phone} onChange={(e) => setManualServiceCenter(prev => ({ ...prev, phone: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" />
+                        </div>
+                        <div className="space-y-2">
+                            <Label className="text-white">Address</Label>
+                            <Textarea value={manualServiceCenter.address} onChange={(e) => setManualServiceCenter(prev => ({ ...prev, address: e.target.value }))} className="bg-gray-700 border-gray-600 text-white min-h-[80px]" />
+                        </div>
+                    </div>
+                )}
             </div>
         );
     };
@@ -292,6 +461,9 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
         }
 
         switch (newStatus) {
+            case 'gone_for_service':
+            case 'in_house_repair':
+                return renderServiceCenterPicker();
             case 'closed':
                 return (
                     <div className="space-y-4">

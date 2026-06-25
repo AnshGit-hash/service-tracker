@@ -27,6 +27,41 @@ class _DashboardScreenState extends State<DashboardScreen> {
         onLogout: widget.onLogout,
       );
     }
+    if (widget.session.role == 'firmAdmin') {
+      return FirmAdminDashboardScreen(
+        api: widget.api,
+        session: widget.session,
+        onLogout: widget.onLogout,
+      );
+    }
+    if (widget.session.role == 'employee') {
+      return EmployeeDashboardScreen(
+        api: widget.api,
+        session: widget.session,
+        onLogout: widget.onLogout,
+      );
+    }
+    if (widget.session.role == 'engineer') {
+      return EngineerDashboardScreen(
+        api: widget.api,
+        session: widget.session,
+        onLogout: widget.onLogout,
+      );
+    }
+    if (widget.session.role == 'customer') {
+      return CustomerDashboardScreen(
+        api: widget.api,
+        session: widget.session,
+        onLogout: widget.onLogout,
+      );
+    }
+    if (widget.session.role == 'service-center') {
+      return ServiceCenterDashboardScreen(
+        api: widget.api,
+        session: widget.session,
+        onLogout: widget.onLogout,
+      );
+    }
 
     final modules = modulesFor(widget.session);
     final selected = modules[index.clamp(0, modules.length - 1)];

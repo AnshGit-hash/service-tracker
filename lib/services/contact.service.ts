@@ -10,7 +10,8 @@ import { type Contact } from "@/lib/models/contact.model";
 export async function getContactsByFirm(firmId: string): Promise<Contact[]> {
     const { db } = await connectToDatabase();
     const contacts = await db.collection<Contact>('contacts').find({
-        firmId: new ObjectId(firmId)
+        firmId: new ObjectId(firmId),
+        type: { $ne: 'service_center' }
     }).toArray();
     return contacts;
 }

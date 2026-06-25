@@ -27,7 +27,8 @@ const putHandler = async (request: NextRequest, token: DecodedToken, context: { 
         if (!updatedChallan) throw new Error("Challan not found after update.");
 
         // Step B: Now that we have the challan, we can safely get the Service Center ID
-        const receiver = await db.collection("contacts").findOne({ _id: new ObjectId(updatedChallan.serviceCenterId) });
+        const receiver = await db.collection("service_contacts").findOne({ _id: new ObjectId(updatedChallan.serviceCenterId) })
+            || await db.collection("contacts").findOne({ _id: new ObjectId(updatedChallan.serviceCenterId), type: "service_center" });
 
         if (firm && receiver) {
             // Generate the new PDF

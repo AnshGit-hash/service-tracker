@@ -20,6 +20,7 @@ class ProductRequestDialog extends StatefulWidget {
 
 class _ProductRequestDialogState extends State<ProductRequestDialog> {
   final billReference = TextEditingController();
+  final billImageUrl = TextEditingController();
   final overallCharge = TextEditingController(text: '0');
   final manualContactId = TextEditingController();
   final manualFirmId = TextEditingController();
@@ -31,6 +32,7 @@ class _ProductRequestDialogState extends State<ProductRequestDialog> {
   String? selectedContactId;
   String? selectedFirmId;
   bool loadingLookups = true;
+  bool uploadingBill = false;
 
   bool get isServiceRequest => widget.module.title == 'Service Requests';
   bool get isPreRma => widget.module.title == 'Pre-RMA Requests';
@@ -46,6 +48,8 @@ class _ProductRequestDialogState extends State<ProductRequestDialog> {
     final item = widget.initialItem;
     if (item == null) return;
     billReference.text = '${valueOf(item, 'billReferenceNo') ?? ''}';
+    billImageUrl.text =
+        '${valueOf(item, 'billImageUrl') ?? valueOf(item, 'billImage') ?? ''}';
     overallCharge.text = '${valueOf(item, 'overallServiceCharge') ?? 0}';
     selectedContactId = valueOf(item, 'contactId')?.toString();
     manualContactId.text = selectedContactId ?? '';
@@ -100,6 +104,9 @@ class _ProductRequestDialogState extends State<ProductRequestDialog> {
       }
       body['contactId'] = contactId;
       body['billReferenceNo'] = billReference.text.trim();
+      body['billImageUrl'] = billImageUrl.text.trim().isEmpty
+          ? null
+          : billImageUrl.text.trim();
       body['overallServiceCharge'] =
           num.tryParse(overallCharge.text.trim()) ?? 0;
     }
@@ -137,6 +144,30 @@ class _ProductRequestDialogState extends State<ProductRequestDialog> {
                   controller: billReference,
                   decoration: const InputDecoration(
                     labelText: 'Bill Reference No',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: billImageUrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Bill Image URL',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    onPressed: uploadingBill ? null : _uploadBillImage,
+                    icon: uploadingBill
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.image),
+                    label: Text(
+                      uploadingBill ? 'Uploading...' : 'Choose Bill Image',
+                    ),
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -195,6 +226,38 @@ class _ProductRequestDialogState extends State<ProductRequestDialog> {
         FilledButton(onPressed: _submit, child: const Text('Submit')),
       ],
     );
+  }
+
+  Future<void> _uploadBillImage() async {
+    try {
+      final picker = ImagePicker();
+      final image = await picker.pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 88,
+      );
+      if (image == null) return;
+      setState(() => uploadingBill = true);
+      final bytes = await image.readAsBytes();
+      final result = await widget.api.uploadBytes(
+        path: '/api/upload',
+        fieldName: 'file',
+        fileName: image.name,
+        bytes: bytes,
+        fields: {'type': 'bills'},
+      );
+      final data = result.data;
+      final url = data is Map<String, dynamic> ? '${data['fileUrl'] ?? ''}' : '';
+      if (url.isEmpty) throw Exception('Upload completed without a file URL.');
+      billImageUrl.text = url;
+      if (mounted) {
+        setState(() {});
+        showSnack(context, 'Bill image uploaded.');
+      }
+    } catch (e) {
+      if (mounted) showSnack(context, e.toString(), error: true);
+    } finally {
+      if (mounted) setState(() => uploadingBill = false);
+    }
   }
 
   Widget _contactPicker() {

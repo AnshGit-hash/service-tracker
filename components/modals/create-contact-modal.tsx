@@ -84,7 +84,7 @@ export function CreateContactModal({ onClose, onSubmit }: CreateContactModalProp
           <div className="flex justify-between items-center">
             <div>
               <CardTitle className="text-white">Add Contact</CardTitle>
-              <CardDescription className="text-gray-400">Add a new customer, dealer, or service center.</CardDescription>
+              <CardDescription className="text-gray-400">Add a new customer or dealer contact.</CardDescription>
             </div>
             <Button variant="ghost" size="sm" onClick={onClose} className="text-white hover:bg-gray-700">
               <X className="h-4 w-4" />
@@ -123,11 +123,6 @@ export function CreateContactModal({ onClose, onSubmit }: CreateContactModalProp
                   <div className="flex items-center space-x-2">
                     <RadioGroupItem value="dealer" id="dealer" className="text-red-600 border-gray-600" />
                     <Label htmlFor="dealer" className="text-white">Dealer</Label>
-                  </div>
-                   {/* --- ADDED OPTION --- */}
-                  <div className="flex items-center space-x-2">
-                    <RadioGroupItem value="service_center" id="service_center" className="text-red-600 border-gray-600" />
-                    <Label htmlFor="service_center" className="text-white">Service Center</Label>
                   </div>
                 </RadioGroup>
               </div>

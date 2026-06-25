@@ -6,7 +6,7 @@ export interface Contact {
     firmId: ObjectId; // The firm this contact belongs to
     name: string;
     phone: string;
-    type: 'customer' | 'dealer' | 'service_center'; // <-- Added 'service_center'
+    type: 'customer' | 'dealer';
     email: string;
     address: string;
     createdAt: Date;
