@@ -19,7 +19,7 @@ const minioClient = new Minio.Client({
 const BUCKET_NAME = 'smart-care';
 const MINIO_PUBLIC_URL = process.env.MINIO_PUBLIC_URL || `https://storage.smarttcare.com`;
 
-async function uploadPdfToMinio(buffer: Buffer, type: 'slips' | 'delivery-challans' | 'receipts' | 'fsr' | 'direct-stock-bills', fileName: string): Promise<string> {
+async function uploadPdfToMinio(buffer: Buffer, type: 'slips' | 'delivery-challans' | 'transport-challans' | 'receipts' | 'fsr' | 'direct-stock-bills', fileName: string): Promise<string> {
     const objectName = `${type}/${fileName}.pdf`;
     await minioClient.putObject(BUCKET_NAME, objectName, buffer, buffer.length, { 'Content-Type': 'application/pdf' });
     return `${MINIO_PUBLIC_URL}/${BUCKET_NAME}/${objectName}`;
@@ -263,7 +263,7 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
     doc.text(`Challan Ref: ${challanData.challanNumber}`, startBoxX + labelWidth - padding, startBoxY + labelHeight - 5, { align: 'right' });
 
     const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
-    return await uploadPdfToMinio(pdfBuffer, 'delivery-challans', `${firmDetails.name}-${challanData.challanNumber}`); 
+    return await uploadPdfToMinio(pdfBuffer, 'transport-challans', `${firmDetails.name}-${challanData.challanNumber}`);
 };
 
 export const generateRmaSlip = async (db: any, firmDetails: any, contactDetails: any, serviceRequest: any, creatorName: string) => {
