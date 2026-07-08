@@ -263,7 +263,13 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
     doc.text(`Challan Ref: ${challanData.challanNumber}`, startBoxX + labelWidth - padding, startBoxY + labelHeight - 5, { align: 'right' });
 
     const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
-    return await uploadPdfToMinio(pdfBuffer, 'transport-challans', `${firmDetails.name}-${challanData.challanNumber}`);
+    // Include Mongo _id so duplicate/legacy challan numbers never overwrite each other's PDFs.
+    const challanId = String(challanData._id || "unknown");
+    return await uploadPdfToMinio(
+        pdfBuffer,
+        'transport-challans',
+        `${firmDetails.name}-${challanData.challanNumber}-${challanId}`
+    );
 };
 
 export const generateRmaSlip = async (db: any, firmDetails: any, contactDetails: any, serviceRequest: any, creatorName: string) => {

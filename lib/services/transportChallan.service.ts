@@ -118,6 +118,70 @@ export async function getServiceStock(firmId: string, search: string = "") {
     return stockItems;
 }
 
+async function getMaxTransportChallanSequence(db: any, firmId: string, year: number): Promise<number> {
+    const prefix = `TC-${year}-`;
+    const existing = await db.collection("transportChallans")
+        .find(
+            { firmId: new ObjectId(firmId), challanNumber: { $regex: `^${prefix}` } },
+            { projection: { challanNumber: 1 } }
+        )
+        .toArray();
+
+    let maxSeq = 0;
+    for (const doc of existing) {
+        const seq = parseInt(String(doc.challanNumber).split("-")[2], 10);
+        if (!Number.isNaN(seq) && seq > maxSeq) maxSeq = seq;
+    }
+    return maxSeq;
+}
+
+async function getNextTransportChallanNumber(firmId: string): Promise<string> {
+    const { db } = await connectToDatabase();
+    const year = new Date().getFullYear();
+    const counterId = `transport-challan:${firmId}:${year}`;
+    const counters = db.collection<{ _id: string; sequenceValue: number }>("counters");
+
+    // Floor the counter at the highest existing sequence so deleted rows / legacy count-based
+    // numbering cannot reuse numbers that are still in the database.
+    const maxSeq = await getMaxTransportChallanSequence(db, firmId, year);
+    await counters.updateOne(
+        { _id: counterId },
+        {
+            $max: { sequenceValue: maxSeq },
+            $setOnInsert: { createdAt: new Date() },
+            $set: { updatedAt: new Date() },
+        },
+        { upsert: true }
+    );
+
+    const counter = await counters.findOneAndUpdate(
+        { _id: counterId },
+        {
+            $inc: { sequenceValue: 1 },
+            $set: { updatedAt: new Date() },
+        },
+        { returnDocument: "after" }
+    );
+
+    const sequenceValue = counter?.sequenceValue ?? maxSeq + 1;
+    return `TC-${year}-${String(sequenceValue).padStart(4, "0")}`;
+}
+
+async function ensureTransportChallanNumberIndex() {
+    const { db } = await connectToDatabase();
+    try {
+        await db.collection("transportChallans").createIndex(
+            { firmId: 1, challanNumber: 1 },
+            { unique: true, name: "uniq_firmId_challanNumber" }
+        );
+    } catch (err: any) {
+        // Index may already exist, or duplicates still need the migration script.
+        if (err?.code !== 85 && err?.code !== 86) {
+            console.warn("Could not ensure transport challan unique index:", err?.message || err);
+        }
+    }
+}
+
 export async function createTransportChallan(data: any, firmId: string, userId: string) {
     const { db } = await connectToDatabase();
 
@@ -127,8 +191,8 @@ export async function createTransportChallan(data: any, firmId: string, userId: 
         throw new Error("Service Center and at least one item are required.");
     }
 
-    const count = await db.collection("transportChallans").countDocuments({ firmId: new ObjectId(firmId) });
-    const challanNumber = `TC-${new Date().getFullYear()}-${(count + 1).toString().padStart(4, '0')}`;
+    await ensureTransportChallanNumberIndex();
+    const challanNumber = await getNextTransportChallanNumber(firmId);
 
     const newChallan: Omit<TransportChallan, "_id"> = {
         firmId: new ObjectId(firmId),
@@ -155,8 +219,15 @@ export async function createTransportChallan(data: any, firmId: string, userId: 
         createdByUserId: new ObjectId(userId)
     };
 
-    const result = await db.collection("transportChallans").insertOne(newChallan as any);
-    return { ...newChallan, _id: result.insertedId };
+    try {
+        const result = await db.collection("transportChallans").insertOne(newChallan as any);
+        return { ...newChallan, _id: result.insertedId };
+    } catch (err: any) {
+        if (err?.code === 11000) {
+            throw new Error("Duplicate challan number detected. Please try again.");
+        }
+        throw err;
+    }
 }
 
 export async function getTransportChallans(firmId: string) {
