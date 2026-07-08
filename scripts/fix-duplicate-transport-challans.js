@@ -205,22 +205,31 @@ async function main() {
       console.log(`Counter ${counterId} floored/set to >= ${seq}`);
     }
 
-    // Unique index — will fail if any duplicates remain
+    // Unique index — optional; can hang on locked Mongo, so bound with a timeout.
+    console.log("\nCreating unique index (max wait 30s)...");
     try {
-      await collection.createIndex(
-        { firmId: 1, challanNumber: 1 },
-        { unique: true, name: "uniq_firmId_challanNumber" }
-      );
+      await Promise.race([
+        collection.createIndex(
+          { firmId: 1, challanNumber: 1 },
+          { unique: true, name: "uniq_firmId_challanNumber", background: true }
+        ),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error("createIndex timed out after 30s")), 30000)
+        ),
+      ]);
       console.log("Unique index uniq_firmId_challanNumber ensured.");
     } catch (err) {
-      console.warn("Could not create unique index (duplicates may remain):", err.message);
+      console.warn("Skipped/failed unique index (safe to create later in Mongo):", err.message);
     }
 
-    console.log(`\nRenumbered ${modified} document(s). Clear pdfUrl on those rows so portal shows Regenerate PDF.`);
-    console.log("Open each renumbered challan and click Regenerate PDF.");
+    console.log(`\nRenumbered ${modified} document(s).`);
+    console.log("Open affected challans in the portal and click Regenerate PDF.");
   } finally {
-    await client.close();
+    await client.close().catch(() => {});
   }
+
+  // Force exit — Mongo driver can keep the event loop alive after close().
+  process.exit(0);
 }
 
 main().catch((err) => {
