@@ -241,8 +241,19 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
             });
 
             if (!res.ok) {
-                const errorData = await res.json();
-                throw new Error(errorData.error || "Failed to generate challan.");
+                const text = await res.text();
+                let message = "Failed to generate challan.";
+                try {
+                    const errorData = JSON.parse(text);
+                    message = errorData.error || message;
+                } catch {
+                    if (text.trimStart().startsWith("<!DOCTYPE") || text.trimStart().startsWith("<html")) {
+                        message = `Server error (${res.status}). The request may have timed out — try again.`;
+                    } else if (text) {
+                        message = text.slice(0, 200);
+                    }
+                }
+                throw new Error(message);
             }
 
             toast({ title: "Success", description: "Transport Challan generated successfully!" });

@@ -167,21 +167,6 @@ async function getNextTransportChallanNumber(firmId: string): Promise<string> {
     return `TC-${year}-${String(sequenceValue).padStart(4, "0")}`;
 }
 
-async function ensureTransportChallanNumberIndex() {
-    const { db } = await connectToDatabase();
-    try {
-        await db.collection("transportChallans").createIndex(
-            { firmId: 1, challanNumber: 1 },
-            { unique: true, name: "uniq_firmId_challanNumber" }
-        );
-    } catch (err: any) {
-        // Index may already exist, or duplicates still need the migration script.
-        if (err?.code !== 85 && err?.code !== 86) {
-            console.warn("Could not ensure transport challan unique index:", err?.message || err);
-        }
-    }
-}
-
 export async function createTransportChallan(data: any, firmId: string, userId: string) {
     const { db } = await connectToDatabase();
 
@@ -191,7 +176,6 @@ export async function createTransportChallan(data: any, firmId: string, userId: 
         throw new Error("Service Center and at least one item are required.");
     }
 
-    await ensureTransportChallanNumberIndex();
     const challanNumber = await getNextTransportChallanNumber(firmId);
 
     const newChallan: Omit<TransportChallan, "_id"> = {
