@@ -8,13 +8,14 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
-import { Search, Package, Send, Loader2, AlertCircle, X, Plus, Trash2, Receipt } from "lucide-react"; // Import Plus, Trash2
+import { Search, Package, Send, Loader2, AlertCircle, X, Plus, Trash2, Receipt, Edit, FileText } from "lucide-react"; // Import Plus, Trash2
 import { useToast } from "@/hooks/use-toast";
 import { ServiceStatus } from "@/lib/models/serviceRequest.model";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { CreateReplacementStockModal } from "@/components/modals/create-replacement-stock-modal"; // Import the modal
 import { DirectStockBillModal } from "@/components/modals/direct-stock-bill-modal";
+import { EditDirectStockBillModal } from "@/components/modals/edit-direct-stock-bill-modal";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"; // Import AlertDialog components
 
 // Mapping from status keys to labels and colors (reuse from dashboards)
@@ -40,6 +41,8 @@ interface StockItem {
     usedAt?: string | null; // Date for used replacement stock
     usedInRma?: string | null; // RMA for used replacement stock
     usedInDirectBill?: string | null; // Direct stock bill number
+    directStockBillId?: string | null;
+    directBillInvoiceUrl?: string | null;
     usedByCustomerName?: string | null; // Direct billed customer
     originalSerialNumber?: string | null; // Original SN for used replacement stock
     companyName?: string; // From replacement stock
@@ -77,7 +80,10 @@ export function StockView() {
     const [showAddReplacementModal, setShowAddReplacementModal] = useState(false);
     const [itemToDelete, setItemToDelete] = useState<{ id: string; serialNumber: string } | null>(null);
     const [itemToBill, setItemToBill] = useState<StockItem | null>(null);
+    const [billToEdit, setBillToEdit] = useState<string | null>(null);
+    const [billToDelete, setBillToDelete] = useState<{ id: string; billNumber: string } | null>(null);
     const [deleting, setDeleting] = useState(false);
+    const [deletingBill, setDeletingBill] = useState(false);
 
     useEffect(() => {
         fetchStockData();
@@ -215,6 +221,30 @@ export function StockView() {
         }
     };
 
+     const handleDeleteDirectBill = async () => {
+        if (!billToDelete) return;
+        setDeletingBill(true);
+        try {
+            const response = await fetch(`/api/firm-admin/direct-stock-bills/${billToDelete.id}`, {
+                method: 'DELETE',
+            });
+            if (!response.ok) {
+                const errorData = await response.json();
+                throw new Error(errorData.error || "Failed to delete bill.");
+            }
+            toast({
+                title: "Bill deleted",
+                description: `Bill ${billToDelete.billNumber} deleted and stock item restored to available.`,
+            });
+            setBillToDelete(null);
+            fetchStockData();
+        } catch (error: any) {
+            toast({ title: "Error", description: error.message, variant: "destructive" });
+        } finally {
+            setDeletingBill(false);
+        }
+    };
+
     // --- Render Table Logic ---
     const renderTable = (items: StockItem[], emptyMessage: string) => {
         if (items.length === 0) {
@@ -293,6 +323,38 @@ export function StockView() {
                                                 onClick={() => setItemToDelete({ id: item.id, serialNumber: item.serialNumber })}
                                                 disabled={deleting}
                                                 title="Delete Item"
+                                            >
+                                                <Trash2 className="h-4 w-4" />
+                                            </Button>
+                                        </div>
+                                    )}
+                                    {item.status === 'used' && item.directStockBillId && (
+                                        <div className="flex justify-end gap-2">
+                                            {item.directBillInvoiceUrl && (
+                                                <Button size="sm" variant="outline" className="h-8 border-gray-600 text-gray-300 hover:text-white" asChild>
+                                                    <a href={item.directBillInvoiceUrl} target="_blank" rel="noopener noreferrer" title="View invoice">
+                                                        <FileText className="h-4 w-4" />
+                                                    </a>
+                                                </Button>
+                                            )}
+                                            <Button
+                                                variant="outline"
+                                                size="sm"
+                                                onClick={() => setBillToEdit(item.directStockBillId!)}
+                                                className="border-blue-600 text-blue-300 hover:bg-blue-600 hover:text-white bg-transparent"
+                                                title="Edit bill"
+                                            >
+                                                <Edit className="h-4 w-4" />
+                                            </Button>
+                                            <Button
+                                                variant="destructive"
+                                                size="sm"
+                                                onClick={() => setBillToDelete({
+                                                    id: item.directStockBillId!,
+                                                    billNumber: item.usedInDirectBill || "bill",
+                                                })}
+                                                disabled={deletingBill}
+                                                title="Delete bill"
                                             >
                                                 <Trash2 className="h-4 w-4" />
                                             </Button>
@@ -472,6 +534,31 @@ export function StockView() {
                     onClose={() => setItemToBill(null)}
                     onSuccess={fetchStockData}
                 />
+            )}
+            {billToEdit && (
+                <EditDirectStockBillModal
+                    billId={billToEdit}
+                    onClose={() => setBillToEdit(null)}
+                    onSuccess={fetchStockData}
+                />
+            )}
+            {billToDelete && (
+                <AlertDialog open={!!billToDelete} onOpenChange={() => setBillToDelete(null)}>
+                    <AlertDialogContent>
+                        <AlertDialogHeader>
+                            <AlertDialogTitle>Delete this bill?</AlertDialogTitle>
+                            <AlertDialogDescription>
+                                This will delete bill <span className="font-bold">{billToDelete.billNumber}</span>, remove its invoice PDF, and restore the replacement stock item back to available.
+                            </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                            <AlertDialogCancel>Cancel</AlertDialogCancel>
+                            <AlertDialogAction onClick={handleDeleteDirectBill} disabled={deletingBill} className="bg-red-600 hover:bg-red-700">
+                                {deletingBill ? "Deleting..." : "Delete Bill"}
+                            </AlertDialogAction>
+                        </AlertDialogFooter>
+                    </AlertDialogContent>
+                </AlertDialog>
             )}
         </> // Close Fragment
     );

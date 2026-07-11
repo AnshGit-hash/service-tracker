@@ -1,10 +1,11 @@
 import { ObjectId } from "mongodb";
 import { connectToDatabase } from "@/lib/mongodb";
-import { DirectStockBill, DirectStockBillDisplay, DirectStockBillPaymentMode } from "@/lib/models/directStockBill.model";
+import { DirectStockBill, DirectStockBillDisplay, DirectStockBillDetail, DirectStockBillPaymentMode, UpdateDirectStockBillInput } from "@/lib/models/directStockBill.model";
 import { ReplacementStockItem } from "@/lib/models/replacementStock.model";
 import { Firm } from "@/lib/models/firm.model";
 import { generateDirectStockBillInvoice } from "@/lib/pdf-utils";
 import { notifyDirectStockBill } from "@/lib/whatsapp-utils";
+import { deleteFile } from "@/lib/services/upload.service";
 
 export interface CreateDirectStockBillInput {
     stockItemId: string;
@@ -33,6 +34,14 @@ const normalizePhone = (phone: string) => {
     return digits;
 };
 
+function calculateBillingAmounts(unitPrice: number, discount: number, taxPercent: number, roundOff: number) {
+    const subtotal = unitPrice;
+    const taxableAmount = Math.max(subtotal - discount, 0);
+    const taxAmount = Number(((taxableAmount * taxPercent) / 100).toFixed(2));
+    const totalAmount = Number((taxableAmount + taxAmount + roundOff).toFixed(2));
+    return { taxAmount, totalAmount };
+}
+
 async function generateBillNumber(db: any, firmId: string) {
     const year = new Date().getFullYear();
     const prefix = `DSB-${year}-`;
@@ -41,6 +50,45 @@ async function generateBillNumber(db: any, firmId: string) {
         billNumber: { $regex: `^${prefix}` }
     });
     return `${prefix}${String(count + 1).padStart(4, "0")}`;
+}
+
+function mapBillToDetail(bill: DirectStockBill): DirectStockBillDetail {
+    return {
+        id: bill._id.toString(),
+        stockItemId: bill.stockItemId.toString(),
+        billNumber: bill.billNumber,
+        customerName: bill.customer.name,
+        customerPhone: bill.customer.phone,
+        alternatePhone: bill.customer.alternatePhone || null,
+        customerAddress: bill.customer.address || null,
+        customerGstNumber: bill.customer.gstNumber || null,
+        productName: bill.productName,
+        modelNo: bill.modelNo,
+        companyName: bill.companyName,
+        serialNumber: bill.serialNumber,
+        billDate: bill.billing.billDate.toISOString().split("T")[0],
+        unitPrice: bill.billing.unitPrice,
+        discount: bill.billing.discount,
+        taxPercent: bill.billing.taxPercent,
+        roundOff: bill.billing.roundOff,
+        totalAmount: bill.billing.totalAmount,
+        paymentMode: bill.billing.paymentMode,
+        paymentReference: bill.billing.paymentReference || null,
+        notes: bill.billing.notes || null,
+        invoiceUrl: bill.invoiceUrl || null,
+        createdAt: bill.createdAt.toISOString(),
+        createdByName: bill.createdByName,
+    };
+}
+
+async function regenerateDirectStockBillPdf(firm: Firm, bill: DirectStockBill): Promise<string> {
+    const invoiceUrl = await generateDirectStockBillInvoice(firm, bill);
+    const { db } = await connectToDatabase();
+    await db.collection("directStockBills").updateOne(
+        { _id: bill._id },
+        { $set: { invoiceUrl, updatedAt: new Date() } }
+    );
+    return invoiceUrl;
 }
 
 export async function createDirectStockBill(
@@ -209,4 +257,178 @@ export async function getDirectStockBillsForFirm(firmId: string): Promise<Direct
         createdAt: bill.createdAt.toISOString(),
         createdByName: bill.createdByName,
     }));
+}
+
+export async function getDirectStockBillById(id: string, firmId: string): Promise<DirectStockBillDetail | null> {
+    if (!ObjectId.isValid(id)) {
+        throw new Error("Invalid bill id.");
+    }
+
+    const { db } = await connectToDatabase();
+    const bill = await db.collection<DirectStockBill>("directStockBills").findOne({
+        _id: new ObjectId(id),
+        firmId: new ObjectId(firmId),
+    });
+
+    return bill ? mapBillToDetail(bill) : null;
+}
+
+export async function updateDirectStockBill(
+    id: string,
+    firmId: string,
+    input: UpdateDirectStockBillInput
+): Promise<DirectStockBillDetail> {
+    if (!ObjectId.isValid(id)) {
+        throw new Error("Invalid bill id.");
+    }
+
+    const customerName = cleanText(input.customerName);
+    const customerPhone = normalizePhone(input.customerPhone);
+    if (!customerName) {
+        throw new Error("Customer name is required.");
+    }
+
+    const unitPrice = Number(input.unitPrice);
+    const discount = Number(input.discount || 0);
+    const taxPercent = Number(input.taxPercent || 0);
+    const roundOff = Number(input.roundOff || 0);
+    if (!Number.isFinite(unitPrice) || unitPrice < 0) {
+        throw new Error("Unit price must be a valid amount.");
+    }
+    if (!Number.isFinite(discount) || discount < 0) {
+        throw new Error("Discount cannot be negative.");
+    }
+    if (!Number.isFinite(taxPercent) || taxPercent < 0) {
+        throw new Error("Tax percent cannot be negative.");
+    }
+    if (!Number.isFinite(roundOff)) {
+        throw new Error("Round off must be a valid amount.");
+    }
+
+    const billDate = input.billDate ? new Date(input.billDate) : new Date();
+    if (Number.isNaN(billDate.getTime())) {
+        throw new Error("Bill date is invalid.");
+    }
+
+    const { taxAmount, totalAmount } = calculateBillingAmounts(unitPrice, discount, taxPercent, roundOff);
+
+    const { db } = await connectToDatabase();
+    const billsCollection = db.collection<DirectStockBill>("directStockBills");
+    const stockCollection = db.collection<ReplacementStockItem>("replacementStock");
+
+    const existingBill = await billsCollection.findOne({
+        _id: new ObjectId(id),
+        firmId: new ObjectId(firmId),
+    });
+    if (!existingBill) {
+        throw new Error("Bill not found.");
+    }
+
+    const firm = await db.collection<Firm>("firms").findOne({ _id: new ObjectId(firmId) });
+    if (!firm) {
+        throw new Error("Firm details could not be found.");
+    }
+
+    const updateDoc = {
+        customer: {
+            name: customerName,
+            phone: customerPhone,
+            alternatePhone: cleanText(input.alternatePhone) || null,
+            address: cleanText(input.customerAddress) || null,
+            gstNumber: cleanText(input.customerGstNumber) || null,
+        },
+        billing: {
+            billDate,
+            quantity: existingBill.billing.quantity,
+            unitPrice,
+            discount,
+            taxPercent,
+            taxAmount,
+            roundOff,
+            totalAmount,
+            paymentMode: input.paymentMode,
+            paymentReference: cleanText(input.paymentReference) || null,
+            notes: cleanText(input.notes) || null,
+        },
+        updatedAt: new Date(),
+    };
+
+    await billsCollection.updateOne(
+        { _id: existingBill._id },
+        { $set: updateDoc }
+    );
+
+    await stockCollection.updateOne(
+        {
+            _id: existingBill.stockItemId,
+            firmId: new ObjectId(firmId),
+            directStockBillId: existingBill._id,
+        },
+        {
+            $set: {
+                usedByCustomerName: customerName,
+            },
+        }
+    );
+
+    const updatedBill: DirectStockBill = {
+        ...existingBill,
+        ...updateDoc,
+    };
+
+    const invoiceUrl = await regenerateDirectStockBillPdf(firm, updatedBill);
+    updatedBill.invoiceUrl = invoiceUrl;
+
+    return mapBillToDetail(updatedBill);
+}
+
+export async function deleteDirectStockBill(id: string, firmId: string): Promise<boolean> {
+    if (!ObjectId.isValid(id)) {
+        throw new Error("Invalid bill id.");
+    }
+
+    const { db } = await connectToDatabase();
+    const billsCollection = db.collection<DirectStockBill>("directStockBills");
+    const stockCollection = db.collection<ReplacementStockItem>("replacementStock");
+
+    const bill = await billsCollection.findOne({
+        _id: new ObjectId(id),
+        firmId: new ObjectId(firmId),
+    });
+    if (!bill) {
+        throw new Error("Bill not found.");
+    }
+
+    if (bill.invoiceUrl) {
+        await deleteFile(bill.invoiceUrl);
+    }
+
+    await stockCollection.updateOne(
+        {
+            _id: bill.stockItemId,
+            firmId: new ObjectId(firmId),
+            directStockBillId: bill._id,
+        },
+        {
+            $set: {
+                status: "available",
+            },
+            $unset: {
+                directStockBillId: "",
+                usedAt: "",
+                usedByCustomerName: "",
+            },
+        }
+    );
+
+    const result = await billsCollection.deleteOne({
+        _id: bill._id,
+        firmId: new ObjectId(firmId),
+    });
+
+    if (result.deletedCount === 0) {
+        throw new Error("Failed to delete bill.");
+    }
+
+    return true;
 }

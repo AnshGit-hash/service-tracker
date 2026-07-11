@@ -35,5 +35,7 @@ export interface ReplacementStockItemDisplay {
     usedAt?: string | null; // Date as string
     usedInRma?: string | null; // RMA code
     usedInDirectBill?: string | null; // Direct stock bill number
+    directStockBillId?: string | null;
+    directBillInvoiceUrl?: string | null;
     usedByCustomerName?: string | null;
 }

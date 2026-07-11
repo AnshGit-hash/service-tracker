@@ -53,3 +53,34 @@ export interface DirectStockBillDisplay {
     createdAt: string;
     createdByName: string;
 }
+
+export interface DirectStockBillDetail extends DirectStockBillDisplay {
+    stockItemId: string;
+    companyName: string;
+    alternatePhone?: string | null;
+    customerAddress?: string | null;
+    customerGstNumber?: string | null;
+    billDate: string;
+    unitPrice: number;
+    discount: number;
+    taxPercent: number;
+    roundOff: number;
+    paymentReference?: string | null;
+    notes?: string | null;
+}
+
+export interface UpdateDirectStockBillInput {
+    customerName: string;
+    customerPhone: string;
+    alternatePhone?: string;
+    customerAddress?: string;
+    customerGstNumber?: string;
+    billDate?: string;
+    unitPrice: number;
+    discount?: number;
+    taxPercent?: number;
+    roundOff?: number;
+    paymentMode: DirectStockBillPaymentMode;
+    paymentReference?: string;
+    notes?: string;
+}

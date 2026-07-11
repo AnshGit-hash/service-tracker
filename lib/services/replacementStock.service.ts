@@ -320,6 +320,14 @@ export async function getAllReplacementStockForFirm(firmId: string): Promise<Rep
                 },
                 usedInRma: { $ifNull: ['$requestInfo.rmaCode', null] },
                 usedInDirectBill: { $ifNull: ['$directBillInfo.billNumber', null] },
+                directStockBillId: {
+                    $cond: {
+                        if: "$directStockBillId",
+                        then: { $toString: "$directStockBillId" },
+                        else: null
+                    }
+                },
+                directBillInvoiceUrl: { $ifNull: ['$directBillInfo.invoiceUrl', null] },
                 usedByCustomerName: 1,
                  originalSerialNumber: 1 // Include the original SN it replaced
             }
