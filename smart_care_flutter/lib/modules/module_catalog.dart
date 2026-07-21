@@ -20,6 +20,7 @@ List<ApiModule> modulesFor(UserSession user) {
         adminsModule,
         customersModule,
         masterTransactionsModule,
+        resetAnyUserPasswordModule,
       ];
     case 'firmAdmin':
       return [
@@ -672,6 +673,28 @@ const masterTransactionsModule = ApiModule(
     method: 'POST',
     path: '/api/master-admin/transactions',
   ),
+);
+const resetAnyUserPasswordModule = ApiModule(
+  title: 'Reset User Password',
+  shortTitle: 'Passwords',
+  description:
+      'Search any user by name, email, phone, or role and set a new password.',
+  icon: Icons.lock_reset,
+  listPath: '/api/master-admin/users?q={query}',
+  defaultQuery: '',
+  queryLabel: 'Search name, phone, email, or role',
+  titleFields: ['name'],
+  subtitleFields: ['email', 'phone', 'firmName'],
+  chipFields: ['role', 'status'],
+  actions: [
+    ApiAction(
+      label: 'Set New Password',
+      method: 'PUT',
+      path: '/api/master-admin/users/{id}/password',
+      icon: Icons.password,
+      bodyTemplate: {'password': ''},
+    ),
+  ],
 );
 
 ApiModule customerRequestsModule(UserSession user) => ApiModule(

@@ -50,10 +50,46 @@ export function ProfileSettingsModal({ user, firm, onClose, onSuccess }: Profile
         setLoading(true);
 
         try {
-            const payload = {
-                ...userData,
-                ...(user.role === 'firmAdmin' ? firmData : {})
-            };
+            // Only send fields that changed (plus password when set)
+            // so unchanged email/phone never trigger false duplicate conflicts.
+            const payload: Record<string, string> = {};
+
+            if (userData.name.trim() !== (user?.name || "")) {
+                payload.name = userData.name.trim();
+            }
+            if (userData.email.trim() !== (user?.email || "")) {
+                payload.email = userData.email.trim();
+            }
+            if (userData.phone.trim() !== (user?.phone || "")) {
+                payload.phone = userData.phone.trim();
+            }
+            if (userData.address.trim() !== (user?.address || "")) {
+                payload.address = userData.address.trim();
+            }
+            if (userData.password.trim()) {
+                payload.password = userData.password.trim();
+            }
+
+            if (user.role === "firmAdmin") {
+                if (firmData.firmName.trim() !== (firm?.name || "")) {
+                    payload.firmName = firmData.firmName.trim();
+                }
+                if (firmData.firmAddress.trim() !== (firm?.address || "")) {
+                    payload.firmAddress = firmData.firmAddress.trim();
+                }
+                if (firmData.firmPhone.trim() !== (firm?.phone || "")) {
+                    payload.firmPhone = firmData.firmPhone.trim();
+                }
+                if (firmData.firmWebsite.trim() !== (firm?.website || "")) {
+                    payload.firmWebsite = firmData.firmWebsite.trim();
+                }
+            }
+
+            if (Object.keys(payload).length === 0) {
+                toast({ title: "No changes", description: "Nothing to update." });
+                setLoading(false);
+                return;
+            }
 
             const res = await fetch("/api/profile/update", {
                 method: "PUT",

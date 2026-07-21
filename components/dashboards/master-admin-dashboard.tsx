@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Building2, Users, Wrench, Calendar as CalendarIcon, MessageCircle, CheckCircle, Edit, UserCog, RefreshCw, History, BellRing, UserPlus, Settings } from "lucide-react"
+import { Plus, LogOut, Building2, Users, Wrench, Calendar as CalendarIcon, MessageCircle, CheckCircle, Edit, UserCog, RefreshCw, History, BellRing, UserPlus, Settings, KeyRound } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { EditFirmModal } from "@/components/modals/edit-firm-modal"
@@ -17,7 +17,8 @@ import { ManageSubscriptionModal } from "@/components/modals/manage-subscription
 import { TransactionHistoryModal } from "@/components/modals/transaction-history-modal"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useToast } from "@/hooks/use-toast"
-import { ProfileSettingsModal } from "@/components/modals/profile-settings-modal" // <-- IMPORTED
+import { ProfileSettingsModal } from "@/components/modals/profile-settings-modal"
+import { ResetUserPasswordModal } from "@/components/modals/reset-user-password-modal"
 
 // --- Interfaces ---
 interface Firm {
@@ -103,7 +104,8 @@ export function MasterAdminDashboard() {
   // Modal States
   const [showCreateFirmAdmin, setShowCreateFirmAdmin] = useState(false)
   const [showCreateServiceCenter, setShowCreateServiceCenter] = useState(false)
-  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false) // <-- NEW STATE
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false)
+  const [showResetPassword, setShowResetPassword] = useState(false)
   
   const [editingFirm, setEditingFirm] = useState<Firm | null>(null)
   const [managingSubscriptionFirm, setManagingSubscriptionFirm] = useState<Firm | ServiceCenter | null>(null)
@@ -187,7 +189,10 @@ export function MasterAdminDashboard() {
                 <Button onClick={fetchAllData} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent" title="Refresh Data">
                     <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
                 </Button>
-                {/* SETTINGS BUTTON */}
+                <Button onClick={() => setShowResetPassword(true)} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">
+                    <KeyRound className="h-4 w-4 mr-2" />
+                    Reset Password
+                </Button>
                 <Button onClick={() => setIsProfileModalOpen(true)} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">
                     <Settings className="h-4 w-4 mr-2" />
                     Settings
@@ -423,7 +428,6 @@ export function MasterAdminDashboard() {
       
       {editingCustomer && <EditCustomerModal customer={editingCustomer} onClose={() => setEditingCustomer(null)} onSubmit={() => { setEditingCustomer(null); fetchCustomers(); }} />}
 
-      {/* NEW: Profile Settings Modal */}
       {isProfileModalOpen && (
         <ProfileSettingsModal 
             user={user} 
@@ -433,6 +437,10 @@ export function MasterAdminDashboard() {
                 window.location.reload(); // Refresh header user info
             }}
         />
+      )}
+
+      {showResetPassword && (
+        <ResetUserPasswordModal onClose={() => setShowResetPassword(false)} />
       )}
     </div>
   )
