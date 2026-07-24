@@ -21,8 +21,8 @@ import { EditCompanyModal } from "@/components/modals/edit-company-modal"
 import { EditServiceRequestModal } from "@/components/modals/edit-service-request-modal"
 import { ServiceDetailsModal } from "@/components/modals/service-details-modal"
 import { Badge } from "@/components/ui/badge"
-import * as XLSX from "xlsx";
 import { useToast } from "@/hooks/use-toast"
+import { exportServiceRequestsToXlsx } from "@/lib/export-service-requests"
 import { StockView } from "@/components/stock-view";
 import { TransportChallanView } from "@/components/transport-challan-view";
 import {
@@ -240,7 +240,12 @@ export function FirmAdminDashboard() {
       });
     }
     if (statusFilter !== "all") {
-      filtered = filtered.filter((request) => request.status === statusFilter as ServiceStatus);
+      // Include RMAs that have at least one item with the selected status
+      filtered = filtered.filter((request) =>
+        request.servicedProducts?.some((p) =>
+          p.items?.some((item) => item.status === statusFilter)
+        )
+      );
     }
     return filtered;
   }, [serviceRequests, requestSearchTerm, statusFilter]);
@@ -357,14 +362,23 @@ export function FirmAdminDashboard() {
   
 
   const handleExportXlsx = () => {
-    const dataToExport = filteredRequests.length > 0 ? filteredRequests : serviceRequests;
-    const rows = dataToExport.flatMap(req => req.servicedProducts.flatMap(p => p.items.map(item => ({ "RMA Code": req.rmaCode, "Current Status": req.status, "Requester Name": req.requesterInfo.name, "Requester Phone": req.requesterInfo.phone, "Product Name": p.productName, "Model": p.modelNo || p.model, "Serial Number": item.serialNumber, "Purchase Date": new Date(item.purchaseDate).toLocaleDateString(), "In Warranty": item.inWarranty ? "Yes" : "No", "Problem Description": item.problemDescription, "Status History": req.statusUpdates.map(u => `${new Date(u.updatedAt).toLocaleString()}: ${u.status} by ${u.updatedBy}`).join("\n"), "Created Date": new Date(req.createdAt).toLocaleString(), "Last Updated": new Date(req.updatedAt).toLocaleString() }))));
-    const headers = ["RMA Code", "Current Status", "Requester Name", "Requester Phone", "Product Name", "Model", "Serial Number", "Purchase Date", "In Warranty", "Problem Description", "Status History", "Created Date", "Last Updated"];
-    const worksheet = XLSX.utils.json_to_sheet(rows, { header: headers });
-    worksheet['!cols'] = [{ wch: 15 }, { wch: 20 }, { wch: 25 }, { wch: 15 }, { wch: 30 }, { wch: 20 }, { wch: 25 }, { wch: 15 }, { wch: 12 }, { wch: 40 }, { wch: 50 }, { wch: 20 }, { wch: 20 }];
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, "Service Requests");
-    XLSX.writeFile(workbook, `service_requests_export_${new Date().toISOString().split('T')[0]}.xlsx`);
+    const exportedCount = exportServiceRequestsToXlsx({
+      requests: filteredRequests,
+      statusFilter,
+      title: "Smart Care — Service Requests",
+    });
+    if (exportedCount === 0) {
+      toast({
+        title: "Nothing to export",
+        description: "No items match the current filters.",
+        variant: "destructive",
+      });
+      return;
+    }
+    toast({
+      title: "Export ready",
+      description: `Exported ${exportedCount} item${exportedCount === 1 ? "" : "s"}${statusFilter !== "all" ? ` with status “${statusLabels[statusFilter as ServiceStatus]}”` : ""}.`,
+    });
   };
 
   const handlePrintClick = (request: ServiceRequest) => {
