@@ -18,6 +18,8 @@ interface ServiceStockItem {
     productName: string;
     modelNo: string;
     serialNumber: string;
+    /** Customer unit after replacement; list serial is the defective unit going to SC */
+    customerNewSerial?: string;
     problemDescription: string;
     status: string; // Used to set 'startingStatus' in backend
     customerName?: string;
@@ -399,7 +401,14 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
                                                         {/* CUSTOMER NAME DISPLAY */}
                                                         <div className="text-xs text-blue-400 font-semibold">({item.customerName || 'Unknown Customer'})</div>
                                                     </TableCell>
-                                                    <TableCell className="text-gray-300">{item.serialNumber}</TableCell>
+                                                    <TableCell className="text-gray-300">
+                                                        {item.serialNumber}
+                                                        {item.customerNewSerial ? (
+                                                            <div className="text-xs text-amber-400">
+                                                                Cust. unit: {item.customerNewSerial}
+                                                            </div>
+                                                        ) : null}
+                                                    </TableCell>
                                                     <TableCell className="text-gray-300 max-w-[200px] truncate" title={item.problemDescription}>
                                                         {item.problemDescription}
                                                     </TableCell>

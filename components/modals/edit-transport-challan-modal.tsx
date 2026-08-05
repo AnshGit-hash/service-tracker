@@ -300,7 +300,14 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
                                                             <div className="text-xs text-gray-400">{item.modelNo}</div>
                                                             <div className="text-xs text-blue-400 font-semibold">({item.customerName || 'Unknown Customer'})</div>
                                                         </TableCell>
-                                                        <TableCell className="text-gray-300">{item.serialNumber}</TableCell>
+                                                        <TableCell className="text-gray-300">
+                                                            {item.serialNumber}
+                                                            {item.customerNewSerial ? (
+                                                                <div className="text-xs text-amber-400">
+                                                                    Cust. unit: {item.customerNewSerial}
+                                                                </div>
+                                                            ) : null}
+                                                        </TableCell>
                                                         <TableCell className="text-blue-400">{item.rmaCode}</TableCell>
                                                     </TableRow>
                                                 );

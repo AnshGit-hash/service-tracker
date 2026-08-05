@@ -40,13 +40,15 @@ function hasTerminalHistory(serviceRequest: ServiceRequest, serialNumber: string
 export async function getServiceStock(firmId: string, search: string = "") {
     const { db } = await connectToDatabase();
 
-    const allowedStatuses = ["in_for_service", "same_day_replacement"];
+    // `same_day_replacement` = customer got a new unit; old defective serial stays here
+    // until sent to SC via transport challan.
+    // Also include legacy `closed` rows that were closed-as-replaced (before the fix).
+    const allowedStatuses = ["in_for_service", "same_day_replacement", "closed"];
 
     const pipeline: any[] = [
         {
             $match: {
                 firmId: new ObjectId(firmId),
-                // Pre-filter: Only look at docs that HAVE relevant items to speed up processing
                 "servicedProducts.items.status": {
                     $in: allowedStatuses
                 }
@@ -65,31 +67,275 @@ export async function getServiceStock(firmId: string, search: string = "") {
         { $unwind: "$servicedProducts.items" },
         {
             $match: {
-                // Filter the specific items after unwinding.
-                // STRICTLY limiting to 'in_for_service' and 'same_day_replacement'
-                "servicedProducts.items.status": {
-                    $in: allowedStatuses
-                }
-            }
-        }
+                $or: [
+                    {
+                        "servicedProducts.items.status": {
+                            $in: ["in_for_service", "same_day_replacement"],
+                        },
+                    },
+                    // Legacy: closed + replaced should still be sendable to SC
+                    {
+                        "servicedProducts.items.status": "closed",
+                        $expr: {
+                            $gt: [
+                                {
+                                    $size: {
+                                        $filter: {
+                                            input: { $ifNull: ["$statusUpdates", []] },
+                                            as: "u",
+                                            cond: {
+                                                $and: [
+                                                    {
+                                                        $or: [
+                                                            {
+                                                                $eq: [
+                                                                    "$$u.details.item",
+                                                                    "$servicedProducts.items.serialNumber",
+                                                                ],
+                                                            },
+                                                            {
+                                                                $in: [
+                                                                    "$servicedProducts.items.serialNumber",
+                                                                    {
+                                                                        $map: {
+                                                                            input: {
+                                                                                $ifNull: [
+                                                                                    "$$u.details.replacements",
+                                                                                    [],
+                                                                                ],
+                                                                            },
+                                                                            as: "r",
+                                                                            in: "$$r.oldSerial",
+                                                                        },
+                                                                    },
+                                                                ],
+                                                            },
+                                                        ],
+                                                    },
+                                                    {
+                                                        $or: [
+                                                            { $eq: ["$$u.details.resolution", "replaced"] },
+                                                            { $eq: ["$$u.details.closedAsReplaced", true] },
+                                                            { $eq: ["$$u.status", "same_day_replacement"] },
+                                                            {
+                                                                $gt: [
+                                                                    {
+                                                                        $size: {
+                                                                            $ifNull: [
+                                                                                "$$u.details.replacements",
+                                                                                [],
+                                                                            ],
+                                                                        },
+                                                                    },
+                                                                    0,
+                                                                ],
+                                                            },
+                                                        ],
+                                                    },
+                                                ],
+                                            },
+                                        },
+                                    },
+                                },
+                                0,
+                            ],
+                        },
+                    },
+                ],
+            },
+        },
     ];
 
     // --- Apply Search Filter (Backend Side) ---
+    // Keep this item-scoped: statusUpdates is document-level, so a naive match on
+    // replacements would return every item on the same RMA.
     if (search.trim()) {
-        const regex = new RegExp(search.trim(), 'i'); // Case-insensitive
+        const term = search.trim();
+        const regex = new RegExp(term, 'i');
         pipeline.push({
             $match: {
-                // STRICT SEARCH: Only checks Serial Number and RMA Code. 
                 $or: [
                     { "servicedProducts.items.serialNumber": regex },
-                    { "rmaCode": regex }
-                ]
-            }
+                    { "rmaCode": regex },
+                    {
+                        $expr: {
+                            $gt: [
+                                {
+                                    $size: {
+                                        $filter: {
+                                            input: { $ifNull: ["$statusUpdates", []] },
+                                            as: "u",
+                                            cond: {
+                                                $gt: [
+                                                    {
+                                                        $size: {
+                                                            $filter: {
+                                                                input: {
+                                                                    $ifNull: [
+                                                                        "$$u.details.replacements",
+                                                                        [],
+                                                                    ],
+                                                                },
+                                                                as: "r",
+                                                                cond: {
+                                                                    $and: [
+                                                                        // Only this item's replacement row
+                                                                        {
+                                                                            $eq: [
+                                                                                "$$r.oldSerial",
+                                                                                "$servicedProducts.items.serialNumber",
+                                                                            ],
+                                                                        },
+                                                                        {
+                                                                            $or: [
+                                                                                {
+                                                                                    $regexMatch: {
+                                                                                        input: {
+                                                                                            $ifNull: [
+                                                                                                "$$r.newSerial",
+                                                                                                "",
+                                                                                            ],
+                                                                                        },
+                                                                                        regex: term,
+                                                                                        options: "i",
+                                                                                    },
+                                                                                },
+                                                                                {
+                                                                                    $regexMatch: {
+                                                                                        input: {
+                                                                                            $ifNull: [
+                                                                                                "$$r.oldSerial",
+                                                                                                "",
+                                                                                            ],
+                                                                                        },
+                                                                                        regex: term,
+                                                                                        options: "i",
+                                                                                    },
+                                                                                },
+                                                                            ],
+                                                                        },
+                                                                    ],
+                                                                },
+                                                            },
+                                                        },
+                                                    },
+                                                    0,
+                                                ],
+                                            },
+                                        },
+                                    },
+                                },
+                                0,
+                            ],
+                        },
+                    },
+                    {
+                        $expr: {
+                            $gt: [
+                                {
+                                    $size: {
+                                        $filter: {
+                                            input: { $ifNull: ["$statusUpdates", []] },
+                                            as: "u",
+                                            cond: {
+                                                $and: [
+                                                    {
+                                                        $eq: [
+                                                            "$$u.details.item",
+                                                            "$servicedProducts.items.serialNumber",
+                                                        ],
+                                                    },
+                                                    {
+                                                        $regexMatch: {
+                                                            input: {
+                                                                $ifNull: [
+                                                                    "$$u.details.newSerialNumber",
+                                                                    "",
+                                                                ],
+                                                            },
+                                                            regex: term,
+                                                            options: "i",
+                                                        },
+                                                    },
+                                                ],
+                                            },
+                                        },
+                                    },
+                                },
+                                0,
+                            ],
+                        },
+                    },
+                ],
+            },
         });
     }
 
     // Continue with projection and sorting
     pipeline.push(
+        {
+            $addFields: {
+                customerNewSerial: {
+                    $let: {
+                        vars: {
+                            matchedUpdates: {
+                                $filter: {
+                                    input: { $ifNull: ["$statusUpdates", []] },
+                                    as: "u",
+                                    cond: {
+                                        $or: [
+                                            {
+                                                $eq: [
+                                                    "$$u.details.item",
+                                                    "$servicedProducts.items.serialNumber",
+                                                ],
+                                            },
+                                            {
+                                                $in: [
+                                                    "$servicedProducts.items.serialNumber",
+                                                    {
+                                                        $map: {
+                                                            input: {
+                                                                $ifNull: ["$$u.details.replacements", []],
+                                                            },
+                                                            as: "r",
+                                                            in: "$$r.oldSerial",
+                                                        },
+                                                    },
+                                                ],
+                                            },
+                                        ],
+                                    },
+                                },
+                            },
+                        },
+                        in: {
+                            $let: {
+                                vars: {
+                                    firstRep: {
+                                        $arrayElemAt: [
+                                            {
+                                                $ifNull: [
+                                                    {
+                                                        $arrayElemAt: [
+                                                            "$$matchedUpdates.details.replacements",
+                                                            0,
+                                                        ],
+                                                    },
+                                                    [],
+                                                ],
+                                            },
+                                            0,
+                                        ],
+                                    },
+                                },
+                                in: { $ifNull: ["$$firstRep.newSerial", ""] },
+                            },
+                        },
+                    },
+                },
+            },
+        },
         {
             $project: {
                 _id: 0,
@@ -101,6 +347,7 @@ export async function getServiceStock(firmId: string, search: string = "") {
                 modelNo: "$servicedProducts.modelNo",
                 companyName: "$servicedProducts.companyName",
                 serialNumber: "$servicedProducts.items.serialNumber",
+                customerNewSerial: 1,
                 problemDescription: "$servicedProducts.items.problemDescription",
                 status: "$servicedProducts.items.status",
                 inWarranty: "$servicedProducts.items.inWarranty",

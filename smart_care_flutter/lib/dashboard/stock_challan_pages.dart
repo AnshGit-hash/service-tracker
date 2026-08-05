@@ -760,7 +760,10 @@ class _TransportChallanDashboardPageState
                           }
                         }),
                         title: Text('${item['productName']} - ${item['serialNumber']}'),
-                        subtitle: Text('${item['rmaCode'] ?? '-'} • ${item['customerName'] ?? '-'}'),
+                        subtitle: Text(
+                          '${item['rmaCode'] ?? '-'} • ${item['customerName'] ?? '-'}'
+                          '${(item['customerNewSerial']?.toString() ?? '').isNotEmpty ? ' • Cust: ${item['customerNewSerial']}' : ''}',
+                        ),
                       );
                     },
                   ),

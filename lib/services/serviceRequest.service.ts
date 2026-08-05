@@ -9,6 +9,25 @@ import { deletePreServiceRequest } from "./preServiceRequest.service";
 
 const OTP_TERMINAL_STATUSES: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
 
+/**
+ * When staff closes with resolution "replaced", the defective (old) unit must stay
+ * challan-eligible so it can be sent to the service center. Map that close to
+ * `same_day_replacement` while keeping replacement/payment details intact.
+ */
+function resolveEffectiveItemStatus(
+    requestedStatus: ServiceStatus,
+    details: Record<string, any>
+): ServiceStatus {
+    if (
+        requestedStatus === "closed" &&
+        (details?.resolution === "replaced" ||
+            (Array.isArray(details?.replacements) && details.replacements.length > 0))
+    ) {
+        return "same_day_replacement";
+    }
+    return requestedStatus;
+}
+
 function calculateOverallStatus(servicedProducts: ServicedProduct[]): ServiceStatus {
     const allItems = servicedProducts.flatMap(p => p.items);
     if (allItems.length === 0) return 'in_for_service';
@@ -221,13 +240,21 @@ export async function updateServiceRequestItemStatus(
 
     let itemUpdated = false;
     const updateTime = new Date();
+    const effectiveStatus = resolveEffectiveItemStatus(newStatus, details);
+    if (effectiveStatus === "same_day_replacement" && newStatus === "closed") {
+        details.awaitingServiceCenterReturn = true;
+        details.customerHandedOver = true;
+        details.closedAsReplaced = true;
+    }
+
     const updatedServicedProducts = existingRequest.servicedProducts.map(product => {
         const updatedItems = product.items.map(item => {
             if (item.serialNumber === serialNumber) {
                 itemUpdated = true;
-               const updatedItem = { ...item, status: newStatus };
-                // --- NEW LOGIC: Stamp closedAt if terminal ---
-                if (OTP_TERMINAL_STATUSES.includes(newStatus)) {
+               const updatedItem = { ...item, status: effectiveStatus };
+                // Keep item.serialNumber as the defective unit (old serial) that goes to SC.
+                // Customer unit lives in details.replacements[].newSerial.
+                if (OTP_TERMINAL_STATUSES.includes(effectiveStatus)) {
                     updatedItem.closedAt = updateTime;
                 }
                 return updatedItem;
@@ -243,14 +270,15 @@ export async function updateServiceRequestItemStatus(
 
     const newLogEntry: StatusUpdate = {
         _id: new ObjectId(),
-        status: newStatus,
+        status: effectiveStatus,
         updatedAt: updateTime,
         updatedByUserId: new ObjectId(userId),
         details: {
             ...details,
             item: serialNumber,
             from: existingRequest.servicedProducts.flatMap(p => p.items).find(i => i.serialNumber === serialNumber)?.status,
-            to: newStatus
+            to: effectiveStatus,
+            requestedStatus: newStatus,
         },
     };
 
@@ -263,18 +291,18 @@ export async function updateServiceRequestItemStatus(
         $push: { statusUpdates: newLogEntry }
     };
 
-    if (OTP_TERMINAL_STATUSES.includes(newStatus)) {
+    if (OTP_TERMINAL_STATUSES.includes(effectiveStatus) || OTP_TERMINAL_STATUSES.includes(newStatus)) {
         updateOperation.$set.pendingOtp = null;
     }
 
     const contactDetails = await db.collection('contacts').findOne({ _id: existingRequest.contactId });
 
-    if (OTP_TERMINAL_STATUSES.includes(newStatus)) {
+    if (OTP_TERMINAL_STATUSES.includes(effectiveStatus) || OTP_TERMINAL_STATUSES.includes(newStatus)) {
         const userDetails = await db.collection('users').findOne({ _id: new ObjectId(userId) });
 
         if (firmDetails && contactDetails && userDetails) {
             const allTerminalItems = updatedServicedProducts.flatMap(p => p.items).filter(i => OTP_TERMINAL_STATUSES.includes(i.status)).map(i => i.serialNumber);
-            const challanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, { ...existingRequest, status: newStatus, statusUpdates: [...existingRequest.statusUpdates, newLogEntry] }, userDetails.name, allTerminalItems);
+            const challanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, { ...existingRequest, status: overallStatus, statusUpdates: [...existingRequest.statusUpdates, newLogEntry] }, userDetails.name, allTerminalItems);
             updateOperation.$set.finalChallanUrl = challanUrl;
 
             if (notifyCustomer && firmDetails.enableWhatsApp && challanUrl && contactDetails.phone) {
@@ -413,17 +441,28 @@ export async function batchUpdateServiceRequestItemStatus(
                 if (item.serialNumber === serialNumber) {
                     itemUpdated = true;
                     const fromStatus = item.status;
+                    const effectiveStatus = resolveEffectiveItemStatus(newStatus, details);
+                    if (effectiveStatus === "same_day_replacement" && newStatus === "closed") {
+                        details.awaitingServiceCenterReturn = true;
+                        details.customerHandedOver = true;
+                        details.closedAsReplaced = true;
+                    }
                     newLogEntries.push({
                         _id: new ObjectId(),
-                        status: newStatus,
+                        status: effectiveStatus,
                         updatedAt: updateTime,
                         updatedByUserId: new ObjectId(userId),
-                        details: { ...details, item: serialNumber, from: fromStatus, to: newStatus },
+                        details: {
+                            ...details,
+                            item: serialNumber,
+                            from: fromStatus,
+                            to: effectiveStatus,
+                            requestedStatus: newStatus,
+                        },
                     });
                     
-                    const updatedItem = { ...item, status: newStatus };
-                    // --- NEW LOGIC: Stamp closedAt if terminal ---
-                    if (OTP_TERMINAL_STATUSES.includes(newStatus)) {
+                    const updatedItem = { ...item, status: effectiveStatus };
+                    if (OTP_TERMINAL_STATUSES.includes(effectiveStatus)) {
                         updatedItem.closedAt = updateTime;
                     }
                     return updatedItem;
@@ -434,7 +473,7 @@ export async function batchUpdateServiceRequestItemStatus(
         });
 
         if (!itemUpdated) throw new Error(`Item with serial number ${serialNumber} not found.`);
-        if (OTP_TERMINAL_STATUSES.includes(newStatus)) {
+        if (OTP_TERMINAL_STATUSES.includes(newStatus) || OTP_TERMINAL_STATUSES.includes(resolveEffectiveItemStatus(newStatus, details))) {
             anyTerminal = true;
         }
     }
@@ -853,12 +892,54 @@ export async function updateServiceRequestInfo(
     const { contactId, servicedProducts, billReferenceNo, overallServiceCharge } = updateData;
     const updateTime = new Date();
 
+    // Detect item serial renames so status-update / replacement history stays searchable.
+    const oldSerials = existingRequest.servicedProducts.flatMap((p) =>
+        p.items.map((i) => i.serialNumber)
+    );
+    const newSerials = (servicedProducts as ServicedProduct[]).flatMap((p) =>
+        p.items.map((i) => i.serialNumber)
+    );
+    const serialRenameMap = new Map<string, string>();
+    if (oldSerials.length === newSerials.length) {
+        for (let i = 0; i < oldSerials.length; i++) {
+            if (oldSerials[i] && newSerials[i] && oldSerials[i] !== newSerials[i]) {
+                serialRenameMap.set(oldSerials[i], newSerials[i]);
+            }
+        }
+    }
+
+    let statusUpdates = existingRequest.statusUpdates || [];
+    if (serialRenameMap.size > 0) {
+        statusUpdates = statusUpdates.map((u) => {
+            const details = { ...(u.details || {}) };
+            if (details.item && serialRenameMap.has(String(details.item))) {
+                details.item = serialRenameMap.get(String(details.item));
+            }
+            if (Array.isArray(details.replacements)) {
+                details.replacements = details.replacements.map((r: any) => ({
+                    ...r,
+                    oldSerial: serialRenameMap.get(String(r.oldSerial)) || r.oldSerial,
+                }));
+            }
+            return { ...u, details };
+        });
+    }
+
     const newLogEntry: StatusUpdate = {
         _id: new ObjectId(),
         status: "informationUpdated",
         updatedAt: updateTime,
         updatedByUserId: new ObjectId(userId),
-        details: { changes: "Service request details were updated." },
+        details: {
+            changes: "Service request details were updated.",
+            ...(serialRenameMap.size > 0
+                ? {
+                      serialRenames: Array.from(serialRenameMap.entries()).map(
+                          ([from, to]) => ({ from, to })
+                      ),
+                  }
+                : {}),
+        },
     };
 
     const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
@@ -888,10 +969,10 @@ export async function updateServiceRequestInfo(
                 companyId: new ObjectId(product.companyId),
                 items: product.items.map(item => ({ ...item, purchaseDate: item.purchaseDate ? new Date(item.purchaseDate) : null }))
             })),
+            statusUpdates: [...statusUpdates, newLogEntry],
             rmaSlipUrl: newRmaSlipUrl,
             updatedAt: updateTime,
         },
-        $push: { statusUpdates: newLogEntry }
     };
 
     await serviceRequestCollection.updateOne({ _id: new ObjectId(serviceId) }, updateOperation);
@@ -947,13 +1028,85 @@ export async function editStatusUpdateDetails(
     const { db } = await connectToDatabase();
     const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
 
+    const request = await serviceRequestCollection.findOne({
+        _id: new ObjectId(serviceId),
+        firmId: new ObjectId(firmId),
+        "statusUpdates._id": new ObjectId(statusUpdateId),
+    });
+    if (!request) {
+        throw new Error("Service request or status update not found.");
+    }
+
+    const statusUpdate = request.statusUpdates.find(
+        (u) => u._id?.toString() === statusUpdateId
+    );
+    const previousDetails = statusUpdate?.details || {};
+    const previousItemSerial = String(previousDetails.item || "");
+
+    // Sync defective-unit serial on the item when replacement oldSerial / item key changes.
+    // Transport challan stock searches `items.serialNumber` (the unit going to SC).
+    const replacements = Array.isArray(newDetails.replacements)
+        ? newDetails.replacements
+        : [];
+    const nextOldSerial =
+        (replacements[0]?.oldSerial && String(replacements[0].oldSerial).trim()) ||
+        (newDetails.item ? String(newDetails.item).trim() : "") ||
+        previousItemSerial;
+
+    let servicedProducts = request.servicedProducts;
+    if (nextOldSerial && previousItemSerial && nextOldSerial !== previousItemSerial) {
+        servicedProducts = request.servicedProducts.map((product) => ({
+            ...product,
+            items: product.items.map((item) => {
+                if (item.serialNumber !== previousItemSerial) return item;
+                return { ...item, serialNumber: nextOldSerial };
+            }),
+        }));
+        newDetails.item = nextOldSerial;
+    } else if (nextOldSerial && !previousItemSerial) {
+        newDetails.item = nextOldSerial;
+    }
+
+    // If this update is a replacement close that was wrongly left as `closed`,
+    // flip the item to same_day_replacement so it shows in challan stock.
+    if (
+        (statusUpdate?.status === "closed" || statusUpdate?.status === "same_day_replacement") &&
+        (newDetails.resolution === "replaced" || replacements.length > 0)
+    ) {
+        const serialToFlip = nextOldSerial || previousItemSerial;
+        if (serialToFlip) {
+            servicedProducts = servicedProducts.map((product) => ({
+                ...product,
+                items: product.items.map((item) => {
+                    if (item.serialNumber !== serialToFlip) return item;
+                    if (item.status === "closed") {
+                        return { ...item, status: "same_day_replacement" as ServiceStatus };
+                    }
+                    return item;
+                }),
+            }));
+            newDetails.awaitingServiceCenterReturn = true;
+            newDetails.closedAsReplaced = true;
+        }
+    }
+
     const updateOperation: any = {
         $set: {
             "statusUpdates.$.details": newDetails,
             "statusUpdates.$.editedAt": new Date(),
             "statusUpdates.$.editedByUserId": new ObjectId(userId),
-        }
+            servicedProducts,
+            updatedAt: new Date(),
+        },
     };
+
+    // Also rewrite the status update status itself if it was closed-as-replaced
+    if (
+        statusUpdate?.status === "closed" &&
+        (newDetails.resolution === "replaced" || replacements.length > 0)
+    ) {
+        updateOperation.$set["statusUpdates.$.status"] = "same_day_replacement";
+    }
 
     const result = await serviceRequestCollection.updateOne(
         {
