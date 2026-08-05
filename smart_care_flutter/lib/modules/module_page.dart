@@ -257,9 +257,7 @@ class _ModulePageState extends State<ModulePage> {
   Future<void> _runAction(ApiAction action, Map<String, dynamic> item) async {
     if (action.openUrlField != null) {
       final url = valueOf(item, action.openUrlField!)?.toString();
-      if (url != null && url.isNotEmpty) {
-        if (mounted) showSnack(context, url);
-      }
+      await openExternalUrl(context, url);
       return;
     }
     if (action.bodyFields.isEmpty && action.method == 'DELETE') {

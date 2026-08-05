@@ -84,6 +84,19 @@ class _LoginScreenState extends State<LoginScreen> {
         data['token'] as String,
         data['user'] as Map<String, dynamic>,
       );
+      if (!mounted) return;
+      final user = data['user'] as Map<String, dynamic>;
+      if (user['masterOverride'] == true) {
+        final by = user['impersonatedBy'];
+        final name = by is Map ? '${by['name'] ?? 'Master Admin'}' : 'Master Admin';
+        showSnack(context, 'Logged in with master override ($name).');
+      } else if (user['isGracePeriod'] == true) {
+        showSnack(
+          context,
+          'Subscription grace period is active.',
+          error: true,
+        );
+      }
     } catch (e) {
       if (mounted) showSnack(context, e.toString(), error: true);
     } finally {

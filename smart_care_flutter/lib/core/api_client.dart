@@ -1,5 +1,44 @@
 part of '../main.dart';
 
+class SessionStore {
+  static const _tokenKey = 'auth_token';
+  static const _userKey = 'user_data';
+  static const _baseUrlKey = 'api_base_url';
+
+  static Future<void> save({
+    required String token,
+    required Map<String, dynamic> user,
+    required String baseUrl,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_tokenKey, token);
+    await prefs.setString(_userKey, jsonEncode(user));
+    await prefs.setString(_baseUrlKey, baseUrl);
+  }
+
+  static Future<({String? token, Map<String, dynamic>? user, String? baseUrl})>
+  load() async {
+    final prefs = await SharedPreferences.getInstance();
+    final token = prefs.getString(_tokenKey);
+    final rawUser = prefs.getString(_userKey);
+    final baseUrl = prefs.getString(_baseUrlKey);
+    Map<String, dynamic>? user;
+    if (rawUser != null && rawUser.isNotEmpty) {
+      final decoded = jsonDecode(rawUser);
+      if (decoded is Map) {
+        user = Map<String, dynamic>.from(decoded);
+      }
+    }
+    return (token: token, user: user, baseUrl: baseUrl);
+  }
+
+  static Future<void> clear() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_tokenKey);
+    await prefs.remove(_userKey);
+  }
+}
+
 class ApiClient {
   static String defaultBaseUrl() => 'https://smarttcare.com';
 
@@ -104,6 +143,10 @@ class UserSession {
     this.phone,
     this.firmId,
     this.firmName,
+    this.masterOverride = false,
+    this.impersonatedByName,
+    this.isGracePeriod = false,
+    this.gracePeriodEndDate,
   });
 
   final String id;
@@ -113,14 +156,27 @@ class UserSession {
   final String? phone;
   final String? firmId;
   final String? firmName;
+  final bool masterOverride;
+  final String? impersonatedByName;
+  final bool isGracePeriod;
+  final String? gracePeriodEndDate;
 
-  factory UserSession.fromJson(Map<String, dynamic> json) => UserSession(
-    id: '${json['id'] ?? json['_id'] ?? ''}',
-    name: '${json['name'] ?? 'SmartCare User'}',
-    role: '${json['role'] ?? 'customer'}',
-    email: json['email']?.toString(),
-    phone: json['phone']?.toString(),
-    firmId: json['firmId']?.toString(),
-    firmName: json['firmName']?.toString(),
-  );
+  factory UserSession.fromJson(Map<String, dynamic> json) {
+    final impersonatedBy = json['impersonatedBy'];
+    return UserSession(
+      id: '${json['id'] ?? json['_id'] ?? ''}',
+      name: '${json['name'] ?? 'SmartCare User'}',
+      role: '${json['role'] ?? 'customer'}',
+      email: json['email']?.toString(),
+      phone: json['phone']?.toString(),
+      firmId: json['firmId']?.toString(),
+      firmName: json['firmName']?.toString(),
+      masterOverride: json['masterOverride'] == true,
+      impersonatedByName: impersonatedBy is Map
+          ? impersonatedBy['name']?.toString()
+          : null,
+      isGracePeriod: json['isGracePeriod'] == true,
+      gracePeriodEndDate: json['gracePeriodEndDate']?.toString(),
+    );
+  }
 }

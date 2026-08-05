@@ -22,6 +22,16 @@ const formatDateForInput = (value?: string | Date | null) => {
     return date.toISOString().slice(0, 10);
 };
 
+function isValidPhone(phone: string) {
+    const digits = phone.replace(/\D/g, "");
+    const local = digits.startsWith("91") && digits.length === 12
+        ? digits.slice(2)
+        : digits.startsWith("0")
+            ? digits.slice(1)
+            : digits;
+    return local.length === 10;
+}
+
 export function EditOnSiteRequestModal({ request, onClose, onSubmit }: EditOnSiteRequestModalProps) {
     const { toast } = useToast();
     const [loading, setLoading] = useState(false);
@@ -49,6 +59,16 @@ export function EditOnSiteRequestModal({ request, onClose, onSubmit }: EditOnSit
 
         if (!formData.customerName || !formData.customerPhone || !formData.customerAddress || !formData.productName || !formData.problemDescription) {
             toast({ title: "Validation Error", description: "Please fill in all required fields.", variant: "destructive" });
+            return;
+        }
+
+        if (!isValidPhone(formData.customerPhone)) {
+            toast({ title: "Validation Error", description: "Please enter a valid 10-digit customer phone number.", variant: "destructive" });
+            return;
+        }
+
+        if (formData.alternatePhone && !isValidPhone(formData.alternatePhone)) {
+            toast({ title: "Validation Error", description: "Please enter a valid 10-digit alternate phone number.", variant: "destructive" });
             return;
         }
 

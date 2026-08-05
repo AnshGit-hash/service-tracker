@@ -414,6 +414,26 @@ export const generateDeliveryChallan = async (db: any, firmDetails: any, contact
 
     const tableBody = [];
     let totalCharge = 0;
+    let serviceChargeTotal = 0;
+    let courierChargeTotal = 0;
+
+    // Aggregate courier / return service charges across the whole request (not only last close update)
+    const allUpdates: any[] = serviceRequest.statusUpdates || [];
+    for (const upd of allUpdates) {
+        const details = upd?.details || {};
+        if (upd.status === 'back_from_service') {
+            const inbound = Number(details.inboundCourierCharge ?? details.courierCharge) || 0;
+            const svcReturn = Number(details.serviceChargeOnReturn ?? details.repairCost) || 0;
+            courierChargeTotal += inbound;
+            serviceChargeTotal += svcReturn;
+        }
+        if (upd.status === 'gone_for_service') {
+            // Outbound courier is usually firm cost; include only if marked collectFromCustomer
+            if (details.collectOutboundFromCustomer) {
+                courierChargeTotal += Number(details.outboundCourierCharge) || 0;
+            }
+        }
+    }
 
     // Replace the Resolution Details table building loop with this updated loop:
     
@@ -436,8 +456,29 @@ export const generateDeliveryChallan = async (db: any, firmDetails: any, contact
             }
         }
 
+        // Docket / courier from send & return updates for this serial
+        const goneUpd = updatesForItem.find((u: any) => u.status === 'gone_for_service');
+        const backUpd = updatesForItem.find((u: any) => u.status === 'back_from_service');
+        let logisticsText = '';
+        if (goneUpd?.details) {
+            const g = goneUpd.details;
+            if (g.docketNumber || g.trackingNumber) logisticsText += `Outbound Docket: ${g.docketNumber || g.trackingNumber}\n`;
+            if (g.courierName) logisticsText += `Courier (Out): ${g.courierName}\n`;
+        }
+        if (backUpd?.details) {
+            const b = backUpd.details;
+            if (b.inboundDocketNumber || b.docketNumber) logisticsText += `Return Docket: ${b.inboundDocketNumber || b.docketNumber}\n`;
+            if (b.courierName) logisticsText += `Courier (Return): ${b.courierName}\n`;
+            if (b.inboundCourierCharge || b.courierCharge) {
+                logisticsText += `Return Courier Charge: Rs. ${Number(b.inboundCourierCharge ?? b.courierCharge).toFixed(2)}\n`;
+            }
+            if (b.serviceChargeOnReturn || b.repairCost) {
+                logisticsText += `Service Charge (Return): Rs. ${Number(b.serviceChargeOnReturn ?? b.repairCost).toFixed(2)}\n`;
+            }
+        }
+
         if (lastUpdate) {
-            let detailsText = '';
+            let detailsText = logisticsText;
             const { details } = lastUpdate;
             if (details.resolution) {
                 detailsText += `Resolution: ${details.resolution}\n`;
@@ -453,7 +494,7 @@ export const generateDeliveryChallan = async (db: any, firmDetails: any, contact
             }
             if (details.customerPayableCharge) {
                 detailsText += `Payable Charge: Rs. ${Number(details.customerPayableCharge).toFixed(2)}\n`;
-                totalCharge += Number(details.customerPayableCharge);
+                serviceChargeTotal += Number(details.customerPayableCharge);
             }
             if (details.chargeNotes) {
                 detailsText += `Charge Notes: ${details.chargeNotes}\n`;
@@ -462,15 +503,38 @@ export const generateDeliveryChallan = async (db: any, firmDetails: any, contact
                 detailsText += `Reason: ${details.reason}\n`;
             }
             if (details.totalAmount) {
-                totalCharge += Number(details.totalAmount);
+                serviceChargeTotal += Number(details.totalAmount);
+            }
+            if (details.paymentMode) {
+                detailsText += `Payment Mode: ${details.paymentMode}\n`;
+            }
+            if (details.paymentReference) {
+                detailsText += `Payment Ref: ${details.paymentReference}\n`;
             }
             
             // Format the left column to show Serial No and Date Closed
             const leftColText = `SN: ${serial}\nClosed: ${closedDateStr}`;
             tableBody.push([leftColText, detailsText.trim() || 'Status updated without details.']);
         } else {
-            tableBody.push([`SN: ${serial}\nClosed: ${closedDateStr}`, 'Details not available.']);
+            tableBody.push([`SN: ${serial}\nClosed: ${closedDateStr}`, logisticsText.trim() || 'Details not available.']);
         }
+    }
+
+    totalCharge = serviceChargeTotal + courierChargeTotal;
+
+    // If still zero, fall back to intake overall + item charges
+    if (totalCharge <= 0) {
+        const itemCharges = (serviceRequest.servicedProducts || []).reduce(
+            (sum: number, p: any) =>
+                sum +
+                (p.items || []).reduce(
+                    (s: number, i: any) => s + (Number(i.serviceCharge) || 0),
+                    0
+                ),
+            0
+        );
+        serviceChargeTotal = itemCharges + (Number(serviceRequest.overallServiceCharge) || 0);
+        totalCharge = serviceChargeTotal;
     }
 
     if (tableBody.length > 0) {
@@ -491,10 +555,15 @@ export const generateDeliveryChallan = async (db: any, firmDetails: any, contact
         finalY = (doc as any).lastAutoTable.finalY;
     }
 
-    if (totalCharge > 0) {
+    if (totalCharge > 0 || serviceChargeTotal > 0 || courierChargeTotal > 0) {
+        const chargeRows: any[] = [
+            [{ content: 'Service Charges:', styles: { halign: 'right' } }, { content: `Rs. ${serviceChargeTotal.toFixed(2)}`, styles: { halign: 'right' } }],
+            [{ content: 'Courier / Delivery Charges:', styles: { halign: 'right' } }, { content: `Rs. ${courierChargeTotal.toFixed(2)}`, styles: { halign: 'right' } }],
+            [{ content: 'Total Amount to Collect:', styles: { halign: 'right', fontStyle: 'bold' } }, { content: `Rs. ${totalCharge.toFixed(2)}`, styles: { halign: 'right', fontStyle: 'bold' } }],
+        ];
         autoTable(doc, {
             startY: finalY + 2,
-            body: [[{ content: 'Total Charges:', styles: { halign: 'right', fontStyle: 'bold' } }, { content: `Rs. ${totalCharge.toFixed(2)}`, styles: { halign: 'right' } }]],
+            body: chargeRows,
             theme: 'grid',
         });
         finalY = (doc as any).lastAutoTable.finalY;

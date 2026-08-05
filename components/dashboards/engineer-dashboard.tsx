@@ -9,7 +9,7 @@ import { useAuth } from "@/components/auth-provider"
 import { useToast } from "@/hooks/use-toast"
 import { LogOut, MapPin, Phone, Clock, Play, Pause, CheckCircle, RefreshCw, Box, Wrench, Search } from "lucide-react"
 import { EngineerStatusModal } from "@/components/modals/engineer-status-modal"
-import { CloseOnSiteRequestModal } from "../modals/cloase-on-site-request-modal"
+import { CloseOnSiteRequestModal } from "../modals/close-on-site-request-modal"
 
 export function EngineerDashboard() {
     const { user, logout } = useAuth();

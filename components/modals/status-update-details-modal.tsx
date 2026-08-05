@@ -57,6 +57,15 @@ const primaryFields: Partial<Record<ServiceStatus, string[]>> = {
     rejected_for_service: ['reason'],
 };
 
+const PAYMENT_MODES = [
+    { value: "cash", label: "Cash" },
+    { value: "upi", label: "UPI" },
+    { value: "card", label: "Card" },
+    { value: "bank_transfer", label: "Bank Transfer" },
+    { value: "cheque", label: "Cheque" },
+    { value: "other", label: "Other" },
+];
+
 export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, productId, newStatus, onClose, onSubmit }: StatusUpdateDetailsModalProps) {
     const { toast } = useToast();
     const [details, setDetails] = useState<Record<string, any>>({});
@@ -81,6 +90,16 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
     const [serviceCenterMode, setServiceCenterMode] = useState<'registered' | 'manual'>('registered');
     const [selectedServiceCenterId, setSelectedServiceCenterId] = useState("");
     const [manualServiceCenter, setManualServiceCenter] = useState({ name: "", phone: "", address: "" });
+    const [docketNumber, setDocketNumber] = useState("");
+    const [courierName, setCourierName] = useState("");
+    const [outboundCourierCharge, setOutboundCourierCharge] = useState("");
+    const [inboundDocketNumber, setInboundDocketNumber] = useState("");
+    const [inboundCourierCharge, setInboundCourierCharge] = useState("");
+    const [serviceChargeOnReturn, setServiceChargeOnReturn] = useState("");
+    const [returnCourierName, setReturnCourierName] = useState("");
+    const [paymentMode, setPaymentMode] = useState("cash");
+    const [paymentReference, setPaymentReference] = useState("");
+    const [amountCollectedNow, setAmountCollectedNow] = useState("");
 
     useEffect(() => {
         const setupForm = async () => {
@@ -302,7 +321,35 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
         } else if (newStatus === 'gone_for_service' || newStatus === 'in_house_repair') {
             const serviceCenterDetails = buildServiceCenterDetails();
             if (!serviceCenterDetails) return;
-            finalDetails = { ...finalDetails, ...serviceCenterDetails };
+            finalDetails = {
+                ...finalDetails,
+                ...serviceCenterDetails,
+                ...(newStatus === 'gone_for_service'
+                    ? {
+                        docketNumber: docketNumber.trim(),
+                        courierName: courierName.trim(),
+                        outboundCourierCharge: Number(outboundCourierCharge || 0),
+                        trackingNumber: docketNumber.trim(),
+                    }
+                    : {}),
+            };
+        } else if (newStatus === 'back_from_service') {
+            finalDetails = {
+                ...finalDetails,
+                inboundDocketNumber: inboundDocketNumber.trim(),
+                docketNumber: inboundDocketNumber.trim(),
+                courierName: returnCourierName.trim(),
+                inboundCourierCharge: Number(inboundCourierCharge || 0),
+                courierCharge: Number(inboundCourierCharge || 0),
+                serviceChargeOnReturn: Number(serviceChargeOnReturn || 0),
+                repairCost: Number(serviceChargeOnReturn || 0),
+            };
+        }
+
+        if (newStatus === 'closed' || newStatus === 'same_day_replacement') {
+            if (paymentMode) finalDetails.paymentMode = paymentMode;
+            if (paymentReference.trim()) finalDetails.paymentReference = paymentReference.trim();
+            if (amountCollectedNow) finalDetails.amountCollectedNow = Number(amountCollectedNow || 0);
         }
 
         customFields.forEach(field => {
@@ -463,7 +510,66 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
         switch (newStatus) {
             case 'gone_for_service':
             case 'in_house_repair':
-                return renderServiceCenterPicker();
+                return (
+                    <div className="space-y-4">
+                        {renderServiceCenterPicker()}
+                        {newStatus === 'gone_for_service' && (
+                            <div className="space-y-3 rounded-md border border-gray-700 bg-gray-900/40 p-3">
+                                <Label className="text-white font-semibold">Outbound Courier / Docket</Label>
+                                <div className="space-y-2">
+                                    <Label className="text-white">Docket / Tracking No.</Label>
+                                    <Input value={docketNumber} onChange={(e) => setDocketNumber(e.target.value)} placeholder="e.g. DTDC123456" className="bg-gray-700 border-gray-600 text-white" />
+                                </div>
+                                <div className="space-y-2">
+                                    <Label className="text-white">Courier Name</Label>
+                                    <Input value={courierName} onChange={(e) => setCourierName(e.target.value)} placeholder="e.g. DTDC / BlueDart" className="bg-gray-700 border-gray-600 text-white" />
+                                </div>
+                                <div className="space-y-2">
+                                    <Label className="text-white">Outbound Courier Charge (Rs.)</Label>
+                                    <Input type="number" min="0" step="0.01" value={outboundCourierCharge} onChange={(e) => setOutboundCourierCharge(e.target.value)} placeholder="0" className="bg-gray-700 border-gray-600 text-white" />
+                                    <p className="text-xs text-gray-400">Firm shipping cost (recorded for reference).</p>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                );
+            case 'back_from_service':
+                return (
+                    <div className="space-y-4">
+                        <div className="space-y-3 rounded-md border border-amber-700/50 bg-amber-950/20 p-3">
+                            <Label className="text-amber-200 font-semibold">Return Courier & Amount to Collect</Label>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                <div className="space-y-2">
+                                    <Label className="text-white">Return Docket No.</Label>
+                                    <Input value={inboundDocketNumber} onChange={(e) => setInboundDocketNumber(e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
+                                </div>
+                                <div className="space-y-2">
+                                    <Label className="text-white">Courier Name</Label>
+                                    <Input value={returnCourierName} onChange={(e) => setReturnCourierName(e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
+                                </div>
+                                <div className="space-y-2">
+                                    <Label className="text-white">Courier Charge (Rs.) *</Label>
+                                    <Input type="number" min="0" step="0.01" value={inboundCourierCharge} onChange={(e) => setInboundCourierCharge(e.target.value)} placeholder="Charge to collect from customer" className="bg-gray-700 border-gray-600 text-white" />
+                                </div>
+                                <div className="space-y-2">
+                                    <Label className="text-white">Service Charge from SC (Rs.)</Label>
+                                    <Input type="number" min="0" step="0.01" value={serviceChargeOnReturn} onChange={(e) => setServiceChargeOnReturn(e.target.value)} placeholder="Repair / service charge" className="bg-gray-700 border-gray-600 text-white" />
+                                </div>
+                            </div>
+                            <p className="text-sm text-amber-100/80">
+                                Collectible now: Rs. {(Number(inboundCourierCharge || 0) + Number(serviceChargeOnReturn || 0)).toFixed(2)}
+                            </p>
+                        </div>
+                        <div className="space-y-2">
+                            <Label className="text-white">Bill / SC Invoice Details</Label>
+                            <Input value={details.billDetails || ""} onChange={(e) => handleInputChange('billDetails', e.target.value)} className="bg-gray-700 border-gray-600 text-white" placeholder="Optional invoice notes" />
+                        </div>
+                        <div className="space-y-2">
+                            <Label className="text-white">Final Estimate Notes</Label>
+                            <Input value={details.finalEstimate || ""} onChange={(e) => handleInputChange('finalEstimate', e.target.value)} className="bg-gray-700 border-gray-600 text-white" placeholder="Optional" />
+                        </div>
+                    </div>
+                );
             case 'closed':
                 return (
                     <div className="space-y-4">
@@ -521,6 +627,27 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
                                 {renderReplacementUI()}
                             </>
                         )}
+
+                        <Separator className="bg-gray-600" />
+                        <div className="space-y-3 rounded-md border border-green-800/40 bg-green-950/20 p-3">
+                            <Label className="text-green-200 font-semibold">Payment Collection (optional now)</Label>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                <div className="space-y-2">
+                                    <Label className="text-white">Amount Collected (Rs.)</Label>
+                                    <Input type="number" min="0" step="0.01" value={amountCollectedNow} onChange={(e) => setAmountCollectedNow(e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
+                                </div>
+                                <div className="space-y-2">
+                                    <Label className="text-white">Payment Mode</Label>
+                                    <select value={paymentMode} onChange={(e) => setPaymentMode(e.target.value)} className="w-full h-10 rounded-md bg-gray-700 border border-gray-600 text-white px-3">
+                                        {PAYMENT_MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                                    </select>
+                                </div>
+                                <div className="space-y-2 md:col-span-2">
+                                    <Label className="text-white">Payment Reference</Label>
+                                    <Input value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} placeholder="UPI ref / txn id" className="bg-gray-700 border-gray-600 text-white" />
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 );
             case 'same_day_replacement':

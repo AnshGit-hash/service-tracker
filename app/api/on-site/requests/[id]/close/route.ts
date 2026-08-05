@@ -5,7 +5,7 @@ import { closeOnSiteRequest } from "@/lib/services/onSiteRequest.service";
 export const POST = withAuth(async (request, token, { params }) => {
     try {
         const body = await request.json();
-        
+
         if (!body.otp && token.role !== "firmAdmin") {
             return NextResponse.json({ error: "OTP is required to close the request." }, { status: 400 });
         }
@@ -19,11 +19,13 @@ export const POST = withAuth(async (request, token, { params }) => {
             followUpRequired: Boolean(body.followUpRequired),
             followUpNotes: body.followUpNotes,
         });
-        
-        return NextResponse.json({ 
-            success: true, 
+
+        return NextResponse.json({
+            success: true,
             message: "Request closed successfully.",
-            fsrUrl: result.fsrUrl
+            fsrUrl: result.fsrUrl,
+            notificationSent: result.notificationSent,
+            notificationReason: result.notificationReason,
         });
     } catch (error: any) {
         return NextResponse.json({ error: error.message }, { status: 500 });

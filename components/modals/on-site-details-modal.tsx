@@ -1,18 +1,26 @@
 "use client"
 
+import { useState } from "react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Separator } from "@/components/ui/separator"
-import { FileText, MapPin, Phone, User, Wrench } from "lucide-react"
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import { useToast } from "@/hooks/use-toast"
+import { FileText, Loader2, MapPin, Phone, Send, User, Wrench } from "lucide-react"
 
 interface OnSiteDetailsModalProps {
     request: any
     onClose: () => void
 }
 
-const statusColors: Record<string, string> = {
+export const onSiteStatusColors: Record<string, string> = {
     open: "bg-blue-600",
     assigned: "bg-cyan-600",
     engineer_en_route: "bg-yellow-600",
@@ -36,20 +44,126 @@ function renderList(items?: string[]) {
     return items.join(", ")
 }
 
+function formatMetadataLabel(key: string) {
+    return key
+        .replace(/([A-Z])/g, " $1")
+        .replace(/_/g, " ")
+        .replace(/^\w/, (c) => c.toUpperCase())
+}
+
+function formatMetadataValue(value: any): string {
+    if (value === null || value === undefined || value === "") return "N/A"
+    if (typeof value === "boolean") return value ? "Yes" : "No"
+    if (value instanceof Date) return formatDate(value)
+    if (typeof value === "string" || typeof value === "number") {
+        if (typeof value === "string" && !Number.isNaN(Date.parse(value)) && /T|\d{4}-\d{2}-\d{2}/.test(value)) {
+            const parsed = new Date(value)
+            if (!Number.isNaN(parsed.getTime())) return formatDate(parsed)
+        }
+        return String(value)
+    }
+    if (Array.isArray(value)) return value.map((item) => formatMetadataValue(item)).join(", ")
+    return JSON.stringify(value)
+}
+
+function MetadataList({ metadata }: { metadata: Record<string, any> }) {
+    const entries = Object.entries(metadata).filter(([, value]) => value !== undefined && value !== null && value !== "")
+    if (entries.length === 0) return null
+
+    return (
+        <div className="mt-2 space-y-1 text-xs text-gray-400 bg-gray-900/60 p-3 rounded-md border border-gray-700">
+            {entries.map(([key, value]) => (
+                <div key={key} className="flex gap-2">
+                    <span className="text-gray-500 shrink-0">{formatMetadataLabel(key)}:</span>
+                    <span className="text-gray-300 break-words">{formatMetadataValue(value)}</span>
+                </div>
+            ))}
+        </div>
+    )
+}
+
 export function OnSiteDetailsModal({ request, onClose }: OnSiteDetailsModalProps) {
+    const { toast } = useToast()
+    const [isResending, setIsResending] = useState(false)
     const sortedLogs = [...(request.logs || [])].sort(
         (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
     )
+
+    const resendOptions = [
+        { value: "created", label: "Request Created", enabled: true },
+        { value: "assigned", label: "Engineer Assigned", enabled: Boolean(request.assignedEngineerId || request.assignmentDetails?.engineerName) },
+        { value: "closed", label: "Request Closed", enabled: request.status === "closed" && Boolean(request.fsrUrl) },
+        { value: "escalated", label: "Escalated to RMA", enabled: Boolean(request.escalatedToRma) },
+    ]
+
+    const handleResendNotification = async (event?: string) => {
+        setIsResending(true)
+        try {
+            const response = await fetch(`/api/on-site/requests/${request._id}/resend-notification`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(event ? { event } : {}),
+            })
+            const data = await response.json().catch(() => ({}))
+            if (!response.ok) throw new Error(data.error || "Failed to resend notification.")
+            toast({
+                title: "Success",
+                description: `WhatsApp ${data.event || "notification"} resent successfully.`,
+            })
+        } catch (error: any) {
+            toast({
+                title: "Error",
+                description: error.message || "Failed to resend notification.",
+                variant: "destructive",
+            })
+        } finally {
+            setIsResending(false)
+        }
+    }
 
     return (
         <Dialog open={true} onOpenChange={onClose}>
             <DialogContent className="sm:max-w-4xl max-h-[90vh] overflow-y-auto bg-gray-900 text-white border-gray-800">
                 <DialogHeader>
-                    <DialogTitle className="flex items-center gap-3">
-                        <span>On-Site Request Details</span>
-                        <Badge className={statusColors[request.status] || "bg-gray-600"}>
-                            {formatStatus(request.status)}
-                        </Badge>
+                    <DialogTitle className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="flex items-center gap-3">
+                            <span>On-Site Request Details</span>
+                            <Badge className={onSiteStatusColors[request.status] || "bg-gray-600"}>
+                                {formatStatus(request.status)}
+                            </Badge>
+                        </div>
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    className="bg-blue-600 hover:bg-blue-700 text-white border-blue-500 gap-2 h-8 w-fit"
+                                    disabled={isResending}
+                                >
+                                    {isResending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                                    Resend Notification
+                                </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent className="bg-gray-800 border-gray-700 text-white w-56">
+                                <DropdownMenuItem
+                                    onClick={() => handleResendNotification()}
+                                    className="hover:bg-gray-700 cursor-pointer"
+                                >
+                                    Latest Relevant Event
+                                </DropdownMenuItem>
+                                <Separator className="bg-gray-700 my-1" />
+                                {resendOptions.map((option) => (
+                                    <DropdownMenuItem
+                                        key={option.value}
+                                        onClick={() => handleResendNotification(option.value)}
+                                        disabled={!option.enabled}
+                                        className="hover:bg-gray-700 cursor-pointer data-[disabled]:opacity-50"
+                                    >
+                                        {option.label}
+                                    </DropdownMenuItem>
+                                ))}
+                            </DropdownMenuContent>
+                        </DropdownMenu>
                     </DialogTitle>
                     <DialogDescription className="text-gray-400">
                         Full lifecycle and service details for ticket {request.ticketId}
@@ -282,16 +396,14 @@ export function OnSiteDetailsModal({ request, onClose }: OnSiteDetailsModalProps
                                     <div className="flex items-start justify-between gap-4">
                                         <div>
                                             <div className="flex items-center gap-2">
-                                                <Badge className={statusColors[log.status] || "bg-gray-600"}>
+                                                <Badge className={onSiteStatusColors[log.status] || "bg-gray-600"}>
                                                     {formatStatus(log.status)}
                                                 </Badge>
                                                 <span className="text-sm text-gray-400">{formatDate(log.updatedAt)}</span>
                                             </div>
                                             <div className="text-sm text-white mt-2">{log.notes || "No notes provided."}</div>
-                                            {log.metadata && (
-                                                <pre className="mt-2 text-xs text-gray-400 whitespace-pre-wrap break-words bg-gray-900/60 p-3 rounded-md border border-gray-700">
-{JSON.stringify(log.metadata, null, 2)}
-                                                </pre>
+                                            {log.metadata && typeof log.metadata === "object" && (
+                                                <MetadataList metadata={log.metadata} />
                                             )}
                                         </div>
                                     </div>

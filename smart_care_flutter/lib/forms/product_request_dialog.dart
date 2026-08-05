@@ -1,5 +1,46 @@
 part of '../main.dart';
 
+DateTime? _parsePurchaseDate(String raw) {
+  final s = raw.trim();
+  if (s.isEmpty) return null;
+
+  // Try ISO-ish formats first (e.g. yyyy-MM-dd).
+  final direct = DateTime.tryParse(s);
+  if (direct != null) return direct;
+
+  // Fallback: dd/MM/yyyy or dd-MM-yyyy.
+  final m = RegExp(r'^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$').firstMatch(s);
+  if (m == null) return null;
+
+  final day = int.tryParse(m.group(1) ?? '');
+  final month = int.tryParse(m.group(2) ?? '');
+  final year = int.tryParse(m.group(3) ?? '');
+  if (day == null || month == null || year == null) return null;
+
+  return DateTime(year, month, day);
+}
+
+/// Returns:
+/// - `true/false` when we can compute warranty status
+/// - `null` when auto-computation should not override `inWarranty`.
+bool? computeInWarrantyOrNull(String purchaseDateRaw, int warrantyMonths) {
+  if (warrantyMonths < 0) return null; // unknown warranty => don't auto-toggle
+
+  final purchaseDate = _parsePurchaseDate(purchaseDateRaw);
+  if (purchaseDate == null) return null;
+
+  // If warrantyMonths is 0, treat as expired immediately after purchase date.
+  if (warrantyMonths == 0) return false;
+
+  final expiry = DateTime(
+    purchaseDate.year,
+    purchaseDate.month + warrantyMonths,
+    purchaseDate.day,
+  );
+  final now = DateTime.now();
+  return !now.isAfter(expiry); // now <= expiry
+}
+
 class ProductRequestDialog extends StatefulWidget {
   const ProductRequestDialog({
     super.key,
@@ -24,6 +65,7 @@ class _ProductRequestDialogState extends State<ProductRequestDialog> {
   final overallCharge = TextEditingController(text: '0');
   final manualContactId = TextEditingController();
   final manualFirmId = TextEditingController();
+  final preRmaCode = TextEditingController();
   final List<ProductDraft> products = [ProductDraft()];
 
   List<Map<String, dynamic>> contacts = [];
@@ -31,17 +73,31 @@ class _ProductRequestDialogState extends State<ProductRequestDialog> {
   List<Map<String, dynamic>> firms = [];
   String? selectedContactId;
   String? selectedFirmId;
+  String? validatedPreRmaCode;
   bool loadingLookups = true;
   bool uploadingBill = false;
+  bool fetchingPreRma = false;
 
   bool get isServiceRequest => widget.module.title == 'Service Requests';
   bool get isPreRma => widget.module.title == 'Pre-RMA Requests';
+  bool get isCreating => widget.initialItem == null;
 
   @override
   void initState() {
     super.initState();
     _seedFromInitialItem();
     _loadLookups();
+  }
+
+  @override
+  void dispose() {
+    billReference.dispose();
+    billImageUrl.dispose();
+    overallCharge.dispose();
+    manualContactId.dispose();
+    manualFirmId.dispose();
+    preRmaCode.dispose();
+    super.dispose();
   }
 
   void _seedFromInitialItem() {
@@ -85,6 +141,79 @@ class _ProductRequestDialogState extends State<ProductRequestDialog> {
     }
   }
 
+  Future<void> _fetchPreRma() async {
+    final code = preRmaCode.text.trim().toUpperCase();
+    if (code.length < 4) {
+      showSnack(context, 'Enter a valid Pre-RMA code.', error: true);
+      return;
+    }
+    setState(() => fetchingPreRma = true);
+    try {
+      final result = await widget.api.request(
+        'GET',
+        '/api/firm-admin/pre-service-requests/$code',
+      );
+      final data = result.data is Map
+          ? Map<String, dynamic>.from(result.data as Map)
+          : <String, dynamic>{};
+
+      final customer = data['customerDetails'];
+      if (customer is Map) {
+        final phone = '${customer['phone'] ?? ''}'.trim();
+        final match = firstRecordWhere(
+          contacts,
+          (contact) => '${contact['phone'] ?? ''}'.trim() == phone,
+        );
+        if (match != null) {
+          selectedContactId = recordId(match);
+          manualContactId.text = selectedContactId ?? '';
+          if (mounted) {
+            showSnack(
+              context,
+              'Matched contact: ${match['name'] ?? phone}',
+            );
+          }
+        } else if (mounted) {
+          showSnack(
+            context,
+            'Customer ${customer['name'] ?? phone} not in contacts. Select or create a contact.',
+            error: true,
+          );
+        }
+      }
+
+      final nested = data['data'];
+      final rawProducts = nested is Map
+          ? nested['servicedProducts']
+          : data['servicedProducts'];
+      if (rawProducts is List && rawProducts.isNotEmpty) {
+        products
+          ..clear()
+          ..addAll(
+            rawProducts.whereType<Map>().map((raw) {
+              final draft = ProductDraft.fromMap(
+                Map<String, dynamic>.from(raw),
+              );
+              draft.matchCatalog(catalog);
+              return draft;
+            }),
+          );
+      }
+
+      validatedPreRmaCode = '${data['preRmaCode'] ?? code}';
+      preRmaCode.text = validatedPreRmaCode!;
+      if (mounted) {
+        setState(() {});
+        showSnack(context, 'Pre-RMA $validatedPreRmaCode imported.');
+      }
+    } catch (e) {
+      validatedPreRmaCode = null;
+      if (mounted) showSnack(context, e.toString(), error: true);
+    } finally {
+      if (mounted) setState(() => fetchingPreRma = false);
+    }
+  }
+
   void _submit() {
     final servicedProducts = products
         .where((product) => product.hasUsefulData)
@@ -109,6 +238,9 @@ class _ProductRequestDialogState extends State<ProductRequestDialog> {
           : billImageUrl.text.trim();
       body['overallServiceCharge'] =
           num.tryParse(overallCharge.text.trim()) ?? 0;
+      if (validatedPreRmaCode != null) {
+        body['preRmaCode'] = validatedPreRmaCode;
+      }
     }
     if (isPreRma) {
       final firmId = selectedFirmId ?? manualFirmId.text.trim();
@@ -138,6 +270,44 @@ class _ProductRequestDialogState extends State<ProductRequestDialog> {
             children: [
               if (loadingLookups) const LinearProgressIndicator(),
               if (isServiceRequest) ...[
+                if (isCreating) ...[
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: preRmaCode,
+                          textCapitalization: TextCapitalization.characters,
+                          decoration: InputDecoration(
+                            labelText: 'Pre-RMA Code (optional)',
+                            hintText: 'PRE-XXXX',
+                            helperText: validatedPreRmaCode == null
+                                ? 'Import a customer Pre-RMA to prefill products'
+                                : 'Imported: $validatedPreRmaCode',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: OutlinedButton.icon(
+                          onPressed: fetchingPreRma ? null : _fetchPreRma,
+                          icon: fetchingPreRma
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.download),
+                          label: const Text('Import'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                ],
                 _contactPicker(),
                 const SizedBox(height: 10),
                 TextField(
@@ -268,6 +438,7 @@ class _ProductRequestDialogState extends State<ProductRequestDialog> {
       );
     }
     return DropdownButtonFormField<String>(
+      key: ValueKey(selectedContactId ?? 'contact-none'),
       initialValue: selectedContactId,
       decoration: const InputDecoration(labelText: 'Customer / Dealer Contact'),
       items: contacts.map((contact) {
@@ -433,6 +604,7 @@ class ProductDraftCard extends StatelessWidget {
           for (var i = 0; i < draft.items.length; i++) ...[
             ItemDraftRow(
               item: draft.items[i],
+              warrantyMonths: draft.warrantyMonths,
               canRemove: draft.items.length > 1,
               onChanged: onChanged,
               onRemove: () {
@@ -464,18 +636,25 @@ class ItemDraftRow extends StatelessWidget {
   const ItemDraftRow({
     super.key,
     required this.item,
+    required this.warrantyMonths,
     required this.canRemove,
     required this.onChanged,
     required this.onRemove,
   });
 
   final ItemDraft item;
+  final int warrantyMonths;
   final bool canRemove;
   final VoidCallback onChanged;
   final VoidCallback onRemove;
 
   @override
   Widget build(BuildContext context) {
+    final computed = computeInWarrantyOrNull(
+      item.purchaseDate.text,
+      warrantyMonths,
+    );
+    final autoMode = computed != null;
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
@@ -508,7 +687,19 @@ class ItemDraftRow extends StatelessWidget {
             children: [
               SizedBox(
                 width: 170,
-                child: _field(item.purchaseDate, 'Purchase Date'),
+                child: TextField(
+                  controller: item.purchaseDate,
+                  onChanged: (_) {
+                    final value = computeInWarrantyOrNull(
+                      item.purchaseDate.text,
+                      warrantyMonths,
+                    );
+                    if (value != null) item.inWarranty = value;
+                    onChanged();
+                  },
+                  decoration:
+                      const InputDecoration(labelText: 'Purchase Date'),
+                ),
               ),
               SizedBox(
                 width: 150,
@@ -521,10 +712,12 @@ class ItemDraftRow extends StatelessWidget {
               FilterChip(
                 selected: item.inWarranty,
                 label: const Text('In Warranty'),
-                onSelected: (value) {
-                  item.inWarranty = value;
-                  onChanged();
-                },
+                onSelected: autoMode
+                    ? null
+                    : (value) {
+                        item.inWarranty = value;
+                        onChanged();
+                      },
               ),
             ],
           ),
@@ -556,6 +749,7 @@ class ProductDraft {
   final companyId = TextEditingController();
   final companyName = TextEditingController();
   final List<ItemDraft> items = [ItemDraft()];
+  int warrantyMonths = -1; // -1 => unknown warranty (auto toggle disabled)
 
   factory ProductDraft.fromMap(Map<String, dynamic> map) {
     final draft = ProductDraft()
@@ -564,6 +758,12 @@ class ProductDraft {
       ..modelNo.text = '${map['modelNo'] ?? map['model'] ?? ''}'
       ..companyId.text = '${map['companyId'] ?? ''}'
       ..companyName.text = '${map['companyName'] ?? ''}';
+
+    if (map['warranty'] != null) {
+      draft.warrantyMonths = _coerceWarrantyMonths(map['warranty']);
+      draft._recalcInWarrantyFromPurchaseDates();
+    }
+
     final existingItems = map['items'];
     if (existingItems is List && existingItems.isNotEmpty) {
       draft.items
@@ -590,6 +790,61 @@ class ProductDraft {
         '${product['companyId'] ?? valueOf(product, 'company._id') ?? valueOf(product, 'company.id') ?? ''}';
     companyName.text =
         '${product['companyName'] ?? valueOf(product, 'company.name') ?? ''}';
+
+    warrantyMonths = _coerceWarrantyMonths(product['warranty']);
+    _recalcInWarrantyFromPurchaseDates();
+  }
+
+  static int _coerceWarrantyMonths(dynamic raw) {
+    if (raw == null) return 0;
+    final s = raw.toString().trim();
+    if (s.isEmpty) return 0;
+    return int.tryParse(s) ?? 0;
+  }
+
+  void _recalcInWarrantyFromPurchaseDates() {
+    for (final item in items) {
+      final computed = computeInWarrantyOrNull(
+        item.purchaseDate.text,
+        warrantyMonths,
+      );
+      if (computed != null) item.inWarranty = computed;
+    }
+  }
+
+  void matchCatalog(List<Map<String, dynamic>> catalog) {
+    if (catalog.isEmpty) return;
+    final name = productName.text.trim().toLowerCase();
+    final model = modelNo.text.trim().toLowerCase();
+    final match = firstRecordWhere(catalog, (product) {
+      final productNameValue =
+          '${product['name'] ?? product['productName'] ?? ''}'
+              .trim()
+              .toLowerCase();
+      final modelValue = '${product['modelNo'] ?? product['model'] ?? ''}'
+          .trim()
+          .toLowerCase();
+      if (model.isNotEmpty && model == modelValue) return true;
+      if (name.isNotEmpty && name == productNameValue) return true;
+      return false;
+    });
+    if (match == null) return;
+    productId.text = recordId(match);
+    companyId.text =
+        '${match['companyId'] ?? valueOf(match, 'company._id') ?? valueOf(match, 'company.id') ?? companyId.text}';
+    if (companyName.text.trim().isEmpty) {
+      companyName.text =
+          '${match['companyName'] ?? valueOf(match, 'company.name') ?? ''}';
+    }
+    if (productName.text.trim().isEmpty) {
+      productName.text = '${match['name'] ?? match['productName'] ?? ''}';
+    }
+    if (modelNo.text.trim().isEmpty) {
+      modelNo.text = '${match['modelNo'] ?? match['model'] ?? ''}';
+    }
+
+    warrantyMonths = _coerceWarrantyMonths(match['warranty']);
+    _recalcInWarrantyFromPurchaseDates();
   }
 
   Map<String, dynamic> toJson({required bool requireIds}) => {

@@ -55,8 +55,8 @@ export async function sendWhatsAppMessage(payload: any): Promise<boolean> {
     }
 }
 
-export async function notifyOnSiteCreation(phone: string, customerName: string, ticketId: string) {
-    await sendWhatsAppMessage({
+export async function notifyOnSiteCreation(phone: string, customerName: string, ticketId: string): Promise<boolean> {
+    return await sendWhatsAppMessage({
         recipient_mobile_number: phone,
         messages: [{
             kind: "template",
@@ -71,8 +71,8 @@ export async function notifyOnSiteCreation(phone: string, customerName: string, 
     });
 }
 
-export async function notifyEngineerAssigned(phone: string, customerName: string, engineerName: string, engineerPhone: string, ticketId: string) {
-    await sendWhatsAppMessage({
+export async function notifyEngineerAssigned(phone: string, customerName: string, engineerName: string, engineerPhone: string, ticketId: string): Promise<boolean> {
+    return await sendWhatsAppMessage({
         recipient_mobile_number: phone,
         messages: [{
             kind: "template",
@@ -92,8 +92,8 @@ export async function notifyEngineerAssigned(phone: string, customerName: string
     });
 }
 
-export async function notifyOnSiteOtp(phone: string, customerName: string, otp: string, ticketId: string) {
-    await sendWhatsAppMessage({
+export async function notifyOnSiteOtp(phone: string, customerName: string, otp: string, ticketId: string): Promise<boolean> {
+    return await sendWhatsAppMessage({
         recipient_mobile_number: phone,
         messages: [{
             kind: "template",
@@ -128,13 +128,13 @@ export async function notifyEngineerAssignmentDetails(
     ticketId: string,
     address: string,
     expectedVisitAt?: string | null
-) {
+): Promise<boolean> {
     const expectedVisitText = expectedVisitAt
         ? new Date(expectedVisitAt).toLocaleString()
         : "As soon as possible";
     const templateName = process.env.CHATMITRA_ONSITE_ENGINEER_ASSIGNMENT_TEMPLATE || "onsite_engineer_assignment_internal";
 
-    await sendWhatsAppMessage({
+    return await sendWhatsAppMessage({
         recipient_mobile_number: phone,
         messages: [{
             kind: "template",
@@ -158,13 +158,13 @@ export async function notifyEngineerAssignmentDetails(
     });
 }
 
-export async function notifyOnSiteClosure(phone: string, customerName: string, ticketId: string, fsrUrl?: string | null) {
+export async function notifyOnSiteClosure(phone: string, customerName: string, ticketId: string, fsrUrl?: string | null): Promise<boolean> {
     if (!fsrUrl) {
         console.warn(`FSR URL missing for closed on-site ticket ${ticketId}. Skipping WhatsApp template send.`);
-        return;
+        return false;
     }
 
-    await sendWhatsAppMessage({
+    return await sendWhatsAppMessage({
         recipient_mobile_number: phone,
         messages: [{
             kind: "template",
@@ -197,8 +197,8 @@ export async function notifyOnSiteClosure(phone: string, customerName: string, t
     });
 }
 
-export async function notifyOnSiteEscalatedToRma(phone: string, customerName: string, ticketId: string, escalationCode: string) {
-    await sendWhatsAppMessage({
+export async function notifyOnSiteEscalatedToRma(phone: string, customerName: string, ticketId: string, escalationCode: string): Promise<boolean> {
+    return await sendWhatsAppMessage({
         recipient_mobile_number: phone,
         messages: [{
             kind: "raw",

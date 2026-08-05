@@ -219,6 +219,11 @@ class _EngineerDashboardScreenState extends State<EngineerDashboardScreen> {
   }
 
   List<Widget> _engineerActions(Map<String, dynamic> req, String status) {
+    final escalateBtn = OutlinedButton.icon(
+      onPressed: () => _escalate(req),
+      icon: const Icon(Icons.upgrade),
+      label: const Text('Escalate to RMA'),
+    );
     if (status == 'assigned') {
       return [
         FilledButton.icon(
@@ -226,6 +231,7 @@ class _EngineerDashboardScreenState extends State<EngineerDashboardScreen> {
           icon: const Icon(Icons.play_arrow),
           label: const Text('Start Travel'),
         ),
+        escalateBtn,
       ];
     }
     if (status == 'engineer_en_route') {
@@ -235,6 +241,7 @@ class _EngineerDashboardScreenState extends State<EngineerDashboardScreen> {
           icon: const Icon(Icons.build),
           label: const Text('Start Work'),
         ),
+        escalateBtn,
       ];
     }
     if (status == 'work_in_progress') {
@@ -249,6 +256,7 @@ class _EngineerDashboardScreenState extends State<EngineerDashboardScreen> {
           icon: const Icon(Icons.check_circle),
           label: const Text('Finish'),
         ),
+        escalateBtn,
       ];
     }
     if (status == 'on_hold') {
@@ -258,6 +266,7 @@ class _EngineerDashboardScreenState extends State<EngineerDashboardScreen> {
           icon: const Icon(Icons.play_arrow),
           label: const Text('Resume Work'),
         ),
+        escalateBtn,
       ];
     }
     return [
@@ -271,7 +280,88 @@ class _EngineerDashboardScreenState extends State<EngineerDashboardScreen> {
         icon: const Icon(Icons.check_circle),
         label: const Text('Finish'),
       ),
+      escalateBtn,
     ];
+  }
+
+  Future<void> _escalate(Map<String, dynamic> req) async {
+    final reason = TextEditingController();
+    final notes = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Escalate to RMA'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Ticket ${req['ticketId'] ?? ''} will be put on hold and escalated to workshop/RMA.',
+                style: const TextStyle(color: Colors.white70),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: reason,
+                minLines: 2,
+                maxLines: 4,
+                decoration: const InputDecoration(
+                  labelText: 'Escalation Reason *',
+                  hintText: 'Why must this go to workshop/RMA?',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: notes,
+                minLines: 2,
+                maxLines: 4,
+                decoration: const InputDecoration(labelText: 'Notes (optional)'),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Escalate'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    if (reason.text.trim().isEmpty) {
+      if (mounted) {
+        showSnack(context, 'Escalation reason is required.', error: true);
+      }
+      return;
+    }
+    try {
+      final result = await widget.api.request(
+        'POST',
+        '/api/on-site/requests/${recordId(req)}/escalate',
+        body: {
+          'reason': reason.text.trim(),
+          'notes': notes.text.trim(),
+        },
+      );
+      final code = result.data is Map
+          ? '${(result.data as Map)['escalationCode'] ?? ''}'
+          : '';
+      if (mounted) {
+        showSnack(
+          context,
+          code.isEmpty
+              ? 'Job escalated to RMA.'
+              : 'Escalated to RMA: $code',
+        );
+      }
+      await fetchRequests();
+    } catch (e) {
+      if (mounted) showSnack(context, e.toString(), error: true);
+    }
   }
 
   Future<void> _updateStatus(Map<String, dynamic> req, String status) async {

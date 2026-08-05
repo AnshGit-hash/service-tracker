@@ -111,6 +111,11 @@ class _MasterAdminDashboardScreenState extends State<MasterAdminDashboardScreen>
                 : const Icon(Icons.refresh),
           ),
           IconButton(
+            tooltip: 'Reset Any User Password',
+            onPressed: _resetPasswordDialog,
+            icon: const Icon(Icons.lock_reset),
+          ),
+          IconButton(
             tooltip: 'Settings',
             onPressed: () => _profileDialog(context),
             icon: const Icon(Icons.settings),
@@ -781,6 +786,13 @@ class _MasterAdminDashboardScreenState extends State<MasterAdminDashboardScreen>
           ),
         ],
       ),
+    );
+  }
+
+  Future<void> _resetPasswordDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _ResetUserPasswordDialog(api: widget.api),
     );
   }
 }
@@ -1467,13 +1479,18 @@ class _TransactionHistoryDialogState extends State<_TransactionHistoryDialog> {
                           ),
                         ),
                         if (txn['receiptUrl'] != null)
-                          Text(
-                            '${txn['receiptUrl']}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 10,
-                              color: Colors.blueAccent,
+                          InkWell(
+                            onTap: () => openExternalUrl(
+                              context,
+                              '${txn['receiptUrl']}',
+                            ),
+                            child: const Text(
+                              'Open receipt',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: Colors.blueAccent,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ),
                       ],
@@ -1487,6 +1504,212 @@ class _TransactionHistoryDialogState extends State<_TransactionHistoryDialog> {
           onPressed: () => Navigator.pop(context),
           child: const Text('Close'),
         ),
+      ],
+    );
+  }
+}
+
+class _ResetUserPasswordDialog extends StatefulWidget {
+  const _ResetUserPasswordDialog({required this.api});
+
+  final ApiClient api;
+
+  @override
+  State<_ResetUserPasswordDialog> createState() =>
+      _ResetUserPasswordDialogState();
+}
+
+class _ResetUserPasswordDialogState extends State<_ResetUserPasswordDialog> {
+  final query = TextEditingController();
+  final password = TextEditingController();
+  final confirmPassword = TextEditingController();
+  List<Map<String, dynamic>> results = [];
+  Map<String, dynamic>? selected;
+  bool searching = false;
+  bool saving = false;
+
+  @override
+  void dispose() {
+    query.dispose();
+    password.dispose();
+    confirmPassword.dispose();
+    super.dispose();
+  }
+
+  Future<void> _search() async {
+    final q = query.text.trim();
+    if (q.isEmpty) return;
+    setState(() {
+      searching = true;
+      selected = null;
+    });
+    try {
+      final result = await widget.api.request(
+        'GET',
+        '/api/master-admin/users?q=${Uri.encodeComponent(q)}',
+      );
+      results = normalizeItems(result.data);
+      if (mounted && results.isEmpty) {
+        showSnack(context, 'No users found.');
+      }
+    } catch (e) {
+      if (mounted) showSnack(context, e.toString(), error: true);
+    } finally {
+      if (mounted) setState(() => searching = false);
+    }
+  }
+
+  Future<void> _reset() async {
+    if (selected == null) return;
+    if (password.text.trim().length < 6) {
+      showSnack(context, 'Password must be at least 6 characters.', error: true);
+      return;
+    }
+    if (password.text != confirmPassword.text) {
+      showSnack(context, 'Passwords do not match.', error: true);
+      return;
+    }
+    setState(() => saving = true);
+    try {
+      final id = recordId(selected!);
+      await widget.api.request(
+        'PUT',
+        '/api/master-admin/users/$id/password',
+        body: {'password': password.text.trim()},
+      );
+      if (mounted) {
+        showSnack(
+          context,
+          '${selected!['name'] ?? 'User'}\'s password updated.',
+        );
+        setState(() {
+          selected = null;
+          password.clear();
+          confirmPassword.clear();
+        });
+      }
+    } catch (e) {
+      if (mounted) showSnack(context, e.toString(), error: true);
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Reset Any User Password'),
+      content: SizedBox(
+        width: 520,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Search by name, email, phone, or role.',
+                style: TextStyle(color: Colors.white60),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: query,
+                      decoration: const InputDecoration(
+                        labelText: 'Search users',
+                        prefixIcon: Icon(Icons.search),
+                      ),
+                      onSubmitted: (_) => _search(),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: searching ? null : _search,
+                    child: searching
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.search),
+                  ),
+                ],
+              ),
+              if (results.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 220),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: results.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 6),
+                    itemBuilder: (context, i) {
+                      final user = results[i];
+                      final selectedId = selected == null
+                          ? null
+                          : recordId(selected!);
+                      final isSelected = selectedId == recordId(user);
+                      return ListTile(
+                        selected: isSelected,
+                        selectedTileColor: red.withValues(alpha: .2),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          side: BorderSide(
+                            color: isSelected ? red : border,
+                          ),
+                        ),
+                        title: Text('${user['name'] ?? 'User'}'),
+                        subtitle: Text(
+                          [
+                            '${user['email'] ?? ''}',
+                            '${user['phone'] ?? ''}',
+                            '${user['role'] ?? ''}',
+                            if ('${user['firmName'] ?? ''}'.isNotEmpty)
+                              '${user['firmName']}',
+                          ].where((part) => part.trim().isNotEmpty).join(' · '),
+                        ),
+                        onTap: () => setState(() => selected = user),
+                      );
+                    },
+                  ),
+                ),
+              ],
+              if (selected != null) ...[
+                const SizedBox(height: 16),
+                Text(
+                  'New password for ${selected!['name'] ?? 'user'}',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: password,
+                  obscureText: true,
+                  decoration: const InputDecoration(labelText: 'New Password'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: confirmPassword,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Confirm Password',
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Close'),
+        ),
+        if (selected != null)
+          FilledButton(
+            onPressed: saving ? null : _reset,
+            child: Text(saving ? 'Updating...' : 'Update Password'),
+          ),
       ],
     );
   }

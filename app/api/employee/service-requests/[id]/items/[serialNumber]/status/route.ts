@@ -69,3 +69,4 @@ const putHandler = async (request: NextRequest, token: DecodedToken, context: { 
 };
 
 export const PUT = withAuth(putHandler, ['firmAdmin', 'employee']);
+export const PATCH = PUT;

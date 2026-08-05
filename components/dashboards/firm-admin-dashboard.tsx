@@ -43,22 +43,22 @@ import {
 import { CreateContactModal } from "@/components/modals/create-contact-modal"
 import { EditContactModal } from "@/components/modals/edit-contact-modal"
 import { TallyBillingView } from "@/components/tally-billing-view"
+import { CollectionsReportView } from "@/components/collections-report-view"
 import { ServiceRequest, ServiceStatus, FirmDetails } from "@/lib/types"
 import { Notification } from "@/lib/models/notification.model"
 
-// --- NEW IMPORTS FOR ON-SITE ---
 import { CreateEngineerModal } from "@/components/modals/create-engineer-modal"
 import { EditEngineerModal } from "@/components/modals/edit-engineer-modal"
 import { CreateOnSiteRequestModal } from "@/components/modals/create-on-site-request-modal"
 import { AssignEngineerModal } from "@/components/modals/assign-engineer-modal"
-import { OnSiteDetailsModal } from "@/components/modals/on-site-details-modal"
+import { OnSiteDetailsModal, onSiteStatusColors } from "@/components/modals/on-site-details-modal"
 import { EngineerStatusModal } from "@/components/modals/engineer-status-modal"
-import { CloseOnSiteRequestModal } from "@/components/modals/cloase-on-site-request-modal"
+import { CloseOnSiteRequestModal } from "@/components/modals/close-on-site-request-modal"
 import { EditOnSiteRequestModal } from "@/components/modals/edit-on-site-request-modal"
 
 // Interfaces
 interface Employee { id: string; name: string; email: string; phone: string; role: string; status: "active" | "inactive"; createdAt: string; }
-interface Engineer { _id: string; name: string; email: string; phone: string; role: 'engineer'; status: "active" | "inactive"; address: string; area?: string; pincode?: string; } // NEW
+interface Engineer { _id: string; name: string; email: string; phone: string; role: 'engineer'; status: "active" | "inactive"; address: string; area?: string; pincode?: string; }
 interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
 interface Contact { _id: string; name: string; phone: string; email: string; address: string; type: 'customer' | 'dealer'; }
@@ -161,8 +161,8 @@ export function FirmAdminDashboard() {
 
   const [firmDetails, setFirmDetails] = useState<FirmDetails | null>(null);
   const [employees, setEmployees] = useState<Employee[]>([]);
-  const [engineers, setEngineers] = useState<Engineer[]>([]); // NEW
-  const [onSiteRequests, setOnSiteRequests] = useState<any[]>([]); // NEW
+  const [engineers, setEngineers] = useState<Engineer[]>([]);
+  const [onSiteRequests, setOnSiteRequests] = useState<any[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [contacts, setContacts] = useState<Contact[]>([]);
@@ -181,12 +181,12 @@ export function FirmAdminDashboard() {
   const [onSiteStatusFilter, setOnSiteStatusFilter] = useState<string>("all");
 
   const [showCreateEmployee, setShowCreateEmployee] = useState(false);
-  const [showCreateEngineer, setShowCreateEngineer] = useState(false); // NEW
+  const [showCreateEngineer, setShowCreateEngineer] = useState(false);
   const [showCreateProduct, setShowCreateProduct] = useState(false);
   const [showCreateCompany, setShowCreateCompany] = useState(false);
   const [showCreateContact, setShowCreateContact] = useState(false);
   const [showCreateRequest, setShowCreateRequest] = useState(false);
-  const [showCreateOnSiteRequest, setShowCreateOnSiteRequest] = useState(false); // NEW
+  const [showCreateOnSiteRequest, setShowCreateOnSiteRequest] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
   const [editingEngineer, setEditingEngineer] = useState<Engineer | null>(null);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -196,7 +196,7 @@ export function FirmAdminDashboard() {
   const [viewingService, setViewingService] = useState<ServiceRequest | null>(null);
   const [requestToDelete, setRequestToDelete] = useState<ServiceRequest | null>(null);
   const [printSelectionRequest, setPrintSelectionRequest] = useState<ServiceRequest | null>(null);
-  const [assigningRequest, setAssigningRequest] = useState<any | null>(null); // NEW
+  const [assigningRequest, setAssigningRequest] = useState<any | null>(null);
   const [viewingOnSiteRequest, setViewingOnSiteRequest] = useState<any | null>(null);
   const [editingOnSiteRequest, setEditingOnSiteRequest] = useState<any | null>(null);
   const [closingOnSiteRequest, setClosingOnSiteRequest] = useState<any | null>(null);
@@ -211,8 +211,8 @@ export function FirmAdminDashboard() {
   useEffect(() => {
     if (user?.firmId) {
       fetchEmployees();
-      fetchEngineers(); // NEW
-      fetchOnSiteRequests(); // NEW
+      fetchEngineers();
+      fetchOnSiteRequests();
       fetchProducts();
       fetchCompanies();
       fetchContacts();
@@ -297,8 +297,8 @@ export function FirmAdminDashboard() {
   }, [onSiteRequests, onSiteSearchTerm, onSiteStatusFilter]);
 
   const fetchEmployees = async () => { try { const res = await fetch(`/api/firm-admin/employees`); if (res.ok) setEmployees(await res.json()) } catch (e) { console.error(e) } };
-  const fetchEngineers = async () => { try { const res = await fetch(`/api/firm-admin/engineers`); if (res.ok) setEngineers(await res.json()) } catch (e) { console.error(e) } }; // NEW
-  const fetchOnSiteRequests = async () => { try { const res = await fetch(`/api/on-site/requests`); if (res.ok) setOnSiteRequests(await res.json()) } catch (e) { console.error(e) } }; // NEW
+  const fetchEngineers = async () => { try { const res = await fetch(`/api/firm-admin/engineers`); if (res.ok) setEngineers(await res.json()) } catch (e) { console.error(e) } };
+  const fetchOnSiteRequests = async () => { try { const res = await fetch(`/api/on-site/requests`); if (res.ok) setOnSiteRequests(await res.json()) } catch (e) { console.error(e) } };
   const fetchProducts = async () => { try { const res = await fetch(`/api/firm-admin/products`); if (res.ok) setProducts(await res.json()) } catch (e) { console.error(e) } };
   const fetchCompanies = async () => { try { const res = await fetch(`/api/firm-admin/companies`); if (res.ok) setCompanies(await res.json()) } catch (e) { console.error(e) } };
   const fetchContacts = async () => { try { const res = await fetch(`/api/firm-admin/contacts`); if (res.ok) setContacts(await res.json()) } catch (e) { console.error(e) } };
@@ -490,10 +490,11 @@ export function FirmAdminDashboard() {
         <Tabs defaultValue="requests" className="space-y-6">
           <TabsList className="bg-gray-800 border-gray-700 overflow-x-auto flex-wrap h-auto">
             <TabsTrigger value="requests" className="data-[state=active]:bg-red-600">Service Requests</TabsTrigger>
-            <TabsTrigger value="on-site" className="data-[state=active]:bg-red-600">On-Site Service</TabsTrigger> {/* NEW TAB */}
+            <TabsTrigger value="on-site" className="data-[state=active]:bg-red-600">On-Site Service</TabsTrigger>
             <TabsTrigger value="stock" className="data-[state=active]:bg-red-600">Stock</TabsTrigger>
             <TabsTrigger value="transport-challans" className="data-[state=active]:bg-red-600">Transport Challans</TabsTrigger>
             <TabsTrigger value="billing" className="data-[state=active]:bg-red-600">Billing & History</TabsTrigger>
+            <TabsTrigger value="collections" className="data-[state=active]:bg-red-600">Collections</TabsTrigger>
             <TabsTrigger value="employees" className="data-[state=active]:bg-red-600">Employees</TabsTrigger>
             <TabsTrigger value="contacts" className="data-[state=active]:bg-red-600">Contacts</TabsTrigger>
             <TabsTrigger value="products" className="data-[state=active]:bg-red-600">Products</TabsTrigger>
@@ -559,7 +560,6 @@ export function FirmAdminDashboard() {
             </Card>
           </TabsContent>
 
-          {/* --- NEW ON-SITE TAB CONTENT --- */}
           <TabsContent value="on-site" className="space-y-6">
               <Tabs defaultValue="active-tasks" className="w-full">
                   <TabsList className="bg-gray-700">
@@ -628,7 +628,7 @@ export function FirmAdminDashboard() {
                                               </div>
                                           ) : <span className="text-yellow-500">Pending</span>}
                                       </TableCell>
-                                      <TableCell><Badge className="bg-gray-600">{req.status.replace(/_/g, ' ')}</Badge></TableCell>
+                                      <TableCell><Badge className={`${onSiteStatusColors[req.status] || "bg-gray-600"} text-white`}>{onSiteStatusLabels[req.status as OnSiteStatusKey] || req.status.replace(/_/g, ' ')}</Badge></TableCell>
                                       <TableCell className="text-right">
                                           <div className="flex justify-end gap-2">
                                               <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-700" onClick={() => setViewingOnSiteRequest(req)}>
@@ -752,6 +752,20 @@ export function FirmAdminDashboard() {
                     {transactions.length === 0 && <TableRow><TableCell colSpan={6} className="text-center text-gray-500 py-4">No payment history found.</TableCell></TableRow>}
                   </TableBody>
                 </Table>
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="collections" className="space-y-6">
+            <Card className="bg-gray-800 border-gray-700">
+              <CardHeader>
+                <CardTitle className="text-white">Service Charge Collections</CardTitle>
+                <CardDescription className="text-gray-400">
+                  Payments collected from customers for service and courier charges.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <CollectionsReportView />
               </CardContent>
             </Card>
           </TabsContent>
@@ -922,7 +936,6 @@ export function FirmAdminDashboard() {
         />
       )}
 
-      {/* NEW MODALS FOR ON-SITE */}
       {showCreateEngineer && <CreateEngineerModal onClose={() => setShowCreateEngineer(false)} onSubmit={() => { setShowCreateEngineer(false); fetchEngineers(); }} />}
       {editingEngineer && <EditEngineerModal engineer={editingEngineer} onClose={() => setEditingEngineer(null)} onSubmit={() => { setEditingEngineer(null); fetchEngineers(); }} />}
       {showCreateOnSiteRequest && <CreateOnSiteRequestModal onClose={() => setShowCreateOnSiteRequest(false)} onSubmit={() => { setShowCreateOnSiteRequest(false); fetchOnSiteRequests(); }} />}

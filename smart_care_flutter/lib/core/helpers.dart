@@ -150,3 +150,31 @@ String roleLabel(String role) => labelize(
 
 String prettyJson(Object object) =>
     const JsonEncoder.withIndent('  ').convert(object);
+
+Future<void> openExternalUrl(BuildContext context, String? url) async {
+  final trimmed = url?.trim() ?? '';
+  if (trimmed.isEmpty) {
+    showSnack(context, 'No document URL available.', error: true);
+    return;
+  }
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null || !(uri.isScheme('http') || uri.isScheme('https'))) {
+    showSnack(context, 'Invalid document URL.', error: true);
+    return;
+  }
+  final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+  if (!launched && context.mounted) {
+    showSnack(context, 'Could not open document.', error: true);
+  }
+}
+
+Future<void> copyAndOpenUrl(BuildContext context, String? url) async {
+  final trimmed = url?.trim() ?? '';
+  if (trimmed.isEmpty) {
+    showSnack(context, 'No document URL available.', error: true);
+    return;
+  }
+  await Clipboard.setData(ClipboardData(text: trimmed));
+  if (!context.mounted) return;
+  await openExternalUrl(context, trimmed);
+}

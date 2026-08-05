@@ -28,8 +28,6 @@ export function AssignEngineerModal({ request, onClose, onSubmit }: AssignEngine
     useEffect(() => {
         const fetchEngineers = async () => {
             try {
-                // Assuming you have a standard GET route for engineers. 
-                // Adjust this endpoint if your firm's engineers API is different.
                 const res = await fetch("/api/firm-admin/engineers");
                 if (res.ok) {
                     const data = await res.json();
@@ -64,11 +62,24 @@ export function AssignEngineerModal({ request, onClose, onSubmit }: AssignEngine
                 })
             });
 
+            const data = await res.json().catch(() => ({}));
+
             if (res.ok) {
-                toast({ title: "Engineer Assigned", description: "The engineer and customer have been notified." });
+                if (data.customerNotified && data.engineerNotified) {
+                    toast({ title: "Engineer Assigned", description: "Customer and engineer notified on WhatsApp." });
+                } else if (data.notificationSent) {
+                    toast({
+                        title: "Engineer Assigned",
+                        description: data.notificationReason || "Assigned. Some WhatsApp notifications may not have been delivered.",
+                    });
+                } else {
+                    toast({
+                        title: "Engineer Assigned",
+                        description: data.notificationReason || "Assigned, but WhatsApp notifications were not sent.",
+                    });
+                }
                 onSubmit();
             } else {
-                const data = await res.json();
                 toast({ title: "Error", description: data.error || "Failed to assign engineer.", variant: "destructive" });
             }
         } catch (error) {
@@ -85,11 +96,11 @@ export function AssignEngineerModal({ request, onClose, onSubmit }: AssignEngine
                     <DialogTitle className="text-xl text-white">Assign Field Engineer</DialogTitle>
                     <DialogDescription>
                         <span className="text-gray-400">
-                            Assign an engineer to ticket <strong className="text-white">{request.ticketId}</strong>.
+                            Assign an engineer to ticket <strong className="text-white">{request.ticketId}</strong>. Customer and engineer will be notified when WhatsApp is enabled.
                         </span>
                     </DialogDescription>
                 </DialogHeader>
-                
+
                 <div className="grid gap-4 py-4">
                     <div className="grid gap-2">
                         <Label className="text-gray-300">Select Engineer</Label>

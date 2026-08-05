@@ -55,6 +55,25 @@ export interface PendingOtp {
 }
 // --- END NEW ---
 
+/** Customer payment collected against service / courier charges for an RMA */
+export type ServicePaymentMode =
+    | "cash"
+    | "upi"
+    | "card"
+    | "bank_transfer"
+    | "cheque"
+    | "other";
+
+export interface ServicePayment {
+    _id: ObjectId;
+    amount: number;
+    paymentMode: ServicePaymentMode;
+    paymentReference?: string;
+    notes?: string;
+    collectedAt: Date;
+    collectedByUserId: ObjectId;
+}
+
 // Represents the main service request document in the 'serviceRequests' collection
 export interface ServiceRequest {
     _id: ObjectId;
@@ -74,4 +93,6 @@ export interface ServiceRequest {
     statusUpdates: StatusUpdate[];
     serviceCenterStatusUpdates: StatusUpdate[]; // New field
     pendingOtp?: PendingOtp | null; // <-- ADDED THIS FIELD
+    /** Payments collected from the customer for this RMA */
+    payments?: ServicePayment[];
 }

@@ -616,7 +616,12 @@ class _TransportChallanDashboardPageState
               onSelected: (value) {
                 if (value == 'view') _details('Challan Details', challan);
                 if (value == 'sent') _markSent(challan);
-                if (value == 'pdf') _copyUrl('${challan['pdfUrl'] ?? ''}');
+                if (value == 'pdf') {
+                  openExternalUrl(context, '${challan['pdfUrl'] ?? ''}');
+                }
+                if (value == 'copy_pdf') {
+                  _copyUrl('${challan['pdfUrl'] ?? ''}');
+                }
                 if (value == 'regen') _regeneratePdf(challan);
                 if (value == 'edit') _editChallan(challan);
                 if (value == 'delete') _deleteChallan(challan);
@@ -624,9 +629,13 @@ class _TransportChallanDashboardPageState
               itemBuilder: (context) => [
                 const PopupMenuItem(value: 'view', child: Text('View Details')),
                 if (!locked) const PopupMenuItem(value: 'sent', child: Text('Mark Sent')),
-                if ('${challan['pdfUrl'] ?? ''}'.isNotEmpty)
-                  const PopupMenuItem(value: 'pdf', child: Text('Copy PDF Link'))
-                else
+                if ('${challan['pdfUrl'] ?? ''}'.isNotEmpty) ...[
+                  const PopupMenuItem(value: 'pdf', child: Text('Open PDF')),
+                  const PopupMenuItem(
+                    value: 'copy_pdf',
+                    child: Text('Copy PDF Link'),
+                  ),
+                ] else
                   const PopupMenuItem(value: 'regen', child: Text('Regenerate PDF')),
                 if (!locked) const PopupMenuItem(value: 'edit', child: Text('Edit')),
                 if (!locked) const PopupMenuItem(value: 'delete', child: Text('Delete')),

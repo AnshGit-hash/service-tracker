@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 part 'auth/login_screen.dart';
 part 'core/api_client.dart';
@@ -11,6 +13,7 @@ part 'core/helpers.dart';
 part 'dashboard/dashboard_screen.dart';
 part 'dashboard/employee_dashboard.dart';
 part 'dashboard/firm_admin_dashboard.dart';
+part 'dashboard/detail_dialogs.dart';
 part 'dashboard/stock_challan_pages.dart';
 part 'dashboard/engineer_dashboard.dart';
 part 'dashboard/customer_dashboard.dart';
@@ -26,6 +29,7 @@ part 'public/track_screen.dart';
 part 'shared/widgets.dart';
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
   runApp(const SmartCareApp());
 }
 
@@ -54,17 +58,30 @@ class _SmartCareAppState extends State<SmartCareApp> {
   }
 
   Future<void> _restore() async {
-    api.baseUrl = ApiClient.defaultBaseUrl();
-    setState(() => loading = false);
+    final stored = await SessionStore.load();
+    api.baseUrl = stored.baseUrl ?? ApiClient.defaultBaseUrl();
+    if (stored.token != null &&
+        stored.token!.isNotEmpty &&
+        stored.user != null) {
+      api.token = stored.token;
+      session = UserSession.fromJson(stored.user!);
+    }
+    if (mounted) setState(() => loading = false);
   }
 
   Future<void> _saveSession(String token, Map<String, dynamic> user) async {
     api.token = token;
+    await SessionStore.save(
+      token: token,
+      user: user,
+      baseUrl: api.baseUrl,
+    );
     setState(() => session = UserSession.fromJson(user));
   }
 
   Future<void> _logout() async {
     api.token = null;
+    await SessionStore.clear();
     setState(() => session = null);
   }
 

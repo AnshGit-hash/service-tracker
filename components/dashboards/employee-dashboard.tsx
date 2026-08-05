@@ -39,12 +39,11 @@ import { ServiceRequest, ServiceStatus, FirmDetails } from "@/lib/types"
 import { ProfileSettingsModal } from "@/components/modals/profile-settings-modal"
 import { TransportChallanView } from "@/components/transport-challan-view"
 
-// --- NEW IMPORTS FOR ON-SITE ---
 import { CreateOnSiteRequestModal } from "@/components/modals/create-on-site-request-modal"
 import { AssignEngineerModal } from "@/components/modals/assign-engineer-modal"
-import { OnSiteDetailsModal } from "@/components/modals/on-site-details-modal"
+import { OnSiteDetailsModal, onSiteStatusColors } from "@/components/modals/on-site-details-modal"
 import { EngineerStatusModal } from "@/components/modals/engineer-status-modal"
-import { CloseOnSiteRequestModal } from "@/components/modals/cloase-on-site-request-modal"
+import { CloseOnSiteRequestModal } from "@/components/modals/close-on-site-request-modal"
 import { EditOnSiteRequestModal } from "@/components/modals/edit-on-site-request-modal"
 
 interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
@@ -143,7 +142,7 @@ export function EmployeeDashboard() {
   const [companies, setCompanies] = useState<Company[]>([]);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [serviceRequests, setServiceRequests] = useState<ServiceRequest[]>([]);
-  const [onSiteRequests, setOnSiteRequests] = useState<any[]>([]); // NEW
+  const [onSiteRequests, setOnSiteRequests] = useState<any[]>([]);
   const [requestSearchTerm, setRequestSearchTerm] = useState("");
   const [onSiteSearchTerm, setOnSiteSearchTerm] = useState("");
   const [productSearchTerm, setProductSearchTerm] = useState("");
@@ -156,8 +155,8 @@ export function EmployeeDashboard() {
   const [showCreateCompany, setShowCreateCompany] = useState(false);
   const [showCreateContact, setShowCreateContact] = useState(false);
   const [showCreateRequest, setShowCreateRequest] = useState(false);
-  const [showCreateOnSiteRequest, setShowCreateOnSiteRequest] = useState(false); // NEW
-  const [assigningRequest, setAssigningRequest] = useState<any | null>(null); // NEW
+  const [showCreateOnSiteRequest, setShowCreateOnSiteRequest] = useState(false);
+  const [assigningRequest, setAssigningRequest] = useState<any | null>(null);
   const [viewingOnSiteRequest, setViewingOnSiteRequest] = useState<any | null>(null);
   const [editingOnSiteRequest, setEditingOnSiteRequest] = useState<any | null>(null);
   const [closingOnSiteRequest, setClosingOnSiteRequest] = useState<any | null>(null);
@@ -186,7 +185,7 @@ export function EmployeeDashboard() {
       fetchCompanies();
       fetchContacts();
       fetchServiceRequests();
-      fetchOnSiteRequests(); // NEW
+      fetchOnSiteRequests();
       fetchFirmDetails();
     }
   }, [user, refreshKey]);
@@ -298,7 +297,7 @@ export function EmployeeDashboard() {
       }
     } catch (e) { console.error(e) }
   };
-  const fetchOnSiteRequests = async () => { try { const res = await fetch(`/api/on-site/requests`); if (res.ok) setOnSiteRequests(await res.json()) } catch (e) { console.error(e) } }; // NEW
+  const fetchOnSiteRequests = async () => { try { const res = await fetch(`/api/on-site/requests`); if (res.ok) setOnSiteRequests(await res.json()) } catch (e) { console.error(e) } };
   const fetchFirmDetails = async () => {
     if (!user?.firmId) return;
     try {
@@ -429,7 +428,7 @@ export function EmployeeDashboard() {
         <Tabs defaultValue="requests" className="space-y-6">
           <TabsList className="bg-gray-800 border-gray-700">
             <TabsTrigger value="requests" className="data-[state=active]:bg-red-600">Service Requests</TabsTrigger>
-            <TabsTrigger value="on-site" className="data-[state=active]:bg-red-600">On-Site Service</TabsTrigger> {/* NEW TAB */}
+            <TabsTrigger value="on-site" className="data-[state=active]:bg-red-600">On-Site Service</TabsTrigger>
             <TabsTrigger value="contacts" className="data-[state=active]:bg-red-600">Contacts</TabsTrigger>
             <TabsTrigger value="products" className="data-[state=active]:bg-red-600">Products</TabsTrigger>
             <TabsTrigger value="companies" className="data-[state=active]:bg-red-600">Companies</TabsTrigger>
@@ -498,7 +497,6 @@ export function EmployeeDashboard() {
             </Card>
           </TabsContent>
 
-          {/* --- NEW ON-SITE TAB CONTENT --- */}
           <TabsContent value="on-site" className="space-y-4">
               <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                   <h3 className="text-lg font-medium text-white">Active On-Site Tasks</h3>
@@ -560,7 +558,7 @@ export function EmployeeDashboard() {
                                               </div>
                                           ) : <span className="text-yellow-500">Pending</span>}
                                       </TableCell>
-                                      <TableCell><Badge className="bg-gray-600">{req.status.replace(/_/g, ' ')}</Badge></TableCell>
+                                      <TableCell><Badge className={`${onSiteStatusColors[req.status] || "bg-gray-600"} text-white`}>{onSiteStatusLabels[req.status as OnSiteStatusKey] || req.status.replace(/_/g, ' ')}</Badge></TableCell>
                                       <TableCell className="text-right">
                                           <div className="flex justify-end gap-2">
                                               <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-700" onClick={() => setViewingOnSiteRequest(req)}>
@@ -777,7 +775,6 @@ export function EmployeeDashboard() {
         />
       )}
 
-      {/* NEW ON-SITE MODALS */}
       {showCreateOnSiteRequest && <CreateOnSiteRequestModal onClose={() => setShowCreateOnSiteRequest(false)} onSubmit={() => { setShowCreateOnSiteRequest(false); fetchOnSiteRequests(); }} />}
       {assigningRequest && <AssignEngineerModal request={assigningRequest} onClose={() => setAssigningRequest(null)} onSubmit={() => { setAssigningRequest(null); fetchOnSiteRequests(); }} />}
       {viewingOnSiteRequest && <OnSiteDetailsModal request={viewingOnSiteRequest} onClose={() => setViewingOnSiteRequest(null)} />}

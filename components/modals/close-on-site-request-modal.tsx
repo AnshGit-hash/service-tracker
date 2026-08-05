@@ -18,10 +18,11 @@ interface CloseOnSiteRequestModalProps {
 
 export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBypass = false }: CloseOnSiteRequestModalProps) {
     const { toast } = useToast();
-    const [loading, setLoading] = useState(false);
-    const [otpSent, setOtpSent] = useState(false);
+    const [sendingOtp, setSendingOtp] = useState(false);
+    const [closing, setClosing] = useState(false);
     const [isEscalating, setIsEscalating] = useState(false);
-    
+    const [otpSent, setOtpSent] = useState(false);
+
     const [formData, setFormData] = useState({
         faultyParts: "",
         replacedParts: "",
@@ -34,6 +35,8 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBy
         escalationNotes: "",
     });
 
+    const busy = sendingOtp || closing || isEscalating;
+
     const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
         const target = e.target as HTMLInputElement;
         const value = target.type === "checkbox" ? target.checked : target.value;
@@ -41,20 +44,20 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBy
     };
 
     const handleSendOtp = async () => {
-        setLoading(true);
+        setSendingOtp(true);
         try {
             const res = await fetch(`/api/on-site/requests/${request._id}/otp`, { method: "POST" });
+            const data = await res.json().catch(() => ({}));
             if (res.ok) {
                 setOtpSent(true);
                 toast({ title: "OTP Sent", description: "OTP has been sent to the customer's WhatsApp." });
             } else {
-                const data = await res.json();
                 toast({ title: "Error", description: data.error || "Failed to send OTP", variant: "destructive" });
             }
         } catch (error) {
             toast({ title: "Error", description: "Network error", variant: "destructive" });
         } finally {
-            setLoading(false);
+            setSendingOtp(false);
         }
     };
 
@@ -64,7 +67,7 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBy
             return;
         }
 
-        setLoading(true);
+        setClosing(true);
         try {
             const res = await fetch(`/api/on-site/requests/${request._id}/close`, {
                 method: "POST",
@@ -76,17 +79,31 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBy
                 })
             });
 
+            const data = await res.json().catch(() => ({}));
+
             if (res.ok) {
-                toast({ title: "Job Closed Successfully", description: "The Field Service Report has been generated." });
+                if (data.notificationSent) {
+                    toast({
+                        title: "Job Closed Successfully",
+                        description: "Field Service Report generated and customer notified on WhatsApp.",
+                    });
+                } else {
+                    toast({
+                        title: "Job Closed Successfully",
+                        description: data.notificationReason
+                            || (data.fsrUrl
+                                ? "FSR generated, but WhatsApp notification was not sent."
+                                : "Job closed, but FSR/WhatsApp notification may be incomplete."),
+                    });
+                }
                 onSubmit();
             } else {
-                const data = await res.json();
                 toast({ title: "Closure Failed", description: data.error || "Failed to close job.", variant: "destructive" });
             }
         } catch (error) {
             toast({ title: "Error", description: "Network error", variant: "destructive" });
         } finally {
-            setLoading(false);
+            setClosing(false);
         }
     };
 
@@ -107,15 +124,17 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBy
                 })
             });
 
+            const data = await res.json().catch(() => ({}));
+
             if (res.ok) {
-                const data = await res.json();
                 toast({
                     title: "Escalated to RMA",
-                    description: `Escalation created with code ${data.escalationCode}.`,
+                    description: data.notificationSent
+                        ? `Escalation created with code ${data.escalationCode}. Customer notified.`
+                        : `Escalation created with code ${data.escalationCode}.${data.notificationReason ? ` ${data.notificationReason}` : " WhatsApp was not sent."}`,
                 });
                 onSubmit();
             } else {
-                const data = await res.json();
                 toast({ title: "Escalation Failed", description: data.error || "Failed to escalate request.", variant: "destructive" });
             }
         } catch (error) {
@@ -127,21 +146,23 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBy
 
     return (
         <Dialog open={true} onOpenChange={onClose}>
-            <DialogContent className="sm:max-w-[560px] bg-gray-900 text-white border-gray-800 shadow-2xl">
+            <DialogContent className="sm:max-w-[560px] max-h-[90vh] overflow-y-auto bg-gray-900 text-white border-gray-800 shadow-2xl">
                 <DialogHeader>
                     <DialogTitle className="text-xl text-white">Complete Service Job</DialogTitle>
                     <DialogDescription className="text-gray-400">
-                        Fill in the service details. You must verify closure via OTP with the customer.
+                        Fill in the service details for ticket <strong className="text-white">{request.ticketId}</strong>.
+                        Verify closure via OTP with the customer.
                         {allowOtpBypass ? " Firm admins may also close directly when OTP is not possible." : ""}
                     </DialogDescription>
                 </DialogHeader>
-                
+
                 <div className="grid gap-4 py-4">
+                    <div className="text-sm font-medium text-gray-200">Service Details</div>
                     <div className="grid gap-2">
                         <Label htmlFor="faultyParts" className="text-gray-300">Faulty Parts (Optional)</Label>
                         <Textarea id="faultyParts" name="faultyParts" value={formData.faultyParts} onChange={handleChange} className="bg-gray-800 border-gray-700 text-white h-16" placeholder="List any faulty parts found..." />
                     </div>
-                    
+
                     <div className="grid gap-2">
                         <Label htmlFor="replacedParts" className="text-gray-300">Replaced Parts (Optional)</Label>
                         <Textarea id="replacedParts" name="replacedParts" value={formData.replacedParts} onChange={handleChange} className="bg-gray-800 border-gray-700 text-white h-16" placeholder="List any parts replaced..." />
@@ -173,10 +194,11 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBy
                         </div>
                     )}
 
-                    <div className="pt-2 border-t border-gray-800">
+                    <div className="pt-2 border-t border-gray-800 space-y-3">
+                        <div className="text-sm font-medium text-gray-200">Customer OTP Closure</div>
                         {!otpSent ? (
-                            <Button onClick={handleSendOtp} disabled={loading} className="w-full bg-blue-600 hover:bg-blue-700">
-                                {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                            <Button onClick={handleSendOtp} disabled={busy} className="w-full bg-blue-600 hover:bg-blue-700">
+                                {sendingOtp && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                                 <KeyRound className="mr-2 h-4 w-4" /> Generate Customer OTP
                             </Button>
                         ) : (
@@ -185,27 +207,31 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBy
                                     <Label htmlFor="otp" className="text-green-400">Enter 6-Digit OTP from Customer</Label>
                                     <Input id="otp" name="otp" type="text" maxLength={6} value={formData.otp} onChange={handleChange} className="bg-gray-800 border-green-800 text-white text-center tracking-[0.5em] font-mono text-lg" placeholder="------" />
                                 </div>
-                                <Button onClick={() => handleCloseJob(false)} disabled={loading} className="w-full bg-green-600 hover:bg-green-700">
-                                    {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                                <Button onClick={() => handleCloseJob(false)} disabled={busy} className="w-full bg-green-600 hover:bg-green-700">
+                                    {closing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                                     <CheckCircle className="mr-2 h-4 w-4" /> Verify & Close Job
+                                </Button>
+                                <Button onClick={handleSendOtp} disabled={busy} variant="outline" className="w-full border-gray-700 bg-transparent text-white hover:bg-gray-800">
+                                    {sendingOtp && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                                    Resend OTP
                                 </Button>
                             </div>
                         )}
                         {allowOtpBypass && (
                             <Button
                                 onClick={() => handleCloseJob(true)}
-                                disabled={loading}
+                                disabled={busy}
                                 variant="outline"
-                                className="mt-3 w-full border-emerald-700 bg-emerald-950/40 text-emerald-300 hover:bg-emerald-900/60"
+                                className="w-full border-emerald-700 bg-emerald-950/40 text-emerald-300 hover:bg-emerald-900/60"
                             >
-                                {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                                {closing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                                 Close Directly Without OTP
                             </Button>
                         )}
                     </div>
 
                     <div className="pt-4 border-t border-gray-800 space-y-3">
-                        <Label htmlFor="escalationReason" className="text-orange-400">Escalate To RMA</Label>
+                        <div className="text-sm font-medium text-orange-400">Or Escalate To RMA</div>
                         <Textarea
                             id="escalationReason"
                             name="escalationReason"
@@ -222,12 +248,18 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBy
                             className="bg-gray-800 border-gray-700 text-white h-16"
                             placeholder="Optional escalation notes..."
                         />
-                        <Button onClick={handleEscalate} disabled={isEscalating || loading} variant="outline" className="w-full border-orange-700 text-orange-400 bg-transparent hover:bg-orange-900/20">
+                        <Button onClick={handleEscalate} disabled={busy} variant="outline" className="w-full border-orange-700 text-orange-400 bg-transparent hover:bg-orange-900/20">
                             {isEscalating && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                             Escalate To RMA
                         </Button>
                     </div>
                 </div>
+
+                <DialogFooter>
+                    <Button type="button" variant="outline" onClick={onClose} disabled={busy} className="border-gray-700 bg-transparent text-white hover:bg-gray-800">
+                        Cancel
+                    </Button>
+                </DialogFooter>
             </DialogContent>
         </Dialog>
     );

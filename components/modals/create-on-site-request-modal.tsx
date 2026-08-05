@@ -14,10 +14,20 @@ interface CreateOnSiteRequestModalProps {
     onSubmit: () => void;
 }
 
+function isValidPhone(phone: string) {
+    const digits = phone.replace(/\D/g, "");
+    const local = digits.startsWith("91") && digits.length === 12
+        ? digits.slice(2)
+        : digits.startsWith("0")
+            ? digits.slice(1)
+            : digits;
+    return local.length === 10;
+}
+
 export function CreateOnSiteRequestModal({ onClose, onSubmit }: CreateOnSiteRequestModalProps) {
     const { toast } = useToast();
     const [loading, setLoading] = useState(false);
-    
+
     const [formData, setFormData] = useState({
         customerName: "",
         customerPhone: "",
@@ -38,9 +48,19 @@ export function CreateOnSiteRequestModal({ onClose, onSubmit }: CreateOnSiteRequ
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        
+
         if (!formData.customerName || !formData.customerPhone || !formData.customerAddress || !formData.productName || !formData.problemDescription) {
             toast({ title: "Validation Error", description: "Please fill in all required fields.", variant: "destructive" });
+            return;
+        }
+
+        if (!isValidPhone(formData.customerPhone)) {
+            toast({ title: "Validation Error", description: "Please enter a valid 10-digit customer phone number.", variant: "destructive" });
+            return;
+        }
+
+        if (formData.alternatePhone && !isValidPhone(formData.alternatePhone)) {
+            toast({ title: "Validation Error", description: "Please enter a valid 10-digit alternate phone number.", variant: "destructive" });
             return;
         }
 
@@ -72,11 +92,24 @@ export function CreateOnSiteRequestModal({ onClose, onSubmit }: CreateOnSiteRequ
                 body: JSON.stringify(payload)
             });
 
+            const data = await res.json().catch(() => ({}));
+
             if (res.ok) {
-                toast({ title: "Request Created", description: "On-site request logged and customer notified." });
+                if (data.notificationSent) {
+                    toast({
+                        title: "Request Created",
+                        description: `Ticket ${data.ticketId} logged and customer notified on WhatsApp.`,
+                    });
+                } else {
+                    toast({
+                        title: "Request Created",
+                        description: data.notificationReason
+                            ? `Ticket ${data.ticketId} saved. ${data.notificationReason}`
+                            : `Ticket ${data.ticketId} saved, but WhatsApp notification was not sent.`,
+                    });
+                }
                 onSubmit();
             } else {
-                const data = await res.json();
                 toast({ title: "Error", description: data.error || "Failed to create request.", variant: "destructive" });
             }
         } catch (error) {
@@ -92,11 +125,12 @@ export function CreateOnSiteRequestModal({ onClose, onSubmit }: CreateOnSiteRequ
                 <DialogHeader>
                     <DialogTitle className="text-xl text-white">Create On-Site Request</DialogTitle>
                     <DialogDescription className="text-gray-400">
-                        Log a new field service visit. The customer will receive a WhatsApp confirmation.
+                        Log a new field service visit. The customer will receive a WhatsApp confirmation when messaging is enabled.
                     </DialogDescription>
                 </DialogHeader>
-                
+
                 <form onSubmit={handleSubmit} className="grid gap-4 py-4">
+                    <div className="text-sm font-medium text-gray-200">Customer</div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div className="grid gap-2">
                             <Label htmlFor="customerName" className="text-gray-300">Customer Name <span className="text-red-500">*</span></Label>
@@ -115,13 +149,14 @@ export function CreateOnSiteRequestModal({ onClose, onSubmit }: CreateOnSiteRequ
                             <Input id="customerPincode" name="customerPincode" value={formData.customerPincode} onChange={handleChange} placeholder="e.g. 226010" className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500" />
                         </div>
                     </div>
-                    
+
                     <div className="grid gap-2">
                         <Label htmlFor="customerAddress" className="text-gray-300">Site Address <span className="text-red-500">*</span></Label>
                         <Textarea id="customerAddress" name="customerAddress" value={formData.customerAddress} onChange={handleChange} placeholder="Complete physical address..." className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500 min-h-[88px]" required />
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4 border-t pt-4 mt-2 border-gray-800">
+                        <div className="md:col-span-2 text-sm font-medium text-gray-200">Product / Issue</div>
                         <div className="grid gap-2">
                             <Label htmlFor="productName" className="text-gray-300">Product/System <span className="text-red-500">*</span></Label>
                             <Input id="productName" name="productName" value={formData.productName} onChange={handleChange} placeholder="e.g. 8-Ch NVR System" className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500" required />
@@ -142,6 +177,7 @@ export function CreateOnSiteRequestModal({ onClose, onSubmit }: CreateOnSiteRequ
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4 border-t pt-4 mt-2 border-gray-800">
+                        <div className="md:col-span-2 text-sm font-medium text-gray-200">Billing (Optional)</div>
                         <div className="grid gap-2">
                             <Label htmlFor="billerName" className="text-gray-300">Biller Name</Label>
                             <Input id="billerName" name="billerName" value={formData.billerName} onChange={handleChange} placeholder="Billing party or operator" className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500" />

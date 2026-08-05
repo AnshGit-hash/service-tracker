@@ -17,7 +17,10 @@ import {
 } from "@/components/ui/input-otp"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import { ServiceRequest, ServiceStatus, ServicedItem, StatusUpdate, FirmDetails } from "@/lib/types"
+import { getCollectibleBreakdown } from "@/lib/utils/service-charges"
 
 const OTP_TERMINAL_STATUSES: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
 
@@ -90,6 +93,15 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
   const [isVerifyingOtp, setIsVerifyingOtp] = useState(false);
   const [otpError, setOtpError] = useState<string | null>(null);
   const [isResending, setIsResending] = useState(false);
+  const [paymentAmount, setPaymentAmount] = useState("");
+  const [paymentMode, setPaymentMode] = useState("cash");
+  const [paymentReference, setPaymentReference] = useState("");
+  const [recordingPayment, setRecordingPayment] = useState(false);
+
+  const collectible = useMemo(
+    () => (service as any).collectible || getCollectibleBreakdown(service),
+    [service]
+  );
 
   const currentStatusInfo = statusOptions.find((s) => s.value === service.status);
   const companyId = service.servicedProducts?.[0]?.companyId || null;
@@ -117,6 +129,36 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
         details
       }]);
       setShowDetailsModal(null);
+    }
+  };
+
+  const handleRecordPayment = async () => {
+    const amount = Number(paymentAmount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      toast({ title: "Invalid amount", description: "Enter a payment amount greater than zero.", variant: "destructive" });
+      return;
+    }
+    setRecordingPayment(true);
+    try {
+      const res = await fetch(`/api/employee/service-requests/${service.id}/payment`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          amount,
+          paymentMode,
+          paymentReference: paymentReference.trim() || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to record payment");
+      toast({ title: "Payment recorded", description: `₹${amount.toFixed(2)} collected via ${paymentMode}.` });
+      setPaymentAmount("");
+      setPaymentReference("");
+      onStatusUpdate();
+    } catch (e: any) {
+      toast({ title: "Error", description: e.message, variant: "destructive" });
+    } finally {
+      setRecordingPayment(false);
     }
   };
 
@@ -274,6 +316,73 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                   </Badge>
                 </div>
               </div>
+            </div>
+
+            <div className="bg-amber-950/40 border border-amber-700/50 rounded-lg p-4 space-y-3">
+              <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2">
+                <h3 className="text-lg font-semibold text-amber-100">Amount to Collect from Customer</h3>
+                <Badge className={`${collectible.balanceDue > 0 ? "bg-amber-600" : "bg-green-600"} text-white text-base px-3 py-1`}>
+                  Balance: ₹{Number(collectible.balanceDue || 0).toFixed(2)}
+                </Badge>
+              </div>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+                <div><p className="text-amber-200/70">Service Charge</p><p className="text-white font-semibold">₹{Number(collectible.serviceCharge || 0).toFixed(2)}</p></div>
+                <div><p className="text-amber-200/70">Courier Charge</p><p className="text-white font-semibold">₹{Number(collectible.courierCharge || 0).toFixed(2)}</p></div>
+                <div><p className="text-amber-200/70">Total Due</p><p className="text-white font-semibold">₹{Number(collectible.amountDue || 0).toFixed(2)}</p></div>
+                <div><p className="text-amber-200/70">Collected</p><p className="text-green-400 font-semibold">₹{Number(collectible.amountCollected || 0).toFixed(2)}</p></div>
+              </div>
+              {(collectible.docketOutbound?.length > 0 || collectible.returnDetails?.length > 0) && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-amber-100/80">
+                  {collectible.docketOutbound?.filter((d: any) => d.docketNumber || d.courierName).map((d: any, i: number) => (
+                    <p key={`out-${i}`}>Outbound {d.serial ? `(${d.serial})` : ""}: {d.courierName || "-"} / Docket {d.docketNumber || "-"}</p>
+                  ))}
+                  {collectible.returnDetails?.map((d: any, i: number) => (
+                    <p key={`in-${i}`}>
+                      Return {d.serial ? `(${d.serial})` : ""}: courier ₹{Number(d.inboundCourierCharge || 0).toFixed(2)}
+                      {d.serviceChargeOnReturn ? ` + service ₹${Number(d.serviceChargeOnReturn).toFixed(2)}` : ""}
+                      {d.inboundDocketNumber ? ` / Docket ${d.inboundDocketNumber}` : ""}
+                    </p>
+                  ))}
+                </div>
+              )}
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-2 pt-2 border-t border-amber-800/40">
+                <div className="space-y-1">
+                  <Label className="text-amber-100">Collect Amount</Label>
+                  <Input type="number" min="0" step="0.01" value={paymentAmount} onChange={(e) => setPaymentAmount(e.target.value)} className="bg-gray-800 border-gray-600 text-white" placeholder={String(collectible.balanceDue || 0)} />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-amber-100">Payment Mode</Label>
+                  <select value={paymentMode} onChange={(e) => setPaymentMode(e.target.value)} className="w-full h-10 rounded-md bg-gray-800 border border-gray-600 text-white px-3">
+                    <option value="cash">Cash</option>
+                    <option value="upi">UPI</option>
+                    <option value="card">Card</option>
+                    <option value="bank_transfer">Bank Transfer</option>
+                    <option value="cheque">Cheque</option>
+                    <option value="other">Other</option>
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-amber-100">Reference</Label>
+                  <Input value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} className="bg-gray-800 border-gray-600 text-white" placeholder="UPI / txn id" />
+                </div>
+                <div className="flex items-end">
+                  <Button onClick={handleRecordPayment} disabled={recordingPayment} className="w-full bg-green-600 hover:bg-green-700">
+                    {recordingPayment ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+                    Record Payment
+                  </Button>
+                </div>
+              </div>
+              {Array.isArray((service as any).payments) && (service as any).payments.length > 0 && (
+                <div className="space-y-1 text-xs text-gray-300">
+                  <p className="font-semibold text-white">Payment history</p>
+                  {(service as any).payments.map((p: any, i: number) => (
+                    <p key={i}>
+                      {new Date(p.collectedAt).toLocaleString()} — ₹{Number(p.amount).toFixed(2)} via {String(p.paymentMode || "").replace(/_/g, " ")}
+                      {p.paymentReference ? ` (${p.paymentReference})` : ""}
+                    </p>
+                  ))}
+                </div>
+              )}
             </div>
 
             {service.requesterInfo && (

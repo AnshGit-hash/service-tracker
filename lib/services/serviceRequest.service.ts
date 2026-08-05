@@ -1,11 +1,12 @@
 // lib/services/serviceRequest.service.ts
 import { connectToDatabase } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
-import { type ServiceRequest, type ServiceStatus, type StatusUpdate, type ServicedProduct, type ServicedItem, type PendingOtp } from "@/lib/models/serviceRequest.model";
+import { type ServiceRequest, type ServiceStatus, type StatusUpdate, type ServicedProduct, type ServicedItem, type PendingOtp, type ServicePayment } from "@/lib/models/serviceRequest.model";
 import { generateRmaSlip, generateDeliveryChallan, regeneratePdfsForRequest, deletePdfFromMinio } from "@/lib/pdf-utils";
 import { sendWhatsAppMessage } from "@/lib/whatsapp-utils";
 import { markReplacementStockAsUsed } from "./replacementStock.service";
 import { deletePreServiceRequest } from "./preServiceRequest.service";
+import { getCollectibleBreakdown, type PaymentMode } from "@/lib/utils/service-charges";
 
 const OTP_TERMINAL_STATUSES: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
 
@@ -293,6 +294,24 @@ export async function updateServiceRequestItemStatus(
 
     if (OTP_TERMINAL_STATUSES.includes(effectiveStatus) || OTP_TERMINAL_STATUSES.includes(newStatus)) {
         updateOperation.$set.pendingOtp = null;
+    }
+
+    // Auto-record payment if staff entered amount while closing
+    const collectedNow = Number(details.amountCollectedNow);
+    if (Number.isFinite(collectedNow) && collectedNow > 0) {
+        const payment: ServicePayment = {
+            _id: new ObjectId(),
+            amount: collectedNow,
+            paymentMode: (details.paymentMode || "cash") as any,
+            paymentReference: details.paymentReference || undefined,
+            notes: details.chargeNotes || details.handoverNotes || "Collected on close",
+            collectedAt: updateTime,
+            collectedByUserId: new ObjectId(userId),
+        };
+        updateOperation.$push = {
+            ...updateOperation.$push,
+            payments: payment,
+        };
     }
 
     const contactDetails = await db.collection('contacts').findOne({ _id: existingRequest.contactId });
@@ -856,7 +875,9 @@ const buildFullServiceRequestPipeline = (matchStage: Record<string, any>) => [
             updatedAt: '$doc.updatedAt',
             overallServiceCharge: { $ifNull: ['$doc.overallServiceCharge', 0] },
             rmaSlipUrl: '$doc.rmaSlipUrl',
-            finalChallanUrl: '$doc.finalChallanUrl'
+            finalChallanUrl: '$doc.finalChallanUrl',
+            payments: { $ifNull: ['$doc.payments', []] },
+            contactId: { $toString: '$doc.contactId' },
         }
     }
 ];
@@ -866,7 +887,7 @@ export async function getServiceRequestsByFirm(firmId: string) {
     const matchStage = { $match: { firmId: new ObjectId(firmId) } };
     const pipeline = buildFullServiceRequestPipeline(matchStage);
     const requests = await db.collection('serviceRequests').aggregate(pipeline).toArray();
-    return requests;
+    return requests.map((req) => attachCollectibleBreakdown(req));
 }
 
 export async function getServiceRequestById(serviceId: string, firmId: string): Promise<any | null> {
@@ -1501,4 +1522,190 @@ export async function resendWhatsAppNotification(
         }
         throw new Error("Failed to send WhatsApp notification due to an unexpected error.");
     }
+}
+
+export async function recordServiceRequestPayment(
+    serviceId: string,
+    firmId: string,
+    userId: string,
+    data: {
+        amount: number;
+        paymentMode: PaymentMode;
+        paymentReference?: string;
+        notes?: string;
+    }
+) {
+    const { db } = await connectToDatabase();
+    const amount = Number(data.amount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+        throw new Error("Payment amount must be greater than zero.");
+    }
+    const allowedModes: PaymentMode[] = [
+        "cash",
+        "upi",
+        "card",
+        "bank_transfer",
+        "cheque",
+        "other",
+    ];
+    if (!allowedModes.includes(data.paymentMode)) {
+        throw new Error("Invalid payment mode.");
+    }
+
+    const collection = db.collection<ServiceRequest>("serviceRequests");
+    const request = await collection.findOne({
+        _id: new ObjectId(serviceId),
+        firmId: new ObjectId(firmId),
+    });
+    if (!request) throw new Error("Service request not found or access denied.");
+
+    const payment: ServicePayment = {
+        _id: new ObjectId(),
+        amount,
+        paymentMode: data.paymentMode,
+        paymentReference: data.paymentReference?.trim() || undefined,
+        notes: data.notes?.trim() || undefined,
+        collectedAt: new Date(),
+        collectedByUserId: new ObjectId(userId),
+    };
+
+    await collection.updateOne(
+        { _id: request._id },
+        {
+            $push: { payments: payment },
+            $set: { updatedAt: new Date() },
+        }
+    );
+
+    const updated = await collection.findOne({ _id: request._id });
+    const breakdown = getCollectibleBreakdown(updated);
+    return { payment, breakdown };
+}
+
+export async function getServiceChargeCollectionsReport(
+    firmId: string,
+    options: { from?: string; to?: string } = {}
+) {
+    const { db } = await connectToDatabase();
+    const fromDate = options.from ? new Date(options.from) : null;
+    const toDate = options.to ? new Date(options.to) : null;
+    if (toDate) toDate.setHours(23, 59, 59, 999);
+
+    const requests = await db
+        .collection<ServiceRequest>("serviceRequests")
+        .find({
+            firmId: new ObjectId(firmId),
+            "payments.0": { $exists: true },
+        })
+        .project({
+            rmaCode: 1,
+            contactId: 1,
+            payments: 1,
+            statusUpdates: 1,
+            servicedProducts: 1,
+            overallServiceCharge: 1,
+            status: 1,
+        })
+        .toArray();
+
+    const contactIds = [
+        ...new Set(requests.map((r) => r.contactId?.toString()).filter(Boolean)),
+    ].map((id) => new ObjectId(id));
+    const contacts = await db
+        .collection("contacts")
+        .find({ _id: { $in: contactIds } })
+        .project({ name: 1, phone: 1 })
+        .toArray();
+    const contactMap = new Map(
+        contacts.map((c) => [c._id.toString(), c])
+    );
+
+    const userIds = [
+        ...new Set(
+            requests.flatMap((r) =>
+                (r.payments || []).map((p) => p.collectedByUserId?.toString())
+            ).filter(Boolean)
+        ),
+    ].map((id) => new ObjectId(id!));
+    const users = await db
+        .collection("users")
+        .find({ _id: { $in: userIds } })
+        .project({ name: 1 })
+        .toArray();
+    const userMap = new Map(users.map((u) => [u._id.toString(), u.name]));
+
+    const rows: any[] = [];
+    let totalCollected = 0;
+    const byCustomer = new Map<
+        string,
+        { customerName: string; phone: string; total: number; payments: number }
+    >();
+    const byMode: Record<string, number> = {};
+
+    for (const request of requests) {
+        const contact = contactMap.get(request.contactId?.toString() || "");
+        const customerName = contact?.name || "Unknown";
+        const phone = contact?.phone || "-";
+        const breakdown = getCollectibleBreakdown(request);
+
+        for (const payment of request.payments || []) {
+            const collectedAt = new Date(payment.collectedAt);
+            if (fromDate && collectedAt < fromDate) continue;
+            if (toDate && collectedAt > toDate) continue;
+
+            totalCollected += Number(payment.amount) || 0;
+            byMode[payment.paymentMode] =
+                (byMode[payment.paymentMode] || 0) + (Number(payment.amount) || 0);
+
+            const key = request.contactId?.toString() || customerName;
+            const existing = byCustomer.get(key) || {
+                customerName,
+                phone,
+                total: 0,
+                payments: 0,
+            };
+            existing.total += Number(payment.amount) || 0;
+            existing.payments += 1;
+            byCustomer.set(key, existing);
+
+            rows.push({
+                rmaCode: request.rmaCode,
+                customerName,
+                phone,
+                amount: payment.amount,
+                paymentMode: payment.paymentMode,
+                paymentReference: payment.paymentReference || "",
+                notes: payment.notes || "",
+                collectedAt: payment.collectedAt,
+                collectedBy: userMap.get(payment.collectedByUserId?.toString() || "") || "Unknown",
+                amountDue: breakdown.amountDue,
+                balanceDue: breakdown.balanceDue,
+            });
+        }
+    }
+
+    rows.sort(
+        (a, b) =>
+            new Date(b.collectedAt).getTime() - new Date(a.collectedAt).getTime()
+    );
+
+    return {
+        totalCollected,
+        paymentCount: rows.length,
+        byPaymentMode: byMode,
+        byCustomer: Array.from(byCustomer.values()).sort(
+            (a, b) => b.total - a.total
+        ),
+        payments: rows,
+    };
+}
+
+export function attachCollectibleBreakdown<T extends Record<string, any>>(
+    request: T
+): T & { collectible: ReturnType<typeof getCollectibleBreakdown> } {
+    return {
+        ...request,
+        collectible: getCollectibleBreakdown(request),
+        payments: request.payments || [],
+    };
 }

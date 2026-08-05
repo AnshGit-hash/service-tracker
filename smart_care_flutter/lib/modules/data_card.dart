@@ -108,15 +108,18 @@ class DataCard extends StatelessWidget {
 }
 
 class KeyValueGrid extends StatelessWidget {
-  const KeyValueGrid({super.key, required this.item});
+  const KeyValueGrid({super.key, required this.item, this.maxEntries = 10});
   final Map<String, dynamic> item;
+  final int? maxEntries;
 
   @override
   Widget build(BuildContext context) {
-    final entries = flatten(item).entries
+    var entries = flatten(item).entries
         .where((e) => e.value != null && '${e.value}'.isNotEmpty)
-        .take(10)
         .toList();
+    if (maxEntries != null) {
+      entries = entries.take(maxEntries!).toList();
+    }
     return Wrap(
       spacing: 10,
       runSpacing: 10,

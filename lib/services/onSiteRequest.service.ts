@@ -4,6 +4,9 @@ import { generateFieldServiceReport } from "@/lib/pdf-utils";
 import { DecodedToken } from "@/lib/models/user.model";
 import { OnSiteRequest, OnSiteStatus } from "@/lib/models/onSiteRequest.model";
 import {
+    notifyOnSiteCreation,
+    notifyEngineerAssigned,
+    notifyEngineerAssignmentDetails,
     notifyOnSiteOtp,
     notifyOnSiteClosure,
     notifyOnSiteEscalatedToRma,
@@ -15,6 +18,12 @@ const OTP_MAX_RESENDS = 3;
 const OTP_MAX_ATTEMPTS = 5;
 
 type OnSiteActor = Pick<DecodedToken, "id" | "role" | "firmId" | "name">;
+export type OnSiteNotificationEvent = "created" | "assigned" | "closed" | "escalated";
+
+export type NotificationResult = {
+    notificationSent: boolean;
+    notificationReason?: string;
+};
 
 type CloseRequestData = {
     otp?: string;
@@ -57,6 +66,34 @@ async function createFirmNotification(firmId: ObjectId, message: string, created
         createdAt: new Date(),
         createdByUserId,
     });
+}
+
+async function getFirmWhatsAppState(firmId: ObjectId | string): Promise<{ enabled: boolean; reason?: string }> {
+    const { db } = await connectToDatabase();
+    const firm = await db.collection("firms").findOne(
+        { _id: typeof firmId === "string" ? new ObjectId(firmId) : firmId },
+        { projection: { enableWhatsApp: 1 } }
+    );
+    if (!firm) {
+        return { enabled: false, reason: "Firm details not found." };
+    }
+    if (!firm.enableWhatsApp) {
+        return { enabled: false, reason: "WhatsApp messages are disabled for this firm." };
+    }
+    return { enabled: true };
+}
+
+function normalizePhoneDigits(phone?: string | null): string {
+    return String(phone || "").replace(/\D/g, "");
+}
+
+function assertValidPhone(phone?: string | null, label = "Phone number") {
+    const digits = normalizePhoneDigits(phone);
+    const local = digits.startsWith("91") && digits.length === 12 ? digits.slice(2) : digits.startsWith("0") ? digits.slice(1) : digits;
+    if (local.length !== 10) {
+        throw new Error(`Please enter a valid 10-digit ${label.toLowerCase()}.`);
+    }
+    return phone!.trim();
 }
 
 async function getNextTicketId(firmId: string): Promise<string> {
@@ -182,15 +219,29 @@ export async function createOnSiteRequest(actor: OnSiteActor, body: any) {
         throw new Error("Firm information is missing.");
     }
 
+    if (!body.customerDetails?.name || !body.customerDetails?.phone || !body.customerDetails?.address) {
+        throw new Error("Customer name, phone, and address are required.");
+    }
+
+    if (!body.productDetails?.name || !body.productDetails?.problemDescription) {
+        throw new Error("Product name and reported issue are required.");
+    }
+
+    const customerPhone = assertValidPhone(body.customerDetails.phone, "customer phone");
+    if (body.customerDetails.alternatePhone) {
+        assertValidPhone(body.customerDetails.alternatePhone, "alternate phone");
+    }
+
     const { db } = await connectToDatabase();
+    const firmObjectId = new ObjectId(actor.firmId);
     const ticketId = await getNextTicketId(actor.firmId);
 
     const newRequest: Omit<OnSiteRequest, "_id"> = {
-        firmId: new ObjectId(actor.firmId),
+        firmId: firmObjectId,
         ticketId,
         customerDetails: {
             name: body.customerDetails.name,
-            phone: body.customerDetails.phone,
+            phone: customerPhone,
             alternatePhone: body.customerDetails.alternatePhone || "",
             address: body.customerDetails.address,
             pincode: body.customerDetails.pincode || "",
@@ -225,7 +276,36 @@ export async function createOnSiteRequest(actor: OnSiteActor, body: any) {
     };
 
     const result = await db.collection("onSiteRequests").insertOne(newRequest);
-    return { id: result.insertedId, ticketId };
+
+    await createFirmNotification(
+        firmObjectId,
+        `New on-site ticket ${ticketId} created for ${body.customerDetails.name}.`,
+        new ObjectId(actor.id)
+    );
+
+    const whatsapp = await getFirmWhatsAppState(firmObjectId);
+    let notificationSent = false;
+    let notificationReason: string | undefined;
+
+    if (!whatsapp.enabled) {
+        notificationReason = whatsapp.reason;
+    } else {
+        try {
+            notificationSent = await notifyOnSiteCreation(
+                customerPhone,
+                body.customerDetails.name,
+                ticketId
+            );
+            if (!notificationSent) {
+                notificationReason = "WhatsApp API failed to send the creation notification.";
+            }
+        } catch (error) {
+            console.error(`Failed to notify customer for on-site ticket ${ticketId}:`, error);
+            notificationReason = "WhatsApp notification failed unexpectedly.";
+        }
+    }
+
+    return { id: result.insertedId, ticketId, notificationSent, notificationReason };
 }
 
 export async function updateOnSiteRequestDetails(requestId: string, actor: OnSiteActor, body: any) {
@@ -251,6 +331,11 @@ export async function updateOnSiteRequestDetails(requestId: string, actor: OnSit
         throw new Error("Product name and reported issue are required.");
     }
 
+    const customerPhone = assertValidPhone(body.customerDetails.phone, "customer phone");
+    if (body.customerDetails.alternatePhone) {
+        assertValidPhone(body.customerDetails.alternatePhone, "alternate phone");
+    }
+
     const { db } = await connectToDatabase();
     const now = new Date();
 
@@ -260,7 +345,7 @@ export async function updateOnSiteRequestDetails(requestId: string, actor: OnSit
             $set: {
                 customerDetails: {
                     name: body.customerDetails.name,
-                    phone: body.customerDetails.phone,
+                    phone: customerPhone,
                     alternatePhone: body.customerDetails.alternatePhone || "",
                     address: body.customerDetails.address,
                     pincode: body.customerDetails.pincode || "",
@@ -375,10 +460,55 @@ export async function assignEngineerToOnSiteRequest(
         new ObjectId(actor.id)
     );
 
+    const whatsapp = await getFirmWhatsAppState(firmObjectId);
+    let customerNotified = false;
+    let engineerNotified = false;
+    let notificationReason: string | undefined;
+
+    if (!whatsapp.enabled) {
+        notificationReason = whatsapp.reason;
+    } else {
+        try {
+            customerNotified = await notifyEngineerAssigned(
+                request.customerDetails.phone,
+                request.customerDetails.name,
+                engineer.name,
+                engineer.phone,
+                request.ticketId
+            );
+        } catch (error) {
+            console.error(`Customer assignment notification failed for ${request.ticketId}:`, error);
+        }
+
+        try {
+            engineerNotified = await notifyEngineerAssignmentDetails(
+                engineer.phone,
+                engineer.name,
+                request.customerDetails.name,
+                request.ticketId,
+                request.customerDetails.address,
+                expectedVisitDate ? expectedVisitDate.toISOString() : null
+            );
+        } catch (error) {
+            console.error(`Engineer assignment notification failed for ${request.ticketId}:`, error);
+        }
+
+        if (!customerNotified || !engineerNotified) {
+            const parts: string[] = [];
+            if (!customerNotified) parts.push("customer");
+            if (!engineerNotified) parts.push("engineer");
+            notificationReason = `WhatsApp notification failed for: ${parts.join(" and ")}.`;
+        }
+    }
+
     return {
         engineer,
         request,
         expectedVisitAt: expectedVisitDate,
+        customerNotified,
+        engineerNotified,
+        notificationSent: customerNotified || engineerNotified,
+        notificationReason,
     };
 }
 
@@ -456,6 +586,15 @@ export async function generateAndSendClosureOtp(requestId: string, actor: OnSite
         throw new Error("OTP can only be generated after work has started.");
     }
 
+    const whatsapp = await getFirmWhatsAppState(request.firmId);
+    if (!whatsapp.enabled) {
+        throw new Error(whatsapp.reason || "WhatsApp messages are disabled for this firm.");
+    }
+
+    if (!request.customerDetails?.phone) {
+        throw new Error("Customer phone number is missing. Cannot send OTP.");
+    }
+
     const existingOtp = request.pendingOtp;
     const now = new Date();
 
@@ -473,6 +612,17 @@ export async function generateAndSendClosureOtp(requestId: string, actor: OnSite
     const otp = generateOtp();
     const expiry = new Date(now);
     expiry.setMinutes(expiry.getMinutes() + OTP_EXPIRY_MINUTES);
+
+    const otpSent = await notifyOnSiteOtp(
+        request.customerDetails.phone,
+        request.customerDetails.name,
+        otp,
+        request.ticketId
+    );
+
+    if (!otpSent) {
+        throw new Error("Failed to send OTP via WhatsApp. Please try again.");
+    }
 
     await db.collection<OnSiteRequest>("onSiteRequests").updateOne(
         { _id: request._id },
@@ -499,14 +649,7 @@ export async function generateAndSendClosureOtp(requestId: string, actor: OnSite
         }
     );
 
-    await notifyOnSiteOtp(
-        request.customerDetails.phone,
-        request.customerDetails.name,
-        otp,
-        request.ticketId
-    );
-
-    return true;
+    return { success: true, notificationSent: true };
 }
 
 export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, data: CloseRequestData) {
@@ -621,14 +764,34 @@ export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, 
         new ObjectId(actor.id)
     );
 
-    await notifyOnSiteClosure(
-        request.customerDetails.phone,
-        request.customerDetails.name,
-        request.ticketId,
-        fsrUrl
-    );
+    let notificationSent = false;
+    let notificationReason: string | undefined;
 
-    return { success: true, fsrUrl };
+    if (!fsrUrl) {
+        notificationReason = "FSR PDF was not generated, so the closure WhatsApp could not be sent.";
+    } else {
+        const whatsapp = await getFirmWhatsAppState(request.firmId);
+        if (!whatsapp.enabled) {
+            notificationReason = whatsapp.reason;
+        } else {
+            try {
+                notificationSent = await notifyOnSiteClosure(
+                    request.customerDetails.phone,
+                    request.customerDetails.name,
+                    request.ticketId,
+                    fsrUrl
+                );
+                if (!notificationSent) {
+                    notificationReason = "WhatsApp API failed to send the closure notification.";
+                }
+            } catch (error) {
+                console.error(`Closure WhatsApp failed for ${request.ticketId}:`, error);
+                notificationReason = "WhatsApp notification failed unexpectedly.";
+            }
+        }
+    }
+
+    return { success: true, fsrUrl, notificationSent, notificationReason };
 }
 
 export async function escalateOnSiteRequestToRma(
@@ -685,12 +848,124 @@ export async function escalateOnSiteRequestToRma(
         new ObjectId(actor.id)
     );
 
-    await notifyOnSiteEscalatedToRma(
-        request.customerDetails.phone,
-        request.customerDetails.name,
-        request.ticketId,
-        escalationCode
+    let notificationSent = false;
+    let notificationReason: string | undefined;
+    const whatsapp = await getFirmWhatsAppState(request.firmId);
+
+    if (!whatsapp.enabled) {
+        notificationReason = whatsapp.reason;
+    } else {
+        try {
+            notificationSent = await notifyOnSiteEscalatedToRma(
+                request.customerDetails.phone,
+                request.customerDetails.name,
+                request.ticketId,
+                escalationCode
+            );
+            if (!notificationSent) {
+                notificationReason = "WhatsApp API failed to send the escalation notification.";
+            }
+        } catch (error) {
+            console.error(`Escalation WhatsApp failed for ${request.ticketId}:`, error);
+            notificationReason = "WhatsApp notification failed unexpectedly.";
+        }
+    }
+
+    return { success: true, escalationCode, notificationSent, notificationReason };
+}
+
+export async function resendOnSiteWhatsAppNotification(
+    requestId: string,
+    actor: OnSiteActor,
+    event?: OnSiteNotificationEvent
+): Promise<NotificationResult & { event: OnSiteNotificationEvent }> {
+    if (actor.role !== "firmAdmin" && actor.role !== "employee") {
+        throw new Error("You are not allowed to resend on-site notifications.");
+    }
+
+    const request = await getAuthorizedOnSiteRequest(requestId, actor);
+    const whatsapp = await getFirmWhatsAppState(request.firmId);
+    if (!whatsapp.enabled) {
+        throw new Error(whatsapp.reason || "WhatsApp messages are disabled for this firm.");
+    }
+
+    if (!request.customerDetails?.phone) {
+        throw new Error("Customer does not have a phone number.");
+    }
+
+    const resolvedEvent: OnSiteNotificationEvent = event || (
+        request.status === "closed"
+            ? "closed"
+            : request.escalatedToRma
+                ? "escalated"
+                : request.assignedEngineerId
+                    ? "assigned"
+                    : "created"
     );
 
-    return { success: true, escalationCode };
+    let notificationSent = false;
+
+    if (resolvedEvent === "created") {
+        notificationSent = await notifyOnSiteCreation(
+            request.customerDetails.phone,
+            request.customerDetails.name,
+            request.ticketId
+        );
+    } else if (resolvedEvent === "assigned") {
+        if (!request.assignedEngineerId && !request.assignmentDetails?.engineerName) {
+            throw new Error("This request has not been assigned to an engineer yet.");
+        }
+
+        const engineerName = request.assignmentDetails?.engineerName || "Engineer";
+        const engineerPhone = request.assignmentDetails?.engineerPhone || "";
+        notificationSent = await notifyEngineerAssigned(
+            request.customerDetails.phone,
+            request.customerDetails.name,
+            engineerName,
+            engineerPhone,
+            request.ticketId
+        );
+
+        if (engineerPhone) {
+            await notifyEngineerAssignmentDetails(
+                engineerPhone,
+                engineerName,
+                request.customerDetails.name,
+                request.ticketId,
+                request.customerDetails.address,
+                request.assignmentDetails?.expectedVisitAt
+                    ? new Date(request.assignmentDetails.expectedVisitAt).toISOString()
+                    : null
+            );
+        }
+    } else if (resolvedEvent === "closed") {
+        if (request.status !== "closed") {
+            throw new Error("This request has not been closed yet.");
+        }
+        if (!request.fsrUrl) {
+            throw new Error("FSR PDF is missing, so the closure notification cannot be resent.");
+        }
+        notificationSent = await notifyOnSiteClosure(
+            request.customerDetails.phone,
+            request.customerDetails.name,
+            request.ticketId,
+            request.fsrUrl
+        );
+    } else if (resolvedEvent === "escalated") {
+        if (!request.escalatedToRma) {
+            throw new Error("This request has not been escalated yet.");
+        }
+        notificationSent = await notifyOnSiteEscalatedToRma(
+            request.customerDetails.phone,
+            request.customerDetails.name,
+            request.ticketId,
+            request.escalatedToRma
+        );
+    }
+
+    if (!notificationSent) {
+        throw new Error("Failed to send WhatsApp notification.");
+    }
+
+    return { notificationSent: true, event: resolvedEvent };
 }

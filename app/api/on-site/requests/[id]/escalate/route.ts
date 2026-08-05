@@ -19,6 +19,8 @@ export const POST = withAuth(async (request: NextRequest, token, { params }) => 
             success: true,
             message: "Request escalated to RMA successfully.",
             escalationCode: result.escalationCode,
+            notificationSent: result.notificationSent,
+            notificationReason: result.notificationReason,
         });
     } catch (error: any) {
         return NextResponse.json({ error: error.message }, { status: 500 });

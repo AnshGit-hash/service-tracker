@@ -298,6 +298,7 @@ class _FirmAdminDashboardScreenState extends State<FirmAdminDashboardScreen>
         onRefresh: fetchAll,
         child: Column(
           children: [
+            SessionBanners(session: widget.session),
             _summaryStrip(),
             Expanded(
               child: TabBarView(controller: tabs, children: dashboardPages),
@@ -371,6 +372,16 @@ class _FirmAdminDashboardScreenState extends State<FirmAdminDashboardScreen>
         onDropdown: (value) => setState(() => serviceStatus = value ?? 'all'),
         actions: [
           OutlinedButton.icon(
+            onPressed: _collectionsReportDialog,
+            icon: const Icon(Icons.payments),
+            label: const Text('Collections'),
+          ),
+          OutlinedButton.icon(
+            onPressed: _dailyReportDialog,
+            icon: const Icon(Icons.today),
+            label: const Text("Today's Report"),
+          ),
+          OutlinedButton.icon(
             onPressed: _exportServices,
             icon: const Icon(Icons.download),
             label: const Text('Export'),
@@ -398,7 +409,8 @@ class _FirmAdminDashboardScreenState extends State<FirmAdminDashboardScreen>
           fields: {
             'Products': _productSummary(request),
             'Updated': formatDate(request['updatedAt']),
-            'Charge': '₹${request['overallServiceCharge'] ?? 0}',
+            'Collect':
+                '₹${valueOf(request, 'collectible.balanceDue') ?? valueOf(request, 'collectible.amountDue') ?? request['overallServiceCharge'] ?? 0}',
           },
           actions: [
             IconButton(
@@ -407,7 +419,7 @@ class _FirmAdminDashboardScreenState extends State<FirmAdminDashboardScreen>
               tooltip: 'Documents',
             ),
             IconButton(
-              onPressed: () => _detailsDialog('Service Details', request),
+              onPressed: () => _serviceDetailsDialog(request),
               icon: const Icon(Icons.visibility),
               tooltip: 'View',
             ),
@@ -507,7 +519,7 @@ class _FirmAdminDashboardScreenState extends State<FirmAdminDashboardScreen>
         },
         actions: [
           IconButton(
-            onPressed: () => _detailsDialog('On-Site Details', request),
+            onPressed: () => _onSiteDetailsDialog(request),
             icon: const Icon(Icons.visibility),
           ),
           IconButton(
@@ -721,6 +733,12 @@ class _FirmAdminDashboardScreenState extends State<FirmAdminDashboardScreen>
           IconButton(
             onPressed: () => _editCompany(company),
             icon: const Icon(Icons.edit),
+            tooltip: 'Edit',
+          ),
+          IconButton(
+            onPressed: () => _companyCommonDetailsDialog(company),
+            icon: const Icon(Icons.tune),
+            tooltip: 'Common Details',
           ),
         ],
       ),
@@ -1259,6 +1277,12 @@ class _FirmAdminDashboardScreenState extends State<FirmAdminDashboardScreen>
     final newSerial = TextEditingController();
     final serviceCenter = TextEditingController();
     final tracking = TextEditingController();
+    final courierName = TextEditingController();
+    final courierCharge = TextEditingController();
+    final serviceChargeReturn = TextEditingController();
+    final paymentMode = TextEditingController(text: 'cash');
+    final paymentAmount = TextEditingController();
+    final paymentReference = TextEditingController();
     var status = '${item['status'] ?? request['status'] ?? 'in_house_repair'}';
     return showDialog<Map<String, dynamic>>(
       context: context,
@@ -1272,6 +1296,7 @@ class _FirmAdminDashboardScreenState extends State<FirmAdminDashboardScreen>
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   DropdownButtonFormField<String>(
+                    key: ValueKey(status),
                     initialValue: serviceStatuses.contains(status)
                         ? status
                         : 'in_house_repair',
@@ -1288,37 +1313,117 @@ class _FirmAdminDashboardScreenState extends State<FirmAdminDashboardScreen>
                     onChanged: (v) => setLocal(() => status = v ?? status),
                   ),
                   const SizedBox(height: 10),
-                  TextField(
-                    controller: otp,
-                    decoration: const InputDecoration(labelText: 'OTP'),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: serviceCenter,
-                    decoration: const InputDecoration(
-                      labelText: 'Service Center / Vendor',
+                  if (status == 'closed' ||
+                      status == 'same_day_replacement' ||
+                      status == 'rejected_for_service')
+                    TextField(
+                      controller: otp,
+                      decoration: const InputDecoration(labelText: 'OTP'),
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: tracking,
-                    decoration: const InputDecoration(
-                      labelText: 'Tracking / Challan No.',
+                  if (status == 'gone_for_service' ||
+                      status == 'in_house_repair') ...[
+                    TextField(
+                      controller: serviceCenter,
+                      decoration: const InputDecoration(
+                        labelText: 'Service Center / Vendor',
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: repairCost,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: 'Repair Cost'),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: newSerial,
-                    decoration: const InputDecoration(
-                      labelText: 'Replacement / New Serial',
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: tracking,
+                      decoration: const InputDecoration(
+                        labelText: 'Docket / Tracking No.',
+                      ),
                     ),
-                  ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: courierName,
+                      decoration: const InputDecoration(
+                        labelText: 'Courier Name',
+                      ),
+                    ),
+                    if (status == 'gone_for_service') ...[
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: courierCharge,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Outbound Courier Charge (Rs.)',
+                        ),
+                      ),
+                    ],
+                  ],
+                  if (status == 'back_from_service') ...[
+                    TextField(
+                      controller: tracking,
+                      decoration: const InputDecoration(
+                        labelText: 'Return Docket No.',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: courierName,
+                      decoration: const InputDecoration(
+                        labelText: 'Courier Name',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: courierCharge,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Return Courier Charge (Rs.)',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: serviceChargeReturn,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Service Charge from SC (Rs.)',
+                      ),
+                    ),
+                  ],
+                  if (status == 'closed' ||
+                      status == 'same_day_replacement') ...[
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: repairCost,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Payable / Parts Total (Rs.)',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: newSerial,
+                      decoration: const InputDecoration(
+                        labelText: 'Replacement / New Serial',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: paymentAmount,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Amount Collected Now (optional)',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: paymentMode,
+                      decoration: const InputDecoration(
+                        labelText: 'Payment Mode (cash/upi/card/...)',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: paymentReference,
+                      decoration: const InputDecoration(
+                        labelText: 'Payment Reference',
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 10),
                   TextField(
                     controller: notes,
@@ -1336,17 +1441,57 @@ class _FirmAdminDashboardScreenState extends State<FirmAdminDashboardScreen>
             ),
             FilledButton(
               onPressed: () {
+                final details = <String, dynamic>{
+                  'notes': notes.text.trim(),
+                  'remarks': notes.text.trim(),
+                };
+                if (status == 'gone_for_service' ||
+                    status == 'in_house_repair') {
+                  details.addAll({
+                    'serviceCenterName': serviceCenter.text.trim(),
+                    'docketNumber': tracking.text.trim(),
+                    'trackingNumber': tracking.text.trim(),
+                    'courierName': courierName.text.trim(),
+                    if (status == 'gone_for_service')
+                      'outboundCourierCharge':
+                          num.tryParse(courierCharge.text.trim()) ?? 0,
+                  });
+                }
+                if (status == 'back_from_service') {
+                  details.addAll({
+                    'inboundDocketNumber': tracking.text.trim(),
+                    'docketNumber': tracking.text.trim(),
+                    'courierName': courierName.text.trim(),
+                    'inboundCourierCharge':
+                        num.tryParse(courierCharge.text.trim()) ?? 0,
+                    'courierCharge':
+                        num.tryParse(courierCharge.text.trim()) ?? 0,
+                    'serviceChargeOnReturn':
+                        num.tryParse(serviceChargeReturn.text.trim()) ?? 0,
+                    'repairCost':
+                        num.tryParse(serviceChargeReturn.text.trim()) ?? 0,
+                  });
+                }
+                if (status == 'closed' || status == 'same_day_replacement') {
+                  details.addAll({
+                    'repairCost': num.tryParse(repairCost.text.trim()) ?? 0,
+                    'totalAmount': num.tryParse(repairCost.text.trim()) ?? 0,
+                    'customerPayableCharge':
+                        num.tryParse(repairCost.text.trim()) ?? 0,
+                    'newSerialNumber': newSerial.text.trim(),
+                    if (paymentAmount.text.trim().isNotEmpty)
+                      'amountCollectedNow':
+                          num.tryParse(paymentAmount.text.trim()) ?? 0,
+                    'paymentMode': paymentMode.text.trim().isEmpty
+                        ? 'cash'
+                        : paymentMode.text.trim(),
+                    'paymentReference': paymentReference.text.trim(),
+                  });
+                }
                 Navigator.pop(context, {
                   'status': status,
                   'otp': otp.text.trim(),
-                  'details': {
-                    'notes': notes.text.trim(),
-                    'remarks': notes.text.trim(),
-                    'repairCost': num.tryParse(repairCost.text.trim()) ?? 0,
-                    'newSerialNumber': newSerial.text.trim(),
-                    'serviceCenterName': serviceCenter.text.trim(),
-                    'trackingNumber': tracking.text.trim(),
-                  },
+                  'details': details,
                 });
               },
               child: const Text('Update'),
@@ -1889,43 +2034,110 @@ class _FirmAdminDashboardScreenState extends State<FirmAdminDashboardScreen>
         false;
   }
 
-  void _detailsDialog(String title, Map<String, dynamic> record) {
+  void _serviceDetailsDialog(Map<String, dynamic> request) {
     showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: SizedBox(
-          width: 680,
-          child: SingleChildScrollView(child: Text(prettyJson(record))),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
-          ),
-        ],
+      builder: (context) => ServiceRequestDetailsDialog(
+        api: widget.api,
+        request: request,
+        onChanged: fetchAll,
+        onOpenDocuments: () {
+          Navigator.pop(context);
+          _documentDialog(request);
+        },
+      ),
+    );
+  }
+
+  void _onSiteDetailsDialog(Map<String, dynamic> request) {
+    showDialog<void>(
+      context: context,
+      builder: (_) => OnSiteRequestDetailsDialog(request: request),
+    );
+  }
+
+  void _dailyReportDialog() {
+    showDialog<void>(
+      context: context,
+      builder: (_) => DailyReportDialog(api: widget.api),
+    );
+  }
+
+  void _collectionsReportDialog() {
+    showDialog<void>(
+      context: context,
+      builder: (_) => CollectionsReportDialog(api: widget.api),
+    );
+  }
+
+  void _companyCommonDetailsDialog(Map<String, dynamic> company) {
+    showDialog<void>(
+      context: context,
+      builder: (_) => CompanyCommonDetailsDialog(
+        api: widget.api,
+        company: company,
       ),
     );
   }
 
   void _documentDialog(Map<String, dynamic> request) {
+    final slip = '${request['rmaSlipUrl'] ?? ''}'.trim();
+    final challan = '${request['finalChallanUrl'] ?? ''}'.trim();
     showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text('Documents for ${request['rmaCode']}'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (request['rmaSlipUrl'] != null)
-              SelectableText('RMA Slip: ${request['rmaSlipUrl']}'),
-            if (request['finalChallanUrl'] != null)
-              SelectableText('Delivery Challan: ${request['finalChallanUrl']}'),
-            if (request['rmaSlipUrl'] == null &&
-                request['finalChallanUrl'] == null)
+            if (slip.isNotEmpty)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.picture_as_pdf),
+                title: const Text('RMA Slip'),
+                subtitle: Text(
+                  slip,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: IconButton(
+                  tooltip: 'Open',
+                  onPressed: () => openExternalUrl(context, slip),
+                  icon: const Icon(Icons.open_in_new),
+                ),
+              ),
+            if (challan.isNotEmpty)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.receipt_long),
+                title: const Text('Delivery Challan'),
+                subtitle: Text(
+                  challan,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: IconButton(
+                  tooltip: 'Open',
+                  onPressed: () => openExternalUrl(context, challan),
+                  icon: const Icon(Icons.open_in_new),
+                ),
+              ),
+            if (slip.isEmpty && challan.isEmpty)
               const Text('No documents available.'),
           ],
         ),
         actions: [
+          if (slip.isNotEmpty)
+            TextButton(
+              onPressed: () => openExternalUrl(context, slip),
+              child: const Text('Open RMA Slip'),
+            ),
+          if (challan.isNotEmpty)
+            TextButton(
+              onPressed: () => openExternalUrl(context, challan),
+              child: const Text('Open Challan'),
+            ),
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: const Text('Close'),
