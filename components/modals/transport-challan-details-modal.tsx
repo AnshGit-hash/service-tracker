@@ -94,6 +94,29 @@ export function TransportChallanDetailsModal({ challan, onClose }: TransportChal
                                 <div className="text-gray-400">Weight</div>
                                 <div>{challan.weight || "Not added"}</div>
                             </div>
+                            {challan.dispatchDetails && (
+                                <div className="md:col-span-2 rounded-md border border-gray-700 bg-gray-900/50 p-3 space-y-1">
+                                    <div className="text-gray-400">Dispatch Details</div>
+                                    <div>
+                                        Mode:{" "}
+                                        {challan.dispatchDetails.mode === "hand_carry"
+                                            ? "Hand Carry"
+                                            : "Courier"}
+                                    </div>
+                                    {challan.dispatchDetails.mode === "hand_carry" ? (
+                                        <div>Person: {challan.dispatchDetails.personName || "N/A"}</div>
+                                    ) : (
+                                        <>
+                                            <div>Courier: {challan.dispatchDetails.courierName || "N/A"}</div>
+                                            <div>Docket: {challan.dispatchDetails.docketNumber || "N/A"}</div>
+                                        </>
+                                    )}
+                                    <div>
+                                        Total Courier Charge: Rs.{" "}
+                                        {Number(challan.dispatchDetails.totalCourierCharge || 0).toFixed(2)}
+                                    </div>
+                                </div>
+                            )}
                             <div className="md:col-span-2">
                                 <div className="text-gray-400">Notes</div>
                                 <div>{challan.notes || "No notes added."}</div>
@@ -180,6 +203,22 @@ export function TransportChallanDetailsModal({ challan, onClose }: TransportChal
                                                         <span className="text-gray-400">Returned Serial</span>
                                                         <div>{item.receiveDetails.newSerialNumber || item.serialNumber}</div>
                                                     </div>
+                                                    {(item.receiveDetails.inboundCourierCharge != null ||
+                                                        item.receiveDetails.courierName ||
+                                                        item.receiveDetails.personName) && (
+                                                        <div>
+                                                            <span className="text-gray-400">Return Logistics</span>
+                                                            <div>
+                                                                {item.receiveDetails.receiveMode === "hand_carry"
+                                                                    ? `Hand carry by ${item.receiveDetails.personName || "N/A"}`
+                                                                    : `${item.receiveDetails.courierName || "Courier"} / ${item.receiveDetails.docketNumber || "No docket"}`}
+                                                            </div>
+                                                            <div>
+                                                                Allocated courier: Rs.{" "}
+                                                                {Number(item.receiveDetails.inboundCourierCharge || 0).toFixed(2)}
+                                                            </div>
+                                                        </div>
+                                                    )}
                                                     <div>
                                                         <span className="text-gray-400">Remarks</span>
                                                         <div>{item.receiveDetails.remarks || "No remarks"}</div>

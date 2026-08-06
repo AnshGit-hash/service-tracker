@@ -2,14 +2,49 @@ import { connectToDatabase } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
 import {
     TransportChallan,
+    TransportChallanDispatchDetails,
     TransportChallanItemReceiveDetails,
     TransportChallanItemReceiveReversal,
+    TransportDispatchMode,
 } from "@/lib/models/transportChallan.model";
-import { ServiceRequest, ServiceStatus } from "@/lib/models/serviceRequest.model";
+import { ServiceRequest, ServiceStatus, StatusUpdate } from "@/lib/models/serviceRequest.model";
 import { updateServiceRequestItemStatus } from "./serviceRequest.service";
 import { addReturnedItemToReplacementStock } from "./replacementStock.service";
+import { allocateEvenly } from "@/lib/utils/service-charges";
 
 const TERMINAL_ITEM_STATUSES: ServiceStatus[] = ['closed', 'rejected_for_service', 'same_day_replacement'];
+
+export interface TransportLogisticsInput {
+    mode: TransportDispatchMode;
+    courierName?: string;
+    docketNumber?: string;
+    personName?: string;
+    totalCourierCharge?: number | string;
+}
+
+function normalizeLogistics(input?: TransportLogisticsInput | null): {
+    mode: TransportDispatchMode;
+    courierName: string;
+    docketNumber: string;
+    personName: string;
+    totalCourierCharge: number;
+} {
+    const mode: TransportDispatchMode = input?.mode === "hand_carry" ? "hand_carry" : "courier";
+    const courierName = String(input?.courierName || "").trim();
+    const docketNumber = String(input?.docketNumber || "").trim();
+    const personName = String(input?.personName || "").trim();
+    const totalCourierCharge = Math.max(0, Number(input?.totalCourierCharge) || 0);
+
+    if (mode === "courier") {
+        if (!courierName && !docketNumber && totalCourierCharge <= 0) {
+            // Allow empty courier details only when charge is also 0 — still valid for "no charge recorded"
+        }
+    } else if (!personName) {
+        throw new Error("Please enter the name of the person carrying the items.");
+    }
+
+    return { mode, courierName, docketNumber, personName, totalCourierCharge };
+}
 
 function getReturnedSerialNumber(item: {
     action: 'repaired' | 'replaced' | 'returned_unrepaired';
@@ -37,6 +72,8 @@ function hasTerminalHistory(serviceRequest: ServiceRequest, serialNumber: string
     return serviceRequest.statusUpdates.some(update =>
         TERMINAL_ITEM_STATUSES.includes(update.status as ServiceStatus)
         && statusUpdateBelongsToSerial(update, serialNumber)
+        && !update.details?.reversed
+        && !update.details?.voided
     );
 }
 
@@ -53,6 +90,36 @@ function calculateRequestOverallStatus(servicedProducts: ServiceRequest["service
     }
 
     return "in_for_service";
+}
+
+async function appendServiceRequestChargeUpdate(params: {
+    db: any;
+    serviceRequestId: ObjectId;
+    firmId: string;
+    userId: string;
+    serialNumber: string;
+    status: ServiceStatus | "informationUpdated";
+    details: Record<string, any>;
+}) {
+    const { db, serviceRequestId, firmId, userId, serialNumber, status, details } = params;
+    const entry: StatusUpdate = {
+        _id: new ObjectId(),
+        status,
+        updatedAt: new Date(),
+        updatedByUserId: new ObjectId(userId),
+        details: {
+            ...details,
+            item: serialNumber,
+        },
+    };
+
+    await db.collection("serviceRequests").updateOne(
+        { _id: serviceRequestId, firmId: new ObjectId(firmId) },
+        {
+            $push: { statusUpdates: entry },
+            $set: { updatedAt: new Date() },
+        }
+    );
 }
 
 // UPDATED: Accepts 'search' parameter for server-side filtering
@@ -525,21 +592,55 @@ export async function deleteTransportChallan(id: string, firmId: string) {
 }
 
 // --- UPDATED FUNCTION ---
-export async function updateTransportChallanStatus(id: string, firmId: string, status: 'sent' | 'closed') {
+export async function updateTransportChallanStatus(
+    id: string,
+    firmId: string,
+    status: "sent" | "closed",
+    userId?: string,
+    logistics?: TransportLogisticsInput | null
+) {
     const { db } = await connectToDatabase();
 
     // 1. Fetch the challan first to get the items
-    const challan = await db.collection<TransportChallan>("transportChallans").findOne({ 
-        _id: new ObjectId(id), 
-        firmId: new ObjectId(firmId) 
+    const challan = await db.collection<TransportChallan>("transportChallans").findOne({
+        _id: new ObjectId(id),
+        firmId: new ObjectId(firmId),
     });
 
     if (!challan) throw new Error("Challan not found.");
 
+    const actorUserId = userId || challan.createdByUserId.toString();
+    const now = new Date();
+    let dispatchDetails: TransportChallanDispatchDetails | undefined;
+    let allocatedShares: number[] = [];
+
+    if (status === "sent") {
+        const normalized = normalizeLogistics(logistics);
+        allocatedShares = allocateEvenly(normalized.totalCourierCharge, challan.items.length);
+        dispatchDetails = {
+            mode: normalized.mode,
+            courierName: normalized.courierName || undefined,
+            docketNumber: normalized.docketNumber || undefined,
+            personName: normalized.personName || undefined,
+            totalCourierCharge: normalized.totalCourierCharge,
+            sentAt: now,
+            sentByUserId: new ObjectId(actorUserId),
+        };
+    }
+
     // 2. Perform the status update on the Challan itself
+    const setDoc: any = { status, updatedAt: now };
+    if (dispatchDetails) {
+        setDoc.dispatchDetails = dispatchDetails;
+        setDoc.items = challan.items.map((item, index) => ({
+            ...item,
+            allocatedOutboundCourierCharge: allocatedShares[index] || 0,
+        }));
+    }
+
     const result = await db.collection("transportChallans").updateOne(
         { _id: new ObjectId(id), firmId: new ObjectId(firmId) },
-        { $set: { status, updatedAt: new Date() } }
+        { $set: setDoc }
     );
 
     if (result.matchedCount === 0) throw new Error("Challan not found.");
@@ -547,52 +648,107 @@ export async function updateTransportChallanStatus(id: string, firmId: string, s
     // 3. LOGIC: If marking as 'sent', automatically update the Service Request Items
     //    for internal tracking only. Transport challan movements should not
     //    trigger customer-facing notifications.
-    if (status === 'sent') {
-        const userId = challan.createdByUserId.toString(); 
+    if (status === "sent") {
+        const normalized = normalizeLogistics(logistics);
 
-        for (const item of challan.items) {
+        for (let index = 0; index < challan.items.length; index++) {
+            const item = challan.items[index];
+            const share = allocatedShares[index] || 0;
 
             const serviceRequest = await db.collection<ServiceRequest>("serviceRequests").findOne({
                 _id: item.serviceRequestId,
-                firmId: new ObjectId(firmId)
+                firmId: new ObjectId(firmId),
             });
             const currentServiceItem = serviceRequest?.servicedProducts
-                .flatMap(product => product.items)
-                .find(serviceItem => serviceItem.serialNumber === item.serialNumber);
+                .flatMap((product) => product.items)
+                .find((serviceItem) => serviceItem.serialNumber === item.serialNumber);
 
             if (!currentServiceItem) {
                 console.log(`Skipping ${item.serialNumber}; current service item was not found.`);
                 continue;
             }
 
+            const logisticsDetails = {
+                challanNumber: challan.challanNumber,
+                serviceCenterName: challan.serviceCenterName,
+                dispatchMode: normalized.mode,
+                courierName: normalized.courierName,
+                docketNumber: normalized.docketNumber,
+                trackingNumber: normalized.docketNumber,
+                personName: normalized.personName,
+                outboundCourierCharge: share,
+                batchTotalCourierCharge: normalized.totalCourierCharge,
+                batchItemCount: challan.items.length,
+                chargeSource: "transport_challan_dispatch",
+            };
+
             if (TERMINAL_ITEM_STATUSES.includes(currentServiceItem.status)) {
-                console.log(`Skipping sent-status update for ${item.serialNumber}; current status is terminal (${currentServiceItem.status}).`);
-                continue; 
+                // Terminal / replaced units still get their share of courier on customer balance.
+                if (share > 0 || normalized.mode === "hand_carry" || normalized.courierName || normalized.docketNumber) {
+                    try {
+                        await appendServiceRequestChargeUpdate({
+                            db,
+                            serviceRequestId: item.serviceRequestId,
+                            firmId,
+                            userId: actorUserId,
+                            serialNumber: item.serialNumber,
+                            status: "informationUpdated",
+                            details: {
+                                ...logisticsDetails,
+                                note: `Transport challan ${challan.challanNumber} dispatch charge allocated while item was ${currentServiceItem.status}.`,
+                                changes: "Transport challan outbound courier allocated to customer balance.",
+                            },
+                        });
+                    } catch (error) {
+                        console.error(`Failed to allocate dispatch charge for terminal item ${item.serialNumber}:`, error);
+                    }
+                }
+                continue;
             }
 
             // For standard active items, update status to 'gone_for_service'
             // without notifying the customer.
-            if (currentServiceItem.status === 'in_for_service') {
+            if (currentServiceItem.status === "in_for_service" || currentServiceItem.status === "in_house_repair") {
                 try {
                     await updateServiceRequestItemStatus(
                         item.serviceRequestId.toString(),
                         item.serialNumber,
                         firmId,
-                        userId, 
-                        'gone_for_service', // New Status
-                        { 
+                        actorUserId,
+                        "gone_for_service",
+                        {
                             note: `Dispatched to Service Center: ${challan.serviceCenterName}`,
-                            challanNumber: challan.challanNumber 
+                            ...logisticsDetails,
                         },
                         undefined,
                         false
                     );
                 } catch (error) {
                     console.error(`Failed to auto-update item ${item.serialNumber} to gone_for_service:`, error);
-                    // Continue to next item even if one fails
+                }
+            } else if (share > 0) {
+                // Already gone_for_service / other non-terminal — still post the allocated charge.
+                try {
+                    await appendServiceRequestChargeUpdate({
+                        db,
+                        serviceRequestId: item.serviceRequestId,
+                        firmId,
+                        userId: actorUserId,
+                        serialNumber: item.serialNumber,
+                        status: "informationUpdated",
+                        details: {
+                            ...logisticsDetails,
+                            note: `Additional transport challan ${challan.challanNumber} dispatch charge allocated.`,
+                            changes: "Transport challan outbound courier allocated to customer balance.",
+                        },
+                    });
+                } catch (error) {
+                    console.error(`Failed to allocate dispatch charge for ${item.serialNumber}:`, error);
                 }
             } else {
-                console.log(`Skipping sent-status update for ${item.serialNumber}; current status is ${currentServiceItem.status}.`);
+                console.log(
+                    `Skipping sent-status update for ${item.serialNumber}; current status is ${currentServiceItem.status}.`
+                );
             }
         }
     }
@@ -607,20 +763,23 @@ export async function receiveTransportChallanItems(
     receivedItems: {
         originChallanId: string;
         serialNumber: string;
-        action: 'repaired' | 'replaced' | 'returned_unrepaired';
+        action: "repaired" | "replaced" | "returned_unrepaired";
         repairCost: string;
         newSerialNumber: string;
         remarks: string;
-    }[]
+    }[],
+    logistics?: TransportLogisticsInput | null
 ) {
     const { db } = await connectToDatabase();
     const receivedAt = new Date();
+    const normalized = normalizeLogistics(logistics || { mode: "courier", totalCourierCharge: 0 });
+    const allocatedShares = allocateEvenly(normalized.totalCourierCharge, receivedItems.length);
 
-    const itemsByChallan: Record<string, typeof receivedItems> = {};
-    for (const item of receivedItems) {
+    const itemsByChallan: Record<string, Array<(typeof receivedItems)[number] & { _shareIndex: number }>> = {};
+    receivedItems.forEach((item, index) => {
         if (!itemsByChallan[item.originChallanId]) itemsByChallan[item.originChallanId] = [];
-        itemsByChallan[item.originChallanId].push(item);
-    }
+        itemsByChallan[item.originChallanId].push({ ...item, _shareIndex: index });
+    });
 
     for (const challanId of Object.keys(itemsByChallan)) {
         const items = itemsByChallan[challanId];
@@ -628,14 +787,16 @@ export async function receiveTransportChallanItems(
 
         const challan = await db.collection<TransportChallan>("transportChallans").findOne({
             _id: challanOid,
-            firmId: new ObjectId(firmId)
+            firmId: new ObjectId(firmId),
         });
 
         if (!challan) continue;
 
         for (const item of items) {
-            const originalItem = challan.items.find(i => i.serialNumber === item.serialNumber);
+            const originalItem = challan.items.find((i) => i.serialNumber === item.serialNumber);
             if (!originalItem) continue;
+
+            const share = allocatedShares[item._shareIndex] || 0;
 
             const receiveDetails: TransportChallanItemReceiveDetails = {
                 action: item.action,
@@ -643,7 +804,14 @@ export async function receiveTransportChallanItems(
                 newSerialNumber: item.newSerialNumber || "",
                 remarks: item.remarks || "",
                 receivedAt,
-                receivedByUserId: new ObjectId(userId)
+                receivedByUserId: new ObjectId(userId),
+                receiveMode: normalized.mode,
+                courierName: normalized.courierName || undefined,
+                docketNumber: normalized.docketNumber || undefined,
+                personName: normalized.personName || undefined,
+                inboundCourierCharge: share,
+                batchTotalCourierCharge: normalized.totalCourierCharge,
+                batchItemCount: receivedItems.length,
             };
 
             await db.collection("transportChallans").updateOne(
@@ -651,31 +819,56 @@ export async function receiveTransportChallanItems(
                 {
                     $set: {
                         "items.$.received": true,
-                        "items.$.receiveDetails": receiveDetails
-                    }
+                        "items.$.receiveDetails": receiveDetails,
+                    },
                 }
             );
 
             const serviceRequestId = originalItem.serviceRequestId;
             const serviceRequest = await db.collection<ServiceRequest>("serviceRequests").findOne({
-                _id: serviceRequestId
+                _id: serviceRequestId,
             });
 
             if (!serviceRequest) continue;
 
-            const product = serviceRequest.servicedProducts.find(p => p.items.some(i => i.serialNumber === item.serialNumber));
-            const serviceItem = product?.items.find(i => i.serialNumber === item.serialNumber);
+            const product = serviceRequest.servicedProducts.find((p) =>
+                p.items.some((i) => i.serialNumber === item.serialNumber)
+            );
+            const serviceItem = product?.items.find((i) => i.serialNumber === item.serialNumber);
 
-            if (!serviceItem) continue;
+            if (!serviceItem || !product) continue;
 
             const isCurrentlyTerminal = TERMINAL_ITEM_STATUSES.includes(serviceItem.status);
-            const startedAsTerminal = originalItem.startingStatus ? TERMINAL_ITEM_STATUSES.includes(originalItem.startingStatus) : false;
+            const startedAsTerminal = originalItem.startingStatus
+                ? TERMINAL_ITEM_STATUSES.includes(originalItem.startingStatus)
+                : false;
             const hasTerminalStatusHistory = hasTerminalHistory(serviceRequest, item.serialNumber);
-            const wasReplacement = serviceItem.status === 'same_day_replacement'
-                || originalItem.startingStatus === 'same_day_replacement'
-                || serviceRequest.statusUpdates.some(u =>
-                    u.status === 'same_day_replacement' && statusUpdateBelongsToSerial(u, item.serialNumber)
+            const wasReplacement =
+                serviceItem.status === "same_day_replacement" ||
+                originalItem.startingStatus === "same_day_replacement" ||
+                serviceRequest.statusUpdates.some(
+                    (u) =>
+                        u.status === "same_day_replacement" &&
+                        statusUpdateBelongsToSerial(u, item.serialNumber)
                 );
+
+            const logisticsDetails = {
+                notes: `Received from Service Center via Challan ${challan.challanNumber}`,
+                challanNumber: challan.challanNumber,
+                repairCost: receiveDetails.repairCost,
+                serviceCenterAction: item.action,
+                receiveMode: normalized.mode,
+                courierName: normalized.courierName,
+                inboundDocketNumber: normalized.docketNumber,
+                docketNumber: normalized.docketNumber,
+                personName: normalized.personName,
+                inboundCourierCharge: share,
+                courierCharge: share,
+                serviceChargeOnReturn: receiveDetails.repairCost,
+                batchTotalCourierCharge: normalized.totalCourierCharge,
+                batchItemCount: receivedItems.length,
+                chargeSource: "transport_challan_receive",
+            };
 
             if (wasReplacement || isCurrentlyTerminal || startedAsTerminal || hasTerminalStatusHistory) {
                 const returnedSerialNumber = getReturnedSerialNumber(item);
@@ -689,37 +882,58 @@ export async function receiveTransportChallanItems(
                     userId,
                     productId: product.productId.toString(),
                     productName: product.productName,
-                    modelNo: product.modelNo,
+                    modelNo: (product as any).modelNo || (product as any).model || "",
                     companyName: product.companyName,
                     serialNumber: returnedSerialNumber,
                     serviceRequestId: serviceRequestId.toString(),
-                    originalSerialNumber: item.serialNumber
+                    originalSerialNumber: item.serialNumber,
                 });
 
-                console.log(`Terminal/replacement item ${item.serialNumber} (current: ${serviceItem.status}, starting: ${originalItem.startingStatus || "unknown"}) was received into replacement stock as ${returnedSerialNumber}.`);
+                // Still post the inbound courier share onto the customer balance.
+                if (share > 0 || Number(receiveDetails.repairCost || 0) > 0) {
+                    await appendServiceRequestChargeUpdate({
+                        db,
+                        serviceRequestId,
+                        firmId,
+                        userId,
+                        serialNumber: item.serialNumber,
+                        status: "informationUpdated",
+                        details: {
+                            ...logisticsDetails,
+                            note: `Transport challan ${challan.challanNumber} receive charge allocated for replacement/terminal unit.`,
+                            changes: "Transport challan inbound courier/service charge allocated to customer balance.",
+                        },
+                    });
+                }
+
+                console.log(
+                    `Terminal/replacement item ${item.serialNumber} (current: ${serviceItem.status}, starting: ${originalItem.startingStatus || "unknown"}) was received into replacement stock as ${returnedSerialNumber}.`
+                );
             } else {
                 await updateServiceRequestItemStatus(
                     serviceRequestId.toString(),
                     item.serialNumber,
                     firmId,
                     userId,
-                    'back_from_service',
-                    {
-                        notes: `Received from Service Center via Challan ${challan.challanNumber}`,
-                        repairCost: receiveDetails.repairCost,
-                        serviceCenterAction: item.action
-                    },
+                    "back_from_service",
+                    logisticsDetails,
                     undefined,
                     false
                 );
             }
         }
 
-        const updatedChallan = await db.collection<TransportChallan>("transportChallans").findOne({ _id: challanOid });
+        const updatedChallan = await db.collection<TransportChallan>("transportChallans").findOne({
+            _id: challanOid,
+        });
         if (updatedChallan) {
-            const allReceived = updatedChallan.items.every(i => i.received);
-            const anyReceived = updatedChallan.items.some(i => i.received);
-            const newStatus = allReceived ? 'fully_received' : (anyReceived ? 'partially_received' : updatedChallan.status);
+            const allReceived = updatedChallan.items.every((i) => i.received);
+            const anyReceived = updatedChallan.items.some((i) => i.received);
+            const newStatus = allReceived
+                ? "fully_received"
+                : anyReceived
+                  ? "partially_received"
+                  : updatedChallan.status;
 
             if (newStatus !== updatedChallan.status) {
                 await db.collection("transportChallans").updateOne(
@@ -811,23 +1025,43 @@ export async function reverseReceivedTransportChallanItem(params: {
                 }),
             }));
 
-            const updatedStatusUpdates = [
-                ...serviceRequest.statusUpdates,
-                {
-                    _id: new ObjectId(),
-                    status: restoreStatus,
-                    updatedAt: now,
-                    updatedByUserId: new ObjectId(userId),
+            // Void charge-bearing receive updates so collectible balance drops correctly.
+            const updatedStatusUpdates = serviceRequest.statusUpdates.map((u) => {
+                const isReceiveChargeRow =
+                    statusUpdateBelongsToSerial(u, serialNumber) &&
+                    (u.status === "back_from_service" ||
+                        (u.status === "informationUpdated" &&
+                            u.details?.chargeSource === "transport_challan_receive")) &&
+                    (u.details?.challanNumber === challan.challanNumber ||
+                        String(u.details?.notes || "").includes(challan.challanNumber));
+
+                if (!isReceiveChargeRow) return u;
+                return {
+                    ...u,
                     details: {
-                        item: serialNumber,
-                        from: "back_from_service",
-                        to: restoreStatus,
-                        note: `Transport receive entry reversed for challan ${challan.challanNumber}.`,
-                        reversalReason: reason || "",
-                        reversalOfReceiveAt: challanItem.receiveDetails.receivedAt,
+                        ...(u.details || {}),
+                        reversed: true,
+                        voided: true,
+                        reversedAt: now,
+                        reversalReason: reason || "Transport receive reversed",
                     },
+                };
+            });
+
+            updatedStatusUpdates.push({
+                _id: new ObjectId(),
+                status: restoreStatus,
+                updatedAt: now,
+                updatedByUserId: new ObjectId(userId),
+                details: {
+                    item: serialNumber,
+                    from: "back_from_service",
+                    to: restoreStatus,
+                    note: `Transport receive entry reversed for challan ${challan.challanNumber}.`,
+                    reversalReason: reason || "",
+                    reversalOfReceiveAt: challanItem.receiveDetails.receivedAt,
                 },
-            ];
+            });
 
             const nextOverallStatus = calculateRequestOverallStatus(updatedServicedProducts);
 

@@ -526,8 +526,13 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
                                 </div>
                                 <div className="space-y-2">
                                     <Label className="text-white">Outbound Courier Charge (Rs.)</Label>
-                                    <Input type="number" min="0" step="0.01" value={outboundCourierCharge} onChange={(e) => setOutboundCourierCharge(e.target.value)} placeholder="0" className="bg-gray-700 border-gray-600 text-white" />
-                                    <p className="text-xs text-gray-400">Firm shipping cost (recorded for reference).</p>
+                                    <Input type="number" min="0" step="0.01" value={outboundCourierCharge} onChange={(e) => setOutboundCourierCharge(e.target.value)} placeholder="Charge to collect from customer" className="bg-gray-700 border-gray-600 text-white" />
+                                    <p className="text-xs text-amber-200/80">
+                                        Added to the customer&apos;s collectible balance for this RMA.
+                                        {Number(outboundCourierCharge || 0) > 0
+                                            ? ` Collectible now: Rs. ${Number(outboundCourierCharge || 0).toFixed(2)}`
+                                            : ""}
+                                    </p>
                                 </div>
                             </div>
                         )}

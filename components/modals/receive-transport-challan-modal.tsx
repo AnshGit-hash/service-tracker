@@ -12,11 +12,21 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 
 interface ReceiveTransportChallanModalProps {
     sentChallans: any[];
     onClose: () => void;
-    onSubmit: (selectedItems: any[]) => void;
+    onSubmit: (payload: {
+        items: any[];
+        logistics: {
+            mode: "courier" | "hand_carry";
+            courierName?: string;
+            docketNumber?: string;
+            personName?: string;
+            totalCourierCharge: number;
+        };
+    }) => void;
 }
 
 interface ItemDetails {
@@ -33,6 +43,17 @@ export function ReceiveTransportChallanModal({ sentChallans, onClose, onSubmit }
 
     // Store details for each item key (serialNumber)
     const [itemDetails, setItemDetails] = useState<Record<string, ItemDetails>>({});
+    const [receiveMode, setReceiveMode] = useState<"courier" | "hand_carry">("courier");
+    const [courierName, setCourierName] = useState("");
+    const [docketNumber, setDocketNumber] = useState("");
+    const [personName, setPersonName] = useState("");
+    const [totalCourierCharge, setTotalCourierCharge] = useState("");
+
+    const totalCharge = Math.max(0, Number(totalCourierCharge) || 0);
+    const perItemShare =
+        selectedSerials.length > 0
+            ? Math.round((totalCharge * 100) / selectedSerials.length) / 100
+            : 0;
 
     // 1. Flatten items and FILTER OUT already received ones
     // This relies on the backend property 'received: true' which is now being saved
@@ -87,6 +108,15 @@ export function ReceiveTransportChallanModal({ sentChallans, onClose, onSubmit }
     const handleSubmit = () => {
         const selectedItems = allReceivableItems.filter(i => selectedSerials.includes(i.serialNumber));
 
+        if (receiveMode === "hand_carry" && !personName.trim()) {
+            toast({
+                title: "Person name required",
+                description: "Enter who returned these items if not sent by courier.",
+                variant: "destructive",
+            });
+            return;
+        }
+
         for (const item of selectedItems) {
             const details = itemDetails[item.serialNumber];
 
@@ -116,7 +146,16 @@ export function ReceiveTransportChallanModal({ sentChallans, onClose, onSubmit }
                 ...itemDetails[item.serialNumber]
             }));
 
-        onSubmit(itemsToSubmit);
+        onSubmit({
+            items: itemsToSubmit,
+            logistics: {
+                mode: receiveMode,
+                courierName: courierName.trim(),
+                docketNumber: docketNumber.trim(),
+                personName: personName.trim(),
+                totalCourierCharge: totalCharge,
+            },
+        });
         onClose();
     };
 
@@ -142,6 +181,81 @@ export function ReceiveTransportChallanModal({ sentChallans, onClose, onSubmit }
                             className="pl-9 bg-gray-800 border-gray-700 text-white"
                             autoFocus
                         />
+                    </div>
+
+                    <div className="rounded-md border border-amber-700/40 bg-amber-950/20 p-3 space-y-3 shrink-0">
+                        <Label className="text-amber-100 font-semibold">
+                            Batch Return Logistics & Courier Charge
+                        </Label>
+                        <p className="text-xs text-amber-100/70">
+                            Select items from any challan below. The courier charge entered here is split
+                            across the selected items and added to each customer&apos;s balance.
+                        </p>
+                        <RadioGroup
+                            value={receiveMode}
+                            onValueChange={(v) => setReceiveMode(v as "courier" | "hand_carry")}
+                            className="flex flex-col sm:flex-row gap-3"
+                        >
+                            <div className="flex items-center space-x-2">
+                                <RadioGroupItem value="courier" id="recv-courier" />
+                                <Label htmlFor="recv-courier" className="text-white">Via Courier</Label>
+                            </div>
+                            <div className="flex items-center space-x-2">
+                                <RadioGroupItem value="hand_carry" id="recv-hand" />
+                                <Label htmlFor="recv-hand" className="text-white">Hand Carry</Label>
+                            </div>
+                        </RadioGroup>
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                            {receiveMode === "courier" ? (
+                                <>
+                                    <div className="space-y-1">
+                                        <Label className="text-xs text-gray-300">Courier Name</Label>
+                                        <Input
+                                            value={courierName}
+                                            onChange={(e) => setCourierName(e.target.value)}
+                                            className="h-8 bg-gray-800 border-gray-600 text-xs"
+                                            placeholder="e.g. DTDC"
+                                        />
+                                    </div>
+                                    <div className="space-y-1">
+                                        <Label className="text-xs text-gray-300">Return Docket No.</Label>
+                                        <Input
+                                            value={docketNumber}
+                                            onChange={(e) => setDocketNumber(e.target.value)}
+                                            className="h-8 bg-gray-800 border-gray-600 text-xs"
+                                        />
+                                    </div>
+                                </>
+                            ) : (
+                                <div className="space-y-1 md:col-span-2">
+                                    <Label className="text-xs text-gray-300">Person Name *</Label>
+                                    <Input
+                                        value={personName}
+                                        onChange={(e) => setPersonName(e.target.value)}
+                                        className="h-8 bg-gray-800 border-gray-600 text-xs"
+                                        placeholder="Who returned these items?"
+                                    />
+                                </div>
+                            )}
+                            <div className="space-y-1">
+                                <Label className="text-xs text-gray-300">Total Courier Charge (Rs.)</Label>
+                                <Input
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    value={totalCourierCharge}
+                                    onChange={(e) => setTotalCourierCharge(e.target.value)}
+                                    className="h-8 bg-gray-800 border-gray-600 text-xs"
+                                    placeholder="Split across selected items"
+                                />
+                            </div>
+                        </div>
+                        {selectedSerials.length > 0 && totalCharge > 0 && (
+                            <p className="text-sm text-amber-100">
+                                ₹{totalCharge.toFixed(2)} ÷ {selectedSerials.length} selected ≈ ₹
+                                {perItemShare.toFixed(2)} each → added to customer balances
+                            </p>
+                        )}
                     </div>
 
                     <div className="border border-gray-800 rounded-md flex-1 overflow-y-auto">

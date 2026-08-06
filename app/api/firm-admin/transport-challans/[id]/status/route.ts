@@ -13,7 +13,24 @@ const putHandler = async (request: NextRequest, token: DecodedToken, context: { 
             return NextResponse.json({ error: "Invalid status" }, { status: 400 });
         }
 
-        await updateTransportChallanStatus(id, token.firmId, body.status);
+        if (body.status === "sent") {
+            const logistics = body.logistics || {};
+            const mode = logistics.mode === "hand_carry" ? "hand_carry" : "courier";
+            if (mode === "hand_carry" && !String(logistics.personName || "").trim()) {
+                return NextResponse.json(
+                    { error: "Person name is required when items are not sent by courier." },
+                    { status: 400 }
+                );
+            }
+        }
+
+        await updateTransportChallanStatus(
+            id,
+            token.firmId,
+            body.status,
+            token.id,
+            body.status === "sent" ? body.logistics : undefined
+        );
 
         return NextResponse.json({ message: "Status updated successfully." });
     } catch (err: any) {

@@ -27,7 +27,16 @@ function toNumber(value: unknown): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-/** Prefer the latest status-update entry per serial for a given status. */
+/** Split `total` across `count` rows in paise so shares always sum exactly. */
+export function allocateEvenly(total: number, count: number): number[] {
+  if (count <= 0) return [];
+  const cents = Math.round(Math.max(0, toNumber(total)) * 100);
+  const base = Math.floor(cents / count);
+  const remainder = cents % count;
+  return Array.from({ length: count }, (_, i) => (base + (i < remainder ? 1 : 0)) / 100);
+}
+
+/** Prefer the latest non-reversed status-update entry per serial for a given status. */
 function latestDetailsByStatus(
   statusUpdates: any[] | undefined,
   status: string
@@ -40,10 +49,23 @@ function latestDetailsByStatus(
   for (const update of sorted) {
     if (update?.status !== status) continue;
     const details = update.details || {};
+    if (details.reversed === true || details.voided === true) continue;
     const itemKey = String(details.item || update._id || Math.random());
     if (!byItem.has(itemKey)) byItem.set(itemKey, details);
   }
   return Array.from(byItem.values());
+}
+
+/** All non-reversed updates that carried an outbound courier amount. */
+function allOutboundChargeDetails(statusUpdates: any[] | undefined): Record<string, any>[] {
+  if (!Array.isArray(statusUpdates)) return [];
+  return statusUpdates
+    .filter((update) => {
+      const details = update?.details || {};
+      if (details.reversed === true || details.voided === true) return false;
+      return toNumber(details.outboundCourierCharge) > 0;
+    })
+    .map((update) => update.details || {});
 }
 
 export interface CollectibleBreakdown {
@@ -71,7 +93,7 @@ export interface CollectibleBreakdown {
 /**
  * Computes how much the firm should collect from the customer for an RMA.
  * - Service charge: return/close charges, falling back to item + overall charges
- * - Courier charge: inbound (return-from-service) courier charge
+ * - Courier charge: outbound (send-to-SC) + inbound (return-from-SC) courier charges
  */
 export function getCollectibleBreakdown(serviceRequest: any): CollectibleBreakdown {
   const statusUpdates: any[] = serviceRequest?.statusUpdates || [];
@@ -80,6 +102,7 @@ export function getCollectibleBreakdown(serviceRequest: any): CollectibleBreakdo
     : [];
 
   const goneDetails = latestDetailsByStatus(statusUpdates, "gone_for_service");
+  const outboundChargeDetails = allOutboundChargeDetails(statusUpdates);
   const backDetails = latestDetailsByStatus(statusUpdates, "back_from_service");
   const closedDetails = [
     ...latestDetailsByStatus(statusUpdates, "closed"),
@@ -90,12 +113,21 @@ export function getCollectibleBreakdown(serviceRequest: any): CollectibleBreakdo
   let courierCharge = 0;
   let otherCharges = 0;
 
-  const docketOutbound = goneDetails.map((d) => ({
+  // Prefer gone_for_service rows for docket display; fall back to any outbound charge rows.
+  const docketOutboundSource =
+    goneDetails.length > 0 ? goneDetails : outboundChargeDetails;
+
+  const docketOutbound = docketOutboundSource.map((d) => ({
     serial: d.item,
     docketNumber: d.docketNumber || d.trackingNumber || "",
-    courierName: d.courierName || "",
+    courierName: d.courierName || d.personName || "",
     outboundCourierCharge: toNumber(d.outboundCourierCharge),
   }));
+
+  // Outbound courier is collectible from the customer.
+  for (const d of outboundChargeDetails) {
+    courierCharge += toNumber(d.outboundCourierCharge);
+  }
 
   const returnDetails = backDetails.map((d) => {
     const inbound = toNumber(d.inboundCourierCharge ?? d.courierCharge);
@@ -107,11 +139,34 @@ export function getCollectibleBreakdown(serviceRequest: any): CollectibleBreakdo
     return {
       serial: d.item,
       inboundDocketNumber: d.inboundDocketNumber || d.docketNumber || "",
-      courierName: d.courierName || "",
+      courierName: d.courierName || d.personName || "",
       inboundCourierCharge: inbound,
       serviceChargeOnReturn: svc,
     };
   });
+
+  // Terminal / replacement receives may post charges via informationUpdated
+  // (item status does not move to back_from_service).
+  const infoInbound = latestDetailsByStatus(statusUpdates, "informationUpdated").filter(
+    (d) =>
+      toNumber(d.inboundCourierCharge ?? d.courierCharge) > 0 ||
+      toNumber(d.serviceChargeOnReturn ?? d.repairCost) > 0
+  );
+  for (const d of infoInbound) {
+    // Avoid double-counting if the same serial already has a live back_from_service row
+    if (backDetails.some((b) => String(b.item || "") === String(d.item || ""))) continue;
+    const inbound = toNumber(d.inboundCourierCharge ?? d.courierCharge);
+    const svc = toNumber(d.serviceChargeOnReturn ?? d.repairCost);
+    courierCharge += inbound;
+    serviceCharge += svc;
+    returnDetails.push({
+      serial: d.item,
+      inboundDocketNumber: d.inboundDocketNumber || d.docketNumber || "",
+      courierName: d.courierName || d.personName || "",
+      inboundCourierCharge: inbound,
+      serviceChargeOnReturn: svc,
+    });
+  }
 
   for (const d of closedDetails) {
     serviceCharge += toNumber(d.customerPayableCharge);

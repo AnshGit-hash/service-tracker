@@ -421,17 +421,24 @@ export const generateDeliveryChallan = async (db: any, firmDetails: any, contact
     const allUpdates: any[] = serviceRequest.statusUpdates || [];
     for (const upd of allUpdates) {
         const details = upd?.details || {};
-        if (upd.status === 'back_from_service') {
+        if (details.reversed || details.voided) continue;
+
+        if (upd.status === "back_from_service") {
             const inbound = Number(details.inboundCourierCharge ?? details.courierCharge) || 0;
             const svcReturn = Number(details.serviceChargeOnReturn ?? details.repairCost) || 0;
             courierChargeTotal += inbound;
             serviceChargeTotal += svcReturn;
         }
-        if (upd.status === 'gone_for_service') {
-            // Outbound courier is usually firm cost; include only if marked collectFromCustomer
-            if (details.collectOutboundFromCustomer) {
-                courierChargeTotal += Number(details.outboundCourierCharge) || 0;
-            }
+
+        // Outbound courier from manual send / transport challan share
+        if (Number(details.outboundCourierCharge) > 0) {
+            courierChargeTotal += Number(details.outboundCourierCharge) || 0;
+        }
+
+        // Terminal/replacement receive charges posted as informationUpdated
+        if (upd.status === "informationUpdated") {
+            courierChargeTotal += Number(details.inboundCourierCharge ?? details.courierCharge) || 0;
+            serviceChargeTotal += Number(details.serviceChargeOnReturn ?? details.repairCost) || 0;
         }
     }
 

@@ -9,6 +9,7 @@ import { FileText, Trash2, Plus, RefreshCw, Edit, Truck, PackageCheck, Lock, His
 import { CreateTransportChallanModal } from "@/components/modals/create-transport-challan-modal";
 import { EditTransportChallanModal } from "@/components/modals/edit-transport-challan-modal";
 import { ReceiveTransportChallanModal } from "@/components/modals/receive-transport-challan-modal";
+import { MarkSentTransportChallanModal } from "@/components/modals/mark-sent-transport-challan-modal";
 import { TransportChallanDetailsModal } from "@/components/modals/transport-challan-details-modal";
 import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
@@ -23,6 +24,7 @@ export function TransportChallanView() {
     const [isReceiveModalOpen, setIsReceiveModalOpen] = useState(false);
     const [editingChallan, setEditingChallan] = useState<any | null>(null);
     const [viewingChallan, setViewingChallan] = useState<any | null>(null);
+    const [markingSentChallan, setMarkingSentChallan] = useState<any | null>(null);
     const [loading, setLoading] = useState(true);
     const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
     const [sendingId, setSendingId] = useState<string | null>(null);
@@ -149,9 +151,16 @@ export function TransportChallanView() {
         }
     };
 
-    const handleMarkAsSent = async (challan: any) => {
-        if (!confirm(`This will mark the Challan as SENT.\n\n- Valid items will be updated to "Gone for Service" in the portal only.\n- Customers will not be notified.\n- "Same Day Replacement" items will be ignored.\n\nThis action cannot be undone.`)) return;
-
+    const handleMarkAsSent = async (
+        challan: any,
+        logistics: {
+            mode: "courier" | "hand_carry";
+            courierName?: string;
+            docketNumber?: string;
+            personName?: string;
+            totalCourierCharge: number;
+        }
+    ) => {
         setIsProcessing(true);
         setSendingId(challan._id);
 
@@ -159,7 +168,7 @@ export function TransportChallanView() {
             const res = await fetch(`/api/firm-admin/transport-challans/${challan._id}/status`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ status: 'sent' })
+                body: JSON.stringify({ status: 'sent', logistics })
             });
 
             if (!res.ok) {
@@ -167,8 +176,15 @@ export function TransportChallanView() {
                 throw new Error(errorData.error || "Failed to update status");
             }
 
-            toast({ title: "Success", description: "Challan marked as Sent. Items updated." });
-            await fetchChallans(); 
+            toast({
+                title: "Success",
+                description:
+                    logistics.totalCourierCharge > 0
+                        ? `Challan marked as Sent. Courier ₹${Number(logistics.totalCourierCharge).toFixed(2)} split across ${challan.items.length} items and added to customer balances.`
+                        : "Challan marked as Sent. Items updated.",
+            });
+            setMarkingSentChallan(null);
+            await fetchChallans();
         } catch (err: any) {
             console.error("Failed to update challan status", err);
             toast({ title: "Error", description: err.message, variant: "destructive" });
@@ -178,10 +194,20 @@ export function TransportChallanView() {
         }
     };
 
-    const handleBatchReceive = async (selectedItems: any[]) => {
+    const handleBatchReceive = async (payload: {
+        items: any[];
+        logistics: {
+            mode: "courier" | "hand_carry";
+            courierName?: string;
+            docketNumber?: string;
+            personName?: string;
+            totalCourierCharge: number;
+        };
+    }) => {
+        const selectedItems = payload.items;
         setIsProcessing(true);
         try {
-            const payload = {
+            const body = {
                 items: selectedItems.map(item => ({
                     originChallanId: item.originChallanId,
                     serialNumber: item.serialNumber,
@@ -189,13 +215,14 @@ export function TransportChallanView() {
                     repairCost: item.repairCost,
                     newSerialNumber: item.newSerialNumber,
                     remarks: item.remarks
-                }))
+                })),
+                logistics: payload.logistics,
             };
 
             const res = await fetch(`/api/firm-admin/transport-challans/receive`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
+                body: JSON.stringify(body)
             });
 
             if (!res.ok) {
@@ -205,7 +232,10 @@ export function TransportChallanView() {
 
             toast({
                 title: "Items Received",
-                description: `Successfully processed ${selectedItems.length} items. Service records and replacement stock have been updated where applicable.`
+                description:
+                    payload.logistics.totalCourierCharge > 0
+                        ? `Processed ${selectedItems.length} items. Courier ₹${Number(payload.logistics.totalCourierCharge).toFixed(2)} split and added to customer balances.`
+                        : `Successfully processed ${selectedItems.length} items. Service records and replacement stock have been updated where applicable.`
             });
 
             await fetchChallans();
@@ -382,7 +412,7 @@ export function TransportChallanView() {
                                                                 size="sm"
                                                                 variant="outline"
                                                                 className="h-8 border-green-700 text-green-500 hover:bg-green-900/20"
-                                                                onClick={() => handleMarkAsSent(challan)}
+                                                                onClick={() => setMarkingSentChallan(challan)}
                                                                 disabled={isProcessing || sendingId === challan._id}
                                                             >
                                                                 {sendingId === challan._id ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Truck className="h-3.5 w-3.5 mr-1" />}
@@ -538,6 +568,14 @@ export function TransportChallanView() {
                     sentChallans={challans.filter(c => c.status === 'sent' || c.status === 'partially_received')}
                     onClose={() => setIsReceiveModalOpen(false)}
                     onSubmit={handleBatchReceive}
+                />
+            )}
+
+            {markingSentChallan && (
+                <MarkSentTransportChallanModal
+                    challan={markingSentChallan}
+                    onClose={() => setMarkingSentChallan(null)}
+                    onSubmit={(logistics) => handleMarkAsSent(markingSentChallan, logistics)}
                 />
             )}
 
