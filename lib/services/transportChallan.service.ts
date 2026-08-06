@@ -1,6 +1,10 @@
 import { connectToDatabase } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
-import { TransportChallan, TransportChallanItemReceiveDetails } from "@/lib/models/transportChallan.model";
+import {
+    TransportChallan,
+    TransportChallanItemReceiveDetails,
+    TransportChallanItemReceiveReversal,
+} from "@/lib/models/transportChallan.model";
 import { ServiceRequest, ServiceStatus } from "@/lib/models/serviceRequest.model";
 import { updateServiceRequestItemStatus } from "./serviceRequest.service";
 import { addReturnedItemToReplacementStock } from "./replacementStock.service";
@@ -34,6 +38,21 @@ function hasTerminalHistory(serviceRequest: ServiceRequest, serialNumber: string
         TERMINAL_ITEM_STATUSES.includes(update.status as ServiceStatus)
         && statusUpdateBelongsToSerial(update, serialNumber)
     );
+}
+
+function calculateRequestOverallStatus(servicedProducts: ServiceRequest["servicedProducts"]): ServiceStatus {
+    const allItems = servicedProducts.flatMap((p) => p.items);
+    if (allItems.length === 0) return "in_for_service";
+
+    const statuses = allItems.map((item) => item.status);
+    if (statuses.every((s) => TERMINAL_ITEM_STATUSES.includes(s))) return "closed";
+
+    const precedenceOrder: ServiceStatus[] = ["in_house_repair", "gone_for_service", "back_from_service"];
+    for (const status of precedenceOrder) {
+        if (statuses.includes(status)) return status;
+    }
+
+    return "in_for_service";
 }
 
 // UPDATED: Accepts 'search' parameter for server-side filtering
@@ -709,6 +728,163 @@ export async function receiveTransportChallanItems(
                 );
             }
         }
+    }
+
+    return true;
+}
+
+export async function reverseReceivedTransportChallanItem(params: {
+    firmId: string;
+    userId: string;
+    challanId: string;
+    serialNumber: string;
+    reason?: string;
+}) {
+    const { firmId, userId, challanId, serialNumber, reason } = params;
+    const { client, db } = await connectToDatabase();
+    const now = new Date();
+    const session = client.startSession();
+
+    try {
+        await session.withTransaction(async () => {
+            const challan = await db.collection<TransportChallan>("transportChallans").findOne(
+                { _id: new ObjectId(challanId), firmId: new ObjectId(firmId) },
+                { session }
+            );
+            if (!challan) throw new Error("Transport challan not found.");
+
+            const challanItem = challan.items.find((i) => i.serialNumber === serialNumber);
+            if (!challanItem) throw new Error("Item not found on the selected challan.");
+            if (!challanItem.received || !challanItem.receiveDetails) {
+                throw new Error("This item is not marked as received.");
+            }
+
+            const serviceRequest = await db.collection<ServiceRequest>("serviceRequests").findOne(
+                { _id: challanItem.serviceRequestId, firmId: new ObjectId(firmId) },
+                { session }
+            );
+            if (!serviceRequest) throw new Error("Linked service request not found.");
+
+            const productIndex = serviceRequest.servicedProducts.findIndex((p) =>
+                p.items.some((i) => i.serialNumber === serialNumber)
+            );
+            if (productIndex < 0) throw new Error("Service item not found in linked request.");
+
+            const itemIndex = serviceRequest.servicedProducts[productIndex].items.findIndex(
+                (i) => i.serialNumber === serialNumber
+            );
+            const currentItem = serviceRequest.servicedProducts[productIndex].items[itemIndex];
+            if (currentItem.status !== "back_from_service") {
+                throw new Error(
+                    "Only items currently in 'back_from_service' can be reversed from transport receive history."
+                );
+            }
+
+            const relatedBackUpdates = serviceRequest.statusUpdates
+                .filter(
+                    (u) =>
+                        u.status === "back_from_service" &&
+                        statusUpdateBelongsToSerial(u, serialNumber) &&
+                        (u.details?.challanNumber === challan.challanNumber ||
+                            String(u.details?.notes || "").includes(challan.challanNumber))
+                )
+                .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+
+            const latestBackUpdate = relatedBackUpdates[0];
+            if (!latestBackUpdate) {
+                throw new Error(
+                    "Could not verify that this 'back_from_service' status came from this challan receive entry."
+                );
+            }
+
+            const previousStatus = (latestBackUpdate.details?.from as ServiceStatus) || "gone_for_service";
+            const allowedPrevious: ServiceStatus[] = ["gone_for_service", "in_house_repair", "in_for_service"];
+            const restoreStatus = allowedPrevious.includes(previousStatus) ? previousStatus : "gone_for_service";
+
+            const updatedServicedProducts = serviceRequest.servicedProducts.map((product, pIdx) => ({
+                ...product,
+                items: product.items.map((item, iIdx) => {
+                    if (pIdx === productIndex && iIdx === itemIndex) {
+                        return { ...item, status: restoreStatus };
+                    }
+                    return item;
+                }),
+            }));
+
+            const updatedStatusUpdates = [
+                ...serviceRequest.statusUpdates,
+                {
+                    _id: new ObjectId(),
+                    status: restoreStatus,
+                    updatedAt: now,
+                    updatedByUserId: new ObjectId(userId),
+                    details: {
+                        item: serialNumber,
+                        from: "back_from_service",
+                        to: restoreStatus,
+                        note: `Transport receive entry reversed for challan ${challan.challanNumber}.`,
+                        reversalReason: reason || "",
+                        reversalOfReceiveAt: challanItem.receiveDetails.receivedAt,
+                    },
+                },
+            ];
+
+            const nextOverallStatus = calculateRequestOverallStatus(updatedServicedProducts);
+
+            await db.collection<ServiceRequest>("serviceRequests").updateOne(
+                { _id: serviceRequest._id, firmId: new ObjectId(firmId) },
+                {
+                    $set: {
+                        servicedProducts: updatedServicedProducts,
+                        statusUpdates: updatedStatusUpdates,
+                        status: nextOverallStatus,
+                        updatedAt: now,
+                    },
+                },
+                { session }
+            );
+
+            const reversalLog: TransportChallanItemReceiveReversal = {
+                reversedAt: now,
+                reversedByUserId: new ObjectId(userId),
+                reason: reason || "",
+                previousReceiveDetails: challanItem.receiveDetails,
+            };
+
+            await db.collection<TransportChallan>("transportChallans").updateOne(
+                { _id: challan._id, firmId: new ObjectId(firmId), "items.serialNumber": serialNumber },
+                {
+                    $set: {
+                        "items.$.received": false,
+                        updatedAt: now,
+                    },
+                    $unset: {
+                        "items.$.receiveDetails": "",
+                    },
+                    $push: {
+                        "items.$.receiveReversalHistory": reversalLog,
+                    },
+                },
+                { session }
+            );
+
+            const refreshedChallan = await db.collection<TransportChallan>("transportChallans").findOne(
+                { _id: challan._id, firmId: new ObjectId(firmId) },
+                { session }
+            );
+            if (refreshedChallan) {
+                const allReceived = refreshedChallan.items.every((i) => i.received);
+                const anyReceived = refreshedChallan.items.some((i) => i.received);
+                const status = allReceived ? "fully_received" : anyReceived ? "partially_received" : "sent";
+                await db.collection<TransportChallan>("transportChallans").updateOne(
+                    { _id: refreshedChallan._id, firmId: new ObjectId(firmId) },
+                    { $set: { status, updatedAt: now } },
+                    { session }
+                );
+            }
+        });
+    } finally {
+        await session.endSession();
     }
 
     return true;

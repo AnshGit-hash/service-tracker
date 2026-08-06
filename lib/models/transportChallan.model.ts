@@ -10,6 +10,13 @@ export interface TransportChallanItemReceiveDetails {
     receivedByUserId: ObjectId;
 }
 
+export interface TransportChallanItemReceiveReversal {
+    reversedAt: Date;
+    reversedByUserId: ObjectId;
+    reason?: string;
+    previousReceiveDetails: TransportChallanItemReceiveDetails;
+}
+
 export interface TransportChallanItem {
     serviceRequestId: ObjectId;
     rmaCode: string;
@@ -25,6 +32,7 @@ export interface TransportChallanItem {
     // --- STATUS FIELDS ---
     received?: boolean;
     receiveDetails?: TransportChallanItemReceiveDetails; // Stores the record of what came back
+    receiveReversalHistory?: TransportChallanItemReceiveReversal[];
 }
 
 export interface TransportChallan {

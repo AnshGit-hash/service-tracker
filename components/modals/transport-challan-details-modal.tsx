@@ -184,11 +184,25 @@ export function TransportChallanDetailsModal({ challan, onClose }: TransportChal
                                                         <span className="text-gray-400">Remarks</span>
                                                         <div>{item.receiveDetails.remarks || "No remarks"}</div>
                                                     </div>
+                                                    {!!item.receiveReversalHistory?.length && (
+                                                        <div>
+                                                            <span className="text-gray-400">Reversal History</span>
+                                                            <div className="text-xs text-yellow-400">
+                                                                {item.receiveReversalHistory.length} reversal
+                                                                {item.receiveReversalHistory.length > 1 ? "s" : ""} recorded.
+                                                            </div>
+                                                        </div>
+                                                    )}
                                                 </>
                                             ) : (
                                                 <div className="flex items-start gap-2 rounded-md border border-dashed border-gray-700 bg-gray-900/50 p-3 text-gray-400">
                                                     <AlertCircle className="h-4 w-4 mt-0.5 text-yellow-400 shrink-0" />
                                                     <span>This item has not been received back from the service center yet.</span>
+                                                </div>
+                                            )}
+                                            {!item.receiveDetails && !!item.receiveReversalHistory?.length && (
+                                                <div className="text-xs text-yellow-400">
+                                                    Last reversal: {formatDate(item.receiveReversalHistory[item.receiveReversalHistory.length - 1]?.reversedAt)}
                                                 </div>
                                             )}
                                         </div>

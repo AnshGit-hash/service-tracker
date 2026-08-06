@@ -13,9 +13,11 @@ import { TransportChallanDetailsModal } from "@/components/modals/transport-chal
 import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
+import { useAuth } from "@/components/auth-provider";
 
 export function TransportChallanView() {
     const { toast } = useToast();
+    const { user } = useAuth();
     const [challans, setChallans] = useState<any[]>([]);
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
     const [isReceiveModalOpen, setIsReceiveModalOpen] = useState(false);
@@ -68,6 +70,7 @@ export function TransportChallanView() {
                 if (item.received && item.receiveDetails) {
                     history.push({
                         id: `${challan._id}-${item.serialNumber}`,
+                        challanId: challan._id,
                         challanNumber: challan.challanNumber,
                         serviceCenterName: challan.serviceCenterName,
                         productName: item.productName,
@@ -213,6 +216,46 @@ export function TransportChallanView() {
                 title: "Batch Failed",
                 description: error.message || "Could not process received items.",
                 variant: "destructive"
+            });
+        } finally {
+            setIsProcessing(false);
+        }
+    };
+
+    const handleReverseReceive = async (historyItem: any) => {
+        const reason = prompt(
+            `Reverse received entry for ${historyItem.serialNumber} from ${historyItem.challanNumber}?\n\nOptional reason:`,
+            "Marked by mistake"
+        );
+        if (reason === null) return;
+
+        setIsProcessing(true);
+        try {
+            const res = await fetch("/api/firm-admin/transport-challans/reverse-receive", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    challanId: historyItem.challanId,
+                    serialNumber: historyItem.serialNumber,
+                    reason: reason.trim(),
+                }),
+            });
+
+            if (!res.ok) {
+                const data = await res.json();
+                throw new Error(data.error || "Failed to reverse received entry.");
+            }
+
+            toast({
+                title: "Reversed",
+                description: `Receive entry reversed for ${historyItem.serialNumber}.`,
+            });
+            await fetchChallans();
+        } catch (error: any) {
+            toast({
+                title: "Reverse failed",
+                description: error.message || "Could not reverse this receive entry.",
+                variant: "destructive",
             });
         } finally {
             setIsProcessing(false);
@@ -405,12 +448,13 @@ export function TransportChallanView() {
                                         <TableHead className="text-gray-300">Action Taken</TableHead>
                                         <TableHead className="text-gray-300 text-right">Cost</TableHead>
                                         <TableHead className="text-gray-300">Remarks</TableHead>
+                                        <TableHead className="text-gray-300 text-right">Reverse</TableHead>
                                     </TableRow>
                                 </TableHeader>
                                 <TableBody>
                                     {filteredReceivedHistory.length === 0 ? (
                                         <TableRow>
-                                            <TableCell colSpan={6} className="text-center py-12 text-gray-500">
+                                            <TableCell colSpan={7} className="text-center py-12 text-gray-500">
                                                 <div className="flex flex-col items-center justify-center gap-2">
                                                     <ArrowDownLeft className="h-8 w-8 text-gray-600" />
                                                     <p>No received items found yet.</p>
@@ -447,6 +491,21 @@ export function TransportChallanView() {
                                                 </TableCell>
                                                 <TableCell className="text-gray-400 max-w-[200px] truncate" title={item.remarks}>
                                                     {item.remarks || "No remarks"}
+                                                </TableCell>
+                                                <TableCell className="text-right">
+                                                    {user?.role === "firmAdmin" ? (
+                                                        <Button
+                                                            size="sm"
+                                                            variant="outline"
+                                                            className="h-8 border-red-700 text-red-400 hover:bg-red-900/20"
+                                                            onClick={() => handleReverseReceive(item)}
+                                                            disabled={isProcessing}
+                                                        >
+                                                            Reverse
+                                                        </Button>
+                                                    ) : (
+                                                        <span className="text-xs text-gray-500">Firm Admin only</span>
+                                                    )}
                                                 </TableCell>
                                             </TableRow>
                                         ))
