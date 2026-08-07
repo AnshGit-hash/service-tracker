@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { X, PackageCheck, Search, AlertTriangle } from "lucide-react";
+import { X, PackageCheck, Search, AlertTriangle, ChevronDown, ChevronUp } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -48,6 +48,7 @@ export function ReceiveTransportChallanModal({ sentChallans, onClose, onSubmit }
     const [docketNumber, setDocketNumber] = useState("");
     const [personName, setPersonName] = useState("");
     const [totalCourierCharge, setTotalCourierCharge] = useState("");
+    const [showLogistics, setShowLogistics] = useState(false);
 
     const totalCharge = Math.max(0, Number(totalCourierCharge) || 0);
     const perItemShare =
@@ -108,7 +109,7 @@ export function ReceiveTransportChallanModal({ sentChallans, onClose, onSubmit }
     const handleSubmit = () => {
         const selectedItems = allReceivableItems.filter(i => selectedSerials.includes(i.serialNumber));
 
-        if (receiveMode === "hand_carry" && !personName.trim()) {
+        if (showLogistics && receiveMode === "hand_carry" && !personName.trim()) {
             toast({
                 title: "Person name required",
                 description: "Enter who returned these items if not sent by courier.",
@@ -149,11 +150,11 @@ export function ReceiveTransportChallanModal({ sentChallans, onClose, onSubmit }
         onSubmit({
             items: itemsToSubmit,
             logistics: {
-                mode: receiveMode,
-                courierName: courierName.trim(),
-                docketNumber: docketNumber.trim(),
-                personName: personName.trim(),
-                totalCourierCharge: totalCharge,
+                mode: showLogistics ? receiveMode : "courier",
+                courierName: showLogistics ? courierName.trim() : "",
+                docketNumber: showLogistics ? docketNumber.trim() : "",
+                personName: showLogistics ? personName.trim() : "",
+                totalCourierCharge: showLogistics ? totalCharge : 0,
             },
         });
         onClose();
@@ -183,78 +184,92 @@ export function ReceiveTransportChallanModal({ sentChallans, onClose, onSubmit }
                         />
                     </div>
 
-                    <div className="rounded-md border border-amber-700/40 bg-amber-950/20 p-3 space-y-3 shrink-0">
-                        <Label className="text-amber-100 font-semibold">
-                            Batch Return Logistics & Courier Charge
-                        </Label>
-                        <p className="text-xs text-amber-100/70">
-                            Select items from any challan below. The courier charge entered here is split
-                            across the selected items and added to each customer&apos;s balance.
-                        </p>
-                        <RadioGroup
-                            value={receiveMode}
-                            onValueChange={(v) => setReceiveMode(v as "courier" | "hand_carry")}
-                            className="flex flex-col sm:flex-row gap-3"
+                    <div className="space-y-2 shrink-0">
+                        <Button
+                            type="button"
+                            variant="outline"
+                            className="w-full justify-between border-amber-700/40 text-amber-100 hover:bg-amber-950/30"
+                            onClick={() => setShowLogistics((v) => !v)}
                         >
-                            <div className="flex items-center space-x-2">
-                                <RadioGroupItem value="courier" id="recv-courier" />
-                                <Label htmlFor="recv-courier" className="text-white">Via Courier</Label>
-                            </div>
-                            <div className="flex items-center space-x-2">
-                                <RadioGroupItem value="hand_carry" id="recv-hand" />
-                                <Label htmlFor="recv-hand" className="text-white">Hand Carry</Label>
-                            </div>
-                        </RadioGroup>
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                            {receiveMode === "courier" ? (
-                                <>
+                            <span>
+                                {showLogistics ? "Hide" : "Add"} Return Courier / Hand-Carry Details
+                                {showLogistics && totalCharge > 0 ? ` · ₹${totalCharge.toFixed(2)}` : ""}
+                            </span>
+                            {showLogistics ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                        </Button>
+
+                        {showLogistics && (
+                            <div className="rounded-md border border-amber-700/40 bg-amber-950/20 p-3 space-y-3">
+                                <p className="text-xs text-amber-100/70">
+                                    Optional. Courier charge is split across selected items and added to
+                                    each customer&apos;s balance.
+                                </p>
+                                <RadioGroup
+                                    value={receiveMode}
+                                    onValueChange={(v) => setReceiveMode(v as "courier" | "hand_carry")}
+                                    className="flex flex-col sm:flex-row gap-3"
+                                >
+                                    <div className="flex items-center space-x-2">
+                                        <RadioGroupItem value="courier" id="recv-courier" />
+                                        <Label htmlFor="recv-courier" className="text-white">Via Courier</Label>
+                                    </div>
+                                    <div className="flex items-center space-x-2">
+                                        <RadioGroupItem value="hand_carry" id="recv-hand" />
+                                        <Label htmlFor="recv-hand" className="text-white">Hand Carry</Label>
+                                    </div>
+                                </RadioGroup>
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                    {receiveMode === "courier" ? (
+                                        <>
+                                            <div className="space-y-1">
+                                                <Label className="text-xs text-gray-300">Courier Name</Label>
+                                                <Input
+                                                    value={courierName}
+                                                    onChange={(e) => setCourierName(e.target.value)}
+                                                    className="h-8 bg-gray-800 border-gray-600 text-xs"
+                                                    placeholder="e.g. DTDC"
+                                                />
+                                            </div>
+                                            <div className="space-y-1">
+                                                <Label className="text-xs text-gray-300">Return Docket No.</Label>
+                                                <Input
+                                                    value={docketNumber}
+                                                    onChange={(e) => setDocketNumber(e.target.value)}
+                                                    className="h-8 bg-gray-800 border-gray-600 text-xs"
+                                                />
+                                            </div>
+                                        </>
+                                    ) : (
+                                        <div className="space-y-1 md:col-span-2">
+                                            <Label className="text-xs text-gray-300">Person Name *</Label>
+                                            <Input
+                                                value={personName}
+                                                onChange={(e) => setPersonName(e.target.value)}
+                                                className="h-8 bg-gray-800 border-gray-600 text-xs"
+                                                placeholder="Who returned these items?"
+                                            />
+                                        </div>
+                                    )}
                                     <div className="space-y-1">
-                                        <Label className="text-xs text-gray-300">Courier Name</Label>
+                                        <Label className="text-xs text-gray-300">Total Courier Charge (Rs.)</Label>
                                         <Input
-                                            value={courierName}
-                                            onChange={(e) => setCourierName(e.target.value)}
+                                            type="number"
+                                            min="0"
+                                            step="0.01"
+                                            value={totalCourierCharge}
+                                            onChange={(e) => setTotalCourierCharge(e.target.value)}
                                             className="h-8 bg-gray-800 border-gray-600 text-xs"
-                                            placeholder="e.g. DTDC"
+                                            placeholder="Split across selected items"
                                         />
                                     </div>
-                                    <div className="space-y-1">
-                                        <Label className="text-xs text-gray-300">Return Docket No.</Label>
-                                        <Input
-                                            value={docketNumber}
-                                            onChange={(e) => setDocketNumber(e.target.value)}
-                                            className="h-8 bg-gray-800 border-gray-600 text-xs"
-                                        />
-                                    </div>
-                                </>
-                            ) : (
-                                <div className="space-y-1 md:col-span-2">
-                                    <Label className="text-xs text-gray-300">Person Name *</Label>
-                                    <Input
-                                        value={personName}
-                                        onChange={(e) => setPersonName(e.target.value)}
-                                        className="h-8 bg-gray-800 border-gray-600 text-xs"
-                                        placeholder="Who returned these items?"
-                                    />
                                 </div>
-                            )}
-                            <div className="space-y-1">
-                                <Label className="text-xs text-gray-300">Total Courier Charge (Rs.)</Label>
-                                <Input
-                                    type="number"
-                                    min="0"
-                                    step="0.01"
-                                    value={totalCourierCharge}
-                                    onChange={(e) => setTotalCourierCharge(e.target.value)}
-                                    className="h-8 bg-gray-800 border-gray-600 text-xs"
-                                    placeholder="Split across selected items"
-                                />
+                                {selectedSerials.length > 0 && totalCharge > 0 && (
+                                    <p className="text-sm text-amber-100">
+                                        ₹{totalCharge.toFixed(2)} ÷ {selectedSerials.length} selected ≈ ₹
+                                        {perItemShare.toFixed(2)} each → added to customer balances
+                                    </p>
+                                )}
                             </div>
-                        </div>
-                        {selectedSerials.length > 0 && totalCharge > 0 && (
-                            <p className="text-sm text-amber-100">
-                                ₹{totalCharge.toFixed(2)} ÷ {selectedSerials.length} selected ≈ ₹
-                                {perItemShare.toFixed(2)} each → added to customer balances
-                            </p>
                         )}
                     </div>
 

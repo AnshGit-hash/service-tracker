@@ -5,7 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
-import { X, Calendar, Phone, MapPin, AlertCircle, FileImage, ZoomIn, ZoomOut, RotateCcw, History, User, FileText, Pencil, Building, Printer, Wrench, Loader2, AlertTriangle, Warehouse, UserCheck, ExternalLink, Send } from "lucide-react"
+import { X, Calendar, Phone, MapPin, AlertCircle, FileImage, ZoomIn, ZoomOut, RotateCcw, History, User, FileText, Pencil, Building, Printer, Wrench, Loader2, AlertTriangle, Warehouse, UserCheck, ExternalLink, Send, ChevronDown, ChevronUp } from "lucide-react"
 import { StatusUpdateDetailsModal } from "./status-update-details-modal"
 import { EditStatusUpdateModal } from "./edit-status-update-modal"
 import { useAuth } from "@/components/auth-provider"
@@ -97,6 +97,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
   const [paymentMode, setPaymentMode] = useState("cash");
   const [paymentReference, setPaymentReference] = useState("");
   const [recordingPayment, setRecordingPayment] = useState(false);
+  const [showRecordPayment, setShowRecordPayment] = useState(false);
 
   const collectible = useMemo(
     () => (service as any).collectible || getCollectibleBreakdown(service),
@@ -345,32 +346,45 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                   ))}
                 </div>
               )}
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-2 pt-2 border-t border-amber-800/40">
-                <div className="space-y-1">
-                  <Label className="text-amber-100">Collect Amount</Label>
-                  <Input type="number" min="0" step="0.01" value={paymentAmount} onChange={(e) => setPaymentAmount(e.target.value)} className="bg-gray-800 border-gray-600 text-white" placeholder={String(collectible.balanceDue || 0)} />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-amber-100">Payment Mode</Label>
-                  <select value={paymentMode} onChange={(e) => setPaymentMode(e.target.value)} className="w-full h-10 rounded-md bg-gray-800 border border-gray-600 text-white px-3">
-                    <option value="cash">Cash</option>
-                    <option value="upi">UPI</option>
-                    <option value="card">Card</option>
-                    <option value="bank_transfer">Bank Transfer</option>
-                    <option value="cheque">Cheque</option>
-                    <option value="other">Other</option>
-                  </select>
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-amber-100">Reference</Label>
-                  <Input value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} className="bg-gray-800 border-gray-600 text-white" placeholder="UPI / txn id" />
-                </div>
-                <div className="flex items-end">
-                  <Button onClick={handleRecordPayment} disabled={recordingPayment} className="w-full bg-green-600 hover:bg-green-700">
-                    {recordingPayment ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-                    Record Payment
-                  </Button>
-                </div>
+              <div className="pt-2 border-t border-amber-800/40 space-y-3">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-full justify-between border-amber-700/50 text-amber-100 hover:bg-amber-950/40"
+                  onClick={() => setShowRecordPayment((v) => !v)}
+                >
+                  <span>{showRecordPayment ? "Hide Payment Form" : "Record Payment"}</span>
+                  {showRecordPayment ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                </Button>
+                {showRecordPayment && (
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
+                    <div className="space-y-1">
+                      <Label className="text-amber-100">Collect Amount</Label>
+                      <Input type="number" min="0" step="0.01" value={paymentAmount} onChange={(e) => setPaymentAmount(e.target.value)} className="bg-gray-800 border-gray-600 text-white" placeholder={String(collectible.balanceDue || 0)} />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-amber-100">Payment Mode</Label>
+                      <select value={paymentMode} onChange={(e) => setPaymentMode(e.target.value)} className="w-full h-10 rounded-md bg-gray-800 border border-gray-600 text-white px-3">
+                        <option value="cash">Cash</option>
+                        <option value="upi">UPI</option>
+                        <option value="card">Card</option>
+                        <option value="bank_transfer">Bank Transfer</option>
+                        <option value="cheque">Cheque</option>
+                        <option value="other">Other</option>
+                      </select>
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-amber-100">Reference</Label>
+                      <Input value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} className="bg-gray-800 border-gray-600 text-white" placeholder="UPI / txn id" />
+                    </div>
+                    <div className="flex items-end">
+                      <Button onClick={handleRecordPayment} disabled={recordingPayment} className="w-full bg-green-600 hover:bg-green-700">
+                        {recordingPayment ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+                        Save Payment
+                      </Button>
+                    </div>
+                  </div>
+                )}
               </div>
               {Array.isArray((service as any).payments) && (service as any).payments.length > 0 && (
                 <div className="space-y-1 text-xs text-gray-300">

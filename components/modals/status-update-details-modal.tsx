@@ -7,7 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { X, Plus, Trash2, Loader2 } from "lucide-react";
+import { X, Plus, Trash2, Loader2, ChevronDown, ChevronUp } from "lucide-react";
 import { useToast } from "@/components/ui/use-toast"; // Ensure correct import path
 import { Combobox } from "@/components/ui/combobox";
 import { Separator } from "@/components/ui/separator";
@@ -100,6 +100,9 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
     const [paymentMode, setPaymentMode] = useState("cash");
     const [paymentReference, setPaymentReference] = useState("");
     const [amountCollectedNow, setAmountCollectedNow] = useState("");
+    const [showOutboundCourier, setShowOutboundCourier] = useState(false);
+    const [showReturnCharges, setShowReturnCharges] = useState(false);
+    const [showPaymentCollection, setShowPaymentCollection] = useState(false);
 
     useEffect(() => {
         const setupForm = async () => {
@@ -514,26 +517,44 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
                     <div className="space-y-4">
                         {renderServiceCenterPicker()}
                         {newStatus === 'gone_for_service' && (
-                            <div className="space-y-3 rounded-md border border-gray-700 bg-gray-900/40 p-3">
-                                <Label className="text-white font-semibold">Outbound Courier / Docket</Label>
-                                <div className="space-y-2">
-                                    <Label className="text-white">Docket / Tracking No.</Label>
-                                    <Input value={docketNumber} onChange={(e) => setDocketNumber(e.target.value)} placeholder="e.g. DTDC123456" className="bg-gray-700 border-gray-600 text-white" />
-                                </div>
-                                <div className="space-y-2">
-                                    <Label className="text-white">Courier Name</Label>
-                                    <Input value={courierName} onChange={(e) => setCourierName(e.target.value)} placeholder="e.g. DTDC / BlueDart" className="bg-gray-700 border-gray-600 text-white" />
-                                </div>
-                                <div className="space-y-2">
-                                    <Label className="text-white">Outbound Courier Charge (Rs.)</Label>
-                                    <Input type="number" min="0" step="0.01" value={outboundCourierCharge} onChange={(e) => setOutboundCourierCharge(e.target.value)} placeholder="Charge to collect from customer" className="bg-gray-700 border-gray-600 text-white" />
-                                    <p className="text-xs text-amber-200/80">
-                                        Added to the customer&apos;s collectible balance for this RMA.
-                                        {Number(outboundCourierCharge || 0) > 0
-                                            ? ` Collectible now: Rs. ${Number(outboundCourierCharge || 0).toFixed(2)}`
+                            <div className="space-y-3">
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    className="w-full justify-between border-gray-600 text-white hover:bg-gray-700"
+                                    onClick={() => setShowOutboundCourier((v) => !v)}
+                                >
+                                    <span>
+                                        {showOutboundCourier ? "Hide" : "Add"} Courier / Docket Details
+                                        {(docketNumber || courierName || outboundCourierCharge) && !showOutboundCourier
+                                            ? " (filled)"
                                             : ""}
-                                    </p>
-                                </div>
+                                    </span>
+                                    {showOutboundCourier ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                                </Button>
+                                {showOutboundCourier && (
+                                    <div className="space-y-3 rounded-md border border-gray-700 bg-gray-900/40 p-3">
+                                        <Label className="text-white font-semibold">Outbound Courier / Docket</Label>
+                                        <div className="space-y-2">
+                                            <Label className="text-white">Docket / Tracking No.</Label>
+                                            <Input value={docketNumber} onChange={(e) => setDocketNumber(e.target.value)} placeholder="e.g. DTDC123456" className="bg-gray-700 border-gray-600 text-white" />
+                                        </div>
+                                        <div className="space-y-2">
+                                            <Label className="text-white">Courier Name</Label>
+                                            <Input value={courierName} onChange={(e) => setCourierName(e.target.value)} placeholder="e.g. DTDC / BlueDart" className="bg-gray-700 border-gray-600 text-white" />
+                                        </div>
+                                        <div className="space-y-2">
+                                            <Label className="text-white">Outbound Courier Charge (Rs.)</Label>
+                                            <Input type="number" min="0" step="0.01" value={outboundCourierCharge} onChange={(e) => setOutboundCourierCharge(e.target.value)} placeholder="Charge to collect from customer" className="bg-gray-700 border-gray-600 text-white" />
+                                            <p className="text-xs text-amber-200/80">
+                                                Added to the customer&apos;s collectible balance for this RMA.
+                                                {Number(outboundCourierCharge || 0) > 0
+                                                    ? ` Collectible now: Rs. ${Number(outboundCourierCharge || 0).toFixed(2)}`
+                                                    : ""}
+                                            </p>
+                                        </div>
+                                    </div>
+                                )}
                             </div>
                         )}
                     </div>
@@ -541,29 +562,47 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
             case 'back_from_service':
                 return (
                     <div className="space-y-4">
-                        <div className="space-y-3 rounded-md border border-amber-700/50 bg-amber-950/20 p-3">
-                            <Label className="text-amber-200 font-semibold">Return Courier & Amount to Collect</Label>
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                <div className="space-y-2">
-                                    <Label className="text-white">Return Docket No.</Label>
-                                    <Input value={inboundDocketNumber} onChange={(e) => setInboundDocketNumber(e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
+                        <div className="space-y-3">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                className="w-full justify-between border-amber-700/50 text-amber-100 hover:bg-amber-950/30"
+                                onClick={() => setShowReturnCharges((v) => !v)}
+                            >
+                                <span>
+                                    {showReturnCharges ? "Hide" : "Add"} Return Courier & Charges
+                                    {(inboundDocketNumber || returnCourierName || inboundCourierCharge || serviceChargeOnReturn) && !showReturnCharges
+                                        ? " (filled)"
+                                        : ""}
+                                </span>
+                                {showReturnCharges ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                            </Button>
+                            {showReturnCharges && (
+                                <div className="space-y-3 rounded-md border border-amber-700/50 bg-amber-950/20 p-3">
+                                    <Label className="text-amber-200 font-semibold">Return Courier & Amount to Collect</Label>
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                        <div className="space-y-2">
+                                            <Label className="text-white">Return Docket No.</Label>
+                                            <Input value={inboundDocketNumber} onChange={(e) => setInboundDocketNumber(e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
+                                        </div>
+                                        <div className="space-y-2">
+                                            <Label className="text-white">Courier Name</Label>
+                                            <Input value={returnCourierName} onChange={(e) => setReturnCourierName(e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
+                                        </div>
+                                        <div className="space-y-2">
+                                            <Label className="text-white">Courier Charge (Rs.)</Label>
+                                            <Input type="number" min="0" step="0.01" value={inboundCourierCharge} onChange={(e) => setInboundCourierCharge(e.target.value)} placeholder="Charge to collect from customer" className="bg-gray-700 border-gray-600 text-white" />
+                                        </div>
+                                        <div className="space-y-2">
+                                            <Label className="text-white">Service Charge from SC (Rs.)</Label>
+                                            <Input type="number" min="0" step="0.01" value={serviceChargeOnReturn} onChange={(e) => setServiceChargeOnReturn(e.target.value)} placeholder="Repair / service charge" className="bg-gray-700 border-gray-600 text-white" />
+                                        </div>
+                                    </div>
+                                    <p className="text-sm text-amber-100/80">
+                                        Collectible now: Rs. {(Number(inboundCourierCharge || 0) + Number(serviceChargeOnReturn || 0)).toFixed(2)}
+                                    </p>
                                 </div>
-                                <div className="space-y-2">
-                                    <Label className="text-white">Courier Name</Label>
-                                    <Input value={returnCourierName} onChange={(e) => setReturnCourierName(e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
-                                </div>
-                                <div className="space-y-2">
-                                    <Label className="text-white">Courier Charge (Rs.) *</Label>
-                                    <Input type="number" min="0" step="0.01" value={inboundCourierCharge} onChange={(e) => setInboundCourierCharge(e.target.value)} placeholder="Charge to collect from customer" className="bg-gray-700 border-gray-600 text-white" />
-                                </div>
-                                <div className="space-y-2">
-                                    <Label className="text-white">Service Charge from SC (Rs.)</Label>
-                                    <Input type="number" min="0" step="0.01" value={serviceChargeOnReturn} onChange={(e) => setServiceChargeOnReturn(e.target.value)} placeholder="Repair / service charge" className="bg-gray-700 border-gray-600 text-white" />
-                                </div>
-                            </div>
-                            <p className="text-sm text-amber-100/80">
-                                Collectible now: Rs. {(Number(inboundCourierCharge || 0) + Number(serviceChargeOnReturn || 0)).toFixed(2)}
-                            </p>
+                            )}
                         </div>
                         <div className="space-y-2">
                             <Label className="text-white">Bill / SC Invoice Details</Label>
@@ -634,24 +673,40 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
                         )}
 
                         <Separator className="bg-gray-600" />
-                        <div className="space-y-3 rounded-md border border-green-800/40 bg-green-950/20 p-3">
-                            <Label className="text-green-200 font-semibold">Payment Collection (optional now)</Label>
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                <div className="space-y-2">
-                                    <Label className="text-white">Amount Collected (Rs.)</Label>
-                                    <Input type="number" min="0" step="0.01" value={amountCollectedNow} onChange={(e) => setAmountCollectedNow(e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
+                        <div className="space-y-3">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                className="w-full justify-between border-green-800/50 text-green-100 hover:bg-green-950/30"
+                                onClick={() => setShowPaymentCollection((v) => !v)}
+                            >
+                                <span>
+                                    {showPaymentCollection ? "Hide" : "Record"} Payment Now
+                                    {amountCollectedNow && !showPaymentCollection ? " (filled)" : ""}
+                                </span>
+                                {showPaymentCollection ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                            </Button>
+                            {showPaymentCollection && (
+                                <div className="space-y-3 rounded-md border border-green-800/40 bg-green-950/20 p-3">
+                                    <Label className="text-green-200 font-semibold">Payment Collection (optional)</Label>
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                        <div className="space-y-2">
+                                            <Label className="text-white">Amount Collected (Rs.)</Label>
+                                            <Input type="number" min="0" step="0.01" value={amountCollectedNow} onChange={(e) => setAmountCollectedNow(e.target.value)} className="bg-gray-700 border-gray-600 text-white" />
+                                        </div>
+                                        <div className="space-y-2">
+                                            <Label className="text-white">Payment Mode</Label>
+                                            <select value={paymentMode} onChange={(e) => setPaymentMode(e.target.value)} className="w-full h-10 rounded-md bg-gray-700 border border-gray-600 text-white px-3">
+                                                {PAYMENT_MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                                            </select>
+                                        </div>
+                                        <div className="space-y-2 md:col-span-2">
+                                            <Label className="text-white">Payment Reference</Label>
+                                            <Input value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} placeholder="UPI ref / txn id" className="bg-gray-700 border-gray-600 text-white" />
+                                        </div>
+                                    </div>
                                 </div>
-                                <div className="space-y-2">
-                                    <Label className="text-white">Payment Mode</Label>
-                                    <select value={paymentMode} onChange={(e) => setPaymentMode(e.target.value)} className="w-full h-10 rounded-md bg-gray-700 border border-gray-600 text-white px-3">
-                                        {PAYMENT_MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
-                                    </select>
-                                </div>
-                                <div className="space-y-2 md:col-span-2">
-                                    <Label className="text-white">Payment Reference</Label>
-                                    <Input value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} placeholder="UPI ref / txn id" className="bg-gray-700 border-gray-600 text-white" />
-                                </div>
-                            </div>
+                            )}
                         </div>
                     </div>
                 );
