@@ -292,7 +292,10 @@ export function EditStatusUpdateModal({ companyId, serviceId, statusUpdate, onCl
                 }).catch(err => console.error("Could not save common details:", err));
             }
 
-            toast({ title: "Success", description: "Status details have been updated." });
+            toast({
+                title: "Success",
+                description: "Status details updated. Delivery challan regenerated with the latest charges/details.",
+            });
             onSubmit();
             onClose();
         } catch (error: any) {

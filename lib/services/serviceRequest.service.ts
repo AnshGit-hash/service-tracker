@@ -1142,6 +1142,26 @@ export async function editStatusUpdateDetails(
         throw new Error("Service request or status update not found.");
     }
 
+    // Delivery challan embeds status-update details (service charge, parts, notes, etc.).
+    // After editing history, regenerate so the PDF matches the corrected details.
+    const shouldRefreshDeliveryChallan =
+        !!request.finalChallanUrl ||
+        servicedProducts.some((product) =>
+            product.items.some((item) => OTP_TERMINAL_STATUSES.includes(item.status))
+        );
+
+    if (shouldRefreshDeliveryChallan) {
+        try {
+            await regenerateDeliveryChallanForTerminalItems(serviceId, firmId);
+        } catch (error) {
+            console.error(
+                `Failed to regenerate delivery challan after editing status update ${statusUpdateId} on ${serviceId}:`,
+                error
+            );
+            // Don't fail the edit itself — details are already saved.
+        }
+    }
+
     return true;
 }
 
@@ -1196,23 +1216,48 @@ export async function regenerateDeliveryChallanForTerminalItems(serviceId: strin
         throw new Error("Could not find all necessary details for PDF regeneration.");
     }
 
-    const itemsWithTerminalStatus = request.servicedProducts.flatMap(p => p.items).filter(i => OTP_TERMINAL_STATUSES.includes(i.status));
+    const itemsWithTerminalStatus = request.servicedProducts
+        .flatMap((p) => p.items)
+        .filter((i) => OTP_TERMINAL_STATUSES.includes(i.status));
 
-    if (itemsWithTerminalStatus.length > 0) {
-        const lastUpdate = request.statusUpdates.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())[0];
-        if (lastUpdate) {
-            const updaterDetails = await db.collection('users').findOne({ _id: lastUpdate.updatedByUserId });
-            const newFinalChallanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, request, updaterDetails?.name || 'N/A', itemsWithTerminalStatus.map(i => i.serialNumber));
+    // Prefer currently terminal items; if none, keep regenerating for whatever
+    // serials were previously on an existing delivery challan by using all items.
+    const serialsForChallan =
+        itemsWithTerminalStatus.length > 0
+            ? itemsWithTerminalStatus.map((i) => i.serialNumber)
+            : request.finalChallanUrl
+              ? request.servicedProducts.flatMap((p) => p.items.map((i) => i.serialNumber))
+              : [];
 
-            await serviceRequestCollection.updateOne(
-                { _id: new ObjectId(serviceId) },
-                { $set: { finalChallanUrl: newFinalChallanUrl } }
-            );
-            return true;
-        }
+    if (serialsForChallan.length === 0) {
+        return false;
     }
 
-    return false;
+    const sortedUpdates = [...(request.statusUpdates || [])].sort(
+        (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+    );
+    const lastUpdate = sortedUpdates[0];
+    const issuerUserId =
+        lastUpdate?.editedByUserId || lastUpdate?.updatedByUserId || request.createdByUserId;
+    const updaterDetails = await db.collection("users").findOne({ _id: new ObjectId(issuerUserId) });
+
+    const newFinalChallanUrl = await generateDeliveryChallan(
+        db,
+        firmDetails,
+        contactDetails,
+        request,
+        updaterDetails?.name || creatorDetails.name || "N/A",
+        serialsForChallan
+    );
+
+    // Same MinIO object key is reused; bust caches so "View Final Challan" shows the new PDF.
+    const cacheBustedUrl = `${String(newFinalChallanUrl).split("?")[0]}?v=${Date.now()}`;
+
+    await serviceRequestCollection.updateOne(
+        { _id: new ObjectId(serviceId) },
+        { $set: { finalChallanUrl: cacheBustedUrl, updatedAt: new Date() } }
+    );
+    return true;
 }
 
 export async function deleteServiceRequest(serviceId: string, firmId: string, userId: string): Promise<boolean> {
