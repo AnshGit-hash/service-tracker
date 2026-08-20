@@ -286,3 +286,441 @@ export function exportServiceRequestsToXlsx({
 
   return rows.length;
 }
+
+function applyLabelValueRow(
+  ws: XLSX.WorkSheet,
+  rowIndex: number,
+  label: string,
+  value: string | number,
+  options?: { labelBg?: string; valueBg?: string; boldValue?: boolean }
+) {
+  const labelBg = options?.labelBg || "E2E8F0";
+  const valueBg = options?.valueBg || "FFFFFF";
+  const labelRef = XLSX.utils.encode_cell({ r: rowIndex, c: 0 });
+  const valueRef = XLSX.utils.encode_cell({ r: rowIndex, c: 1 });
+
+  ws[labelRef] = { t: "s", v: label };
+  ws[valueRef] = typeof value === "number" ? { t: "n", v: value } : { t: "s", v: String(value ?? "—") };
+
+  styleCell(ws, labelRef, {
+    font: { bold: true, sz: 10, color: { rgb: "0F172A" }, name: "Calibri" },
+    fill: { patternType: "solid", fgColor: { rgb: labelBg } },
+    alignment: { horizontal: "left", vertical: "center", wrapText: true },
+    border: allBorders("CBD5E1"),
+  });
+  styleCell(ws, valueRef, {
+    font: {
+      bold: !!options?.boldValue,
+      sz: 10,
+      color: { rgb: "0F172A" },
+      name: "Calibri",
+    },
+    fill: { patternType: "solid", fgColor: { rgb: valueBg } },
+    alignment: { horizontal: "left", vertical: "center", wrapText: true },
+    border: allBorders("CBD5E1"),
+  });
+
+  // Span value across remaining columns for readability
+  for (let c = 2; c < 8; c++) {
+    const ref = XLSX.utils.encode_cell({ r: rowIndex, c });
+    styleCell(ws, ref, {
+      fill: { patternType: "solid", fgColor: { rgb: valueBg } },
+      border: allBorders("CBD5E1"),
+    });
+  }
+}
+
+function styleSectionHeader(ws: XLSX.WorkSheet, rowIndex: number, title: string, colSpan = 8) {
+  const ref = XLSX.utils.encode_cell({ r: rowIndex, c: 0 });
+  ws[ref] = { t: "s", v: title };
+  styleCell(ws, ref, {
+    font: { bold: true, sz: 12, color: { rgb: "FFFFFF" }, name: "Calibri" },
+    fill: { patternType: "solid", fgColor: { rgb: "1D4ED8" } },
+    alignment: { horizontal: "left", vertical: "center" },
+  });
+  for (let c = 1; c < colSpan; c++) {
+    styleCell(ws, XLSX.utils.encode_cell({ r: rowIndex, c }), {
+      fill: { patternType: "solid", fgColor: { rgb: "1D4ED8" } },
+    });
+  }
+}
+
+function styleTableHeaderRow(ws: XLSX.WorkSheet, rowIndex: number, headers: string[]) {
+  headers.forEach((header, c) => {
+    const ref = XLSX.utils.encode_cell({ r: rowIndex, c });
+    ws[ref] = { t: "s", v: header };
+    styleCell(ws, ref, {
+      font: { bold: true, sz: 10, color: { rgb: "FFFFFF" }, name: "Calibri" },
+      fill: { patternType: "solid", fgColor: { rgb: "0F172A" } },
+      alignment: { horizontal: "center", vertical: "center", wrapText: true },
+      border: allBorders("1E293B"),
+    });
+  });
+}
+
+/**
+ * Exports one service request (single RMA) to a styled Excel workbook with:
+ * summary details, item rows, status history, and payments (when present).
+ */
+export function exportSingleServiceRequestToXlsx(
+  request: ServiceRequest,
+  fileName?: string
+): number {
+  const itemRows = buildRows([request], "all");
+  const exportedAt = new Date().toLocaleString();
+  const overallLabel = STATUS_LABELS[request.status] || request.status;
+  const collectible = (request as any).collectible;
+
+  const itemHeaders = [
+    "#",
+    "Product Name",
+    "Model",
+    "Company",
+    "Serial Number",
+    "Item Status",
+    "In Warranty",
+    "Purchase Date",
+    "Problem Description",
+    "Service Charge",
+    "Closed At",
+  ] as const;
+
+  const historyHeaders = ["#", "Status", "Updated At", "Updated By", "Details / Notes"] as const;
+  const paymentHeaders = ["#", "Amount", "Mode", "Reference", "Collected At", "Notes"] as const;
+
+  const sheetData: (string | number)[][] = [];
+  const merges: XLSX.Range[] = [];
+
+  const pushBlank = () => sheetData.push([]);
+
+  // Title
+  sheetData.push([`Smart Care — RMA ${request.rmaCode || "—"}`]);
+  merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: 10 } });
+  sheetData.push([`Single service request export  ·  Generated: ${exportedAt}`]);
+  merges.push({ s: { r: 1, c: 0 }, e: { r: 1, c: 10 } });
+  pushBlank();
+
+  // Summary section header
+  const summaryHeaderRow = sheetData.length;
+  sheetData.push(["Request Summary"]);
+  merges.push({ s: { r: summaryHeaderRow, c: 0 }, e: { r: summaryHeaderRow, c: 7 } });
+
+  const summaryPairs: Array<[string, string | number]> = [
+    ["RMA Code", request.rmaCode || "—"],
+    ["Overall Status", overallLabel],
+    ["Requester Name", request.requesterInfo?.name || "—"],
+    ["Requester Phone", request.requesterInfo?.phone || "—"],
+    [
+      "Requester Type",
+      request.requesterInfo?.type
+        ? request.requesterInfo.type.charAt(0).toUpperCase() + request.requesterInfo.type.slice(1)
+        : "—",
+    ],
+    ["Requester Address", (request.requesterInfo as any)?.address || "—"],
+    ["Created By", request.createdBy || "—"],
+    ["Created At", formatDateTime(request.createdAt)],
+    ["Last Updated", formatDateTime(request.updatedAt)],
+    ["Bill Reference", request.billReferenceNo || "—"],
+    ["Assigned Employee", request.assignedEmployee?.name || "—"],
+  ];
+
+  if (collectible) {
+    summaryPairs.push(
+      ["Service Charge (₹)", Number(collectible.serviceCharge || 0)],
+      ["Courier Charge (₹)", Number(collectible.courierCharge || 0)],
+      ["Amount Due (₹)", Number(collectible.amountDue || 0)],
+      ["Amount Collected (₹)", Number(collectible.amountCollected || 0)],
+      ["Balance Due (₹)", Number(collectible.balanceDue || 0)]
+    );
+  } else if (typeof request.overallServiceCharge === "number") {
+    summaryPairs.push(["Overall Service Charge (₹)", request.overallServiceCharge]);
+  }
+
+  const summaryStartRow = sheetData.length;
+  summaryPairs.forEach(([label, value]) => {
+    sheetData.push([label, value]);
+    const r = sheetData.length - 1;
+    merges.push({ s: { r, c: 1 }, e: { r, c: 7 } });
+  });
+  const summaryEndRow = sheetData.length - 1;
+
+  pushBlank();
+
+  // Items section
+  const itemsHeaderRow = sheetData.length;
+  sheetData.push(["Serviced Products & Items"]);
+  merges.push({ s: { r: itemsHeaderRow, c: 0 }, e: { r: itemsHeaderRow, c: itemHeaders.length - 1 } });
+
+  const itemTableHeaderRow = sheetData.length;
+  sheetData.push([...itemHeaders]);
+
+  let itemIndex = 0;
+  (request.servicedProducts || []).forEach((product) => {
+    (product.items || []).forEach((item) => {
+      itemIndex += 1;
+      sheetData.push([
+        itemIndex,
+        product.productName || "—",
+        product.modelNo || product.model || "—",
+        product.companyName || "—",
+        item.serialNumber || "—",
+        STATUS_LABELS[item.status] || item.status,
+        item.inWarranty ? "Yes" : "No",
+        formatDate(item.purchaseDate),
+        item.problemDescription || "—",
+        item.serviceCharge ?? 0,
+        formatDateTime(item.closedAt ?? null),
+      ]);
+    });
+  });
+  const itemDataEndRow = sheetData.length - 1;
+
+  pushBlank();
+
+  // Status history
+  const historySectionRow = sheetData.length;
+  sheetData.push(["Status History"]);
+  merges.push({ s: { r: historySectionRow, c: 0 }, e: { r: historySectionRow, c: historyHeaders.length - 1 } });
+
+  const historyTableHeaderRow = sheetData.length;
+  sheetData.push([...historyHeaders]);
+
+  const sortedUpdates = [...(request.statusUpdates || [])].sort(
+    (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+  );
+
+  if (sortedUpdates.length === 0) {
+    sheetData.push(["—", "No status updates", "—", "—", "—"]);
+  } else {
+    sortedUpdates.forEach((update, idx) => {
+      const details = update.details || {};
+      const detailParts: string[] = [];
+      if (details.item) detailParts.push(`Item: ${details.item}`);
+      if (details.notes) detailParts.push(String(details.notes));
+      if (details.note) detailParts.push(String(details.note));
+      if (details.changes) detailParts.push(String(details.changes));
+      if (details.challanNumber) detailParts.push(`Challan: ${details.challanNumber}`);
+      if (details.courierName) detailParts.push(`Courier: ${details.courierName}`);
+      if (details.docketNumber) detailParts.push(`Docket: ${details.docketNumber}`);
+      if (details.repairCost != null && details.repairCost !== "") {
+        detailParts.push(`Repair Cost: ₹${details.repairCost}`);
+      }
+      if (details.serviceCenterAction) detailParts.push(`Action: ${details.serviceCenterAction}`);
+      if (Array.isArray(details.replacements) && details.replacements.length > 0) {
+        detailParts.push(
+          `Replacements: ${details.replacements
+            .map((r: any) => `${r.oldSerial || "?"} → ${r.newSerial || "?"}`)
+            .join("; ")}`
+        );
+      }
+
+      const statusLabel =
+        update.status === "informationUpdated"
+          ? "Information Updated"
+          : STATUS_LABELS[update.status as ServiceStatus] || String(update.status);
+
+      sheetData.push([
+        idx + 1,
+        statusLabel,
+        formatDateTime(update.updatedAt),
+        (update as any).updatedBy || (update as any).updatedByName || "—",
+        detailParts.join(" | ") || "—",
+      ]);
+    });
+  }
+  const historyDataEndRow = sheetData.length - 1;
+
+  // Payments (optional)
+  const payments = Array.isArray((request as any).payments) ? (request as any).payments : [];
+  let paymentTableHeaderRow = -1;
+  let paymentDataEndRow = -1;
+  if (payments.length > 0) {
+    pushBlank();
+    const paymentSectionRow = sheetData.length;
+    sheetData.push(["Payments Collected"]);
+    merges.push({
+      s: { r: paymentSectionRow, c: 0 },
+      e: { r: paymentSectionRow, c: paymentHeaders.length - 1 },
+    });
+    paymentTableHeaderRow = sheetData.length;
+    sheetData.push([...paymentHeaders]);
+    payments.forEach((payment: any, idx: number) => {
+      sheetData.push([
+        idx + 1,
+        Number(payment.amount || 0),
+        String(payment.paymentMode || "—"),
+        payment.paymentReference || "—",
+        formatDateTime(payment.collectedAt),
+        payment.notes || "—",
+      ]);
+    });
+    paymentDataEndRow = sheetData.length - 1;
+  }
+
+  const worksheet = XLSX.utils.aoa_to_sheet(sheetData);
+  worksheet["!merges"] = merges;
+  worksheet["!cols"] = [
+    { wch: 22 },
+    { wch: 24 },
+    { wch: 16 },
+    { wch: 18 },
+    { wch: 20 },
+    { wch: 18 },
+    { wch: 12 },
+    { wch: 14 },
+    { wch: 40 },
+    { wch: 14 },
+    { wch: 18 },
+  ];
+  worksheet["!rows"] = [{ hpt: 28 }, { hpt: 18 }];
+
+  // Title styles
+  styleCell(worksheet, "A1", {
+    font: { bold: true, sz: 16, color: { rgb: "FFFFFF" }, name: "Calibri" },
+    fill: { patternType: "solid", fgColor: { rgb: "0F172A" } },
+    alignment: { horizontal: "left", vertical: "center" },
+  });
+  for (let c = 1; c <= 10; c++) {
+    styleCell(worksheet, XLSX.utils.encode_cell({ r: 0, c }), {
+      fill: { patternType: "solid", fgColor: { rgb: "0F172A" } },
+    });
+  }
+  styleCell(worksheet, "A2", {
+    font: { sz: 10, italic: true, color: { rgb: "E2E8F0" }, name: "Calibri" },
+    fill: { patternType: "solid", fgColor: { rgb: "1E293B" } },
+    alignment: { horizontal: "left", vertical: "center" },
+  });
+  for (let c = 1; c <= 10; c++) {
+    styleCell(worksheet, XLSX.utils.encode_cell({ r: 1, c }), {
+      fill: { patternType: "solid", fgColor: { rgb: "1E293B" } },
+    });
+  }
+
+  styleSectionHeader(worksheet, summaryHeaderRow, "Request Summary", 8);
+  for (let r = summaryStartRow; r <= summaryEndRow; r++) {
+    const label = String(sheetData[r]?.[0] ?? "");
+    const value = sheetData[r]?.[1] ?? "—";
+    applyLabelValueRow(worksheet, r, label, value as string | number, {
+      boldValue: label === "RMA Code" || label === "Overall Status" || label.includes("Balance"),
+    });
+    if (!worksheet["!rows"]) worksheet["!rows"] = [];
+    worksheet["!rows"][r] = { hpt: 18 };
+  }
+
+  styleSectionHeader(worksheet, itemsHeaderRow, "Serviced Products & Items", itemHeaders.length);
+  styleTableHeaderRow(worksheet, itemTableHeaderRow, [...itemHeaders]);
+
+  for (let r = itemTableHeaderRow + 1; r <= itemDataEndRow; r++) {
+    const alt = (r - itemTableHeaderRow) % 2 === 0;
+    const rowBg = alt ? "F8FAFC" : "FFFFFF";
+    itemHeaders.forEach((_, c) => {
+      const ref = XLSX.utils.encode_cell({ r, c });
+      const cell = worksheet[ref];
+      const statusCol = 5;
+      const warrantyCol = 6;
+      const problemCol = 8;
+      const baseStyle: Record<string, unknown> = {
+        font: { sz: 10, color: { rgb: "0F172A" }, name: "Calibri" },
+        fill: { patternType: "solid", fgColor: { rgb: rowBg } },
+        alignment: {
+          horizontal: c === problemCol ? "left" : "center",
+          vertical: "center",
+          wrapText: c === problemCol,
+        },
+        border: allBorders("E2E8F0"),
+      };
+
+      if (c === statusCol && cell?.v) {
+        const statusKey = Object.entries(STATUS_LABELS).find(([, label]) => label === cell.v)?.[0] as
+          | ServiceStatus
+          | undefined;
+        if (statusKey && STATUS_COLORS[statusKey]) {
+          baseStyle.font = {
+            bold: true,
+            sz: 10,
+            color: { rgb: STATUS_COLORS[statusKey].fg },
+            name: "Calibri",
+          };
+          baseStyle.fill = {
+            patternType: "solid",
+            fgColor: { rgb: STATUS_COLORS[statusKey].bg },
+          };
+        }
+      }
+
+      if (c === warrantyCol && cell?.v) {
+        const isYes = cell.v === "Yes";
+        baseStyle.font = {
+          bold: true,
+          sz: 10,
+          color: { rgb: isYes ? "166534" : "991B1B" },
+          name: "Calibri",
+        };
+        baseStyle.fill = {
+          patternType: "solid",
+          fgColor: { rgb: isYes ? "DCFCE7" : "FEE2E2" },
+        };
+      }
+
+      styleCell(worksheet, ref, baseStyle);
+    });
+    if (!worksheet["!rows"]) worksheet["!rows"] = [];
+    worksheet["!rows"][r] = { hpt: 20 };
+  }
+
+  styleSectionHeader(worksheet, historySectionRow, "Status History", historyHeaders.length);
+  styleTableHeaderRow(worksheet, historyTableHeaderRow, [...historyHeaders]);
+  for (let r = historyTableHeaderRow + 1; r <= historyDataEndRow; r++) {
+    const alt = (r - historyTableHeaderRow) % 2 === 0;
+    const rowBg = alt ? "F8FAFC" : "FFFFFF";
+    historyHeaders.forEach((_, c) => {
+      const ref = XLSX.utils.encode_cell({ r, c });
+      styleCell(worksheet, ref, {
+        font: { sz: 10, color: { rgb: "0F172A" }, name: "Calibri" },
+        fill: { patternType: "solid", fgColor: { rgb: rowBg } },
+        alignment: {
+          horizontal: c === 4 ? "left" : "center",
+          vertical: "center",
+          wrapText: c === 4,
+        },
+        border: allBorders("E2E8F0"),
+      });
+    });
+    if (!worksheet["!rows"]) worksheet["!rows"] = [];
+    worksheet["!rows"][r] = { hpt: 22 };
+  }
+
+  if (paymentTableHeaderRow >= 0 && paymentDataEndRow >= 0) {
+    styleSectionHeader(worksheet, paymentTableHeaderRow - 1, "Payments Collected", paymentHeaders.length);
+    styleTableHeaderRow(worksheet, paymentTableHeaderRow, [...paymentHeaders]);
+    for (let r = paymentTableHeaderRow + 1; r <= paymentDataEndRow; r++) {
+      const alt = (r - paymentTableHeaderRow) % 2 === 0;
+      const rowBg = alt ? "F8FAFC" : "FFFFFF";
+      paymentHeaders.forEach((_, c) => {
+        const ref = XLSX.utils.encode_cell({ r, c });
+        styleCell(worksheet, ref, {
+          font: { sz: 10, color: { rgb: "0F172A" }, name: "Calibri" },
+          fill: { patternType: "solid", fgColor: { rgb: rowBg } },
+          alignment: { horizontal: "center", vertical: "center", wrapText: true },
+          border: allBorders("E2E8F0"),
+        });
+      });
+    }
+  }
+
+  // Ensure sheet range covers all used cells
+  worksheet["!ref"] = XLSX.utils.encode_range({
+    s: { r: 0, c: 0 },
+    e: { r: Math.max(sheetData.length - 1, 0), c: 10 },
+  });
+
+  const workbook = XLSX.utils.book_new();
+  const sheetName = String(request.rmaCode || "RMA").slice(0, 31);
+  XLSX.utils.book_append_sheet(workbook, worksheet, sheetName);
+
+  const safeRma = String(request.rmaCode || "rma").replace(/[^\w.-]+/g, "_");
+  const defaultName = `RMA_${safeRma}_${new Date().toISOString().split("T")[0]}.xlsx`;
+  XLSX.writeFile(workbook, fileName || defaultName);
+
+  return itemRows.length;
+}

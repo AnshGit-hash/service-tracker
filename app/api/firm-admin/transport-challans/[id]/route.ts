@@ -11,13 +11,27 @@ const putHandler = async (request: NextRequest, token: DecodedToken, context: { 
         if (!token.firmId) return NextResponse.json({ error: "Firm information is missing." }, { status: 403 });
         const { id } = await context.params;
         const body = await request.json();
+        const { db } = await connectToDatabase();
+
+        const existing = await db.collection("transportChallans").findOne({
+            _id: new ObjectId(id),
+            firmId: new ObjectId(token.firmId),
+        });
+        if (!existing) return NextResponse.json({ error: "Challan not found." }, { status: 404 });
+
+        // Employees can only change items while challan is still open.
+        // Firm admin can edit item list even after send.
+        if (Array.isArray(body.items) && existing.status !== "open" && token.role !== "firmAdmin") {
+            return NextResponse.json(
+                { error: "Only firm admin can edit challan items after it has been sent." },
+                { status: 403 }
+            );
+        }
 
         // 1. Update the database record
         await updateTransportChallan(id, token.firmId, body);
 
         // 2. REGENERATE PDF LOGIC
-        const { db } = await connectToDatabase();
-
         // Step A: Fetch the updated challan and the firm details (Parallel)
         const [updatedChallan, firm] = await Promise.all([
             db.collection("transportChallans").findOne({ _id: new ObjectId(id) }),

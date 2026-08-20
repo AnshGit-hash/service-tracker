@@ -11,6 +11,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { X, Truck, Save, Search, Lock, AlertTriangle } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
+import { useAuth } from "@/components/auth-provider";
 
 interface EditTransportChallanModalProps {
     challan: any;
@@ -20,6 +21,7 @@ interface EditTransportChallanModalProps {
 
 export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditTransportChallanModalProps) {
     const { toast } = useToast();
+    const { user } = useAuth();
     const [loading, setLoading] = useState(false);
     const [notes, setNotes] = useState(challan.notes || "");
     const [weight, setWeight] = useState(challan.weight || "");
@@ -33,8 +35,10 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
     const [searchTerm, setSearchTerm] = useState("");
     const [isSearching, setIsSearching] = useState(false);
 
-    // Lock Condition: No editing items if status is NOT 'open'
-    const isLocked = challan.status !== 'open';
+    // Firm admin can edit items even after send; employees stay locked once not open.
+    const isFirmAdmin = user?.role === "firmAdmin";
+    const isLocked = challan.status !== "open" && !isFirmAdmin;
+    const canEditItems = challan.status === "open" || isFirmAdmin;
 
     // Helper to generate Unique Key
     const getItemKey = (item: any) => {
@@ -54,7 +58,7 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
 
     // 2. Fetch Available Stock (Only if Editable)
     useEffect(() => {
-        if (isLocked) return;
+        if (!canEditItems) return;
 
         const fetchStock = async () => {
             setIsSearching(true);
@@ -94,10 +98,19 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
         }, 300);
 
         return () => clearTimeout(debounceTimer);
-    }, [searchTerm, isLocked, challan.items]);
+    }, [searchTerm, canEditItems, challan.items]);
 
     const toggleItemSelection = (item: any) => {
-        if (isLocked) return;
+        if (!canEditItems) return;
+        // Already-received lines cannot be removed here — reverse receive first.
+        if (item.received) {
+            toast({
+                title: "Received item locked",
+                description: "Reverse this receive from Received History before removing it from the challan.",
+                variant: "destructive",
+            });
+            return;
+        }
         const key = getItemKey(item);
         setSelectedItemKeys(prev =>
             prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]
@@ -105,14 +118,15 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
     };
 
     const handleSelectAll = () => {
-        if (isLocked) return;
+        if (!canEditItems) return;
         // Logic: If all visible items are selected, deselect them. Otherwise select all visible.
         const visibleKeys = stockItems.map(i => getItemKey(i));
         const allSelected = visibleKeys.every(k => selectedItemKeys.includes(k));
 
         if (allSelected) {
-            // Deselect visible
-            setSelectedItemKeys(prev => prev.filter(k => !visibleKeys.includes(k)));
+            // Keep already-received items selected
+            const receivedKeys = stockItems.filter((i) => i.received).map((i) => getItemKey(i));
+            setSelectedItemKeys((prev) => Array.from(new Set([...prev.filter((k) => !visibleKeys.includes(k)), ...receivedKeys])));
         } else {
             // Merge current selection with all visible
             setSelectedItemKeys(prev => Array.from(new Set([...prev, ...visibleKeys])));
@@ -124,8 +138,8 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
         try {
             const payload: any = { notes, weight };
 
-            // Only update items if not locked
-            if (!isLocked) {
+            // Only update items if editable
+            if (canEditItems) {
                 if (selectedItemKeys.length === 0) {
                     throw new Error("Challan must have at least one item.");
                 }
@@ -163,7 +177,10 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
                 body: JSON.stringify(payload)
             });
 
-            if (!res.ok) throw new Error("Failed to update challan");
+            if (!res.ok) {
+                const errData = await res.json().catch(() => ({}));
+                throw new Error(errData.error || "Failed to update challan");
+            }
 
             toast({ title: "Success", description: "Challan updated successfully." });
             onSuccess();
@@ -192,6 +209,14 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
                             <span>This challan is <strong>{challan.status.toUpperCase()}</strong>. Item list is locked. Only notes can be edited.</span>
                         </div>
                     )}
+                    {!isLocked && challan.status !== "open" && isFirmAdmin && (
+                        <div className="mt-2 flex items-center gap-2 text-amber-400 text-sm bg-amber-900/20 p-2 rounded">
+                            <AlertTriangle className="h-4 w-4" />
+                            <span>
+                                Firm admin override: you can edit items after send. Already-received items stay locked until reversed from Received History.
+                            </span>
+                        </div>
+                    )}
                 </CardHeader>
 
                 <CardContent className="p-6 space-y-6 overflow-y-auto flex-grow">
@@ -215,9 +240,9 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
                     <div className="space-y-4">
                         <div className="flex justify-between items-center">
                             <Label className="text-lg text-blue-400">
-                                {isLocked ? "Included Items" : "Manage Items (Add / Remove)"}
+                                {canEditItems ? "Manage Items (Add / Remove)" : "Included Items"}
                             </Label>
-                            {!isLocked && (
+                            {canEditItems && (
                                 <div className="relative w-64">
                                     <Search className="absolute left-2 top-2.5 h-4 w-4 text-gray-400" />
                                     <Input
@@ -230,7 +255,7 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
                             )}
                         </div>
 
-                        {isLocked ? (
+                        {!canEditItems ? (
                             // LOCKED VIEW (Read Only List)
                             <div className="border border-gray-700 rounded-md bg-gray-800/50">
                                 <Table>
@@ -293,12 +318,16 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
                                                             <Checkbox
                                                                 checked={isSelected}
                                                                 onCheckedChange={() => toggleItemSelection(item)}
+                                                                disabled={!!item.received}
                                                             />
                                                         </TableCell>
                                                         <TableCell className="font-medium text-white">
                                                             {item.productName}
                                                             <div className="text-xs text-gray-400">{item.modelNo}</div>
                                                             <div className="text-xs text-blue-400 font-semibold">({item.customerName || 'Unknown Customer'})</div>
+                                                            {item.received ? (
+                                                                <div className="text-xs text-emerald-400 mt-1">Received — reverse first to remove</div>
+                                                            ) : null}
                                                         </TableCell>
                                                         <TableCell className="text-gray-300">
                                                             {item.serialNumber}
@@ -317,7 +346,7 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
                                 </Table>
                             </div>
                         )}
-                        {!isLocked && (
+                        {canEditItems && (
                             <div className="text-sm text-gray-400 text-right">
                                 {selectedItemKeys.length} items included in this challan
                             </div>

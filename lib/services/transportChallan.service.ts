@@ -96,8 +96,9 @@ async function getBlockedSerialsForFirm(params: {
     db: any;
     firmId: string;
     serialNumbers: string[];
+    excludeChallanId?: string;
 }): Promise<Set<string>> {
-    const { db, firmId, serialNumbers } = params;
+    const { db, firmId, serialNumbers, excludeChallanId } = params;
     const uniqueSerials = [...new Set(serialNumbers.map((s) => String(s).trim()).filter(Boolean))];
     if (uniqueSerials.length === 0) return new Set();
 
@@ -108,12 +109,17 @@ async function getBlockedSerialsForFirm(params: {
     // Then check the linked service request (RMA) status for each occurrence:
     // - block the serial if the linked RMA is NOT `closed`
     // - allow the serial if the linked RMA IS `closed` (new RMA cycle is fine)
+    const challanQuery: Record<string, any> = {
+        firmId: firmObjectId,
+        "items.serialNumber": { $in: uniqueSerials },
+    };
+    if (excludeChallanId) {
+        challanQuery._id = { $ne: new ObjectId(excludeChallanId) };
+    }
+
     const challans = await db
         .collection<TransportChallan>("transportChallans")
-        .find(
-            { firmId: firmObjectId, "items.serialNumber": { $in: uniqueSerials } },
-            { projection: { status: 1, items: 1 } }
-        )
+        .find(challanQuery, { projection: { status: 1, items: 1 } })
         .toArray();
 
     if (challans.length === 0) return new Set();
@@ -668,13 +674,85 @@ export async function updateTransportChallan(id: string, firmId: string, data: a
     const { db } = await connectToDatabase();
     const { items, serviceCenterId, serviceCenterName, notes, weight } = data;
 
+    const existing = await db.collection<TransportChallan>("transportChallans").findOne({
+        _id: new ObjectId(id),
+        firmId: new ObjectId(firmId),
+    });
+    if (!existing) throw new Error("Challan not found.");
+
     // UPDATED: Invalidate the PDF when updating so the user is forced to regenerate it
     const updateDoc: any = {
         updatedAt: new Date(),
         pdfUrl: null // <--- Forces "Regenerate PDF" button to appear on frontend
     };
 
-    if (items) updateDoc.items = items.map((item: any) => ({ ...item, serviceRequestId: new ObjectId(item.serviceRequestId) }));
+    if (items) {
+        const existingByKey = new Map(
+            (existing.items || []).map((item) => [
+                `${String(item.serviceRequestId)}::${String(item.serialNumber).trim()}`,
+                item,
+            ])
+        );
+
+        // Do not drop already-received lines via edit — reverse them first.
+        for (const oldItem of existing.items || []) {
+            if (!oldItem.received) continue;
+            const key = `${String(oldItem.serviceRequestId)}::${String(oldItem.serialNumber).trim()}`;
+            const stillPresent = items.some((item: any) => {
+                const sid = String(item.serviceRequestId?.$oid || item.serviceRequestId || "");
+                return `${sid}::${String(item.serialNumber || "").trim()}` === key;
+            });
+            if (!stillPresent) {
+                throw new Error(
+                    `Cannot remove already-received serial ${oldItem.serialNumber} from this challan. Reverse the receive entry first.`
+                );
+            }
+        }
+
+        const serialsToCheck = items
+            .map((item: any) => String(item?.serialNumber || "").trim())
+            .filter(Boolean);
+        if (serialsToCheck.length > 0) {
+            const blockedSerials = await getBlockedSerialsForFirm({
+                db,
+                firmId,
+                serialNumbers: serialsToCheck,
+                excludeChallanId: id,
+            });
+            const blockedInRequest = [...new Set(serialsToCheck.filter((s: string) => blockedSerials.has(s)))];
+            if (blockedInRequest.length > 0) {
+                throw new Error(
+                    `These serial numbers are already present in another transport challan (for non-closed RMA cycles): ${blockedInRequest.join(
+                        ", "
+                    )}`
+                );
+            }
+        }
+
+        updateDoc.items = items.map((item: any) => {
+            const serviceRequestId = new ObjectId(item.serviceRequestId);
+            const serialNumber = String(item.serialNumber || "").trim();
+            const key = `${String(serviceRequestId)}::${serialNumber}`;
+            const previous = existingByKey.get(key);
+
+            return {
+                serviceRequestId,
+                rmaCode: item.rmaCode,
+                customerName: item.customerName,
+                serialNumber,
+                productName: item.productName,
+                modelNo: item.modelNo,
+                problemDescription: item.problemDescription,
+                quantity: item.quantity || 1,
+                startingStatus: item.startingStatus || item.status,
+                allocatedOutboundCourierCharge: previous?.allocatedOutboundCourierCharge,
+                // Preserve receive history when the same line stays on the challan
+                received: previous?.received || false,
+                receiveDetails: previous?.receiveDetails,
+                receiveReversalHistory: previous?.receiveReversalHistory,
+            };
+        });
+    }
     if (serviceCenterId) updateDoc.serviceCenterId = new ObjectId(serviceCenterId);
     if (serviceCenterName) updateDoc.serviceCenterName = serviceCenterName;
     if (notes !== undefined) updateDoc.notes = notes;
@@ -904,6 +982,29 @@ export async function receiveTransportChallanItems(
         for (const item of items) {
             const originalItem = challan.items.find((i) => i.serialNumber === item.serialNumber);
             if (!originalItem) continue;
+            if (originalItem.received) {
+                throw new Error(
+                    `Serial ${item.serialNumber} is already marked received on challan ${challan.challanNumber}.`
+                );
+            }
+
+            // Guard against receiving the same RMA+serial on two different challans.
+            const duplicateReceive = await db.collection<TransportChallan>("transportChallans").findOne({
+                firmId: new ObjectId(firmId),
+                _id: { $ne: challanOid },
+                items: {
+                    $elemMatch: {
+                        serialNumber: item.serialNumber,
+                        serviceRequestId: originalItem.serviceRequestId,
+                        received: true,
+                    },
+                },
+            });
+            if (duplicateReceive) {
+                throw new Error(
+                    `Serial ${item.serialNumber} was already received on challan ${duplicateReceive.challanNumber} for the same RMA. Reverse that receive first if this was a mistake.`
+                );
+            }
 
             const share = allocatedShares[item._shareIndex] || 0;
 
@@ -1097,16 +1198,30 @@ export async function reverseReceivedTransportChallanItem(params: {
                 (i) => i.serialNumber === serialNumber
             );
             const currentItem = serviceRequest.servicedProducts[productIndex].items[itemIndex];
-            if (currentItem.status !== "back_from_service") {
-                throw new Error(
-                    "Only items currently in 'back_from_service' can be reversed from transport receive history."
-                );
-            }
+
+            // Another challan may still hold a valid receive for the same RMA+serial
+            // (duplicate receive mistake). In that case only undo THIS challan row.
+            const otherReceivedForSameItem = await db.collection<TransportChallan>("transportChallans").findOne(
+                {
+                    firmId: new ObjectId(firmId),
+                    _id: { $ne: challan._id },
+                    items: {
+                        $elemMatch: {
+                            serialNumber,
+                            serviceRequestId: challanItem.serviceRequestId,
+                            received: true,
+                        },
+                    },
+                },
+                { projection: { _id: 1, challanNumber: 1 }, session }
+            );
 
             const relatedBackUpdates = serviceRequest.statusUpdates
                 .filter(
                     (u) =>
                         u.status === "back_from_service" &&
+                        !u.details?.reversed &&
+                        !u.details?.voided &&
                         statusUpdateBelongsToSerial(u, serialNumber) &&
                         (u.details?.challanNumber === challan.challanNumber ||
                             String(u.details?.notes || "").includes(challan.challanNumber))
@@ -1114,27 +1229,15 @@ export async function reverseReceivedTransportChallanItem(params: {
                 .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
 
             const latestBackUpdate = relatedBackUpdates[0];
-            if (!latestBackUpdate) {
-                throw new Error(
-                    "Could not verify that this 'back_from_service' status came from this challan receive entry."
-                );
-            }
+            const canRestoreServiceStatus =
+                !otherReceivedForSameItem &&
+                currentItem.status === "back_from_service" &&
+                !!latestBackUpdate;
 
-            const previousStatus = (latestBackUpdate.details?.from as ServiceStatus) || "gone_for_service";
-            const allowedPrevious: ServiceStatus[] = ["gone_for_service", "in_house_repair", "in_for_service"];
-            const restoreStatus = allowedPrevious.includes(previousStatus) ? previousStatus : "gone_for_service";
+            let updatedServicedProducts = serviceRequest.servicedProducts;
+            let nextOverallStatus = serviceRequest.status;
 
-            const updatedServicedProducts = serviceRequest.servicedProducts.map((product, pIdx) => ({
-                ...product,
-                items: product.items.map((item, iIdx) => {
-                    if (pIdx === productIndex && iIdx === itemIndex) {
-                        return { ...item, status: restoreStatus };
-                    }
-                    return item;
-                }),
-            }));
-
-            // Void charge-bearing receive updates so collectible balance drops correctly.
+            // Void charge-bearing receive updates tied to THIS challan so balances drop correctly.
             const updatedStatusUpdates = serviceRequest.statusUpdates.map((u) => {
                 const isReceiveChargeRow =
                     statusUpdateBelongsToSerial(u, serialNumber) &&
@@ -1157,22 +1260,55 @@ export async function reverseReceivedTransportChallanItem(params: {
                 };
             });
 
-            updatedStatusUpdates.push({
-                _id: new ObjectId(),
-                status: restoreStatus,
-                updatedAt: now,
-                updatedByUserId: new ObjectId(userId),
-                details: {
-                    item: serialNumber,
-                    from: "back_from_service",
-                    to: restoreStatus,
-                    note: `Transport receive entry reversed for challan ${challan.challanNumber}.`,
-                    reversalReason: reason || "",
-                    reversalOfReceiveAt: challanItem.receiveDetails.receivedAt,
-                },
-            });
+            if (canRestoreServiceStatus) {
+                const previousStatus = (latestBackUpdate.details?.from as ServiceStatus) || "gone_for_service";
+                const allowedPrevious: ServiceStatus[] = ["gone_for_service", "in_house_repair", "in_for_service"];
+                const restoreStatus = allowedPrevious.includes(previousStatus) ? previousStatus : "gone_for_service";
 
-            const nextOverallStatus = calculateRequestOverallStatus(updatedServicedProducts);
+                updatedServicedProducts = serviceRequest.servicedProducts.map((product, pIdx) => ({
+                    ...product,
+                    items: product.items.map((item, iIdx) => {
+                        if (pIdx === productIndex && iIdx === itemIndex) {
+                            return { ...item, status: restoreStatus };
+                        }
+                        return item;
+                    }),
+                }));
+
+                updatedStatusUpdates.push({
+                    _id: new ObjectId(),
+                    status: restoreStatus,
+                    updatedAt: now,
+                    updatedByUserId: new ObjectId(userId),
+                    details: {
+                        item: serialNumber,
+                        from: "back_from_service",
+                        to: restoreStatus,
+                        note: `Transport receive entry reversed for challan ${challan.challanNumber}.`,
+                        reversalReason: reason || "",
+                        reversalOfReceiveAt: challanItem.receiveDetails.receivedAt,
+                    },
+                });
+
+                nextOverallStatus = calculateRequestOverallStatus(updatedServicedProducts);
+            } else {
+                // Challan-only reverse: keep RMA status as-is (duplicate receive / already moved on).
+                updatedStatusUpdates.push({
+                    _id: new ObjectId(),
+                    status: "informationUpdated",
+                    updatedAt: now,
+                    updatedByUserId: new ObjectId(userId),
+                    details: {
+                        item: serialNumber,
+                        note: `Transport receive entry reversed for challan ${challan.challanNumber} without changing item status (${currentItem.status}).`,
+                        reversalReason: reason || "",
+                        reversalOfReceiveAt: challanItem.receiveDetails.receivedAt,
+                        challanOnlyReverse: true,
+                        otherActiveReceiveChallan: otherReceivedForSameItem?.challanNumber || null,
+                        changes: "Transport challan receive reversed (challan record only).",
+                    },
+                });
+            }
 
             await db.collection<ServiceRequest>("serviceRequests").updateOne(
                 { _id: serviceRequest._id, firmId: new ObjectId(firmId) },

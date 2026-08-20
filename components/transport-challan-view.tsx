@@ -78,6 +78,7 @@ export function TransportChallanView() {
                         productName: item.productName,
                         modelNo: item.modelNo,
                         serialNumber: item.serialNumber,
+                        rmaCode: item.rmaCode,
                         customerName: item.customerName,
                         receivedAt: item.receiveDetails.receivedAt,
                         action: item.receiveDetails.action,
@@ -376,6 +377,7 @@ export function TransportChallanView() {
                                     filteredChallans.map((challan) => {
                                         const status = challan.status || 'open';
                                         const isLocked = status !== 'open';
+                                        const canEditChallan = user?.role === "firmAdmin" || !isLocked;
 
                                         return (
                                             <TableRow key={challan._id} className="border-gray-700 hover:bg-gray-800/50">
@@ -438,7 +440,18 @@ export function TransportChallanView() {
                                                             </Button>
                                                         )}
 
-                                                        <Button size="sm" variant="ghost" className="h-8 text-gray-400 hover:text-white hover:bg-gray-800" onClick={() => setEditingChallan(challan)} disabled={isProcessing || isLocked}>
+                                                        <Button
+                                                            size="sm"
+                                                            variant="ghost"
+                                                            className="h-8 text-gray-400 hover:text-white hover:bg-gray-800"
+                                                            onClick={() => setEditingChallan(challan)}
+                                                            disabled={isProcessing || !canEditChallan}
+                                                            title={
+                                                                canEditChallan
+                                                                    ? "Edit challan"
+                                                                    : "Only firm admin can edit after send"
+                                                            }
+                                                        >
                                                             <Edit className="h-4 w-4" />
                                                         </Button>
 
@@ -505,6 +518,9 @@ export function TransportChallanView() {
                                                     <div className="font-semibold text-white">{item.productName}</div>
                                                     <div className="text-xs">{item.modelNo}</div>
                                                     <div className="text-xs text-gray-500">S/N: {item.serialNumber}</div>
+                                                    {item.rmaCode ? (
+                                                        <div className="text-xs text-blue-400">RMA: {item.rmaCode}</div>
+                                                    ) : null}
                                                     {item.newSerialNumber && (
                                                         <div className="text-xs text-blue-400 mt-1">New S/N: {item.newSerialNumber}</div>
                                                     )}

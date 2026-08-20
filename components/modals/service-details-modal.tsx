@@ -5,7 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
-import { X, Calendar, Phone, MapPin, AlertCircle, FileImage, ZoomIn, ZoomOut, RotateCcw, History, User, FileText, Pencil, Building, Printer, Wrench, Loader2, AlertTriangle, Warehouse, UserCheck, ExternalLink, Send, ChevronDown, ChevronUp } from "lucide-react"
+import { X, Calendar, Phone, MapPin, AlertCircle, FileImage, ZoomIn, ZoomOut, RotateCcw, History, User, FileText, Pencil, Building, Printer, Wrench, Loader2, AlertTriangle, Warehouse, UserCheck, ExternalLink, Send, ChevronDown, ChevronUp, FileSpreadsheet } from "lucide-react"
 import { StatusUpdateDetailsModal } from "./status-update-details-modal"
 import { EditStatusUpdateModal } from "./edit-status-update-modal"
 import { useAuth } from "@/components/auth-provider"
@@ -21,6 +21,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ServiceRequest, ServiceStatus, ServicedItem, StatusUpdate, FirmDetails } from "@/lib/types"
 import { getCollectibleBreakdown } from "@/lib/utils/service-charges"
+import { exportSingleServiceRequestToXlsx } from "@/lib/export-service-requests"
 
 const OTP_TERMINAL_STATUSES: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
 
@@ -103,6 +104,26 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
     () => (service as any).collectible || getCollectibleBreakdown(service),
     [service]
   );
+
+  const handleExportRmaExcel = () => {
+    try {
+      const exportPayload = {
+        ...service,
+        collectible,
+      } as ServiceRequest;
+      const count = exportSingleServiceRequestToXlsx(exportPayload);
+      toast({
+        title: "Export ready",
+        description: `Exported RMA ${service.rmaCode} with ${count} item${count === 1 ? "" : "s"}.`,
+      });
+    } catch (error: any) {
+      toast({
+        title: "Export failed",
+        description: error?.message || "Could not generate Excel file.",
+        variant: "destructive",
+      });
+    }
+  };
 
   const currentStatusInfo = statusOptions.find((s) => s.value === service.status);
   const companyId = service.servicedProducts?.[0]?.companyId || null;
@@ -269,6 +290,16 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
               <div className="flex flex-col gap-2">
                 <div className="flex flex-col md:flex-row md:items-center gap-4">
                   <CardTitle className="text-white text-xl">Service Request Details</CardTitle>
+
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="border-emerald-600 text-emerald-400 hover:bg-emerald-900/20 gap-2 h-8"
+                    onClick={handleExportRmaExcel}
+                  >
+                    <FileSpreadsheet className="h-4 w-4" />
+                    Export Excel
+                  </Button>
                   
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
