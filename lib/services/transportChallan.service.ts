@@ -774,6 +774,7 @@ export async function updateTransportChallan(id: string, firmId: string, data: a
                 receiveReversalHistory: previous?.receiveReversalHistory,
             };
         });
+    }
 
     if (serviceCenterId) updateDoc.serviceCenterId = new ObjectId(serviceCenterId);
     if (serviceCenterName) updateDoc.serviceCenterName = serviceCenterName;
