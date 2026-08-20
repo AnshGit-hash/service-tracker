@@ -73,5 +73,7 @@ export interface TransportChallan {
     pdfUrl?: string;
     createdAt: Date;
     createdByUserId: ObjectId;
+    /** Display name of the user who created/generated the challan (printed as signatory) */
+    createdByName?: string;
     updatedAt: Date;
 }

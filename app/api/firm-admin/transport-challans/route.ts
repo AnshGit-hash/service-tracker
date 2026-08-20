@@ -23,7 +23,7 @@ const postHandler = async (request: NextRequest, token: DecodedToken) => {
         const body = await request.json();
         
         // 1. Create DB Record
-        const newChallan: any = await createTransportChallan(body, token.firmId, token.id);
+        const newChallan: any = await createTransportChallan(body, token.firmId, token.id, token.name);
         
         // 2. Generate PDF Immediately
         try {
@@ -32,8 +32,10 @@ const postHandler = async (request: NextRequest, token: DecodedToken) => {
             const serviceCenter = await db.collection("service_contacts").findOne({ _id: new ObjectId(body.serviceCenterId) })
                 || await db.collection("contacts").findOne({ _id: new ObjectId(body.serviceCenterId), type: "service_center" });
             
-            if (firm && serviceCenter) {
-                const pdfUrl = await generateTransportChallan(firm, serviceCenter, newChallan, token.name || "Admin");
+        if (firm && serviceCenter) {
+                const signatoryName =
+                    newChallan.createdByName || token.name || "Admin";
+                const pdfUrl = await generateTransportChallan(firm, serviceCenter, newChallan, signatoryName);
                 
                 // Update the just-created challan with the PDF URL
                 await db.collection("transportChallans").updateOne(

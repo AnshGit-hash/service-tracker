@@ -500,7 +500,7 @@ async function getNextTransportChallanNumber(firmId: string): Promise<string> {
     return `TC-${year}-${String(sequenceValue).padStart(4, "0")}`;
 }
 
-export async function createTransportChallan(data: any, firmId: string, userId: string) {
+export async function createTransportChallan(data: any, firmId: string, userId: string, creatorName?: string) {
     const { db } = await connectToDatabase();
 
     const { serviceCenterId, serviceCenterName, items, notes, weight } = data;
@@ -510,6 +510,15 @@ export async function createTransportChallan(data: any, firmId: string, userId: 
     }
 
     const challanNumber = await getNextTransportChallanNumber(firmId);
+
+    let resolvedCreatorName = String(creatorName || "").trim();
+    if (!resolvedCreatorName) {
+        const creator = await db.collection("users").findOne(
+            { _id: new ObjectId(userId) },
+            { projection: { name: 1 } }
+        );
+        resolvedCreatorName = String(creator?.name || "").trim();
+    }
 
     const newChallan: Omit<TransportChallan, "_id"> = {
         firmId: new ObjectId(firmId),
@@ -533,7 +542,8 @@ export async function createTransportChallan(data: any, firmId: string, userId: 
         status: 'open',
         createdAt: new Date(),
         updatedAt: new Date(),
-        createdByUserId: new ObjectId(userId)
+        createdByUserId: new ObjectId(userId),
+        createdByName: resolvedCreatorName || undefined,
     };
 
     try {

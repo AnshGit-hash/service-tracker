@@ -31,8 +31,16 @@ const putHandler = async (request: NextRequest, token: DecodedToken, context: { 
             || await db.collection("contacts").findOne({ _id: new ObjectId(updatedChallan.serviceCenterId), type: "service_center" });
 
         if (firm && receiver) {
+            let signatoryName = updatedChallan.createdByName || token.name || "Admin";
+            if (!updatedChallan.createdByName && updatedChallan.createdByUserId) {
+                const creator = await db.collection("users").findOne(
+                    { _id: new ObjectId(updatedChallan.createdByUserId) },
+                    { projection: { name: 1 } }
+                );
+                if (creator?.name) signatoryName = creator.name;
+            }
             // Generate the new PDF
-            const pdfUrl = await generateTransportChallan(firm, receiver, updatedChallan, token.name || "Admin");
+            const pdfUrl = await generateTransportChallan(firm, receiver, updatedChallan, signatoryName);
 
             // Save the new PDF URL
             await db.collection("transportChallans").updateOne(

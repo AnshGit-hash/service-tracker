@@ -40,25 +40,27 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
     let currentY = 20;
+    const leftMargin = 14;
+    const contentWidth = pageWidth - 28;
 
     // --- PAGE 1: CHALLAN DETAILS (Standard A4 Portrait) ---
 
-    // Header: Sender (Your Firm)
+    // Header: Sender (Your Firm) — left aligned
     doc.setFontSize(18);
     doc.setFont('helvetica', 'bold');
-    doc.text(firmDetails.name, pageWidth / 2, currentY, { align: 'center' });
+    doc.text(firmDetails.name || "", leftMargin, currentY, { align: 'left' });
     currentY += 7;
 
     doc.setFontSize(10);
     doc.setFont('helvetica', 'normal');
-    const addressLines = doc.splitTextToSize(firmDetails.address, pageWidth - 40);
-    doc.text(addressLines, pageWidth / 2, currentY, { align: 'center' });
+    const addressLines = doc.splitTextToSize(firmDetails.address || "", contentWidth);
+    doc.text(addressLines, leftMargin, currentY, { align: 'left' });
     currentY += (addressLines.length * 5);
-    doc.text(`Phone: ${firmDetails.phone} | Email: ${firmDetails.email}`, pageWidth / 2, currentY, { align: 'center' });
+    doc.text(`Phone: ${firmDetails.phone || ""} | Email: ${firmDetails.email || ""}`, leftMargin, currentY, { align: 'left' });
     
     currentY += 10;
     doc.setLineWidth(0.5);
-    doc.line(14, currentY, pageWidth - 14, currentY);
+    doc.line(leftMargin, currentY, pageWidth - leftMargin, currentY);
     currentY += 10;
 
     // Title
@@ -70,35 +72,35 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
     // Challan Info & Receiver
     doc.setFontSize(10);
     doc.setFont('helvetica', 'bold');
-    doc.text(`Challan No: ${challanData.challanNumber}`, 14, currentY);
-    doc.text(`Date: ${new Date(challanData.createdAt).toLocaleDateString()}`, pageWidth - 14, currentY, { align: 'right' });
+    doc.text(`Challan No: ${challanData.challanNumber}`, leftMargin, currentY);
+    doc.text(`Date: ${new Date(challanData.createdAt).toLocaleDateString()}`, pageWidth - leftMargin, currentY, { align: 'right' });
     
     currentY += 10;
-    doc.text("To (Service Center / Receiver):", 14, currentY);
+    doc.text("To (Service Center / Receiver):", leftMargin, currentY);
     currentY += 5;
     doc.setFont('helvetica', 'normal');
-    doc.text(serviceCenterDetails.name, 14, currentY);
+    doc.text(serviceCenterDetails.name, leftMargin, currentY);
     currentY += 5;
     if(serviceCenterDetails.address) {
         const scAddress = doc.splitTextToSize(serviceCenterDetails.address, 100);
-        doc.text(scAddress, 14, currentY);
+        doc.text(scAddress, leftMargin, currentY);
         currentY += (scAddress.length * 5);
     }
-    doc.text(`Phone: ${serviceCenterDetails.phone}`, 14, currentY);
+    doc.text(`Phone: ${serviceCenterDetails.phone}`, leftMargin, currentY);
 
     if (challanData.weight) {
         doc.setFont('helvetica', 'bold');
-        doc.text(`Weight: ${challanData.weight}`, pageWidth - 14, currentY, { align: 'right' });
+        doc.text(`Weight: ${challanData.weight}`, pageWidth - leftMargin, currentY, { align: 'right' });
         doc.setFont('helvetica', 'normal');
     }
 
     currentY += 10;
 
-    // Items Table
+    // Items Table — serial stays single-line; problem wraps in a narrower column
     const tableBody = challanData.items.map((item: any, index: number) => [
         index + 1,
         `${item.productName}\nModel: ${item.modelNo}\n(Cust: ${item.customerName || 'N/A'})`,
-        item.serialNumber,
+        String(item.serialNumber || ""),
         item.problemDescription || 'N/A'
     ]);
 
@@ -108,12 +110,14 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
         body: tableBody,
         theme: 'grid',
         headStyles: { fillColor: [60, 60, 60], textColor: [255, 255, 255] },
-        styles: { fontSize: 9, cellPadding: 3, valign: 'middle', lineColor: [200, 200, 200] },
+        styles: { fontSize: 9, cellPadding: 3, valign: 'middle', lineColor: [200, 200, 200], overflow: 'linebreak' },
         columnStyles: {
-            0: { cellWidth: 10 },
-            1: { cellWidth: 60 },
-            2: { cellWidth: 40 },
-            3: { cellWidth: 'auto' }
+            0: { cellWidth: 10, halign: 'center' },
+            1: { cellWidth: 48 },
+            // Wider serial column; keep on one line (no wrap)
+            2: { cellWidth: 68, overflow: 'ellipsize', fontStyle: 'bold', fontSize: 8 },
+            // Narrower problem column; wrap text onto next lines
+            3: { cellWidth: 46, overflow: 'linebreak' },
         }
     });
 
@@ -122,21 +126,29 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
     // Notes
     if (challanData.notes) {
         doc.setFont('helvetica', 'bold');
-        doc.text("Notes / Instructions:", 14, finalY);
+        doc.text("Notes / Instructions:", leftMargin, finalY);
         finalY += 5;
         doc.setFont('helvetica', 'normal');
-        doc.text(challanData.notes, 14, finalY);
+        doc.text(challanData.notes, leftMargin, finalY);
         finalY += 15;
     }
 
-    // Signatures
+    // Signatures — print generator name as authorized signatory
     finalY += 20;
+    const signatoryName = String(creatorName || challanData.createdByName || "").trim() || "Authorized User";
+    doc.setDrawColor(0);
+    doc.setLineWidth(0.3);
+    doc.line(leftMargin, finalY - 5, 70, finalY - 5);
+    doc.line(pageWidth - 70, finalY - 5, pageWidth - leftMargin, finalY - 5);
+
     doc.setFontSize(10);
-    doc.text("Authorized Signatory (Sender)", 14, finalY);
-    doc.text("Receiver's Signature & Stamp", pageWidth - 14, finalY, { align: 'right' });
-    
-    doc.line(14, finalY - 5, 70, finalY - 5);
-    doc.line(pageWidth - 70, finalY - 5, pageWidth - 14, finalY - 5);
+    doc.setFont('helvetica', 'bold');
+    doc.text(signatoryName, leftMargin, finalY + 2);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9);
+    doc.text("Authorized Signatory (Sender)", leftMargin, finalY + 8);
+    doc.setFontSize(10);
+    doc.text("Receiver's Signature & Stamp", pageWidth - leftMargin, finalY + 8, { align: 'right' });
 
     // Branding
     doc.setFontSize(8);

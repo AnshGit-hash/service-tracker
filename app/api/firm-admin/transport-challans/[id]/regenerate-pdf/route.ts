@@ -28,9 +28,19 @@ const postHandler = async (request: NextRequest, token: DecodedToken, context: {
 
         if (!firm || !serviceCenter) return NextResponse.json({ error: "Firm or Service Center details missing" }, { status: 400 });
 
+        // Prefer original challan creator for authorized signatory
+        let signatoryName = challan.createdByName || token.name || "Admin";
+        if (!challan.createdByName && challan.createdByUserId) {
+            const creator = await db.collection("users").findOne(
+                { _id: new ObjectId(challan.createdByUserId) },
+                { projection: { name: 1 } }
+            );
+            if (creator?.name) signatoryName = creator.name;
+        }
+
         // 4. Generate PDF
         // Note: generateTransportChallan returns a URL after uploading to your storage (MinIO)
-        const pdfUrl = await generateTransportChallan(firm, serviceCenter, challan, token.name || "Admin");
+        const pdfUrl = await generateTransportChallan(firm, serviceCenter, challan, signatoryName);
 
         // 5. Update Record
         await db.collection("transportChallans").updateOne(
