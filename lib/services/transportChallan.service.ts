@@ -670,6 +670,28 @@ export async function getTransportChallans(firmId: string) {
         .toArray();
 }
 
+function deriveTransportChallanReceiveStatus(
+    items: Array<{ received?: boolean }>,
+    currentStatus: TransportChallan["status"]
+): TransportChallan["status"] {
+    // Open / closed challans without receives keep their status.
+    if (currentStatus === "open" || currentStatus === "closed") {
+        const anyReceivedWhileOpen = items.some((i) => i.received);
+        if (!anyReceivedWhileOpen) return currentStatus;
+    }
+
+    if (!items.length) {
+        return currentStatus === "open" ? "open" : "sent";
+    }
+
+    const allReceived = items.every((i) => i.received);
+    const anyReceived = items.some((i) => i.received);
+
+    if (allReceived) return "fully_received";
+    if (anyReceived) return "partially_received";
+    return "sent";
+}
+
 export async function updateTransportChallan(id: string, firmId: string, data: any) {
     const { db } = await connectToDatabase();
     const { items, serviceCenterId, serviceCenterName, notes, weight } = data;
@@ -752,11 +774,22 @@ export async function updateTransportChallan(id: string, firmId: string, data: a
                 receiveReversalHistory: previous?.receiveReversalHistory,
             };
         });
-    }
+
     if (serviceCenterId) updateDoc.serviceCenterId = new ObjectId(serviceCenterId);
     if (serviceCenterName) updateDoc.serviceCenterName = serviceCenterName;
     if (notes !== undefined) updateDoc.notes = notes;
     if (weight !== undefined) updateDoc.weight = weight;
+
+    // Keep receive status aligned with current item list (including after reverse + remove).
+    const itemsForStatus = updateDoc.items || existing.items || [];
+    if (
+        updateDoc.items ||
+        existing.status === "sent" ||
+        existing.status === "partially_received" ||
+        existing.status === "fully_received"
+    ) {
+        updateDoc.status = deriveTransportChallanReceiveStatus(itemsForStatus, existing.status);
+    }
 
     const result = await db.collection("transportChallans").updateOne(
         { _id: new ObjectId(id), firmId: new ObjectId(firmId) },
@@ -1137,13 +1170,10 @@ export async function receiveTransportChallanItems(
             _id: challanOid,
         });
         if (updatedChallan) {
-            const allReceived = updatedChallan.items.every((i) => i.received);
-            const anyReceived = updatedChallan.items.some((i) => i.received);
-            const newStatus = allReceived
-                ? "fully_received"
-                : anyReceived
-                  ? "partially_received"
-                  : updatedChallan.status;
+            const newStatus = deriveTransportChallanReceiveStatus(
+                updatedChallan.items || [],
+                updatedChallan.status
+            );
 
             if (newStatus !== updatedChallan.status) {
                 await db.collection("transportChallans").updateOne(
@@ -1352,9 +1382,10 @@ export async function reverseReceivedTransportChallanItem(params: {
                 { session }
             );
             if (refreshedChallan) {
-                const allReceived = refreshedChallan.items.every((i) => i.received);
-                const anyReceived = refreshedChallan.items.some((i) => i.received);
-                const status = allReceived ? "fully_received" : anyReceived ? "partially_received" : "sent";
+                const status = deriveTransportChallanReceiveStatus(
+                    refreshedChallan.items || [],
+                    refreshedChallan.status
+                );
                 await db.collection<TransportChallan>("transportChallans").updateOne(
                     { _id: refreshedChallan._id, firmId: new ObjectId(firmId) },
                     { $set: { status, updatedAt: now } },
