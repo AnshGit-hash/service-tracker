@@ -92,6 +92,67 @@ function calculateRequestOverallStatus(servicedProducts: ServiceRequest["service
     return "in_for_service";
 }
 
+async function getBlockedSerialsForFirm(params: {
+    db: any;
+    firmId: string;
+    serialNumbers: string[];
+}): Promise<Set<string>> {
+    const { db, firmId, serialNumbers } = params;
+    const uniqueSerials = [...new Set(serialNumbers.map((s) => String(s).trim()).filter(Boolean))];
+    if (uniqueSerials.length === 0) return new Set();
+
+    const firmObjectId = new ObjectId(firmId);
+    const uniqueSerialSet = new Set(uniqueSerials);
+
+    // Find transport challans (for this firm) that already include any of these serials.
+    // Then check the linked service request (RMA) status for each occurrence:
+    // - block the serial if the linked RMA is NOT `closed`
+    // - allow the serial if the linked RMA IS `closed` (new RMA cycle is fine)
+    const challans = await db
+        .collection<TransportChallan>("transportChallans")
+        .find(
+            { firmId: firmObjectId, "items.serialNumber": { $in: uniqueSerials } },
+            { projection: { status: 1, items: 1 } }
+        )
+        .toArray();
+
+    if (challans.length === 0) return new Set();
+
+    const occurrences: Array<{ serialNumber: string; serviceRequestId: ObjectId }> = [];
+    const serviceRequestIdSet = new Set<string>();
+
+    for (const challan of challans) {
+        for (const it of challan.items || []) {
+            const serial = String(it.serialNumber || "").trim();
+            if (!serial || !uniqueSerialSet.has(serial)) continue;
+            if (!it.serviceRequestId) continue;
+            occurrences.push({ serialNumber: serial, serviceRequestId: it.serviceRequestId });
+            serviceRequestIdSet.add(String(it.serviceRequestId));
+        }
+    }
+
+    if (occurrences.length === 0) return new Set();
+
+    const serviceRequestIds = [...serviceRequestIdSet].map((id) => new ObjectId(id));
+    const serviceRequests = await db.collection<ServiceRequest>("serviceRequests").find(
+        { firmId: firmObjectId, _id: { $in: serviceRequestIds } },
+        { projection: { status: 1 } }
+    ).toArray();
+
+    const statusByServiceRequestId = new Map<string, ServiceStatus>();
+    for (const sr of serviceRequests) {
+        statusByServiceRequestId.set(String(sr._id), sr.status);
+    }
+
+    const blockedSerials = new Set<string>();
+    for (const occ of occurrences) {
+        const linkedStatus = statusByServiceRequestId.get(String(occ.serviceRequestId));
+        if (linkedStatus && linkedStatus !== "closed") blockedSerials.add(occ.serialNumber);
+    }
+
+    return blockedSerials;
+}
+
 async function appendServiceRequestChargeUpdate(params: {
     db: any;
     serviceRequestId: ObjectId;
@@ -448,7 +509,22 @@ export async function getServiceStock(firmId: string, search: string = "") {
 
     const stockItems = await db.collection<ServiceRequest>("serviceRequests").aggregate(pipeline).toArray();
 
-    return stockItems;
+    // Prevent serials from appearing in the "create challan" list if they are already
+    // assigned in another transport challan, unless the linked previous RMA cycle is `closed`.
+    const serialsInStock = stockItems
+        .map((i) => String(i.serialNumber || "").trim())
+        .filter(Boolean);
+
+    const blockedSerials = await getBlockedSerialsForFirm({
+        db,
+        firmId,
+        serialNumbers: serialsInStock,
+    });
+
+    return stockItems.filter((i) => {
+        const serial = String(i.serialNumber || "").trim();
+        return serial ? !blockedSerials.has(serial) : true;
+    });
 }
 
 async function getMaxTransportChallanSequence(db: any, firmId: string, year: number): Promise<number> {
@@ -507,6 +583,29 @@ export async function createTransportChallan(data: any, firmId: string, userId: 
 
     if (!serviceCenterId || !items || items.length === 0) {
         throw new Error("Service Center and at least one item are required.");
+    }
+
+    // Hard guard: the same serial should not be present in two transport challans,
+    // unless the linked previous RMA cycle is already `closed`.
+    const serialsToAdd = items
+        .map((item: any) => String(item?.serialNumber || "").trim())
+        .filter(Boolean);
+
+    if (serialsToAdd.length > 0) {
+        const blockedSerials = await getBlockedSerialsForFirm({
+            db,
+            firmId,
+            serialNumbers: serialsToAdd,
+        });
+
+        const blockedInRequest = [...new Set(serialsToAdd.filter((s) => blockedSerials.has(s)))];
+        if (blockedInRequest.length > 0) {
+            throw new Error(
+                `These serial numbers are already present in another transport challan (for non-closed RMA cycles): ${blockedInRequest.join(
+                    ", "
+                )}`
+            );
+        }
     }
 
     const challanNumber = await getNextTransportChallanNumber(firmId);

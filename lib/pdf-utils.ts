@@ -168,7 +168,7 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
     const startBoxX = (pWidth - labelWidth) / 2;
     const startBoxY = (pHeight - labelHeight) / 2;
     const padding = 10;
-    const contentWidth = labelWidth - (padding * 2);
+    const labelContentWidth = labelWidth - (padding * 2);
 
     // Draw Dashed Cutting Border
     doc.setDrawColor(100);
@@ -184,15 +184,15 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
     
     // TO Details
     doc.setFontSize(16);
-    const receiverNameLines = doc.splitTextToSize(serviceCenterDetails.name, contentWidth);
+    const receiverNameLines = doc.splitTextToSize(serviceCenterDetails.name, labelContentWidth);
     doc.setFontSize(12);
-    const receiverAddrLines = serviceCenterDetails.address ? doc.splitTextToSize(serviceCenterDetails.address, contentWidth) : [];
+    const receiverAddrLines = serviceCenterDetails.address ? doc.splitTextToSize(serviceCenterDetails.address, labelContentWidth) : [];
     
     // FROM Details
     doc.setFontSize(12);
-    const senderNameLines = doc.splitTextToSize(firmDetails.name, contentWidth);
+    const senderNameLines = doc.splitTextToSize(firmDetails.name, labelContentWidth);
     doc.setFontSize(10);
-    const senderAddrLines = doc.splitTextToSize(firmDetails.address, contentWidth);
+    const senderAddrLines = doc.splitTextToSize(firmDetails.address, labelContentWidth);
 
     // Calculate block heights
     const toLabelHeight = 6;

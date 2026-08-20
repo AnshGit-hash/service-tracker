@@ -39,7 +39,8 @@ interface ItemDetails {
 export function ReceiveTransportChallanModal({ sentChallans, onClose, onSubmit }: ReceiveTransportChallanModalProps) {
     const { toast } = useToast();
     const [searchTerm, setSearchTerm] = useState("");
-    const [selectedSerials, setSelectedSerials] = useState<string[]>([]);
+    // Selection must be keyed by challan+serial (serial can repeat across different RMAs/challans)
+    const [selectedItemKeys, setSelectedItemKeys] = useState<string[]>([]);
 
     // Store details for each item key (serialNumber)
     const [itemDetails, setItemDetails] = useState<Record<string, ItemDetails>>({});
@@ -51,9 +52,10 @@ export function ReceiveTransportChallanModal({ sentChallans, onClose, onSubmit }
     const [showLogistics, setShowLogistics] = useState(false);
 
     const totalCharge = Math.max(0, Number(totalCourierCharge) || 0);
+    const getItemKey = (item: any) => `${item.originChallanId}::${item.serialNumber}`;
     const perItemShare =
-        selectedSerials.length > 0
-            ? Math.round((totalCharge * 100) / selectedSerials.length) / 100
+        selectedItemKeys.length > 0
+            ? Math.round((totalCharge * 100) / selectedItemKeys.length) / 100
             : 0;
 
     // 1. Flatten items and FILTER OUT already received ones
@@ -82,32 +84,40 @@ export function ReceiveTransportChallanModal({ sentChallans, onClose, onSubmit }
         );
     }, [allReceivableItems, searchTerm]);
 
-    const toggleSelection = (serial: string) => {
-        setSelectedSerials(prev => {
-            if (prev.includes(serial)) {
-                return prev.filter(s => s !== serial);
+    const toggleSelection = (itemKey: string) => {
+        setSelectedItemKeys(prev => {
+            if (prev.includes(itemKey)) {
+                return prev.filter((k) => k !== itemKey);
             } else {
                 // Initialize default details when selecting if not present
-                if (!itemDetails[serial]) {
+                if (!itemDetails[itemKey]) {
                     setItemDetails(curr => ({
                         ...curr,
-                        [serial]: { action: 'repaired', repairCost: "0", newSerialNumber: "", remarks: "" }
+                        [itemKey]: { action: 'repaired', repairCost: "0", newSerialNumber: "", remarks: "" }
                     }));
                 }
-                return [...prev, serial];
+                return [...prev, itemKey];
             }
         });
     };
 
-    const updateDetail = (serial: string, field: keyof ItemDetails, value: string) => {
-        setItemDetails(prev => ({
-            ...prev,
-            [serial]: { ...prev[serial], [field]: value }
-        }));
+    const updateDetail = (itemKey: string, field: keyof ItemDetails, value: string) => {
+        setItemDetails((prev) => {
+            const current = prev[itemKey] || {
+                action: "repaired",
+                repairCost: "0",
+                newSerialNumber: "",
+                remarks: "",
+            };
+            return {
+                ...prev,
+                [itemKey]: { ...current, [field]: value },
+            };
+        });
     };
 
     const handleSubmit = () => {
-        const selectedItems = allReceivableItems.filter(i => selectedSerials.includes(i.serialNumber));
+        const selectedItems = allReceivableItems.filter((i) => selectedItemKeys.includes(getItemKey(i)));
 
         if (showLogistics && receiveMode === "hand_carry" && !personName.trim()) {
             toast({
@@ -119,7 +129,8 @@ export function ReceiveTransportChallanModal({ sentChallans, onClose, onSubmit }
         }
 
         for (const item of selectedItems) {
-            const details = itemDetails[item.serialNumber];
+            const key = getItemKey(item);
+            const details = itemDetails[key];
 
             if (!details) {
                 toast({
@@ -142,10 +153,13 @@ export function ReceiveTransportChallanModal({ sentChallans, onClose, onSubmit }
 
         // Merge the base item data with the user-entered details
         const itemsToSubmit = selectedItems
-            .map(item => ({
-                ...item,
-                ...itemDetails[item.serialNumber]
-            }));
+            .map((item) => {
+                const key = getItemKey(item);
+                return {
+                    ...item,
+                    ...itemDetails[key],
+                };
+            });
 
         onSubmit({
             items: itemsToSubmit,
@@ -263,9 +277,9 @@ export function ReceiveTransportChallanModal({ sentChallans, onClose, onSubmit }
                                         />
                                     </div>
                                 </div>
-                                {selectedSerials.length > 0 && totalCharge > 0 && (
+                                {selectedItemKeys.length > 0 && totalCharge > 0 && (
                                     <p className="text-sm text-amber-100">
-                                        ₹{totalCharge.toFixed(2)} ÷ {selectedSerials.length} selected ≈ ₹
+                                        ₹{totalCharge.toFixed(2)} ÷ {selectedItemKeys.length} selected ≈ ₹
                                         {perItemShare.toFixed(2)} each → added to customer balances
                                     </p>
                                 )}
@@ -291,15 +305,17 @@ export function ReceiveTransportChallanModal({ sentChallans, onClose, onSubmit }
                                     </TableRow>
                                 ) : (
                                     filteredItems.map((item) => {
-                                        const isSelected = selectedSerials.includes(item.serialNumber);
-                                        const details = itemDetails[item.serialNumber] || { action: 'repaired', repairCost: "0", newSerialNumber: "", remarks: "" };
+                                        const itemKey = getItemKey(item);
+                                        const isSelected = selectedItemKeys.includes(itemKey);
+                                        const details =
+                                            itemDetails[itemKey] || { action: 'repaired', repairCost: "0", newSerialNumber: "", remarks: "" };
 
                                         return (
-                                            <TableRow key={item.serialNumber} className={`border-gray-800 ${isSelected ? 'bg-gray-800/40' : 'hover:bg-gray-800/50'}`}>
+                                            <TableRow key={itemKey} className={`border-gray-800 ${isSelected ? 'bg-gray-800/40' : 'hover:bg-gray-800/50'}`}>
                                                 <TableCell className="align-top pt-4">
                                                     <Checkbox
                                                         checked={isSelected}
-                                                        onCheckedChange={() => toggleSelection(item.serialNumber)}
+                                                        onCheckedChange={() => toggleSelection(itemKey)}
                                                         className="border-gray-500 data-[state=checked]:bg-green-600 data-[state=checked]:border-green-600"
                                                     />
                                                 </TableCell>
@@ -326,7 +342,7 @@ export function ReceiveTransportChallanModal({ sentChallans, onClose, onSubmit }
                                                                 <Label className="text-xs text-gray-400">Action Taken</Label>
                                                                 <Select
                                                                     value={details.action}
-                                                                    onValueChange={(v: any) => updateDetail(item.serialNumber, 'action', v)}
+                                                                    onValueChange={(v: any) => updateDetail(itemKey, 'action', v)}
                                                                 >
                                                                     <SelectTrigger className="h-8 bg-gray-800 border-gray-600 text-xs">
                                                                         <SelectValue />
@@ -345,7 +361,7 @@ export function ReceiveTransportChallanModal({ sentChallans, onClose, onSubmit }
                                                                     type="number"
                                                                     className="h-8 bg-gray-800 border-gray-600 text-xs"
                                                                     value={details.repairCost}
-                                                                    onChange={e => updateDetail(item.serialNumber, 'repairCost', e.target.value)}
+                                                                    onChange={(e) => updateDetail(itemKey, 'repairCost', e.target.value)}
                                                                 />
                                                             </div>
 
@@ -358,7 +374,7 @@ export function ReceiveTransportChallanModal({ sentChallans, onClose, onSubmit }
                                                                         className="h-8 bg-gray-800 border-yellow-600/50 text-xs"
                                                                         placeholder="Scan new serial number..."
                                                                         value={details.newSerialNumber}
-                                                                        onChange={e => updateDetail(item.serialNumber, 'newSerialNumber', e.target.value)}
+                                                                        onChange={(e) => updateDetail(itemKey, 'newSerialNumber', e.target.value)}
                                                                     />
                                                                 </div>
                                                             )}
@@ -369,7 +385,7 @@ export function ReceiveTransportChallanModal({ sentChallans, onClose, onSubmit }
                                                                     className="min-h-[40px] bg-gray-800 border-gray-600 text-xs resize-none"
                                                                     placeholder="e.g. PCB changed..."
                                                                     value={details.remarks}
-                                                                    onChange={e => updateDetail(item.serialNumber, 'remarks', e.target.value)}
+                                                                    onChange={(e) => updateDetail(itemKey, 'remarks', e.target.value)}
                                                                 />
                                                             </div>
                                                         </div>
@@ -389,14 +405,14 @@ export function ReceiveTransportChallanModal({ sentChallans, onClose, onSubmit }
 
                     <div className="flex justify-between items-center pt-2">
                         <div className="text-sm text-gray-500">
-                            {selectedSerials.length} items selected
+                            {selectedItemKeys.length} items selected
                         </div>
                         <Button
                             onClick={handleSubmit}
-                            disabled={selectedSerials.length === 0}
+                            disabled={selectedItemKeys.length === 0}
                             className="bg-green-600 hover:bg-green-700"
                         >
-                            Receive {selectedSerials.length} Items
+                            Receive {selectedItemKeys.length} Items
                         </Button>
                     </div>
                 </CardContent>
