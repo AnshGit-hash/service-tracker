@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
-import { Search, Package, Send, Loader2, AlertCircle, X, Plus, Trash2, Receipt, Edit, FileText } from "lucide-react"; // Import Plus, Trash2
+import { Search, Package, Send, Loader2, AlertCircle, X, Plus, Trash2, Receipt, Edit, FileText, Download } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { ServiceStatus } from "@/lib/models/serviceRequest.model";
 import { Button } from "@/components/ui/button";
@@ -16,7 +16,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { CreateReplacementStockModal } from "@/components/modals/create-replacement-stock-modal"; // Import the modal
 import { DirectStockBillModal } from "@/components/modals/direct-stock-bill-modal";
 import { EditDirectStockBillModal } from "@/components/modals/edit-direct-stock-bill-modal";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"; // Import AlertDialog components
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { exportStockToXlsx } from "@/lib/export-stock";
 
 // Mapping from status keys to labels and colors (reuse from dashboards)
 const statusLabels: Record<ServiceStatus, string> = { in_for_service: "In for Service", gone_for_service: "Gone for Service", in_house_repair: "In House Repair", same_day_replacement: "Same Day Replacement", back_from_service: "Back from Service", rejected_for_service: "Rejected for Service", closed: "Closed", };
@@ -140,27 +141,14 @@ export function StockView() {
         }
     }, [filterType]);
 
-     // --- Filter Logic ---
-    const filteredItems = useMemo(() => {
-        let items: StockItem[];
-        let dateField: keyof StockItem = 'lastStatusUpdateDate'; // Default for service items
-
-        if (activeTab === 'inStock') {
-            items = stockData.inStockItems;
-        } else if (activeTab === 'sentForService') {
-            items = stockData.sentForServiceItems;
-        } else { // Replacement Stock
-            items = stockData.replacementStockItems;
-            dateField = 'addedAt'; // Use 'addedAt' for replacement stock filtering/sorting
-        }
-
-        // Apply search term filter
+    const applyStockFilters = (source: StockItem[], dateField: keyof StockItem) => {
+        let items = [...source];
         if (searchTerm) {
             const lowerSearch = searchTerm.toLowerCase().trim();
-            items = items.filter(item =>
+            items = items.filter((item) =>
                 item.rmaCode?.toLowerCase().includes(lowerSearch) ||
                 item.productName?.toLowerCase().includes(lowerSearch) ||
-                (item.model || item.modelNo)?.toLowerCase().includes(lowerSearch) || // Check both model fields
+                (item.model || item.modelNo)?.toLowerCase().includes(lowerSearch) ||
                 item.serialNumber?.toLowerCase().includes(lowerSearch) ||
                 item.requesterName?.toLowerCase().includes(lowerSearch) ||
                 item.status?.toLowerCase().includes(lowerSearch) ||
@@ -169,18 +157,16 @@ export function StockView() {
                 item.originalSerialNumber?.toLowerCase().includes(lowerSearch)
             );
         }
-
-        // Apply date filter
-        if (filterType === 'today') {
-            items = items.filter(item => {
+        if (filterType === "today") {
+            items = items.filter((item) => {
                 const dateValue = item[dateField];
-                return dateValue && isToday(parseISO(dateValue));
+                return dateValue && isToday(parseISO(dateValue as string));
             });
-        } else if (filterType === 'range' && (startDateString || endDateString)) {
-            items = items.filter(item => {
+        } else if (filterType === "range" && (startDateString || endDateString)) {
+            items = items.filter((item) => {
                 const dateValue = item[dateField];
                 if (!dateValue) return false;
-                const itemDate = startOfDay(parseISO(dateValue));
+                const itemDate = startOfDay(parseISO(dateValue as string));
                 const start = startDateString ? startOfDay(parseISO(startDateString)) : null;
                 const end = endDateString ? endOfDay(parseISO(endDateString)) : null;
                 const isAfterStart = start ? itemDate >= start : true;
@@ -188,16 +174,53 @@ export function StockView() {
                 return isAfterStart && isBeforeEnd;
             });
         }
-
-        // Sort by date descending
         items.sort((a, b) => {
-            const dateA = a[dateField] ? parseISO(a[dateField]!).getTime() : 0;
+            const dateA = a[dateField] ? parseISO(a[dateField] as string).getTime() : 0;
             const dateB = b[dateField] ? parseISO(b[dateField]!).getTime() : 0;
-            return dateB - dateA; // Most recent first
+            return dateB - dateA;
         });
-
         return items;
+    };
+
+     // --- Filter Logic ---
+    const filteredItems = useMemo(() => {
+        if (activeTab === "inStock") {
+            return applyStockFilters(stockData.inStockItems, "lastStatusUpdateDate");
+        }
+        if (activeTab === "sentForService") {
+            return applyStockFilters(stockData.sentForServiceItems, "lastStatusUpdateDate");
+        }
+        return applyStockFilters(stockData.replacementStockItems, "addedAt");
     }, [activeTab, stockData, searchTerm, filterType, startDateString, endDateString]);
+
+    const handleExportXlsx = () => {
+        const dateFilterLabel =
+            filterType === "today"
+                ? "Today"
+                : filterType === "range"
+                    ? `${startDateString || "…"} to ${endDateString || "…"}`
+                    : "All dates";
+        const exportedCount = exportStockToXlsx({
+            inStockItems: applyStockFilters(stockData.inStockItems, "lastStatusUpdateDate"),
+            sentForServiceItems: applyStockFilters(stockData.sentForServiceItems, "lastStatusUpdateDate"),
+            replacementStockItems: applyStockFilters(stockData.replacementStockItems, "addedAt"),
+            dateFrom: startDateString,
+            dateTo: endDateString,
+            dateFilterLabel,
+        });
+        if (exportedCount === 0) {
+            toast({
+                title: "Nothing to export",
+                description: "No stock items match the current filters.",
+                variant: "destructive",
+            });
+            return;
+        }
+        toast({
+            title: "Export ready",
+            description: `Exported ${exportedCount} stock row${exportedCount === 1 ? "" : "s"} across In Stock, Sent for Service, and Replacement Stock.`,
+        });
+    };
 
      // --- Delete Handler ---
      const handleDeleteReplacementItem = async () => {
@@ -431,6 +454,14 @@ export function StockView() {
                                 )}
                             </div>
                         )}
+                        <Button
+                            onClick={handleExportXlsx}
+                            variant="outline"
+                            className="border-gray-600 text-white hover:bg-gray-700 bg-transparent"
+                            disabled={loading}
+                        >
+                            <Download className="h-4 w-4 mr-2" /> Export Excel
+                        </Button>
                     </div>
                 </CardHeader>
                 <CardContent className="p-0">

@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"; // Imported Tabs
-import { FileText, Trash2, Plus, RefreshCw, Edit, Truck, PackageCheck, Lock, History, ArrowDownLeft, Search, Eye } from "lucide-react";
+import { FileText, Trash2, Plus, RefreshCw, Edit, Truck, PackageCheck, Lock, History, ArrowDownLeft, Search, Eye, Download } from "lucide-react";
 import { CreateTransportChallanModal } from "@/components/modals/create-transport-challan-modal";
 import { EditTransportChallanModal } from "@/components/modals/edit-transport-challan-modal";
 import { ReceiveTransportChallanModal } from "@/components/modals/receive-transport-challan-modal";
@@ -15,6 +15,8 @@ import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { useAuth } from "@/components/auth-provider";
+import { exportTransportChallansToXlsx } from "@/lib/export-transport-challans";
+import { isDateInRange } from "@/lib/export-workbook";
 
 export function TransportChallanView() {
     const { toast } = useToast();
@@ -31,6 +33,8 @@ export function TransportChallanView() {
     const [isProcessing, setIsProcessing] = useState(false);
     const [challanSearchTerm, setChallanSearchTerm] = useState("");
     const [historySearchTerm, setHistorySearchTerm] = useState("");
+    const [dateFrom, setDateFrom] = useState("");
+    const [dateTo, setDateTo] = useState("");
 
     // --- FETCH DATA ---
     const fetchChallans = async () => {
@@ -95,33 +99,60 @@ export function TransportChallanView() {
     }, [challans]);
 
     const filteredChallans = useMemo(() => {
-        if (!challanSearchTerm.trim()) return challans;
-        const query = challanSearchTerm.toLowerCase().trim();
-        return challans.filter((challan) =>
-            challan.challanNumber?.toLowerCase().includes(query) ||
-            challan.serviceCenterName?.toLowerCase().includes(query) ||
-            challan.items?.some((item: any) =>
-                item.serialNumber?.toLowerCase().includes(query) ||
-                item.productName?.toLowerCase().includes(query) ||
-                item.customerName?.toLowerCase().includes(query) ||
-                item.rmaCode?.toLowerCase().includes(query)
-            )
-        );
-    }, [challans, challanSearchTerm]);
+        return challans.filter((challan) => {
+            if (!isDateInRange(challan.createdAt, dateFrom, dateTo)) return false;
+            if (!challanSearchTerm.trim()) return true;
+            const query = challanSearchTerm.toLowerCase().trim();
+            return (
+                challan.challanNumber?.toLowerCase().includes(query) ||
+                challan.serviceCenterName?.toLowerCase().includes(query) ||
+                challan.items?.some((item: any) =>
+                    item.serialNumber?.toLowerCase().includes(query) ||
+                    item.productName?.toLowerCase().includes(query) ||
+                    item.customerName?.toLowerCase().includes(query) ||
+                    item.rmaCode?.toLowerCase().includes(query)
+                )
+            );
+        });
+    }, [challans, challanSearchTerm, dateFrom, dateTo]);
 
     const filteredReceivedHistory = useMemo(() => {
-        if (!historySearchTerm.trim()) return receivedHistory;
-        const query = historySearchTerm.toLowerCase().trim();
-        return receivedHistory.filter((item) =>
-            item.challanNumber?.toLowerCase().includes(query) ||
-            item.serviceCenterName?.toLowerCase().includes(query) ||
-            item.productName?.toLowerCase().includes(query) ||
-            item.serialNumber?.toLowerCase().includes(query) ||
-            item.customerName?.toLowerCase().includes(query)
-        );
-    }, [receivedHistory, historySearchTerm]);
+        return receivedHistory.filter((item) => {
+            if (!isDateInRange(item.receivedAt, dateFrom, dateTo)) return false;
+            if (!historySearchTerm.trim()) return true;
+            const query = historySearchTerm.toLowerCase().trim();
+            return (
+                item.challanNumber?.toLowerCase().includes(query) ||
+                item.serviceCenterName?.toLowerCase().includes(query) ||
+                item.productName?.toLowerCase().includes(query) ||
+                item.serialNumber?.toLowerCase().includes(query) ||
+                item.customerName?.toLowerCase().includes(query)
+            );
+        });
+    }, [receivedHistory, historySearchTerm, dateFrom, dateTo]);
 
     // --- ACTIONS ---
+
+    const handleExportXlsx = () => {
+        const exportedCount = exportTransportChallansToXlsx({
+            challans: filteredChallans,
+            receivedHistory: filteredReceivedHistory,
+            dateFrom,
+            dateTo,
+        });
+        if (exportedCount === 0) {
+            toast({
+                title: "Nothing to export",
+                description: "No challan items or received history match the current filters.",
+                variant: "destructive",
+            });
+            return;
+        }
+        toast({
+            title: "Export ready",
+            description: `Exported ${exportedCount} row${exportedCount === 1 ? "" : "s"} from transport challans.`,
+        });
+    };
 
     const handleDelete = async (id: string) => {
         if (!confirm("Are you sure you want to delete this challan?")) return;
@@ -323,13 +354,35 @@ export function TransportChallanView() {
                 </div>
             )}
 
-            <div className="flex flex-col sm:flex-row justify-between items-center gap-4">
+            <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
                 <h2 className="text-2xl font-bold text-white">Transport Challans</h2>
-                <div className="flex gap-2 w-full sm:w-auto">
-                    <Button onClick={() => setIsReceiveModalOpen(true)} variant="outline" className="border-blue-600 text-blue-400 hover:bg-blue-900/20 w-full sm:w-auto" disabled={isProcessing}>
+                <div className="flex flex-wrap gap-2 w-full lg:w-auto items-center">
+                    <Input
+                        type="date"
+                        value={dateFrom}
+                        onChange={(e) => setDateFrom(e.target.value)}
+                        className="w-[150px] bg-gray-900 border-gray-700 text-white"
+                        title="From date"
+                    />
+                    <Input
+                        type="date"
+                        value={dateTo}
+                        onChange={(e) => setDateTo(e.target.value)}
+                        className="w-[150px] bg-gray-900 border-gray-700 text-white"
+                        title="To date"
+                    />
+                    <Button
+                        onClick={handleExportXlsx}
+                        variant="outline"
+                        className="border-gray-600 text-white hover:bg-gray-800 bg-transparent"
+                        disabled={isProcessing || (filteredChallans.length === 0 && filteredReceivedHistory.length === 0)}
+                    >
+                        <Download className="mr-2 h-4 w-4" /> Export
+                    </Button>
+                    <Button onClick={() => setIsReceiveModalOpen(true)} variant="outline" className="border-blue-600 text-blue-400 hover:bg-blue-900/20" disabled={isProcessing}>
                         <PackageCheck className="mr-2 h-4 w-4" /> Receive Items
                     </Button>
-                    <Button onClick={() => setIsCreateModalOpen(true)} className="bg-blue-600 hover:bg-blue-700 w-full sm:w-auto" disabled={isProcessing}>
+                    <Button onClick={() => setIsCreateModalOpen(true)} className="bg-blue-600 hover:bg-blue-700" disabled={isProcessing}>
                         <Plus className="mr-2 h-4 w-4" /> Create New Challan
                     </Button>
                 </div>

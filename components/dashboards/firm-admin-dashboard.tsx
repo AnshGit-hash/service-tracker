@@ -178,6 +178,8 @@ export function FirmAdminDashboard() {
   const [companySearchTerm, setCompanySearchTerm] = useState("");
   const [contactSearchTerm, setContactSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [requestDateFrom, setRequestDateFrom] = useState("");
+  const [requestDateTo, setRequestDateTo] = useState("");
   const [onSiteStatusFilter, setOnSiteStatusFilter] = useState<string>("all");
 
   const [showCreateEmployee, setShowCreateEmployee] = useState(false);
@@ -247,8 +249,23 @@ export function FirmAdminDashboard() {
         )
       );
     }
+    if (requestDateFrom || requestDateTo) {
+      filtered = filtered.filter((request) => {
+        const created = new Date(request.createdAt);
+        if (Number.isNaN(created.getTime())) return false;
+        if (requestDateFrom) {
+          const start = new Date(`${requestDateFrom}T00:00:00`);
+          if (created < start) return false;
+        }
+        if (requestDateTo) {
+          const end = new Date(`${requestDateTo}T23:59:59.999`);
+          if (created > end) return false;
+        }
+        return true;
+      });
+    }
     return filtered;
-  }, [serviceRequests, requestSearchTerm, statusFilter]);
+  }, [serviceRequests, requestSearchTerm, statusFilter, requestDateFrom, requestDateTo]);
 
   const filteredProducts = useMemo(() => {
     if (!productSearchTerm) return products;
@@ -365,6 +382,8 @@ export function FirmAdminDashboard() {
     const exportedCount = exportServiceRequestsToXlsx({
       requests: filteredRequests,
       statusFilter,
+      dateFrom: requestDateFrom,
+      dateTo: requestDateTo,
       title: "Smart Care — Service Requests",
     });
     if (exportedCount === 0) {
@@ -377,7 +396,7 @@ export function FirmAdminDashboard() {
     }
     toast({
       title: "Export ready",
-      description: `Exported ${exportedCount} item${exportedCount === 1 ? "" : "s"}${statusFilter !== "all" ? ` with status “${statusLabels[statusFilter as ServiceStatus]}”` : ""}.`,
+      description: `Exported ${exportedCount} item${exportedCount === 1 ? "" : "s"}${statusFilter !== "all" ? ` with status “${statusLabels[statusFilter as ServiceStatus]}”` : ""}${requestDateFrom || requestDateTo ? ` for the selected dates` : ""}.`,
     });
   };
 
@@ -508,7 +527,7 @@ export function FirmAdminDashboard() {
               <div className="flex-1">
                 <div className="relative"><Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" /><Input placeholder="Search by RMA, Name, Phone, Product, Model, Serial..." value={requestSearchTerm} onChange={(e) => setRequestSearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" /></div>
               </div>
-              <div className="flex items-center gap-4">
+              <div className="flex items-center gap-4 flex-wrap">
                 <Select value={statusFilter} onValueChange={setStatusFilter}>
                   <SelectTrigger className="w-full md:w-48 bg-gray-800 border-gray-600 text-white"><SelectValue placeholder="Filter by status" /></SelectTrigger>
                   <SelectContent className="bg-gray-800 border-gray-600 text-white">
@@ -516,6 +535,20 @@ export function FirmAdminDashboard() {
                     {Object.entries(statusLabels).map(([status, label]) => (<SelectItem key={status} value={status}>{label}</SelectItem>))}
                   </SelectContent>
                 </Select>
+                <Input
+                  type="date"
+                  value={requestDateFrom}
+                  onChange={(e) => setRequestDateFrom(e.target.value)}
+                  className="w-[150px] bg-gray-800 border-gray-600 text-white"
+                  title="From date"
+                />
+                <Input
+                  type="date"
+                  value={requestDateTo}
+                  onChange={(e) => setRequestDateTo(e.target.value)}
+                  className="w-[150px] bg-gray-800 border-gray-600 text-white"
+                  title="To date"
+                />
                 <Button onClick={handleExportXlsx} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent" disabled={filteredRequests.length === 0}><Download className="h-4 w-4 mr-2" />Export</Button>
                 <Button onClick={() => setShowCreateRequest(true)} className="bg-red-600 hover:bg-red-700" disabled={isRequestLimitReached}><Plus className="h-4 w-4 mr-2" />New Request</Button>
               </div>

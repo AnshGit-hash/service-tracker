@@ -75,6 +75,8 @@ export interface ExportServiceRequestsOptions {
   requests: ServiceRequest[];
   /** When set (and not "all"), only items with this item-level status are exported */
   statusFilter?: ServiceStatus | "all" | string;
+  dateFrom?: string;
+  dateTo?: string;
   fileName?: string;
   title?: string;
 }
@@ -135,6 +137,8 @@ function styleCell(
 export function exportServiceRequestsToXlsx({
   requests,
   statusFilter = "all",
+  dateFrom,
+  dateTo,
   fileName,
   title,
 }: ExportServiceRequestsOptions): number {
@@ -143,12 +147,20 @@ export function exportServiceRequestsToXlsx({
     statusFilter && statusFilter !== "all"
       ? STATUS_LABELS[statusFilter as ServiceStatus] || String(statusFilter)
       : "All Statuses";
+  const dateLabel =
+    dateFrom && dateTo
+      ? `${dateFrom} to ${dateTo}`
+      : dateFrom
+        ? `from ${dateFrom}`
+        : dateTo
+          ? `until ${dateTo}`
+          : "All dates";
   const exportTitle = title || "Service Requests Export";
   const exportedAt = new Date().toLocaleString();
 
   const sheetData: (string | number)[][] = [
     [exportTitle],
-    [`Status filter: ${filterLabel}  ·  Exported: ${exportedAt}  ·  Items: ${rows.length}`],
+    [`Status: ${filterLabel}  ·  Dates: ${dateLabel}  ·  Exported: ${exportedAt}  ·  Items: ${rows.length}`],
     [],
     [...HEADERS],
     ...rows.map((row) => HEADERS.map((h) => row[h])),
