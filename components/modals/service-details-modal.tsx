@@ -5,7 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
-import { X, Calendar, Phone, MapPin, AlertCircle, FileImage, ZoomIn, ZoomOut, RotateCcw, History, User, FileText, Pencil, Building, Printer, Wrench, Loader2, AlertTriangle, Warehouse, UserCheck, ExternalLink, Send, ChevronDown, ChevronUp, FileSpreadsheet } from "lucide-react"
+import { X, Calendar, Phone, MapPin, AlertCircle, FileImage, ZoomIn, ZoomOut, RotateCcw, History, User, FileText, Pencil, Building, Printer, Wrench, Loader2, AlertTriangle, Warehouse, UserCheck, ExternalLink, Send, ChevronDown, ChevronUp, FileSpreadsheet, Search } from "lucide-react"
 import { StatusUpdateDetailsModal } from "./status-update-details-modal"
 import { EditStatusUpdateModal } from "./edit-status-update-modal"
 import { useAuth } from "@/components/auth-provider"
@@ -24,6 +24,52 @@ import { getCollectibleBreakdown } from "@/lib/utils/service-charges"
 import { exportSingleServiceRequestToXlsx } from "@/lib/export-service-requests"
 
 const OTP_TERMINAL_STATUSES: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
+
+function flattenValueForSearch(value: unknown): string {
+  if (value == null) return "";
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  if (Array.isArray(value)) {
+    return value.map(flattenValueForSearch).join(" ");
+  }
+  if (typeof value === "object") {
+    return Object.values(value as Record<string, unknown>).map(flattenValueForSearch).join(" ");
+  }
+  return "";
+}
+
+function getHistoryItemLabel(details: any): string | null {
+  if (!details || typeof details !== "object") return null;
+  const serial =
+    details.item ||
+    details.serialNumber ||
+    details.serial ||
+    details.oldSerial ||
+    details.newSerialNumber ||
+    details.newSerial ||
+    "";
+  const label = String(serial || "").trim();
+  return label || null;
+}
+
+function buildDisplayDetails(details: any) {
+  if (typeof details !== "object" || details === null) return details || {};
+  const keys = Object.keys(details);
+  const numericKeys = keys.filter((k) => !isNaN(Number(k)));
+  if (numericKeys.length <= 5) return details;
+
+  const reconstructedMessage = numericKeys
+    .sort((a, b) => Number(a) - Number(b))
+    .map((k) => details[k])
+    .join("");
+  const displayDetails = {
+    ...details,
+    reconstructedNote: reconstructedMessage,
+  };
+  numericKeys.forEach((k) => delete displayDetails[k]);
+  return displayDetails;
+}
 
 interface ServiceDetailsModalProps {
   service: ServiceRequest
@@ -99,6 +145,9 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
   const [paymentReference, setPaymentReference] = useState("");
   const [recordingPayment, setRecordingPayment] = useState(false);
   const [showRecordPayment, setShowRecordPayment] = useState(false);
+  const [historySearchTerm, setHistorySearchTerm] = useState("");
+  const [expandedHistoryIds, setExpandedHistoryIds] = useState<Set<string>>(new Set());
+  const [expandedServiceCenterHistoryIds, setExpandedServiceCenterHistoryIds] = useState<Set<string>>(new Set());
 
   const collectible = useMemo(
     () => (service as any).collectible || getCollectibleBreakdown(service),
@@ -133,6 +182,9 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
     return [...service.statusUpdates].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
   }, [service.statusUpdates]);
 
+  const getHistoryEntryKey = (update: StatusUpdate, index: number) =>
+    String(update.id || `${update.status}-${update.updatedAt}-${index}`);
+
   const reachedStatuses = useMemo(() => {
     if (!service.statusUpdates) return new Set<string>();
     return new Set(service.statusUpdates.map(u => u.status));
@@ -142,6 +194,63 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
     if (!service.serviceCenterStatusUpdates) return [];
     return [...service.serviceCenterStatusUpdates].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
   }, [service.serviceCenterStatusUpdates]);
+
+  const filteredStatusUpdates = useMemo(() => {
+    const query = historySearchTerm.trim().toLowerCase();
+    if (!query) return sortedStatusUpdates;
+    return sortedStatusUpdates.filter((update) => {
+      const statusInfo = statusOptions.find((s) => s.value === update.status);
+      const haystack = [
+        update.status,
+        statusInfo?.label,
+        update.updatedBy,
+        update.editedBy,
+        new Date(update.updatedAt).toLocaleString(),
+        getHistoryItemLabel(update.details),
+        flattenValueForSearch(update.details),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(query);
+    });
+  }, [sortedStatusUpdates, historySearchTerm]);
+
+  const filteredServiceCenterStatusUpdates = useMemo(() => {
+    const query = historySearchTerm.trim().toLowerCase();
+    if (!query) return sortedServiceCenterStatusUpdates;
+    return sortedServiceCenterStatusUpdates.filter((update) => {
+      const haystack = [
+        update.status,
+        update.updatedBy,
+        new Date(update.updatedAt).toLocaleString(),
+        getHistoryItemLabel(update.details),
+        flattenValueForSearch(update.details),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(query);
+    });
+  }, [sortedServiceCenterStatusUpdates, historySearchTerm]);
+
+  const toggleHistoryExpanded = (key: string) => {
+    setExpandedHistoryIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const toggleServiceCenterHistoryExpanded = (key: string) => {
+    setExpandedServiceCenterHistoryIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
 
   const handleDetailsSubmit = (details: Record<string, any>) => {
     if (showDetailsModal) {
@@ -535,52 +644,79 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
             </div>
             <Separator className="bg-gray-600" />
             <div>
-              <h3 className="text-lg font-medium text-white mb-4 flex items-center"><History className="h-5 w-5 mr-2 text-red-500" />Firm Status History</h3>
-              <div className="space-y-4">
-                {sortedStatusUpdates.map((update, index) => {
+              <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 mb-4">
+                <h3 className="text-lg font-medium text-white flex items-center"><History className="h-5 w-5 mr-2 text-red-500" />Firm Status History</h3>
+                <div className="relative w-full md:w-80">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+                  <Input
+                    value={historySearchTerm}
+                    onChange={(e) => setHistorySearchTerm(e.target.value)}
+                    placeholder="Search by serial, status, notes..."
+                    className="pl-9 bg-gray-700 border-gray-600 text-white"
+                  />
+                </div>
+              </div>
+              <p className="text-xs text-gray-400 mb-3">
+                Showing {filteredStatusUpdates.length} of {sortedStatusUpdates.length} update{sortedStatusUpdates.length === 1 ? "" : "s"}
+                {historySearchTerm.trim() ? " matching your search" : ""}. Click a row to expand details.
+              </p>
+              <div className="space-y-3">
+                {filteredStatusUpdates.length === 0 ? (
+                  <p className="text-sm text-gray-400 bg-gray-700/60 rounded-lg p-4">No status history matches this search.</p>
+                ) : filteredStatusUpdates.map((update, index) => {
                   const statusInfo = statusOptions.find(s => s.value === update.status);
                   const isInformationUpdate = update.status === 'informationUpdated';
                   const isTerminal = ["closed"].includes(update.status);
                   const approval = service.digitalApproval;
                   const isApprovedEvent = isTerminal && approval && new Date(approval.approvedAt).getTime() === new Date(update.updatedAt).getTime();
-
-                  let displayDetails = update.details;
-                  if (typeof update.details === 'object' && update.details !== null) {
-                    const keys = Object.keys(update.details);
-                    const numericKeys = keys.filter(k => !isNaN(Number(k)));
-
-                    if (numericKeys.length > 5) {
-                      const reconstructedMessage = numericKeys
-                        .sort((a, b) => Number(a) - Number(b))
-                        .map(k => update.details[k])
-                        .join('');
-
-                      displayDetails = {
-                        ...update.details,
-                        reconstructedNote: reconstructedMessage
-                      };
-
-                      numericKeys.forEach(k => delete displayDetails[k]);
-                    }
-                  }
+                  const displayDetails = buildDisplayDetails(update.details);
+                  const entryKey = getHistoryEntryKey(update, index);
+                  const isExpanded = expandedHistoryIds.has(entryKey);
+                  const itemLabel = getHistoryItemLabel(update.details);
 
                   return (
-                    <div key={update.id || index} className="flex items-start gap-4">
+                    <div key={entryKey} className="flex items-start gap-4">
                       <div className="flex flex-col items-center">
-                        <div className={`w-8 h-8 rounded-full ${isInformationUpdate ? 'bg-gray-500' : (statusInfo?.color || 'bg-gray-500')} flex items-center justify-center text-white font-bold`}>{sortedStatusUpdates.length - index}</div>
-                        {index < sortedStatusUpdates.length - 1 && <div className="w-0.5 h-12 bg-gray-600"></div>}
+                        <div className={`w-8 h-8 rounded-full ${isInformationUpdate ? 'bg-gray-500' : (statusInfo?.color || 'bg-gray-500')} flex items-center justify-center text-white font-bold`}>{filteredStatusUpdates.length - index}</div>
+                        {index < filteredStatusUpdates.length - 1 && <div className="w-0.5 h-10 bg-gray-600"></div>}
                       </div>
-                      <div className="bg-gray-700 p-3 rounded-lg flex-1">
-                        <div className="flex justify-between items-center">
-                          <p className="font-semibold text-white">{isInformationUpdate ? "Information Updated" : (statusInfo?.label || update.status)}</p>
-                          <div className="flex items-center gap-2">
-                            <p className="text-xs text-gray-400">{new Date(update.updatedAt).toLocaleString()}</p>
-                            {!isInformationUpdate && update.id && (
-                              <Button variant="ghost" size="icon" className="h-6 w-6 text-gray-400 hover:text-white hover:bg-gray-600" onClick={() => setEditingStatusUpdate(update)} title="Edit Status Details"><Pencil className="h-3 w-3" /></Button>
-                            )}
+                      <div className="bg-gray-700 rounded-lg flex-1 overflow-hidden">
+                        <button
+                          type="button"
+                          className="w-full text-left p-3 hover:bg-gray-650"
+                          onClick={() => toggleHistoryExpanded(entryKey)}
+                        >
+                          <div className="flex justify-between items-start gap-3">
+                            <div className="min-w-0">
+                              <p className="font-semibold text-white">{isInformationUpdate ? "Information Updated" : (statusInfo?.label || update.status)}</p>
+                              <p className="text-xs text-gray-400 mt-0.5">
+                                {itemLabel ? `Item: ${itemLabel} · ` : ""}
+                                Updated by {update.updatedBy}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <p className="text-xs text-gray-400">{new Date(update.updatedAt).toLocaleString()}</p>
+                              {!isInformationUpdate && update.id && (
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-6 w-6 text-gray-400 hover:text-white hover:bg-gray-600"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setEditingStatusUpdate(update);
+                                  }}
+                                  title="Edit Status Details"
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                </Button>
+                              )}
+                              {isExpanded ? <ChevronUp className="h-4 w-4 text-gray-300" /> : <ChevronDown className="h-4 w-4 text-gray-300" />}
+                            </div>
                           </div>
-                        </div>
-                        <p className="text-sm text-gray-300 mt-1">Updated by: {update.updatedBy}</p>
+                        </button>
+                        {isExpanded && (
+                          <div className="px-3 pb-3">
+                            <p className="text-sm text-gray-300">Updated by: {update.updatedBy}</p>
 
                         {isApprovedEvent ? (
                           <div className="mt-2 pt-2 border-t border-gray-600">
@@ -632,7 +768,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                               })
                             )}
 
-                            {displayDetails.changes && typeof displayDetails.changes === 'object' && (
+                            {typeof displayDetails !== 'string' && displayDetails?.changes && typeof displayDetails.changes === 'object' && (
                               Object.entries(displayDetails.changes).map(([key, value]: [string, any], i: number) => {
                                 const displayName = value?.name || key.replace(/([A-Z])/g, ' $1').replace(/^./, str => str.toUpperCase());
                                 return (
@@ -655,6 +791,8 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                           </div>
                         )}
                         {update.editedBy && update.editedAt && (<p className="text-xs text-yellow-400 mt-2 pt-2 border-t border-gray-600 italic">Edited by {update.editedBy} on {new Date(update.editedAt).toLocaleString()}</p>)}
+                          </div>
+                        )}
                       </div>
                     </div>
                   )
@@ -667,27 +805,54 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                 <Separator className="bg-gray-600" />
                 <div>
                   <h3 className="text-lg font-medium text-white mb-4 flex items-center"><Wrench className="h-5 w-5 mr-2 text-red-500" />Service Center Status History</h3>
-                  <div className="space-y-4">
-                    {sortedServiceCenterStatusUpdates.map((update, index) => {
+                  <p className="text-xs text-gray-400 mb-3">
+                    Showing {filteredServiceCenterStatusUpdates.length} of {sortedServiceCenterStatusUpdates.length} update{sortedServiceCenterStatusUpdates.length === 1 ? "" : "s"}
+                    {historySearchTerm.trim() ? " matching your search" : ""}.
+                  </p>
+                  <div className="space-y-3">
+                    {filteredServiceCenterStatusUpdates.length === 0 ? (
+                      <p className="text-sm text-gray-400 bg-gray-700/60 rounded-lg p-4">No service center history matches this search.</p>
+                    ) : filteredServiceCenterStatusUpdates.map((update, index) => {
                       const statusColor = serviceCenterStatusColors[update.status] || 'bg-gray-500';
+                      const entryKey = getHistoryEntryKey(update, index);
+                      const isExpanded = expandedServiceCenterHistoryIds.has(entryKey);
+                      const itemLabel = getHistoryItemLabel(update.details);
                       return (
-                        <div key={update.id || index} className="flex items-start gap-4">
+                        <div key={entryKey} className="flex items-start gap-4">
                           <div className="flex flex-col items-center">
-                            <div className={`w-8 h-8 rounded-full ${statusColor} flex items-center justify-center text-white font-bold`}>{sortedServiceCenterStatusUpdates.length - index}</div>
-                            {index < sortedServiceCenterStatusUpdates.length - 1 && <div className="w-0.5 h-12 bg-gray-600"></div>}
+                            <div className={`w-8 h-8 rounded-full ${statusColor} flex items-center justify-center text-white font-bold`}>{filteredServiceCenterStatusUpdates.length - index}</div>
+                            {index < filteredServiceCenterStatusUpdates.length - 1 && <div className="w-0.5 h-10 bg-gray-600"></div>}
                           </div>
-                          <div className="bg-gray-700 p-3 rounded-lg flex-1">
-                            <div className="flex justify-between items-center">
-                              <p className="font-semibold text-white capitalize">{update.status.replace(/_/g, ' ')}</p>
-                              <p className="text-xs text-gray-400">{new Date(update.updatedAt).toLocaleString()}</p>
-                            </div>
-                            <p className="text-sm text-gray-300 mt-1">Updated by: {update.updatedBy}</p>
-                            <div className="text-xs text-gray-400 mt-2 space-y-1">
-                              {Object.entries(update.details).map(([key, value]) => {
-                                if (key === 'from' || key === 'to' || key === 'item') return null;
-                                return <p key={key}><strong className="capitalize text-gray-300">{key.replace(/([A-Z])/g, ' $1')}:</strong> {String(value)}</p>
-                              })}
-                            </div>
+                          <div className="bg-gray-700 rounded-lg flex-1 overflow-hidden">
+                            <button
+                              type="button"
+                              className="w-full text-left p-3"
+                              onClick={() => toggleServiceCenterHistoryExpanded(entryKey)}
+                            >
+                              <div className="flex justify-between items-start gap-3">
+                                <div className="min-w-0">
+                                  <p className="font-semibold text-white capitalize">{update.status.replace(/_/g, ' ')}</p>
+                                  <p className="text-xs text-gray-400 mt-0.5">
+                                    {itemLabel ? `Item: ${itemLabel} · ` : ""}
+                                    Updated by {update.updatedBy}
+                                  </p>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <p className="text-xs text-gray-400">{new Date(update.updatedAt).toLocaleString()}</p>
+                                  {isExpanded ? <ChevronUp className="h-4 w-4 text-gray-300" /> : <ChevronDown className="h-4 w-4 text-gray-300" />}
+                                </div>
+                              </div>
+                            </button>
+                            {isExpanded && (
+                              <div className="px-3 pb-3">
+                                <div className="text-xs text-gray-400 space-y-1">
+                                  {Object.entries(update.details || {}).map(([key, value]) => {
+                                    if (key === 'from' || key === 'to' || key === 'item') return null;
+                                    return <p key={key}><strong className="capitalize text-gray-300">{key.replace(/([A-Z])/g, ' $1')}:</strong> {String(value)}</p>
+                                  })}
+                                </div>
+                              </div>
+                            )}
                           </div>
                         </div>
                       )
