@@ -131,9 +131,13 @@ export function getCollectibleBreakdown(serviceRequest: any): CollectibleBreakdo
 
   const returnDetails = backDetails.map((d) => {
     const inbound = toNumber(d.inboundCourierCharge ?? d.courierCharge);
-    const svc = toNumber(
-      d.serviceChargeOnReturn ?? d.repairCost ?? d.finalEstimate
-    );
+    // `finalEstimate` is a free-text notes field everywhere else in the app
+    // (see status-update-details-modal.tsx) — it must never be parsed as a
+    // number here. toNumber() strips non-digit characters to tolerate
+    // formatted currency input, so any digits typed into that notes field
+    // (a serial number, a phone number, ...) were silently turned into a
+    // huge fake charge.
+    const svc = toNumber(d.serviceChargeOnReturn ?? d.repairCost);
     courierCharge += inbound;
     serviceCharge += svc;
     return {
