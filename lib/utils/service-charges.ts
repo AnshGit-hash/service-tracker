@@ -23,7 +23,13 @@ export interface ServicePaymentRecord {
 function toNumber(value: unknown): number {
   if (value == null || value === "") return 0;
   if (typeof value === "number") return Number.isFinite(value) ? value : 0;
-  const parsed = Number(String(value).replace(/[^\d.-]/g, ""));
+  const str = String(value).trim();
+  // A value with any letter in it is a note or an identifier (e.g. a serial
+  // number typed into the wrong field), never a real amount — stripping
+  // non-digit characters from it and parsing what's left would silently
+  // turn that text into a huge fake charge. Treat it as 0 instead.
+  if (/[a-zA-Z]/.test(str)) return 0;
+  const parsed = Number(str.replace(/[^\d.-]/g, ""));
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
@@ -131,9 +137,10 @@ export function getCollectibleBreakdown(serviceRequest: any): CollectibleBreakdo
 
   const returnDetails = backDetails.map((d) => {
     const inbound = toNumber(d.inboundCourierCharge ?? d.courierCharge);
-    const svc = toNumber(
-      d.serviceChargeOnReturn ?? d.repairCost ?? d.finalEstimate
-    );
+    // finalEstimate is a free-text notes field ("Final Estimate Notes" in the
+    // UI) — it must never be read as a charge amount, even via toNumber's
+    // own safety net.
+    const svc = toNumber(d.serviceChargeOnReturn ?? d.repairCost);
     courierCharge += inbound;
     serviceCharge += svc;
     return {
