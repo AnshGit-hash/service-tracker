@@ -1,9 +1,9 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { getServiceRequestByRma } from "@/lib/services/public.service";
 
-export async function GET(request: NextRequest, { params }: { params: { rma: string } }) {
+export async function GET(request: NextRequest, { params }: { params: Promise<{ rma: string }> }) {
     try {
-        const { rma } = params;
+        const { rma } = await params;
         if (!rma) {
             return NextResponse.json({ error: "RMA Code is required." }, { status: 400 });
         }

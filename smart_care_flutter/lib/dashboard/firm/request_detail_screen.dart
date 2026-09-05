@@ -1,0 +1,446 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/helpers.dart';
+import '../../sheets/edit_status_update_sheet.dart';
+import '../../sheets/status_update_sheet.dart';
+import '../../theme/app_theme.dart';
+import '../../theme/ph_icons.dart';
+import '../../widgets/common.dart';
+import '../../widgets/sheet_scaffold.dart';
+import '../shared/error_retry.dart';
+import '../shared/service_timeline.dart';
+import 'firm_data.dart';
+import 'request_wizard_screen.dart';
+
+/// Full RMA detail — mirrors `ServiceRequestDetailsDialog` from the
+/// original app (collectible/payment breakdown, items with per-item
+/// status, status history, service-centre status history, record
+/// payment) as a full screen instead of a desktop-style dialog.
+class RequestDetailScreen extends StatefulWidget {
+  const RequestDetailScreen({super.key, required this.id});
+  final String id;
+  @override
+  State<RequestDetailScreen> createState() => _RequestDetailScreenState();
+}
+
+class _RequestDetailScreenState extends State<RequestDetailScreen> {
+  Map<String, dynamic>? _r;
+  bool _loading = true;
+  String? _error;
+  final Set<String> _selected = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    final api = context.read<FirmData>().session.api;
+    try {
+      final res = await api.request('GET', '/api/employee/service-requests/${widget.id}');
+      setState(() => _r = Map<String, dynamic>.from(res.data as Map));
+    } catch (e) {
+      setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    if (_error != null || _r == null) {
+      return Scaffold(appBar: const AppHeader(title: 'Request'), body: Center(child: ErrorRetry(message: _error ?? 'Not found', onRetry: _load)));
+    }
+    final r = _r!;
+    final status = '${r['status'] ?? 'in_for_service'}';
+    final products = (r['servicedProducts'] as List? ?? []).cast<Map>();
+    final requester = r['requesterInfo'] as Map? ?? {};
+    final collectible = (r['collectible'] as Map?) ??
+        {
+          'serviceCharge': r['overallServiceCharge'] ?? 0,
+          'courierCharge': 0,
+          'amountDue': r['overallServiceCharge'] ?? 0,
+          'amountCollected': 0,
+          'balanceDue': r['overallServiceCharge'] ?? 0,
+        };
+    final statusUpdates = (r['statusUpdates'] as List? ?? []).cast<Map>();
+    final scUpdates = (r['serviceCenterStatusUpdates'] as List? ?? []).cast<Map>();
+    final payments = (r['payments'] as List? ?? []).cast<Map>();
+    final d = context.watch<FirmData>();
+
+    return Scaffold(
+      appBar: AppHeader(
+        title: '${r['rmaCode'] ?? ''}',
+        subtitle: '${requester['name'] ?? ''} · ${formatDate(r['createdAt'])}',
+        actions: [
+          ScIconButton(icon: PhosphorIconsRegular.filePdf, onTap: () => _documents(r)),
+          ScIconButton(icon: PhosphorIconsRegular.shareNetwork, onTap: () => _resendNotification(d)),
+        ],
+      ),
+      body: RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
+          children: [
+            Row(children: [
+              ScTag.status(status),
+              const SizedBox(width: 10),
+              Text('${products.fold<int>(0, (a, p) => a + ((p['items'] as List?)?.length ?? 0))} items', style: TextStyle(fontSize: 12, color: AppColors.textMuted(0.5))),
+            ]),
+            const SizedBox(height: 18),
+            ServiceTimeline(status: status),
+            const SizedBox(height: 22),
+            _collectibleCard(collectible),
+            const SizedBox(height: 9),
+            ScButton(label: 'Record payment', icon: PhosphorIconsRegular.receipt, kind: ScButtonKind.secondary, expand: true, onTap: () => _recordPayment(d)),
+            const SizedBox(height: 22),
+            const SectionLabel('Items'),
+            ...products.map((p) => _productBlock(p)),
+            const SizedBox(height: 8),
+            ScButton(
+              label: 'Update ${_selected.length} item${_selected.length == 1 ? '' : 's'}',
+              icon: PhosphorIconsRegular.arrowsClockwise,
+              expand: true,
+              onTap: _selected.isEmpty ? null : () => _updateStatus(d),
+            ),
+            const SizedBox(height: 9),
+            ScButton(label: 'Send digital-approval OTP', icon: PhosphorIconsRegular.password, kind: ScButtonKind.secondary, expand: true, onTap: _selected.isEmpty ? null : () => _sendOtp(d)),
+            const SizedBox(height: 9),
+            Row(children: [
+              Expanded(
+                child: ScButton(
+                  label: 'Edit',
+                  kind: ScButtonKind.secondary,
+                  onTap: r['digitalApproval'] != null ? null : () async {
+                        final firmData = context.read<FirmData>();
+                        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChangeNotifierProvider.value(value: firmData, child: RequestWizardScreen(initial: r))));
+                        _load();
+                      },
+                ),
+              ),
+              const SizedBox(width: 9),
+              Expanded(child: ScButton(label: 'Delete', kind: ScButtonKind.danger, onTap: () => _delete(d))),
+            ]),
+            const SizedBox(height: 9),
+            ScButton(
+              label: 'Refresh PDFs for this contact',
+              icon: PhosphorIconsRegular.arrowsClockwise,
+              kind: ScButtonKind.secondary,
+              expand: true,
+              onTap: r['contactId'] == null ? null : () => _bulkUpdatePdfs(d, r),
+            ),
+            const SizedBox(height: 26),
+            const SectionLabel('Request details'),
+            FactCard(rows: [
+              FactRow(k: requester['type'] == 'dealer' ? 'Dealer' : 'Customer', v: '${requester['name'] ?? '—'}'),
+              FactRow(k: 'Phone', v: '${requester['phone'] ?? '—'}'),
+              FactRow(k: 'Address', v: '${requester['address'] ?? '—'}'),
+              FactRow(k: 'Bill reference', v: '${r['billReferenceNo'] ?? '—'}'),
+              FactRow(k: 'Logged by', v: '${r['createdBy'] ?? '—'}'),
+              FactRow(k: 'Service charge', v: '₹${r['overallServiceCharge'] ?? 0}'),
+            ]),
+            if (r['billImage'] != null) ...[
+              const SizedBox(height: 12),
+              ScButton(label: 'Bill photo', icon: PhosphorIconsRegular.imageSquare, kind: ScButtonKind.secondary, expand: true, onTap: () => openExternalUrl(context, '${r['billImage']}')),
+            ],
+            const SizedBox(height: 26),
+            const SectionLabel('Status history'),
+            _Timeline(
+              entries: statusUpdates.map((u) => (label: labelize('${u['status'] ?? ''}'), at: formatDate(u['updatedAt']), note: '${(u['details'] as Map?)?['notes'] ?? ''}', by: '${u['updatedBy'] ?? ''}')).toList(),
+              onTapEntry: (i) => _editStatusUpdate(d, Map<String, dynamic>.from(statusUpdates[i])),
+            ),
+            if (scUpdates.isNotEmpty) ...[
+              const SizedBox(height: 22),
+              const SectionLabel('Service centre updates'),
+              _Timeline(entries: scUpdates.map((u) => (label: labelize('${u['status'] ?? ''}'), at: formatDate(u['updatedAt']), note: '${(u['details'] as Map?)?['notes'] ?? ''}', by: '${u['updatedBy'] ?? ''}')).toList()),
+            ],
+            if (payments.isNotEmpty) ...[
+              const SizedBox(height: 22),
+              const SectionLabel('Payments'),
+              ...payments.map((p) => Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: FactRow(k: '₹${p['amount']} · ${labelize('${p['paymentMode'] ?? ''}')}', v: formatDate(p['collectedAt'])),
+                  )),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _collectibleCard(Map collectible) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(AppRadius.md), border: Border.all(color: AppColors.neutral800)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            Text('Collect from customer', style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(0.6))),
+            const Spacer(),
+            Text('₹${collectible['balanceDue'] ?? 0}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w500)),
+          ]),
+          const SizedBox(height: 8),
+          Text(
+            'Service ₹${collectible['serviceCharge'] ?? 0} + Courier ₹${collectible['courierCharge'] ?? 0} = Due ₹${collectible['amountDue'] ?? 0} (Collected ₹${collectible['amountCollected'] ?? 0})',
+            style: TextStyle(fontSize: 11, color: AppColors.textMuted(0.5)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _productBlock(Map p) {
+    final items = (p['items'] as List? ?? []).cast<Map>();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('${p['productName'] ?? ''} · ${p['modelNo'] ?? ''}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
+          const SizedBox(height: 8),
+          ...items.map((it) {
+            final sn = '${it['serialNumber'] ?? ''}';
+            final sel = _selected.contains(sn);
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 7),
+              child: Material(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(AppRadius.md),
+                child: InkWell(
+                  onTap: () => setState(() => sel ? _selected.remove(sn) : _selected.add(sn)),
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(borderRadius: BorderRadius.circular(AppRadius.md), border: Border.all(color: sel ? AppColors.accent : AppColors.neutral800)),
+                    child: Row(
+                      children: [
+                        Icon(sel ? PhosphorIconsFill.checkSquare : PhosphorIconsRegular.square, size: 17, color: sel ? AppColors.accent : AppColors.textMuted(0.4)),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(children: [
+                                Text(sn, style: const TextStyle(fontSize: 12.5, fontFamily: 'monospace', fontWeight: FontWeight.w500)),
+                                const SizedBox(width: 8),
+                                ScTag.status('${it['status'] ?? ''}', small: true),
+                              ]),
+                              const SizedBox(height: 5),
+                              Text('${it['problemDescription'] ?? ''}', style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(0.6))),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _updateStatus(FirmData d) async {
+    final result = await showStatusUpdateSheet(context, serialNumbers: _selected.toList(), api: d.session.api);
+    if (result == null) return;
+    if (_selected.length == 1) {
+      await d.send(
+        'PATCH',
+        '/api/employee/service-requests/${widget.id}/items/${_selected.first}/status',
+        body: {'status': result.status, 'otp': result.otp, 'details': result.details},
+        success: 'Status updated.',
+        refresh: false,
+      );
+    } else {
+      await d.send(
+        'PUT',
+        '/api/employee/service-requests/${widget.id}/batch-status-update',
+        body: {
+          'updates': _selected.map((sn) => {'serialNumber': sn, 'newStatus': result.status, 'details': result.details}).toList(),
+          'otp': result.otp,
+        },
+        success: 'Status updated.',
+        refresh: false,
+      );
+    }
+    setState(() => _selected.clear());
+    _load();
+  }
+
+  Future<void> _sendOtp(FirmData d) async {
+    await d.send('POST', '/api/employee/service-requests/${widget.id}/send-otp', body: {'serialNumbers': _selected.toList()}, success: 'OTP sent.', refresh: false);
+  }
+
+  Future<void> _resendNotification(FirmData d) async {
+    await d.send('POST', '/api/employee/service-requests/${widget.id}/resend-notification', body: {}, success: 'Notification resent.', refresh: false);
+  }
+
+  /// Regenerates RMA-slip/delivery-challan PDFs for every other request
+  /// belonging to the same contact — used after a contact's details
+  /// change (e.g. a corrected phone number should appear on old slips too).
+  Future<void> _bulkUpdatePdfs(FirmData d, Map<String, dynamic> r) async {
+    await d.send('POST', '/api/employee/service-requests/bulk-update-pdfs', body: {'contactId': r['contactId'], 'currentServiceId': widget.id}, success: 'PDFs refreshed for this contact.', refresh: false);
+  }
+
+  /// Corrects the status-specific `details` on a past status-update log
+  /// entry — an audit fix, not a new status change. Mirrors the website's
+  /// `EditStatusUpdateModal` (see `PUT .../status/{statusUpdateId}` in
+  /// API_REFERENCE.md).
+  Future<void> _editStatusUpdate(FirmData d, Map<String, dynamic> update) async {
+    final ok = await showEditStatusUpdateSheet(context, d: d, serviceId: widget.id, update: update);
+    if (ok) _load();
+  }
+
+  Future<void> _delete(FirmData d) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: const Text('Delete this request?'),
+        content: const Text('This moves it to the deletion log. This cannot be undone from the app.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final success = await d.send('DELETE', '/api/firm-admin/service-requests/${widget.id}', success: 'Request deleted.');
+    if (success && mounted) Navigator.of(context).pop();
+  }
+
+  void _documents(Map<String, dynamic> r) {
+    showScSheet(
+      context,
+      title: 'Documents',
+      child: Column(
+        children: [
+          ScButton(label: 'RMA slip', icon: PhosphorIconsRegular.filePdf, expand: true, onTap: () => openExternalUrl(context, '${r['rmaSlipUrl'] ?? ''}')),
+          const SizedBox(height: 9),
+          ScButton(label: 'Delivery / final challan', icon: PhosphorIconsRegular.filePdf, kind: ScButtonKind.secondary, expand: true, onTap: () => openExternalUrl(context, '${r['finalChallanUrl'] ?? ''}')),
+        ],
+      ),
+    );
+  }
+
+  void _recordPayment(FirmData d) {
+    final amount = TextEditingController();
+    final reference = TextEditingController();
+    String mode = 'cash';
+    showScSheet(
+      context,
+      title: 'Record payment',
+      child: StatefulBuilder(builder: (context, setState) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ScField(label: 'Amount (₹)', controller: amount),
+            const SizedBox(height: 12),
+            const SectionLabel('Mode', padding: EdgeInsets.only(bottom: 6)),
+            Wrap(
+              spacing: 8,
+              children: ['cash', 'upi', 'card', 'bank_transfer', 'cheque', 'other'].map((m) {
+                final sel = m == mode;
+                return Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    onTap: () => setState(() => mode = m),
+                    borderRadius: BorderRadius.circular(20),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                      decoration: BoxDecoration(border: Border.all(color: sel ? AppColors.accent : AppColors.divider), borderRadius: BorderRadius.circular(20)),
+                      child: Text(labelize(m), style: TextStyle(fontSize: 12, color: sel ? AppColors.accent : AppColors.text)),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 12),
+            ScField(label: 'Reference (optional)', controller: reference),
+            const SizedBox(height: 16),
+            ScButton(
+              label: 'Record',
+              expand: true,
+              onTap: () async {
+                final amt = num.tryParse(amount.text.trim());
+                if (amt == null || amt <= 0) {
+                  d.session.showToast('Enter a valid amount.', error: true);
+                  return;
+                }
+                Navigator.of(context).pop();
+                await d.send('POST', '/api/employee/service-requests/${widget.id}/payment', body: {'amount': amt, 'paymentMode': mode, 'paymentReference': reference.text.trim()}, success: 'Payment recorded.', refresh: false);
+                _load();
+              },
+            ),
+          ],
+        );
+      }),
+    );
+  }
+}
+
+class _Timeline extends StatelessWidget {
+  const _Timeline({required this.entries, this.onTapEntry});
+  final List<({String label, String at, String note, String by})> entries;
+
+  /// Called with the entry's index into [entries] (not the reversed
+  /// display order) when a row is tapped — lets the caller edit the
+  /// underlying record (e.g. `statusUpdates[i]`).
+  final void Function(int index)? onTapEntry;
+
+  @override
+  Widget build(BuildContext context) {
+    if (entries.isEmpty) return Text('No entries yet.', style: TextStyle(fontSize: 12, color: AppColors.textMuted(0.5)));
+    return Column(
+      children: List.generate(entries.length, (i) {
+        final originalIndex = entries.length - 1 - i;
+        final e = entries[originalIndex];
+        final isLast = i == entries.length - 1;
+        final row = IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Column(children: [
+                Container(width: 22, height: 22, decoration: BoxDecoration(shape: BoxShape.circle, color: AppColors.surface, border: Border.all(color: AppColors.neutral800)), alignment: Alignment.center, child: const Icon(PhosphorIconsRegular.arrowsClockwise, size: 11, color: AppColors.accent)),
+                if (!isLast) Expanded(child: Container(width: 1.5, color: AppColors.neutral800)),
+              ]),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(bottom: isLast ? 0 : 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(children: [
+                        Expanded(child: Text(e.label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500))),
+                        Text(e.at, style: TextStyle(fontSize: 10.5, color: AppColors.textMuted(0.4))),
+                        if (onTapEntry != null) ...[
+                          const SizedBox(width: 6),
+                          Icon(PhosphorIconsRegular.notePencil, size: 13, color: AppColors.textMuted(0.4)),
+                        ],
+                      ]),
+                      if (e.note.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 3), child: Text(e.note, style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(0.6)))),
+                      if (e.by.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 3), child: Text('by ${e.by}', style: TextStyle(fontSize: 10.5, color: AppColors.textMuted(0.4)))),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+        if (onTapEntry == null) return row;
+        return InkWell(onTap: () => onTapEntry!(originalIndex), child: row);
+      }),
+    );
+  }
+}

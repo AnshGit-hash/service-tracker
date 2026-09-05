@@ -1,0 +1,202 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/helpers.dart';
+import '../../core/session.dart';
+import '../../sheets/otp_close_sheet.dart';
+import '../../theme/app_theme.dart';
+import '../../theme/ph_icons.dart';
+import '../../widgets/common.dart';
+import '../../widgets/dynamic_form_sheet.dart';
+
+/// On-site job detail — self-contained (talks to `AppSession` directly,
+/// not the firm-wide `FirmData` cache) so it's reusable from both the
+/// engineer's job list and the firmAdmin/employee On-Site tab. There's no
+/// single-record GET for on-site requests, so the caller passes the record
+/// it already has; after a successful mutation this screen pops with
+/// `true` so the caller knows to refetch its list.
+class OnsiteDetailScreen extends StatelessWidget {
+  const OnsiteDetailScreen({super.key, required this.job, this.engineers = const []});
+  final Map<String, dynamic> job;
+  final List<Map<String, dynamic>> engineers;
+
+  @override
+  Widget build(BuildContext context) {
+    final session = context.watch<AppSession>();
+    final r = job;
+    final status = '${r['status'] ?? 'open'}';
+    final customer = (r['customerDetails'] as Map?) ?? {};
+    final product = (r['productDetails'] as Map?) ?? {};
+    final isEngineer = session.user?.role == 'engineer';
+
+    final canEdit = !isEngineer && status != 'closed' && status != 'cancelled';
+
+    return Scaffold(
+      appBar: AppHeader(
+        title: '${r['ticketId'] ?? ''}',
+        subtitle: '${customer['name'] ?? ''}',
+        actions: [
+          if (!isEngineer) ScIconButton(icon: PhosphorIconsRegular.shareNetwork, onTap: () => _resendNotification(context, session, r)),
+          if (canEdit) ScIconButton(icon: PhosphorIconsRegular.notePencil, onTap: () => _edit(context, session, r)),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
+        children: [
+          Wrap(spacing: 8, children: [ScTag.status(status)]),
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.all(13),
+            decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(AppRadius.md), border: Border.all(color: AppColors.neutral800)),
+            child: Text('${r['problemDescription'] ?? product['problemDescription'] ?? ''}', style: const TextStyle(fontSize: 13, height: 1.5)),
+          ),
+          const SizedBox(height: 20),
+          if (status != 'cancelled' && status != 'closed') ..._actions(context, session, r, status, isEngineer),
+          const SizedBox(height: 24),
+          const SectionLabel('Ticket details'),
+          FactCard(rows: [
+            FactRow(k: 'Customer', v: '${customer['name'] ?? '—'}'),
+            FactRow(k: 'Phone', v: '${customer['phone'] ?? '—'}'),
+            FactRow(k: 'Address', v: '${customer['address'] ?? '—'}'),
+            FactRow(k: 'Product', v: '${product['name'] ?? '—'}'),
+            FactRow(k: 'Serial', v: '${product['serialNumber'] ?? '—'}'),
+            FactRow(k: 'Engineer', v: '${r['assignedEngineerName'] ?? 'Unassigned'}'),
+          ]),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _actions(BuildContext context, AppSession session, Map<String, dynamic> r, String status, bool isEngineer) {
+    final actions = <Widget>[];
+    if (isEngineer) {
+      // Engineers are restricted to a fixed transition graph server-side —
+      // see API_REFERENCE.md `POST /api/on-site/requests/{id}/status`.
+      Future<void> setStatus(String next) async {
+        final ok = await session.send('POST', '/api/on-site/requests/${recordId(r)}/status', body: {'status': next}, success: 'Status updated.');
+        if (ok && context.mounted) Navigator.of(context).pop(true);
+      }
+
+      switch (status) {
+        case 'assigned':
+          actions.add(ScButton(label: 'Start travel', icon: PhosphorIconsRegular.navigationArrow, expand: true, onTap: () => setStatus('engineer_en_route')));
+          actions.add(const SizedBox(height: 9));
+        case 'engineer_en_route':
+          actions.add(ScButton(label: 'Start work', icon: PhosphorIconsRegular.wrench, expand: true, onTap: () => setStatus('work_in_progress')));
+          actions.add(const SizedBox(height: 9));
+        case 'work_in_progress':
+          actions.add(ScButton(label: 'Hold', icon: PhosphorIconsRegular.clockCountdown, kind: ScButtonKind.secondary, expand: true, onTap: () => setStatus('on_hold')));
+          actions.add(const SizedBox(height: 9));
+          actions.add(ScButton(label: 'Close with customer OTP', icon: PhosphorIconsRegular.password, expand: true, onTap: () => _closeJob(context, session, r)));
+          actions.add(const SizedBox(height: 9));
+        case 'on_hold':
+          actions.add(ScButton(label: 'Resume work', icon: PhosphorIconsRegular.arrowsClockwise, expand: true, onTap: () => setStatus('work_in_progress')));
+          actions.add(const SizedBox(height: 9));
+        default:
+          actions.add(ScButton(label: 'Close with customer OTP', icon: PhosphorIconsRegular.password, expand: true, onTap: () => _closeJob(context, session, r)));
+          actions.add(const SizedBox(height: 9));
+      }
+    } else {
+      actions.add(ScButton(label: 'Assign an engineer', icon: PhosphorIconsRegular.engine, expand: true, onTap: () => _assign(context, session, r)));
+      actions.add(const SizedBox(height: 9));
+      actions.add(ScButton(label: 'Update status', icon: PhosphorIconsRegular.arrowsClockwise, kind: ScButtonKind.secondary, expand: true, onTap: () => _updateStatus(context, session, r)));
+      actions.add(const SizedBox(height: 9));
+    }
+    actions.add(ScButton(label: 'Escalate to the firm', icon: PhosphorIconsRegular.warningOctagon, kind: ScButtonKind.danger, expand: true, onTap: () => _escalate(context, session, r)));
+    return actions;
+  }
+
+  Future<void> _resendNotification(BuildContext context, AppSession session, Map<String, dynamic> r) async {
+    await session.send('POST', '/api/on-site/requests/${recordId(r)}/resend-notification', body: {}, success: 'Notification resent.');
+  }
+
+  Future<void> _edit(BuildContext context, AppSession session, Map<String, dynamic> r) async {
+    final customer = (r['customerDetails'] as Map?) ?? {};
+    final product = (r['productDetails'] as Map?) ?? {};
+    final body = await showDynamicFormSheet(context, title: 'Edit on-site request', submitLabel: 'Save', initial: {
+      'customerName': '${customer['name'] ?? ''}',
+      'phone': '${customer['phone'] ?? ''}',
+      'alternatePhone': '${customer['alternatePhone'] ?? ''}',
+      'address': '${customer['address'] ?? ''}',
+      'pincode': '${customer['pincode'] ?? ''}',
+      'productName': '${product['name'] ?? ''}',
+      'model': '${product['model'] ?? ''}',
+      'serialNumber': '${product['serialNumber'] ?? ''}',
+      'problemDescription': '${product['problemDescription'] ?? ''}',
+    }, fields: const [
+      FieldSpec('customerName', 'Customer name', required: true),
+      FieldSpec('phone', 'Phone', required: true),
+      FieldSpec('alternatePhone', 'Alternate phone'),
+      FieldSpec('address', 'Address', required: true, multiline: true),
+      FieldSpec('pincode', 'Pincode'),
+      FieldSpec('productName', 'Product name', required: true),
+      FieldSpec('model', 'Model'),
+      FieldSpec('serialNumber', 'Serial number'),
+      FieldSpec('problemDescription', 'Problem description', required: true, multiline: true),
+    ]);
+    if (body == null) return;
+    final ok = await session.send('PATCH', '/api/on-site/requests/${recordId(r)}', body: {
+      'customerDetails': {'name': body['customerName'], 'phone': body['phone'], 'alternatePhone': body['alternatePhone'], 'address': body['address'], 'pincode': body['pincode']},
+      'productDetails': {'name': body['productName'], 'model': body['model'], 'serialNumber': body['serialNumber'], 'problemDescription': body['problemDescription']},
+    }, success: 'On-site request updated.');
+    if (ok && context.mounted) Navigator.of(context).pop(true);
+  }
+
+  Future<void> _assign(BuildContext context, AppSession session, Map<String, dynamic> r) async {
+    if (engineers.isEmpty) {
+      session.showToast('No engineers available.', error: true);
+      return;
+    }
+    final result = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        backgroundColor: AppColors.surface,
+        title: const Text('Assign engineer'),
+        children: engineers.map((e) => SimpleDialogOption(onPressed: () => Navigator.of(context).pop(recordId(e)), child: Text('${e['name']} · ${e['phone']}'))).toList(),
+      ),
+    );
+    if (result == null) return;
+    final ok = await session.send('POST', '/api/on-site/requests/${recordId(r)}/assign', body: {'engineerId': result}, success: 'Engineer assigned.');
+    if (ok && context.mounted) Navigator.of(context).pop(true);
+  }
+
+  Future<void> _updateStatus(BuildContext context, AppSession session, Map<String, dynamic> r) async {
+    const statuses = ['open', 'assigned', 'engineer_en_route', 'work_in_progress', 'on_hold', 'cancelled'];
+    final body = await showDynamicFormSheet(context, title: 'Update status', fields: [
+      FieldSpec('status', 'Status', options: statuses),
+      const FieldSpec('notes', 'Notes'),
+    ]);
+    if (body == null) return;
+    final ok = await session.send('PATCH', '/api/on-site/requests/${recordId(r)}/status', body: body, success: 'Status updated.');
+    if (ok && context.mounted) Navigator.of(context).pop(true);
+  }
+
+  Future<void> _closeJob(BuildContext context, AppSession session, Map<String, dynamic> r) async {
+    final phone = (r['customerDetails'] as Map?)?['phone']?.toString() ?? '';
+    await showOtpCloseSheet(
+      context,
+      phone: phone,
+      onSendOtp: () => session.api.request('POST', '/api/on-site/requests/${recordId(r)}/otp'),
+      onVerify: (otp, resolutionSummary, serviceCharge) async {
+        final ok = await session.send(
+          'POST',
+          '/api/on-site/requests/${recordId(r)}/close',
+          body: {'otp': otp, 'resolutionSummary': resolutionSummary, 'serviceCharge': serviceCharge},
+          success: 'Job closed.',
+        );
+        if (ok && context.mounted) Navigator.of(context).pop(true);
+        return ok;
+      },
+    );
+  }
+
+  Future<void> _escalate(BuildContext context, AppSession session, Map<String, dynamic> r) async {
+    final body = await showDynamicFormSheet(context, title: 'Escalate to the firm', submitLabel: 'Escalate', fields: const [
+      FieldSpec('reason', 'Reason', required: true, multiline: true),
+      FieldSpec('notes', 'Notes'),
+    ]);
+    if (body == null) return;
+    final ok = await session.send('POST', '/api/on-site/requests/${recordId(r)}/escalate', body: body, success: 'Job escalated.');
+    if (ok && context.mounted) Navigator.of(context).pop(true);
+  }
+}

@@ -1,557 +1,184 @@
-part of '../main.dart';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../core/helpers.dart';
+import '../core/session.dart';
+import '../public/register_screen.dart';
+import '../public/track_screen.dart';
+import '../theme/app_theme.dart';
+import '../theme/ph_icons.dart';
+import '../widgets/common.dart';
+import '../widgets/sheet_scaffold.dart';
+import 'forgot_password_screen.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key, required this.api, required this.onLoggedIn});
-  final ApiClient api;
-  final Future<void> Function(String token, Map<String, dynamic> user)
-  onLoggedIn;
-
+  const LoginScreen({super.key});
   @override
   State<LoginScreen> createState() => _LoginScreenState();
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final identifier = TextEditingController();
-  final password = TextEditingController();
-  final baseUrl = TextEditingController();
-  final forgotIdentifier = TextEditingController();
-  final otpController = TextEditingController();
-  final newPasswordController = TextEditingController();
-  final confirmPasswordController = TextEditingController();
+  final _identifier = TextEditingController();
+  final _password = TextEditingController();
+  bool _submitting = false;
+  String? _error;
+  bool _showServerField = false;
+  late final _serverCtl = TextEditingController(text: context.read<AppSession>().api.baseUrl);
 
-  bool loading = false;
-  List<dynamic>? choices;
-
-  bool forgotMode = false;
-  String forgotStep = 'identifier'; // identifier | select | otp | success
-  List<dynamic>? forgotChoices;
-  Map<String, dynamic>? selectedResetUser;
-  String maskedPhone = '';
-
-  @override
-  void initState() {
-    super.initState();
-    baseUrl.text = widget.api.baseUrl;
-  }
-
-  @override
-  void dispose() {
-    identifier.dispose();
-    password.dispose();
-    baseUrl.dispose();
-    forgotIdentifier.dispose();
-    otpController.dispose();
-    newPasswordController.dispose();
-    confirmPasswordController.dispose();
-    super.dispose();
-  }
-
-  void _resetForgot() {
+  Future<void> _submit({String? selectedUserId}) async {
+    final id = _identifier.text.trim();
+    final pass = _password.text;
+    if (id.isEmpty || pass.isEmpty) {
+      setState(() => _error = 'Enter your email/phone and password.');
+      return;
+    }
     setState(() {
-      forgotMode = false;
-      forgotStep = 'identifier';
-      forgotChoices = null;
-      selectedResetUser = null;
-      maskedPhone = '';
-      otpController.clear();
-      newPasswordController.clear();
-      confirmPasswordController.clear();
+      _submitting = true;
+      _error = null;
     });
-  }
-
-  Future<void> _login({String? selectedUserId}) async {
-    setState(() => loading = true);
+    final session = context.read<AppSession>();
+    session.api.baseUrl = _serverCtl.text.trim().isEmpty ? session.api.baseUrl : _serverCtl.text.trim();
     try {
-      widget.api.baseUrl = baseUrl.text.trim();
-      final body = {
-        'identifier': identifier.text.trim(),
-        'password': password.text,
-      };
-      if (selectedUserId != null) {
-        body['selectedUserId'] = selectedUserId;
-      }
-      final result = await widget.api.request(
-        'POST',
-        '/api/auth/login',
-        body: body,
-      );
-      final data = result.data as Map<String, dynamic>;
-      if (data['action'] == 'select_user') {
-        setState(() => choices = data['choices'] as List<dynamic>);
-        return;
-      }
-      await widget.onLoggedIn(
-        data['token'] as String,
-        data['user'] as Map<String, dynamic>,
-      );
-      if (!mounted) return;
-      final user = data['user'] as Map<String, dynamic>;
-      if (user['masterOverride'] == true) {
-        final by = user['impersonatedBy'];
-        final name = by is Map ? '${by['name'] ?? 'Master Admin'}' : 'Master Admin';
-        showSnack(context, 'Logged in with master override ($name).');
-      } else if (user['isGracePeriod'] == true) {
-        showSnack(
-          context,
-          'Subscription grace period is active.',
-          error: true,
-        );
-      }
-    } catch (e) {
-      if (mounted) showSnack(context, e.toString(), error: true);
-    } finally {
-      if (mounted) setState(() => loading = false);
-    }
-  }
-
-  Future<void> _forgotLookup() async {
-    setState(() => loading = true);
-    try {
-      widget.api.baseUrl = baseUrl.text.trim();
-      final result = await widget.api.request(
-        'POST',
-        '/api/auth/forgot-password/lookup',
-        body: {'identifier': forgotIdentifier.text.trim()},
-      );
-      final data = result.data as Map<String, dynamic>;
-      if (data['action'] == 'select_user') {
-        setState(() {
-          forgotChoices = data['choices'] as List<dynamic>;
-          forgotStep = 'select';
-        });
-      } else if (data['action'] == 'single_user' && data['user'] != null) {
-        await _sendForgotOtp(Map<String, dynamic>.from(data['user'] as Map));
-      }
-    } catch (e) {
-      if (mounted) showSnack(context, e.toString(), error: true);
-    } finally {
-      if (mounted) setState(() => loading = false);
-    }
-  }
-
-  Future<void> _sendForgotOtp(Map<String, dynamic> user) async {
-    setState(() => loading = true);
-    try {
-      widget.api.baseUrl = baseUrl.text.trim();
-      final result = await widget.api.request(
-        'POST',
-        '/api/auth/forgot-password/send-otp',
-        body: {
-          'identifier': forgotIdentifier.text.trim().isNotEmpty
-              ? forgotIdentifier.text.trim()
-              : '${user['phone'] ?? ''}',
-          'selectedUserId': '${user['id']}',
-        },
-      );
-      final data = result.data as Map<String, dynamic>;
-      if (data['action'] == 'select_user') {
-        setState(() {
-          forgotChoices = data['choices'] as List<dynamic>;
-          forgotStep = 'select';
-        });
-        return;
-      }
-      setState(() {
-        selectedResetUser = {
-          ...user,
-          'phone': data['phone'] ?? user['phone'],
-        };
-        maskedPhone = '${data['maskedPhone'] ?? '****'}';
-        forgotStep = 'otp';
+      final result = await session.api.request('POST', '/api/auth/login', body: {
+        'identifier': id,
+        'password': pass,
+        'selectedUserId': ?selectedUserId,
       });
-      if (mounted) {
-        showSnack(context, 'OTP sent to WhatsApp.');
+      final data = result.data as Map<String, dynamic>;
+      if (data['action'] == 'select_user') {
+        if (!mounted) return;
+        setState(() => _submitting = false);
+        final choices = (data['choices'] as List).cast<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        _showAccountPicker(choices);
+        return;
+      }
+      final user = Map<String, dynamic>.from(data['user'] as Map);
+      final token = data['token'] as String;
+      await session.saveSession(token, user);
+      if (user['masterOverride'] == true) {
+        final by = (user['impersonatedBy'] as Map?)?['name'];
+        session.showToast('Signed in with master override${by != null ? ' by $by' : ''}.');
+      } else if (user['isGracePeriod'] == true) {
+        session.showToast("Your firm's subscription is in its grace period.", error: true);
       }
     } catch (e) {
-      if (mounted) showSnack(context, e.toString(), error: true);
+      if (!mounted) return;
+      setState(() => _error = e.toString());
     } finally {
-      if (mounted) setState(() => loading = false);
+      if (mounted) setState(() => _submitting = false);
     }
   }
 
-  Future<void> _forgotReset() async {
-    if (selectedResetUser == null) return;
-    if (newPasswordController.text != confirmPasswordController.text) {
-      showSnack(context, 'Passwords do not match.', error: true);
-      return;
-    }
-    if (newPasswordController.text.trim().length < 6) {
-      showSnack(context, 'Password must be at least 6 characters.', error: true);
-      return;
-    }
-
-    setState(() => loading = true);
-    try {
-      widget.api.baseUrl = baseUrl.text.trim();
-      await widget.api.request(
-        'POST',
-        '/api/auth/forgot-password/reset',
-        body: {
-          'selectedUserId': '${selectedResetUser!['id']}',
-          'phone': '${selectedResetUser!['phone']}',
-          'otp': otpController.text.trim(),
-          'newPassword': newPasswordController.text.trim(),
-        },
-      );
-      setState(() => forgotStep = 'success');
-      if (mounted) showSnack(context, 'Password updated successfully.');
-    } catch (e) {
-      if (mounted) showSnack(context, e.toString(), error: true);
-    } finally {
-      if (mounted) setState(() => loading = false);
-    }
-  }
-
-  Widget _forgotUi() {
-    if (forgotStep == 'select' && forgotChoices != null) {
-      return Shell(
-        child: CenterCard(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.groups, size: 42),
-              const SizedBox(height: 12),
-              const Text(
-                'Select Account',
-                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Multiple accounts found. Choose which password to reset.',
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 18),
-              ...forgotChoices!.map((choice) {
-                final c = choice as Map<String, dynamic>;
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: ListTile(
-                    tileColor: panelSoft,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    title: Text('${c['name']}'),
-                    subtitle: Text(
-                      '${c['email'] ?? ''}\nFirm: ${c['firmName'] ?? '-'} · ${c['role'] ?? ''}',
-                    ),
-                    isThreeLine: true,
-                    onTap: loading
-                        ? null
-                        : () => _sendForgotOtp(Map<String, dynamic>.from(c)),
-                  ),
-                );
-              }),
-              OutlinedButton(
-                onPressed: () => setState(() {
-                  forgotStep = 'identifier';
-                  forgotChoices = null;
-                }),
-                child: const Text('Back'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    if (forgotStep == 'otp' && selectedResetUser != null) {
-      return Shell(
-        child: CenterCard(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text(
-                'Reset Password',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'OTP sent to WhatsApp ($maskedPhone) for ${selectedResetUser!['name']}',
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 18),
-              TextField(
-                controller: otpController,
-                keyboardType: TextInputType.number,
-                maxLength: 6,
-                decoration: const InputDecoration(labelText: 'OTP'),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: newPasswordController,
-                obscureText: true,
-                decoration: const InputDecoration(labelText: 'New Password'),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: confirmPasswordController,
-                obscureText: true,
-                decoration: const InputDecoration(labelText: 'Confirm Password'),
-              ),
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed: loading ? null : _forgotReset,
-                style: FilledButton.styleFrom(
-                  backgroundColor: red,
-                  minimumSize: const Size.fromHeight(48),
-                ),
-                child: loading
-                    ? const CircularProgressIndicator()
-                    : const Text('Update Password'),
-              ),
-              TextButton(
-                onPressed: loading
-                    ? null
-                    : () => _sendForgotOtp(selectedResetUser!),
-                child: const Text('Resend OTP'),
-              ),
-              TextButton(
-                onPressed: loading ? null : _resetForgot,
-                child: const Text('Back to Login'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    if (forgotStep == 'success') {
-      return Shell(
-        child: CenterCard(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Icon(Icons.check_circle, size: 48, color: Colors.greenAccent),
-              const SizedBox(height: 12),
-              const Text(
-                'Password Updated',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'You can now sign in with your new password.',
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 18),
-              FilledButton(
-                onPressed: () {
-                  password.clear();
-                  _resetForgot();
-                },
-                style: FilledButton.styleFrom(
-                  backgroundColor: red,
-                  minimumSize: const Size.fromHeight(48),
-                ),
-                child: const Text('Back to Sign In'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    return Shell(
-      child: CenterCard(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text(
-              'Forgot Password',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+  void _showAccountPicker(List<Map<String, dynamic>> choices) {
+    showScSheet(
+      context,
+      title: 'Multiple accounts found',
+      subtitle: 'Pick the one you want to sign in to',
+      child: Column(
+        children: choices.map((c) {
+          final name = '${c['name'] ?? 'Account'}';
+          final role = c['role'] != null ? roleLabel('${c['role']}') : null;
+          final sub = [role, c['firmName'], c['email']].where((e) => e != null && '$e'.isNotEmpty).join(' · ');
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: MenuRow(
+              icon: PhosphorIconsRegular.user,
+              label: name,
+              sub: sub.isEmpty ? '—' : sub,
+              onTap: () {
+                Navigator.of(context).pop();
+                _submit(selectedUserId: '${c['id']}');
+              },
             ),
-            const SizedBox(height: 8),
-            const Text(
-              'Enter your phone or email. We will send an OTP on WhatsApp.',
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 18),
-            TextField(
-              controller: forgotIdentifier,
-              decoration: const InputDecoration(
-                labelText: 'Phone or Email',
-                hintText: '9876543210 or you@example.com',
-              ),
-            ),
-            const SizedBox(height: 16),
-            FilledButton(
-              onPressed: loading ? null : _forgotLookup,
-              style: FilledButton.styleFrom(
-                backgroundColor: red,
-                minimumSize: const Size.fromHeight(48),
-              ),
-              child: loading
-                  ? const CircularProgressIndicator()
-                  : const Text('Continue'),
-            ),
-            TextButton(
-              onPressed: loading ? null : _resetForgot,
-              child: const Text('Back to Login'),
-            ),
-          ],
-        ),
+          );
+        }).toList(),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (forgotMode) {
-      return _forgotUi();
-    }
-
-    if (choices != null) {
-      return Shell(
-        child: CenterCard(
+    return Scaffold(
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(22, 26, 22, 24),
           child: Column(
-            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Icon(Icons.groups, size: 42),
-              const SizedBox(height: 12),
-              const Text(
-                'Select Your Account',
-                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Multiple accounts were found for this phone number.',
-                textAlign: TextAlign.center,
+              Container(
+                width: 56,
+                height: 56,
+                decoration: BoxDecoration(color: AppColors.accent, borderRadius: BorderRadius.circular(12)),
+                alignment: Alignment.center,
+                child: const Icon(PhosphorIconsFill.shieldCheck, color: Colors.white, size: 28),
               ),
               const SizedBox(height: 18),
-              ...choices!.map((choice) {
-                final c = choice as Map<String, dynamic>;
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: ListTile(
-                    tileColor: panelSoft,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    title: Text('${c['name']}'),
-                    subtitle: Text(
-                      '${c['email'] ?? ''}\nFirm: ${c['firmName'] ?? '-'}',
-                    ),
-                    isThreeLine: true,
-                    onTap: loading
-                        ? null
-                        : () => _login(selectedUserId: '${c['id']}'),
-                  ),
-                );
-              }),
-              OutlinedButton(
-                onPressed: () => setState(() => choices = null),
-                child: const Text('Back to login'),
+              const Text('SmartCare', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w500, letterSpacing: -0.4)),
+              const SizedBox(height: 7),
+              Text(
+                'Service status tracking for your firm, your engineers and your customers.',
+                style: TextStyle(fontSize: 13.5, color: AppColors.textMuted(0.55), height: 1.4),
               ),
+              const SizedBox(height: 26),
+              ScField(label: 'Email, phone or username', controller: _identifier, hint: 'you@firm.in'),
+              const SizedBox(height: 14),
+              ScField(label: 'Password', controller: _password, obscure: true, hint: '••••••••'),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    const Icon(PhosphorIconsRegular.warningCircle, size: 14, color: AppColors.dangerText),
+                    const SizedBox(width: 6),
+                    Expanded(child: Text(_error!, style: const TextStyle(fontSize: 12, color: AppColors.dangerText))),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 14),
+              ScButton(label: _submitting ? 'Signing in…' : 'Sign in', expand: true, onTap: _submitting ? null : () => _submit()),
+              const SizedBox(height: 10),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  TextButton(
+                    style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                    onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const TrackScreen())),
+                    child: const Text('Track a repair without signing in', style: TextStyle(fontSize: 12, color: AppColors.accent, fontWeight: FontWeight.w500)),
+                  ),
+                  TextButton(
+                    style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                    onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ForgotPasswordScreen())),
+                    child: Text('Forgot?', style: TextStyle(fontSize: 12, color: AppColors.textMuted(0.6))),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 22),
+              Container(height: 1, color: AppColors.divider),
+              const SizedBox(height: 16),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text("New to SmartCare? ", style: TextStyle(fontSize: 12.5, color: AppColors.textMuted(0.55))),
+                  TextButton(
+                    style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                    onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const RegisterScreen())),
+                    child: const Text('Create an account', style: TextStyle(fontSize: 12.5, color: AppColors.accent, fontWeight: FontWeight.w500)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              Center(
+                child: TextButton(
+                  style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                  onPressed: () => setState(() => _showServerField = !_showServerField),
+                  child: Text(_showServerField ? 'Hide server settings' : 'Server settings', style: TextStyle(fontSize: 11, color: AppColors.textMuted(0.4))),
+                ),
+              ),
+              if (_showServerField) ...[
+                const SizedBox(height: 10),
+                ScField(label: 'API server', controller: _serverCtl, hint: 'https://smarttcare.com'),
+              ],
             ],
           ),
-        ),
-      );
-    }
-
-    return Shell(
-      child: CenterCard(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text(
-              'SmartCare',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900),
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              'Service Status Tracker - Sign in to your account',
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 24),
-            TextField(
-              controller: identifier,
-              decoration: const InputDecoration(
-                labelText: 'Username or Phone Number',
-                hintText: 'ansh or 1234567890',
-              ),
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: password,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: 'Password'),
-            ),
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton(
-                onPressed: () {
-                  forgotIdentifier.text = identifier.text.trim();
-                  setState(() {
-                    forgotMode = true;
-                    forgotStep = 'identifier';
-                  });
-                },
-                child: const Text('Forgot password?'),
-              ),
-            ),
-            ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              title: const Text('API server'),
-              children: [
-                TextField(
-                  controller: baseUrl,
-                  decoration: const InputDecoration(labelText: 'Base URL'),
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  'Default live server: https://smarttcare.com. Change this only for local testing.',
-                  style: TextStyle(fontSize: 12, color: Colors.white60),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            FilledButton(
-              onPressed: loading ? null : () => _login(),
-              style: FilledButton.styleFrom(
-                backgroundColor: red,
-                minimumSize: const Size.fromHeight(48),
-              ),
-              child: loading
-                  ? const CircularProgressIndicator()
-                  : const Text('Sign In'),
-            ),
-            const SizedBox(height: 16),
-            Wrap(
-              alignment: WrapAlignment.center,
-              spacing: 8,
-              children: [
-                TextButton.icon(
-                  onPressed: () => push(context, TrackScreen(api: widget.api)),
-                  icon: const Icon(Icons.search),
-                  label: const Text('Track RMA'),
-                ),
-                TextButton.icon(
-                  onPressed: () =>
-                      push(context, RegisterScreen(api: widget.api)),
-                  icon: const Icon(Icons.person_add),
-                  label: const Text('Register'),
-                ),
-              ],
-            ),
-            const Divider(height: 30),
-            const Text(
-              'Having trouble logging in or subscription expired?',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12, color: Colors.white60),
-            ),
-            const Text(
-              '+91-9026154436  |  smartcare471@gmail.com',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12, color: Colors.redAccent),
-            ),
-          ],
         ),
       ),
     );

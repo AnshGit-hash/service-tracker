@@ -1,9 +1,10 @@
 import { type NextRequest, NextResponse } from "next/server";
+import { withAuth } from "@/lib/handlers/api-handler";
 import { handleRegistration } from "@/lib/services/register.service";
 import { connectToDatabase } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
 
-export async function POST(request: NextRequest) {
+const postHandler = async (request: NextRequest) => {
     try {
         const body = await request.json();
         const { inquiryId, ...registrationData } = body;
@@ -19,12 +20,12 @@ export async function POST(request: NextRequest) {
         const { db } = await connectToDatabase();
         await db.collection('inquiries').updateOne(
             { _id: new ObjectId(inquiryId) },
-            { 
-                $set: { 
-                    status: 'resolved', 
+            {
+                $set: {
+                    status: 'resolved',
                     updatedAt: new Date(),
                     resolutionNote: 'Account created via Admin Dashboard'
-                } 
+                }
             }
         );
 
@@ -33,4 +34,9 @@ export async function POST(request: NextRequest) {
         console.error("Approval failed:", error);
         return NextResponse.json({ error: error.message || "An internal server error occurred." }, { status: 409 });
     }
-}
+};
+
+// Previously had no auth check at all — any caller, authenticated or not,
+// could create a firm + admin account for free. Master-admin-only, matching
+// every sibling route in this directory.
+export const POST = withAuth(postHandler, ['masterAdmin']);

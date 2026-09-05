@@ -1,11 +1,12 @@
 import { type NextRequest, NextResponse } from "next/server";
+import { withAuth } from "@/lib/handlers/api-handler";
 import { connectToDatabase } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
 
-export async function GET(request: NextRequest) {
+const getHandler = async (request: NextRequest) => {
     try {
         const { db } = await connectToDatabase();
-        
+
         // Fetch all inquiries, sorted by newest first
         const inquiries = await db.collection("inquiries")
             .find({})
@@ -17,9 +18,9 @@ export async function GET(request: NextRequest) {
         console.error("Error fetching inquiries:", error);
         return NextResponse.json({ error: "Failed to fetch inquiries" }, { status: 500 });
     }
-}
+};
 
-export async function PATCH(request: NextRequest) {
+const patchHandler = async (request: NextRequest) => {
     try {
         const { db } = await connectToDatabase();
         const body = await request.json();
@@ -44,4 +45,10 @@ export async function PATCH(request: NextRequest) {
         console.error("Error updating inquiry:", error);
         return NextResponse.json({ error: "Failed to update inquiry" }, { status: 500 });
     }
-}
+};
+
+// These previously had no auth check at all — any caller, authenticated or
+// not, could read every registration inquiry or change its status. Both
+// are master-admin-only, matching every sibling route in this directory.
+export const GET = withAuth(getHandler, ['masterAdmin']);
+export const PATCH = withAuth(patchHandler, ['masterAdmin']);
