@@ -1,0 +1,603 @@
+# Service Tracker API Reference
+
+Generated from a full read of all 90 `app/api/**/route.ts` files plus the `lib/services/*.ts`, `lib/models/*.ts`, and `lib/handlers/api-handler.ts` they depend on. Intended so a Flutter client can be wired up without re-reading the Next.js source.
+
+---
+
+## 1. Auth & conventions
+
+### Base URL / transport
+All routes live under `/api/...` on the Next.js app (App Router, `route.ts` files). Request/response bodies are JSON unless noted (file upload uses `multipart/form-data`).
+
+### How the JWT is obtained
+- `POST /api/auth/login` returns `{ user: <DecodedToken payload>, token: "<jwt>" }` on success (see `lib/services/login.service.ts` → `createTokenAndUserPayload`). It **also** sets an httpOnly cookie named `token` (1 day maxAge) for the web app — a mobile client should ignore the cookie and use the `token` field from the JSON body.
+- The JWT is signed with `HS256`, expires in `1d` (`.setExpirationTime('1d')`), using secret `process.env.JWT_SECRET_KEY` (via `jose`).
+
+### How the JWT must be sent
+Confirmed from `lib/handlers/api-handler.ts` (`withAuth`), which every protected route uses:
+1. First checks header `Authorization: Bearer <token>` — **this is the mobile/API path**.
+2. If absent, falls back to reading the `token` cookie (web path).
+3. If neither present → `401 { "error": "Authorization token not provided." }`.
+4. Verifies the JWT (`jwtVerify`) → invalid/expired → `401 { "error": "Invalid or expired token." }`.
+5. Checks `decodedToken.role` against the route's allowed-roles array → not allowed → `403 { "error": "Access denied. You do not have the required permissions." }`.
+6. Awaits/unwraps Next.js 15 async `params` before calling the handler.
+
+**For the Flutter app: send `Authorization: Bearer <token>` on every authenticated request.**
+
+### Decoded token / JWT payload shape (`DecodedToken`, `lib/models/user.model.ts`)
+```
+{
+  id: string;
+  email: string;
+  phone: string;
+  name: string;
+  role: 'masterAdmin' | 'firmAdmin' | 'employee' | 'customer' | 'service-center' | 'engineer';
+  firmId: string | null;
+  firmName: string | null;
+  iat: number;
+  exp: number;
+  isGracePeriod?: boolean;
+  gracePeriodEndDate?: string;
+  masterOverride?: boolean;
+  impersonatedBy?: { id: string; name: string; email?: string|null; phone?: string|null } | null;
+}
+```
+This is exactly the object returned as `user` in the login response.
+
+### Roles
+From `lib/models/user.model.ts` `User.role` / `DecodedToken.role`:
+`'masterAdmin' | 'firmAdmin' | 'employee' | 'customer' | 'service-center' | 'engineer'`
+
+- `masterAdmin` — platform operator (manages firms, admins, customers, subscriptions, transactions).
+- `firmAdmin` — owner/admin of a distributor or service-center firm.
+- `employee` — staff of a firm, most RMA/service-request operations.
+- `customer` — end customer, can create pre-service requests and see their own RMAs via public endpoints.
+- `service-center` — external repair center login, sees items assigned to them.
+- `engineer` — on-site field engineer.
+
+Also note `Firm.type: 'distributor' | 'service-center'` and `firm-admin` route group actually serves BOTH `firmAdmin` and `employee` roles for most endpoints (see per-route tables below — role checks are exact, not guessed).
+
+### "select_user" duplicate-account flow (login)
+`POST /api/auth/login` body: `{ identifier: string, password: string, selectedUserId?: string }` (`identifier` can be an email or a phone number).
+
+If `identifier` is a **phone number** matching multiple user accounts (same phone shared across roles), and more than one account's password matches, `lib/services/login.service.ts` returns (200 OK, no `user`/`token`):
+```json
+{
+  "action": "select_user",
+  "choices": [
+    { "id": "<userId>", "name": "...", "email": "...", "firmName": "..." },
+    ...
+  ]
+}
+```
+The client must then re-POST `/api/auth/login` with the same `identifier`, same `password`, plus `selectedUserId` set to the chosen `choices[i].id`. This second call resolves to a normal `{ user, token }` response (or throws if the phone doesn't match that user, account inactive, etc.).
+
+Note: a **masterAdmin** password also matches any account (impersonation/"master override") — if the entered password matches a masterAdmin's password hash instead of the target user's own password, login still succeeds and the JWT is issued for the target user, with `masterOverride: true` and `impersonatedBy: {...}` set, and a `loginAuditLogs` entry is written.
+
+### Registration flow
+1. `POST /api/auth/send-otp` — `{ phone: string }` → generates 6-digit OTP, stores in `registrationOtps` collection (TTL 600s), sends via WhatsApp template `service_closure_otp`. Fails 409 if phone already registered. Response: `{ "message": "OTP sent successfully." }`.
+2. `POST /api/auth/register` — body depends on role (see §2 auth group). If `body.role === 'customer'`, the route additionally requires `otp` in the body and verifies it against `registrationOtps` (by `phone`) before calling `handleRegistration`; the OTP doc is deleted after a successful check. `firmAdmin`/`service-center` registrations do NOT go through this OTP route-level check (though nothing stops the client from calling send-otp anyway; the service itself doesn't require it for those roles).
+3. On success: `201 { "message": "<Role> account and firm created successfully!" }` (firmAdmin/service-center) or `201 { "message": "Customer account created successfully!" }`.
+4. Login is a separate subsequent call — registration does NOT return a token.
+
+### Forgot-password flow (3 routes)
+1. `POST /api/auth/forgot-password/lookup` — `{ identifier: string }` → looks up accounts by phone or email. Returns either:
+   - `{ "action": "single_user", "user": { id, name, email, firmName, role, phone } }`, or
+   - `{ "action": "select_user", "choices": [ {...same shape...}, ... ] }` (multiple accounts share the phone/identifier).
+   - 400 if no account found or account has no phone.
+2. `POST /api/auth/forgot-password/send-otp` — `{ identifier: string, selectedUserId?: string }` → generates 6-digit OTP, stores in `passwordResetOtps` (TTL 600s), sends via WhatsApp (`service_closure_otp` template). If `identifier` alone is ambiguous, returns the same `{ action: "select_user", choices }` shape instead of sending — caller should re-call with `selectedUserId`. Success response:
+   ```json
+   { "action": "otp_sent", "message": "OTP sent successfully to your WhatsApp.", "userId": "...", "phone": "...", "maskedPhone": "******1234" }
+   ```
+   403 if account inactive.
+3. `POST /api/auth/forgot-password/reset` — `{ selectedUserId: string, phone: string, otp: string, newPassword: string }` → verifies OTP matches `passwordResetOtps` doc for that user and phone matches, then hashes and sets new password, deletes the OTP doc. Response: `{ "message": "Password updated successfully. You can now sign in." }`. 400 for invalid/expired OTP or phone mismatch, 403 if inactive.
+
+### Standard error shape
+Overwhelmingly `{ "error": "<message>" }`, sometimes with an extra `"details": "<message>"` field on 500s (e.g. `{ "error": "Failed to fetch X.", "details": "<raw error message>" }`). Status codes vary by route (400 validation, 401 auth, 403 role/ownership, 404 not found, 409 conflict, 500 generic) — see per-route notes below for anything non-default.
+
+### Standard success envelope
+**There is no single consistent envelope.** Patterns observed:
+- Many `GET` list endpoints return a **raw array** (e.g. `GET /api/employee/service-requests` → `ServiceRequest[]`).
+- Many mutation endpoints return `{ "message": "..." }` only (no updated resource).
+- Some return `{ success: true, ... }` plus extra fields (on-site routes).
+- Some return the created/updated resource directly (e.g. `POST /api/firm-admin/companies`).
+- Some wrap in a named key (`{ "payment": {...}, "breakdown": {...} }`).
+Treat each endpoint's response shape independently — documented per-route below.
+
+### Pagination
+**No route implements page/limit/cursor-based pagination.** All list endpoints return the full result set (some capped with a hard `.limit(20)` or `.limit(100)` server-side, noted per-route). Build client-side paging/virtualization if lists get large.
+
+### Notable global side-effect: WhatsApp notifications
+Many mutations trigger outbound WhatsApp messages via `lib/whatsapp-utils.ts` `sendWhatsAppMessage` — gated by `firm.enableWhatsApp` (firms collection field). If disabled, the route either silently skips the notification or (for a few explicit "resend" endpoints) returns a 400 explaining WhatsApp is disabled. These are noted per-route as "sends WhatsApp notification (if firm.enableWhatsApp)".
+
+---
+
+## 2. Endpoint-by-endpoint reference
+
+### `auth`
+
+#### `POST /api/auth/login`
+- Purpose: authenticate, get JWT.
+- Role check: none (public/unauthenticated route).
+- Body: `{ identifier: string (required, email or phone), password: string (required), selectedUserId?: string }`
+- Response 200: `{ user: DecodedToken, token: string }` (cookie `token` also set), or the `select_user` shape (see §1).
+- Response 401: `{ error: string }` on any failure (invalid credentials, inactive account, expired subscription/grace period, etc.).
+- Side effects: none beyond auth; on masterOverride login writes a `loginAuditLogs` entry.
+
+#### `POST /api/auth/register`
+- Purpose: self-service registration for `firmAdmin`, `service-center`, or `customer`.
+- Role check: none (public).
+- Body (common): `{ role: 'firmAdmin'|'customer'|'service-center' }` plus role-specific fields:
+  - firmAdmin/service-center: `adminName, adminEmail, adminPhone, password, firmName, firmEmail, firmPhone, address?, website?, initialPayment? { amount, mode?, referenceId? }, subscriptionValidity?` (months; defaults to 30-day trial if omitted).
+  - customer: `name, email, phone, password, otp` (otp required and checked against `registrationOtps` before creation).
+- Response 201: `{ message: string }`.
+- Response 409: `{ error: string }` on validation/duplicate-user failures.
+- Side effects: creates `users` doc (+ `firms` doc for firmAdmin/service-center, + `transactions` doc if `initialPayment.amount>0`). No WhatsApp.
+
+#### `POST /api/auth/send-otp`
+- Purpose: send registration OTP (customer signup flow) to a phone via WhatsApp.
+- Role check: none (public).
+- Body: `{ phone: string (required) }`.
+- Response 200: `{ message: "OTP sent successfully." }`.
+- Response 409: `{ error: "This phone number is already registered. Please login." }` if phone already a user.
+- Side effects: writes `registrationOtps` (TTL 600s), sends WhatsApp `service_closure_otp` template.
+
+#### `POST /api/auth/forgot-password/lookup`
+- Purpose: find account(s) matching identifier, prep for OTP reset.
+- Role check: none (public).
+- Body: `{ identifier: string (required) }`.
+- Response 200: `{ action: "single_user", user: {...} }` or `{ action: "select_user", choices: [...] }` — see §1.
+- Response 400: `{ error }` no account found / no phone on file.
+
+#### `POST /api/auth/forgot-password/send-otp`
+- Purpose: send password-reset OTP via WhatsApp.
+- Role check: none (public).
+- Body: `{ identifier: string (required), selectedUserId?: string }`.
+- Response 200: `{ action: "otp_sent", message, userId, phone, maskedPhone }` or `{ action: "select_user", choices }`.
+- Response 400/403: `{ error }`.
+
+#### `POST /api/auth/forgot-password/reset`
+- Purpose: complete password reset with OTP.
+- Role check: none (public).
+- Body: `{ selectedUserId: string, phone: string, otp: string, newPassword: string }` (all required; newPassword ≥ 6 chars).
+- Response 200: `{ message: "Password updated successfully. You can now sign in." }`.
+- Response 400/403: `{ error }`.
+
+---
+
+### `cron`
+
+#### `GET /api/cron/reset-monthly-counts`
+- Purpose: reset every firm's `monthlyRequestCount` to 0 (scheduled job).
+- Auth: **not** `withAuth` — instead manually checks header `Authorization: Bearer ${process.env.CRON_SECRET}`; 401 `"Unauthorized"` (plain text, not JSON) otherwise. Not intended for the mobile client.
+- Body: none.
+- Response 200: `{ success: true, message: "Monthly counts reset for N firms." }`.
+- Side effects: `firms.updateMany({}, { $set: { monthlyRequestCount: 0 } })`.
+
+---
+
+### `customer`
+
+#### `POST /api/customer/pre-service-requests`
+- Purpose: customer creates a temporary "pre-service request" (a draft RMA a firm employee later converts).
+- Role check: `withAuth(..., ['customer'])`.
+- Body: `{ firmId: string (required), servicedProducts: array (required) }` — array items follow the `ServicedProduct`-like shape used when actually creating a service request (productId, productName, modelNo, companyId, companyName, quantity, items[]).
+- Response 200: `{ message: "Pre-service request created successfully.", preRmaCode: "PRE-XXXX", expiresIn: "5 days" }`.
+- Side effects: inserts into `preServiceRequests` (no TTL index actually created in code despite comment — relies on `createdAt` field only).
+
+#### `GET /api/customer/pre-service-requests`
+- Purpose: list the calling customer's own active pre-service requests.
+- Role check: `withAuth(..., ['customer'])`.
+- Response 200: array of `{ preRmaCode, createdAt, firmName, productCount, firstProduct }`.
+
+---
+
+### `employee` (also usable by `firmAdmin` unless noted)
+
+#### `GET /api/employee/service-requests`
+- Purpose: list all service requests (RMAs) for the caller's firm.
+- Role: `['firmAdmin', 'employee']`.
+- Response 200: array of full service-request objects (see shape under `GET .../[id]` below — same aggregation pipeline), each with `collectible: {...}` breakdown attached and `payments: []`.
+
+#### `POST /api/employee/service-requests`
+- Purpose: create a new service request (RMA).
+- Role: `['firmAdmin', 'employee']`.
+- Body: `{ contactId: string (required), servicedProducts: array (required, non-empty), billReferenceNo?: string, billImageUrl?: string, overallServiceCharge?: number, preRmaCode?: string }`.
+  - Each `servicedProducts[i]`: `{ productId, productName, modelNo, companyId, companyName, quantity, items: [{ serialNumber, problemDescription, purchaseDate?, inWarranty, serviceCharge? }] }`.
+- Response 201: `{ id: string, rmaCode: string }`.
+- Response 500: `{ error, details }` — includes plan-limit errors ("You have reached the 100 service requests limit for the Basic plan this month.").
+- Side effects: generates & uploads RMA slip PDF (`rmaSlipUrl`), increments firm `monthlyRequestCount`, deletes linked `preRmaCode` doc if provided, sends WhatsApp `rma_generation` template (if enabled) with the PDF as a document attachment.
+
+#### `GET /api/employee/service-requests/{id}`
+- Purpose: fetch one service request by id.
+- Role: `['firmAdmin', 'employee']`.
+- Path params: `id` (Mongo ObjectId string).
+- Response 200 — full shape (from aggregation pipeline):
+  ```
+  {
+    id, rmaCode,
+    requesterInfo: { _id, name, phone, address, email, type },
+    servicedProducts: [{ productId, productName, modelNo, companyId, companyName, quantity,
+       items: [{ serialNumber, problemDescription, purchaseDate, inWarranty, serviceCharge, status, closedAt, serviceCenterStatus }] }],
+    billReferenceNo, billImage, status,
+    statusUpdates: [{ id, status, updatedAt, updatedBy, details, editedAt, editedBy }],
+    serviceCenterStatusUpdates: [{ id, status, updatedAt, updatedBy, details }],
+    createdBy, createdAt, updatedAt,
+    overallServiceCharge, rmaSlipUrl, finalChallanUrl,
+    payments: [{ _id, amount, paymentMode, paymentReference, notes, collectedAt, collectedByUserId }],
+    contactId,
+    collectible: { serviceCharge, courierCharge, otherCharges, amountDue, amountCollected, balanceDue, docketOutbound[], returnDetails[] }
+  }
+  ```
+- Response 404 if not found/not this firm.
+
+#### `PUT /api/employee/service-requests/{id}`
+- Purpose: edit RMA header info (contact, products list, bill ref, overall charge) — NOT status.
+- Role: `['firmAdmin', 'employee']`.
+- Body: `{ contactId, servicedProducts, billReferenceNo, overallServiceCharge }` (same product/item shape as create; item serial renames are detected and back-filled into status-update history).
+- Response 200: `{ message: "Update successful" }`.
+- Side effects: regenerates RMA slip PDF, appends an `informationUpdated` status-update log entry, sends WhatsApp `service_request_info_update_rma` template (if enabled).
+
+#### `PUT /api/employee/service-requests/{id}/batch-status-update`
+- Purpose: update status of multiple items on one RMA at once (e.g. bulk closing).
+- Role: `['firmAdmin', 'employee']`.
+- Body: `{ updates: [{ serialNumber, newStatus, details }] (required, non-empty), otp?: string }`. `otp` required if any `newStatus` is terminal (`closed`, `rejected_for_service`, `same_day_replacement`).
+- Response 200: `{ message: "Batch status update successful." }`.
+- Response 401 if OTP invalid/missing/expired (error text contains "OTP").
+- Side effects: same as single-item update (see below) but batched; regenerates delivery challan PDF and sends WhatsApp `delivery` template if any item reaches terminal status; otherwise sends combined `service_request_item_update` message.
+
+#### `PUT /api/employee/service-requests/{id}/items/{serialNumber}/status`
+(also exported as `PATCH`, identical handler)
+- Purpose: update a single item's status (the core service workflow action: in_house_repair, gone_for_service, back_from_service, closed, rejected_for_service, same_day_replacement, etc.).
+- Role: `['firmAdmin', 'employee']`.
+- Path params: `id`, `serialNumber`.
+- Body: `{ status: string (required), details: object (required), otp?: string, repairCost?: number, replacementDetails?: { newSerial: string }, challanId?: string }`. `otp` required for terminal statuses. `details.replacementStockId` (optional, inside `details`) auto-consumes a replacement-stock item and records `details.replacements`.
+- Response 200: `{ message: "Item status and details updated successfully." }`.
+- Response 401 on bad/missing OTP.
+- Side effects: closing with `resolution: 'replaced'` (or non-empty `details.replacements`) is auto-remapped to `same_day_replacement` status internally (so the defective unit stays challan-eligible); optionally marks a `transportChallans` item `received: true` if `challanId` passed; regenerates delivery-challan PDF and sends WhatsApp `delivery` template on terminal status, or `service_request_item_update` template on non-terminal status (both gated by `firm.enableWhatsApp`); auto-records a payment row if `details.amountCollectedNow > 0`.
+
+#### `POST /api/employee/service-requests/{id}/payment`
+- Purpose: record a customer payment against an RMA's collectible balance.
+- Role: `['firmAdmin', 'employee']`.
+- Body: `{ amount: number (required, >0), paymentMode: 'cash'|'upi'|'card'|'bank_transfer'|'cheque'|'other' (required), paymentReference?: string, notes?: string }`.
+- Response 200: `{ message: "Payment recorded successfully.", payment: {...}, breakdown: {...CollectibleBreakdown...} }`.
+- Response 400: `{ error }` on invalid amount/mode.
+
+#### `POST /api/employee/service-requests/{id}/resend-notification`
+- Purpose: resend the most recent (or a specific) WhatsApp notification for this RMA.
+- Role: `['firmAdmin', 'employee']`.
+- Body (optional): `{ targetStatus?: string }` — if omitted, resends for the latest status update.
+- Response 200: `{ message: "WhatsApp notification resent successfully." }`.
+- Response 400: `{ error }` — e.g. "Requester does not have a phone number.", "WhatsApp messages are disabled for this firm.", "Status 'X' has not been reached for this request.".
+
+#### `POST /api/employee/service-requests/{id}/send-otp`
+- Purpose: generate & WhatsApp-send an OTP required to move item(s) to a terminal status.
+- Role: `['firmAdmin', 'employee']`.
+- Body: `{ serialNumbers: string[] (required, non-empty) }`.
+- Response 200: `{ message: "OTP sent successfully." }`. OTP valid 5 minutes, scoped to exactly this set of serial numbers.
+- Response 400: `{ error }` if contact/phone missing.
+
+#### `PUT /api/employee/service-requests/{id}/status/{statusUpdateId}`
+- Purpose: edit the `details` of a previously-recorded status-update log entry (audit correction, not a new status change).
+- Role: `['firmAdmin', 'employee']`.
+- Path params: `id`, `statusUpdateId`.
+- Body: `{ details: object }`.
+- Response 200: `{ message: "Status update edited successfully. Delivery challan regenerated when applicable." }`.
+- Side effects: may flip an item's stored status between `closed`/`same_day_replacement` if `details.resolution === 'replaced'`; regenerates the delivery challan PDF if the RMA has terminal items or a prior challan URL.
+
+#### `POST /api/employee/service-requests/bulk-update-pdfs`
+- Purpose: regenerate RMA-slip/delivery-challan PDFs for **all other** requests belonging to the same contact (used after a contact's details change).
+- Role: `['firmAdmin', 'employee']`.
+- Body: `{ contactId: string (required), currentServiceId: string (required) }`.
+- Response 200: `{ message: "Successfully updated PDFs for N other service requests." }`.
+
+---
+
+### `firm-admin`
+
+Most routes here allow both `firmAdmin` and `employee` unless stated otherwise; exact role arrays given per route.
+
+#### Companies
+- `GET /api/firm-admin/companies` — Role `['firmAdmin','employee']`. List companies for firm. Response: `[{ id, name, address, contact, email, website }]`.
+- `POST /api/firm-admin/companies` — Role `['firmAdmin','employee']`. Body: `{ name (required), email, contact, address, website }`. Response 201: created company object (with `id`). 409 if company name already exists for this firm.
+- `PUT /api/firm-admin/companies/{id}` — Role `['firmAdmin','employee']`. Body: `{ name (required), email (required), contact?, address?, website? }`. Response: `{ message: "Company updated successfully." }`.
+- `GET /api/firm-admin/companies/{id}/common-details` — Role `['firmAdmin','employee']`. Returns `company.commonStatusDetails` object (arbitrary map of status→field→value[] — "common/frequent values" autocomplete data), or `{}`.
+- `POST /api/firm-admin/companies/{id}/common-details` — Role `['firmAdmin','employee']`. Body: `{ status: string (required), details: object (required) }`. Merges new values into the per-status detail arrays (dedup). Response: `{ message: "Common details updated successfully." }`.
+
+#### Contacts (customers/dealers per firm)
+- `GET /api/firm-admin/contacts` — Role `['firmAdmin','employee']`. Returns all `contacts` docs for firm (excludes `type: 'service_center'`). Full `Contact` objects: `{ _id, firmId, name, phone, type: 'customer'|'dealer', email, address, createdAt }`.
+- `POST /api/firm-admin/contacts` — Role `['firmAdmin','employee']`. Body: `{ name (required), phone (required), type (required: 'customer'|'dealer'), email?, address? }`. Response 201: created contact.
+- `PUT /api/firm-admin/contacts` — Role `['firmAdmin','employee']`. **No `[id]` in path** — id is in body: `{ contactId: string (required), name, phone, email, address, type }`. Response: `{ message: "Contact updated successfully." }`.
+
+#### Deleted logs
+- `GET /api/firm-admin/deleted-logs` — Role `['firmAdmin']` only. Returns `[{ id, rmaCode, requesterName, deletedAt, deletedBy }]` — audit trail of deleted service requests.
+
+#### Direct stock bills (selling replacement stock directly, no RMA)
+- `GET /api/firm-admin/direct-stock-bills` — Role `['firmAdmin','employee']`. Returns `DirectStockBillDisplay[]`: `{ id, billNumber, customerName, customerPhone, productName, modelNo, serialNumber, totalAmount, paymentMode, invoiceUrl, createdAt, createdByName }`.
+- `POST /api/firm-admin/direct-stock-bills` — Role `['firmAdmin','employee']`. Body: `{ stockItemId (required), customerName (required), customerPhone (required), alternatePhone?, customerAddress?, customerGstNumber?, billDate?, unitPrice (required, ≥0), discount?, taxPercent?, roundOff?, paymentMode (required: 'cash'|'upi'|'card'|'bank_transfer'|'e_fund_transfer'|'cheque'|'credit'|'other'), paymentReference?, notes? }`. Response 201: `{ message, billNumber, invoiceUrl }`. 400 on validation errors (listed prefix-matched). Side effects: marks the `replacementStock` item `used`, generates invoice PDF, sends WhatsApp bill notification if `firm.enableWhatsApp`.
+- `GET /api/firm-admin/direct-stock-bills/{id}` — Role `['firmAdmin','employee']`. Returns `DirectStockBillDetail` (superset of Display, plus stockItemId, companyName, alternatePhone, customerAddress, customerGstNumber, billDate, unitPrice, discount, taxPercent, roundOff, paymentReference, notes). 404 if not found.
+- `PUT /api/firm-admin/direct-stock-bills/{id}` — Role `['firmAdmin','employee']`. Same body shape as POST minus `stockItemId`. Response: `{ message: "Bill updated and invoice regenerated successfully.", bill: DirectStockBillDetail }`.
+- `DELETE /api/firm-admin/direct-stock-bills/{id}` — Role `['firmAdmin','employee']`. Response: `{ message: "Bill deleted and stock item restored to available." }`. Side effects: deletes invoice PDF from storage, restores linked stock item to `available`.
+
+#### Employees
+- `GET /api/firm-admin/employees` — Role `['firmAdmin']` only. Returns array of `User` (minus password) with `id`, `status` defaulted `"active"`, `createdAt` defaulted.
+- `POST /api/firm-admin/employees` — Role `['firmAdmin']`. Body: `{ name (required), email (required), password (required), phone? }`. Response 201: created employee (no password). 409 if email exists. Enforces plan limits: basic=2, advanced=5 employees.
+- `PUT /api/firm-admin/employees/{id}` — Role `['firmAdmin']`. Body: `{ name (required), email (required), phone? }`. Response: `{ message: "Employee updated successfully." }`.
+- `PUT /api/firm-admin/employees/{id}/password` — Role `['firmAdmin']`. Body: `{ password: string (required) }`. Response: `{ message: "Employee password updated successfully." }`.
+- `PUT /api/firm-admin/employees/{id}/status` — Role `['firmAdmin']`. Body: `{ status: 'active'|'inactive' (required) }`. Response: `{ message: "Employee status updated to <status>." }`.
+
+#### Engineers (on-site field staff)
+- `GET /api/firm-admin/engineers` — Role `['firmAdmin','employee']`. Returns `users` docs with `role: 'engineer'` for the firm (password excluded).
+- `POST /api/firm-admin/engineers` — Role `['firmAdmin']` only. Body: `{ name, phone, email?, password, address?, area?, pincode? }`. Response: `{ success: true, id: <ObjectId> }`. 400 if phone/email already used.
+- `PATCH /api/firm-admin/engineers/{id}` — Role `['firmAdmin']`. Body (all optional except must end with valid name+phone): `{ name?, phone?, email?, address?, area?, pincode?, password? (≥6 chars if provided) }`. Response: `{ success: true, message: "Engineer details updated successfully." }`.
+- `DELETE /api/firm-admin/engineers/{id}` — Role `['firmAdmin']`. Response: `{ success: true, message: "Engineer deleted successfully." }`. Blocked (400) if engineer has active (`status not in [closed,cancelled]`) on-site assignments.
+- `PATCH /api/firm-admin/engineers/{id}/status` — Role `['firmAdmin']`. Body: `{ status: 'active'|'inactive' (required) }`. Response: `{ success: true, message: "Engineer marked as <status>." }`.
+
+#### Notifications
+- `GET /api/firm-admin/notifications` — Role `['firmAdmin']`. Last 20 notifications for firm, newest first. `Notification[]`: `{ _id, firmId, message, type: 'payment_reminder'|'system_alert', isRead, createdAt, createdByUserId? }`.
+- `PATCH /api/firm-admin/notifications` — Role `['firmAdmin']`. Body: `{ notificationId: string (required) }`. Marks it read. Response: `{ success: true }`.
+
+#### Pre-service requests (viewing a customer's draft)
+- `GET /api/firm-admin/pre-service-requests/{code}` — Role `['firmAdmin','employee']`. `code` = preRmaCode. Returns the pre-service-request doc plus `customerDetails: { _id, name, email, phone }`. 404 if invalid/expired code.
+
+#### Products / products-with-company
+- `POST /api/firm-admin/products-with-company` — Role `['firmAdmin','employee']`. Body: `{ productData: { name, modelNo, category, warranty, serviceCharge }, companyData: { id? } | { name, email, contact, address, website? } }` — creates a company inline if `companyData.id` absent. Response 201: `{ id, name, modelNo, category, warranty, serviceCharge, companyId, firmId, createdAt }`.
+- `GET /api/firm-admin/products` — Role `['firmAdmin','employee']`. Returns `[{ id, name, modelNo, category, companyId, companyName, firmId, warranty, serviceCharge }]`.
+- `POST /api/firm-admin/products` — Role `['firmAdmin','employee']`. Body: `{ name, modelNo, category, companyId (required, must exist), warranty?, serviceCharge? }`. Response 201: created product with `id`. 409 possible via generic error text match.
+- `PUT /api/firm-admin/products/{id}` — Role `['firmAdmin','employee']`. Body: `{ name, modelNo, category, companyId (required, must exist), warranty?, serviceCharge? }`. Response: `{ message: "Product updated successfully." }`.
+
+#### Replacement stock
+- `GET /api/firm-admin/replacement-stock` — Role `['firmAdmin','employee']`. Query params: `productId?`, `status?` (`'available'` filters to available only + optional `productId`; anything else returns ALL items for the firm). Response: `ReplacementStockItemDisplay[]` (see model — includes `usedInRma`, `usedInDirectBill`, `directBillInvoiceUrl`, etc. when `status` query omitted).
+- `POST /api/firm-admin/replacement-stock` — Role `['firmAdmin','employee']`. Body: `{ productId (required), serialNumbers: string[] (required, non-empty) }`. Response 201: `{ message: "N replacement stock item(s) added successfully." }`. 409 if any serial already exists; 400 for bad product/serials.
+- `DELETE /api/firm-admin/replacement-stock/{id}` — Role `['firmAdmin','employee']`. Response: `{ message: "Replacement stock item deleted successfully." }`. 404 if not found; 400 if item already `used`.
+
+#### Reports
+- `GET /api/firm-admin/reports/collections` — Role `['firmAdmin','employee']`. Query: `from?`, `to?` (ISO date strings). Response:
+  ```
+  { totalCollected, paymentCount, byPaymentMode: {mode: amount}, byCustomer: [{customerName, phone, total, payments}], payments: [{rmaCode, customerName, phone, amount, paymentMode, paymentReference, notes, collectedAt, collectedBy, amountDue, balanceDue}] }
+  ```
+- `GET /api/firm-admin/reports/daily` — Role `['firmAdmin','employee']`. No params (always "today", server local time). Response:
+  ```
+  { newRequests: [{rmaCode, customerName, productsSummary}], todaysUpdates: [{rmaCode, serialNumber, productName, newStatus, updatedBy}] }
+  ```
+
+#### Service contacts (service centers a firm ships to)
+- `GET /api/firm-admin/service-contacts` — Role `['firmAdmin','employee']`. Returns `ServiceContact[]`: `{ _id, firmId, name, phone, email?, address, createdAt, legacyContactId? }`. Auto-migrates legacy `contacts` with `type:'service_center'` into `service_contacts` collection on first read.
+- `POST /api/firm-admin/service-contacts` — Role `['firmAdmin','employee']`. Body: `{ name (required), phone (required), email?, address? }`. Response 201: created contact. 400 if name/phone missing.
+
+#### Service requests
+- `DELETE /api/firm-admin/service-requests/{id}` — Role `['firmAdmin','employee']`. Response: `{ message: "Service request deleted successfully." }`. Side effects: moves doc to `deletedServiceRequests` collection (with `deletedAt`, `deletedBy`), deletes associated RMA-slip/delivery-challan PDFs from storage.
+
+#### Transactions
+- `GET /api/firm-admin/transactions` — Role `['firmAdmin']` only. Returns raw `transactions` docs for the firm, newest first (subscription payment history).
+
+#### Transport challans (shipping items to/from external service centers)
+- `GET /api/firm-admin/transport-challans` — Role `['firmAdmin','employee']`. Returns raw `transportChallans` docs, newest first.
+- `POST /api/firm-admin/transport-challans` — Role `['firmAdmin','employee']`. Body: `{ serviceCenterId (required), serviceCenterName, items: [{ serviceRequestId, rmaCode, customerName, serialNumber, productName, modelNo, problemDescription, status }] (required, non-empty), notes?, weight? }`. Response 201: created challan doc (with `pdfUrl` if auto-generation succeeded). Blocks (500, message lists blocked serials) if a serial is already on another open/non-closed-RMA challan.
+- `PUT /api/firm-admin/transport-challans/{id}` — Role `['firmAdmin','employee']`, but **only `firmAdmin` may edit `items` once challan status is not `open`** (403 for employee otherwise). Body: `{ items?, serviceCenterId?, serviceCenterName?, notes?, weight? }`. Response: `{ message: "Challan updated and PDF regenerated successfully." }`. Cannot remove already-received line items (must reverse-receive first).
+- `DELETE /api/firm-admin/transport-challans/{id}` — Role `['firmAdmin','employee']`. Response: `{ message: "Challan deleted successfully." }`.
+- `PUT /api/firm-admin/transport-challans/{id}/status` — Role `['firmAdmin','employee']`. Body: `{ status: 'sent'|'closed' (required), logistics?: { mode: 'courier'|'hand_carry', courierName?, docketNumber?, personName?, totalCourierCharge? } }` — `personName` required if `mode==='hand_carry'` when status is `sent`. Response: `{ message: "Status updated successfully." }`. Side effects when `status==='sent'`: auto-transitions linked service-request items from `in_for_service`/`in_house_repair` to `gone_for_service` (no customer WhatsApp), allocates courier charge evenly across items onto customer balances.
+- `POST /api/firm-admin/transport-challans/{id}/regenerate-pdf` — Role `['firmAdmin','employee']`. No body. Response: `{ message: "PDF Generated", pdfUrl }`. Manually re-renders the challan PDF.
+- `POST /api/firm-admin/transport-challans/receive` — Role `['firmAdmin','employee']`. Body: `{ items: [{ originChallanId, serialNumber, action: 'repaired'|'replaced'|'returned_unrepaired', repairCost, newSerialNumber, remarks }] (required, non-empty), logistics?: {mode, courierName?, docketNumber?, personName?, totalCourierCharge?} }`. Response: `{ message: "Items received successfully." }`. Side effects: marks challan items `received:true`; for terminal/replacement items, moves the returned unit into `replacementStock`; for active items, transitions status to `back_from_service`; allocates inbound courier + repair cost onto the customer's balance.
+- `POST /api/firm-admin/transport-challans/reverse-receive` — Role `['firmAdmin']` **only** (explicitly restricted, unlike sibling routes). Body: `{ challanId (required), serialNumber (required), reason? }`. Response: `{ message: "Received entry reversed successfully." }`. Runs inside a Mongo transaction; restores prior service-request status where safe, voids charge rows tied to that challan.
+- `GET /api/firm-admin/transport-challans/stock` — Role `['firmAdmin','employee']`. Query: `search?` (matches serial number, RMA code, or replacement serials). Response: array of items eligible to ship to a service center: `{ serviceRequestId, rmaCode, customerName, productId, productName, modelNo, companyName, serialNumber, customerNewSerial, problemDescription, status, inWarranty, createdAt }`.
+
+---
+
+### `firms`
+
+#### `GET /api/firms/{id}`
+- Purpose: fetch a single firm's public-ish details (name/address/email/phone/type/subscription tier/expiry/monthlyRequestCount).
+- Role: `['masterAdmin', 'firmAdmin', 'employee', 'customer']` — any authenticated user of those roles.
+- Response 200: `{ name, address, email, phone, type, subscriptionTier, subscriptionExpiryDate, monthlyRequestCount }` (`_id` still present, not stringified — verify before relying on `_id` shape).
+- Response 500: `{ error: "Firm not found." }` (note: not 404).
+
+---
+
+### `master-admin`
+
+All routes below require role `['masterAdmin']` via `withAuth` **except** `approve-registration` and `inquiries`, which have **no `withAuth` wrapper at all** — flagged in the summary below.
+
+#### Admins (firmAdmin accounts)
+- `GET /api/master-admin/admins` — list all `firmAdmin` users. Response: `[{ id, name, email, phone, role, status, firmName, createdAt }]`.
+- `PUT /api/master-admin/admins/{id}` — Body: `{ name (required), email (required), ...other User fields }`. Response: `{ message: "Admin updated successfully." }`.
+- `PUT /api/master-admin/admins/{id}/password` — Body: `{ password (required) }`. Response: `{ message: "Admin password updated successfully." }`.
+- `PUT /api/master-admin/admins/{id}/status` — Body: `{ status: 'active'|'inactive' (required) }`. Response: `{ message: "Admin status updated to <status>." }`. Side effects: cascades to the admin's firm and all its employees' status.
+
+#### Approve registration
+- `POST /api/master-admin/approve-registration` — **No `withAuth` wrapper** (no role check found in code at all — any caller, even unauthenticated, could hit this; flagged as an auth quirk). Body: `{ inquiryId: string (required), ...same fields as /api/auth/register body }`. Response 201: `{ message: "Registration approved and account created successfully." }`. Side effects: creates the account via `handleRegistration`, marks the `inquiries` doc `status: 'resolved'`.
+
+#### Customers
+- `GET /api/master-admin/customers` — list all `customer` users (password excluded). Response: `User[]` with `id`.
+- `PUT /api/master-admin/customers/{id}` — Body: `{ name (required), email (required), ... }`. Response: `{ message: "Customer updated successfully." }`.
+- `PUT /api/master-admin/customers/{id}/password` — Body: `{ password (required) }`. Response: `{ message: "Customer password updated successfully." }`.
+- `PUT /api/master-admin/customers/{id}/status` — Body: `{ status: 'active'|'inactive' (required) }`. Response: `{ message: "Customer status updated to <status>." }`.
+
+#### Firms
+- `GET /api/master-admin/firms` — list all `type:'distributor'` firms with admin info + employeeCount + computed `subscriptionStatus`. Response: array (see `getAllFirms` projection).
+- `PUT /api/master-admin/firms/{id}` — Body: `{ name (required), email (required), address?, phone?, website?, type? }` (subscription-related fields silently stripped — use the dedicated subscription route). Response: `{ message: "Firm updated successfully." }`.
+- `PUT /api/master-admin/firms/{id}/subscription` — Body: `{ subscriptionTier: 'basic'|'advanced' (required), subscriptionExpiryDate?: ISO string, enableWhatsApp?: boolean, accessibleTallyCollections?: string[] }`. Response: `{ message: "Firm subscription details updated successfully." }`. Side effects: cascades `active`/`inactive` status to all users of the firm.
+
+#### Inquiries (public leads / registration requests)
+- `GET /api/master-admin/inquiries` — **No `withAuth` wrapper** (no role check — auth quirk, flagged). Returns all `inquiries` docs, newest first.
+- `PATCH /api/master-admin/inquiries` — **No `withAuth` wrapper** (same quirk). Body: `{ id (required), status (required) }`. Response: `{ message: "Inquiry updated successfully" }`. 404 if not found.
+
+#### Notifications
+- `POST /api/master-admin/notifications` — Role `['masterAdmin']`. Body: `{ firmId (required), message (required), type?: 'payment_reminder'|'system_alert' (default payment_reminder) }`. Response 201: `{ success: true, message: "Notification sent successfully" }`.
+
+#### Service centers
+- `GET /api/master-admin/service-centers` — list all `type:'service-center'` firms with admin info. Response similar shape to firms list (`status` reflects the admin user's status).
+
+#### Tally collections
+- `GET /api/master-admin/tally-collections` — lists collection names in the separate Tally MongoDB database (`connectToTallyDatabase`), excluding `system.*`. Response: `string[]`.
+
+#### Transactions (subscription payments, master-admin recorded)
+- `GET /api/master-admin/transactions` — Query: `firmId` (required) → 400 if missing. Response: raw `transactions` docs for that firm, newest first.
+- `POST /api/master-admin/transactions` — Body: `{ firmId (required), amount (required), paymentMode (required), bankTransactionId?, durationMonths (required) }`. Response 200: `{ success: true, message: "Payment recorded successfully", receiptUrl }`. Side effects: extends firm's `subscriptionExpiryDate` by `durationMonths` (from now if expired, else from current expiry), sets `subscriptionStatus: 'active'`, generates a PDF receipt.
+
+#### Users (generic search across all roles)
+- `GET /api/master-admin/users` — Query: `q?` (free-text search across name/email/phone/role). Response: `[{ id, name, email, phone, role, status, firmName }]` (password excluded).
+- `PUT /api/master-admin/users/{id}/password` — Body: `{ password (required, ≥6 chars) }`. Response: `{ message: "Password updated successfully." }`. Works across ANY role (not role-restricted to a specific user type, unlike the admin/customer-specific password routes).
+
+---
+
+### `on-site` (field-engineer visits)
+
+All routes wrapped by `withAuth`; exact roles per-route below. `actor` context passed to services = `{ id, role, firmId, name }` from the token.
+
+#### `GET /api/on-site/requests`
+- Role: `['firmAdmin', 'employee', 'engineer']`.
+- Response 200: array of on-site request docs, each with `assignedEngineerName`, `assignedEngineerPhone`, `assignedEngineerArea`, `assignedEngineerPincode` fields merged in (falls back to snapshot fields on `assignmentDetails` if the engineer user record is missing). If caller is `engineer`, results are filtered to `assignedEngineerId === actor.id`.
+
+#### `POST /api/on-site/requests`
+- Role: `['firmAdmin', 'employee']`.
+- Body: `{ customerDetails: { name (required), phone (required, valid 10-digit), address (required), alternatePhone?, pincode? }, productDetails: { name (required), model?, serialNumber?, problemDescription (required) }, billingDetails?: { billerName?, billingDate? } }`.
+- Response 200: `{ success: true, id, ticketId, notificationSent, notificationReason? }`. `ticketId` format `OS-<year>-<seq>`.
+- Side effects: creates a firm-level `notifications` doc; sends WhatsApp creation notice to customer if `firm.enableWhatsApp`.
+
+#### `PATCH /api/on-site/requests/{id}`
+- Purpose: edit customer/product/billing details of an open request.
+- Role: `['firmAdmin', 'employee']`.
+- Body: same shape as POST customerDetails/productDetails/billingDetails (all required fields as above). 500 error if request already `closed`/`cancelled`.
+- Response: `{ success: true, message: "On-site request updated successfully." }`.
+
+#### `POST /api/on-site/requests/{id}/assign`
+- Purpose: assign an engineer.
+- Role: `['firmAdmin', 'employee']`.
+- Body: `{ engineerId: string (required), expectedVisitAt?: ISO string, assignmentNotes?: string }`.
+- Response: `{ success: true, message: "Engineer assigned successfully.", customerNotified, engineerNotified, notificationSent, notificationReason? }`.
+- Side effects: sets status → `assigned`; sends WhatsApp to both customer and engineer if enabled.
+
+#### `POST /api/on-site/requests/{id}/close`
+- Purpose: close a job (engineer completes the visit).
+- Role: `['engineer', 'firmAdmin', 'employee']`.
+- Body: `{ otp?: string (required unless caller is firmAdmin, who can bypass), faultyParts?, replacedParts?, serviceCharge?: number, resolutionSummary?, followUpRequired?: boolean, followUpNotes? }`.
+- Response: `{ success: true, message: "Request closed successfully.", fsrUrl, notificationSent, notificationReason? }`.
+- Side effects: generates Field Service Report PDF (`fsrUrl`); sends WhatsApp closure message with PDF if enabled; OTP has max 5 attempts (invalidated after) and is checked against `pendingOtp`.
+
+#### `POST /api/on-site/requests/{id}/escalate`
+- Purpose: escalate an on-site job to a full RMA (in-shop) flow.
+- Role: `['engineer', 'firmAdmin', 'employee']`.
+- Body: `{ reason: string (required), notes? }`.
+- Response: `{ success: true, message: "Request escalated to RMA successfully.", escalationCode, notificationSent, notificationReason? }`. `escalationCode` format `RMA-<year>-<random6>`.
+- Side effects: sets status → `on_hold`, `escalatedToRma` set; sends WhatsApp if enabled.
+
+#### `POST /api/on-site/requests/{id}/otp`
+- Purpose: generate + WhatsApp-send the OTP needed to close the job.
+- Role: `['engineer', 'firmAdmin', 'employee']`.
+- No body required.
+- Response: `{ success: true, message: "OTP generated and sent to customer's WhatsApp.", notificationSent: true }`. OTP valid 15 min; resend cooldown 60s; max 3 resends.
+
+#### `POST /api/on-site/requests/{id}/resend-notification`
+- Role: `['firmAdmin', 'employee']`.
+- Body (optional): `{ event?: 'created'|'assigned'|'closed'|'escalated' }` — auto-detected from current state if omitted.
+- Response: `{ success: true, message: "WhatsApp notification resent successfully.", event, notificationSent: true }`.
+- Response 400 for various not-yet-reached-state or disabled-WhatsApp errors.
+
+#### `POST /api/on-site/requests/{id}/status`
+- Purpose: manual status transition (excludes closing, which has its own flow).
+- Role: `['engineer', 'firmAdmin', 'employee']`.
+- Body: `{ status: OnSiteStatus (required, NOT 'closed' — rejected), notes?, holdReason? }`. `OnSiteStatus = 'open'|'assigned'|'engineer_en_route'|'work_in_progress'|'on_hold'|'closed'|'cancelled'`. Engineers are restricted to a defined transition graph (`open→assigned` not directly settable by anyone via this route in practice since assign has its own endpoint; engineer-allowed edges: `assigned→engineer_en_route`, `engineer_en_route→work_in_progress|on_hold`, `work_in_progress→on_hold`, `on_hold→work_in_progress`); firmAdmin/employee can set any of the non-closed `OPERATOR_EDITABLE_ON_SITE_STATUSES`.
+- Response: `{ success: true, message: "Status updated successfully." }`.
+
+---
+
+### `profile`
+
+#### `PUT /api/profile/update`
+- Purpose: self-service profile edit for the logged-in user (any role).
+- Role: `['firmAdmin', 'employee', 'customer', 'service-center', 'masterAdmin', 'engineer']` (all roles).
+- Body: `{ name?, email?, phone?, password?, address?, firmName?, firmAddress?, firmPhone?, firmWebsite? }` — all optional, only changed fields are written. `firmName`/`firmAddress`/`firmPhone`/`firmWebsite` only apply if caller is `firmAdmin` and update the linked `firms` doc.
+- Response 200: `{ message: "Profile updated successfully." }`.
+- Response 409: `{ error: "Email already in use by another account." }`. Response 400: password too short.
+- Note: phone is NOT required to be unique (system supports shared phones across accounts for the login `select_user` flow).
+
+---
+
+### `public` (no authentication)
+
+#### `GET /api/public/firms`
+- Purpose: list firms available for customer signup / pre-service-request selection.
+- Role: none (public). No `withAuth`.
+- Response: `[{ _id, name, address }]` — filtered to `subscriptionStatus: 'active'`. Note `_id` is not converted to string here.
+
+#### `POST /api/public/inquiries`
+- Purpose: submit a general inquiry or registration-request lead from a marketing/landing page.
+- Role: none (public).
+- Body: `{ name (required), email (required), phone (required), type (required: 'general_inquiry'|'registration_request'), message?, role?, firmName?, address?, website?, adminName?, adminEmail?, adminPhone? }`.
+- Response 201: `{ message: "Inquiry submitted successfully", id }`.
+
+#### `GET /api/public/service-requests`
+- Purpose: customer-facing "track by phone" lookup (no login).
+- Role: none (public).
+- Query: `phone` (required) → 400 if missing.
+- Response: array of `{ id, rmaCode, status, createdAt, updatedAt, servicedProducts: [{productName, model, items}], requesterInfo: {name, phone}, firmInfo: {name, address, phone} }`.
+
+#### `GET /api/public/service-requests/{rma}`
+- Purpose: customer-facing "track by RMA code" lookup.
+- Role: none (public).
+- Path param: `rma` (matched case-insensitively via `.toUpperCase()`).
+- Response: same object shape as above (single object, not array). 404 if not found.
+
+---
+
+### `service-center`
+
+#### `GET /api/service-center/find-by-serial`
+- Purpose: service-center staff look up which RMA a physical unit belongs to.
+- Role: `['service-center']`.
+- Query: `serialNumber` (required) → 400 if missing.
+- Response: `{ id, ...serviceRequest fields (Mongo doc minus _id, ObjectIds NOT stringified except id), item: <the matched ServicedItem or null> }`. 404 if not found.
+- Caution: nested ObjectId fields (firmId, contactId, etc.) are returned as raw BSON-shaped objects, not plain strings — client should be defensive here (this is an inconsistency vs. other endpoints).
+
+#### `GET /api/service-center/requests`
+- Purpose: list all RMAs/items this service-center user has accepted.
+- Role: `['service-center']`.
+- Response: array of service-request docs, each with `servicedProducts[].items` filtered to only items where `acceptedByServiceCenterId === caller's user id`; products with zero matching items are dropped entirely. `id` field present, `_id` removed.
+
+#### `PUT /api/service-center/requests/{id}/items/{serialNumber}/accept`
+- Purpose: service-center accepts custody of an item.
+- Role: `['service-center']`.
+- No body.
+- Response: `{ message: "Product accepted successfully." }`.
+- Side effects: sets `servicedProducts[].items[].acceptedByServiceCenterId` = caller id; appends a `serviceCenterStatusUpdates` log entry with status `in_for_service`.
+
+#### `PUT /api/service-center/requests/{id}/items/{serialNumber}/status`
+- Purpose: service-center updates their own status track for an item (separate log from the firm's own `statusUpdates`).
+- Role: `['service-center']`.
+- Body: `{ status: string (required), details: object (required) }`.
+- Response: `{ message: "Item status updated successfully." }`.
+- Side effects: pushes to `serviceCenterStatusUpdates` (does NOT touch the item's main `status` field or `statusUpdates` — this is a parallel/independent tracking log visible back to the firm via `serviceRequest.serviceCenterStatusUpdates` and per-item `serviceCenterStatus`).
+
+---
+
+### `stock`
+
+#### `GET /api/stock`
+- Purpose: firm's current physical inventory dashboard — what's in-house vs sent out for repair.
+- Role: `['firmAdmin', 'employee']`.
+- Response: `{ inStockItems: StockItem[], sentForServiceItems: StockItem[] }` where `StockItem = { _id (serviceRequestId), rmaCode, productId, productName, model, serialNumber, status, requesterName, lastStatusUpdateDate }`. `inStockItems` = statuses `in_for_service|in_house_repair|back_from_service`; `sentForServiceItems` = `gone_for_service`.
+
+---
+
+### `tally`
+
+#### `GET /api/tally/billing-data`
+- Purpose: search Tally-imported billing/voucher records (from a separate MongoDB database) by serial number, party name, voucher number, or reference.
+- Role: `['firmAdmin', 'employee']`.
+- Query: `q` (required, ≥3 chars) → 400 otherwise.
+- Response 403 if `firm.accessibleTallyCollections` is empty/missing (master-admin controls which Tally collections a firm can search, via `PUT /api/master-admin/firms/{id}/subscription`).
+- Response 200: array of `{ _id, voucher_number, date, party_name, reference, source_collection, items: [...filtered matching items...] }`. Capped at 100 results, sorted by `date` desc.
+
+---
+
+### `upload`
+
+#### `POST /api/upload`
+- Purpose: generic file upload to MinIO object storage (used for bill images etc. before attaching the returned URL to another create/update call).
+- Role: `['masterAdmin', 'firmAdmin', 'employee', 'customer']`.
+- Body: `multipart/form-data` with fields `file` (File, required) and `type` (string, required — must be one of `'bills' | 'slips' | 'delivery-challans'`).
+- Response 200: `{ success: true, fileUrl: string }`.
+- Response 400: `{ error }` if file missing or `type` invalid.
+- Note: uploaded object name is `${type}/${Date.now()}-${sanitizedFilename}`; the returned `fileUrl` is a public MinIO URL (`https://storage.smarttcare.com/smart-care/<type>/<file>`) — no auth needed to fetch it afterward.
+

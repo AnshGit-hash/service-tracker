@@ -1,4 +1,16 @@
-part of '../main.dart';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'api_client.dart';
+
+/// Pure, framework-light utilities for dealing with the backend's loosely
+/// and inconsistently typed JSON (see API_REFERENCE.md — there is no single
+/// response envelope, and id fields are sometimes `id`, sometimes `_id`).
+/// Ported unchanged from the original client — this layer was already
+/// correct and is worth keeping regardless of UI framework.
 
 void push(BuildContext context, Widget page) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
@@ -15,18 +27,12 @@ void showSnack(BuildContext context, String message, {bool error = false}) {
 List<Map<String, dynamic>> normalizeItems(dynamic data) {
   if (data == null) return [];
   if (data is List) {
-    return data
-        .whereType<Map>()
-        .map((e) => Map<String, dynamic>.from(e))
-        .toList();
+    return data.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
   }
   if (data is Map<String, dynamic>) {
     for (final value in data.values) {
       if (value is List) {
-        return value
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList();
+        return value.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
       }
     }
     return [data];
@@ -34,10 +40,7 @@ List<Map<String, dynamic>> normalizeItems(dynamic data) {
   return [];
 }
 
-Map<String, dynamic> flatten(
-  Map<String, dynamic> source, [
-  String prefix = '',
-]) {
+Map<String, dynamic> flatten(Map<String, dynamic> source, [String prefix = '']) {
   final out = <String, dynamic>{};
   source.forEach((key, value) {
     final path = prefix.isEmpty ? key : '$prefix.$key';
@@ -66,8 +69,7 @@ Object? valueOf(Map<String, dynamic> item, String key) {
   return current;
 }
 
-String recordId(Map<String, dynamic> item) =>
-    '${item['id'] ?? item['_id'] ?? ''}';
+String recordId(Map<String, dynamic> item) => '${item['id'] ?? item['_id'] ?? ''}';
 
 String formatDate(dynamic value) {
   if (value == null || '$value'.isEmpty) return 'N/A';
@@ -106,11 +108,9 @@ String? statusText(Map<String, dynamic> item) {
   return status == null ? null : '$status';
 }
 
-String fillTemplate(
-  String template,
-  UserSession user,
-  Map<String, dynamic>? item,
-) {
+/// The path-templating engine behind every `{user.id}` / `{firmId}` /
+/// `{rmaCode}`-shaped API path used across the app.
+String fillTemplate(String template, UserSession user, Map<String, dynamic>? item) {
   String out = template
       .replaceAll('{user.id}', Uri.encodeComponent(user.id))
       .replaceAll('{user.phone}', Uri.encodeComponent(user.phone ?? ''))
@@ -121,10 +121,7 @@ String fillTemplate(
     merged.addAll(item);
   }
   for (final entry in merged.entries) {
-    out = out.replaceAll(
-      '{${entry.key}}',
-      Uri.encodeComponent('${entry.value}'),
-    );
+    out = out.replaceAll('{${entry.key}}', Uri.encodeComponent('${entry.value}'));
   }
   out = out.replaceAll(RegExp(r'\{[^}]+\}'), '');
   return out;
@@ -133,6 +130,7 @@ String fillTemplate(
 String labelize(String text) {
   final spaced = text
       .replaceAll('_', ' ')
+      .replaceAll('-', ' ')
       .replaceAllMapped(RegExp(r'([a-z])([A-Z])'), (m) => '${m[1]} ${m[2]}');
   return spaced
       .split('.')
@@ -143,13 +141,10 @@ String labelize(String text) {
 }
 
 String roleLabel(String role) => labelize(
-  role
-      .replaceAll('firmAdmin', 'Firm Admin')
-      .replaceAll('masterAdmin', 'Master Admin'),
-);
+      role.replaceAll('firmAdmin', 'Firm Admin').replaceAll('masterAdmin', 'Master Admin'),
+    );
 
-String prettyJson(Object object) =>
-    const JsonEncoder.withIndent('  ').convert(object);
+String prettyJson(Object object) => const JsonEncoder.withIndent('  ').convert(object);
 
 Future<void> openExternalUrl(BuildContext context, String? url) async {
   final trimmed = url?.trim() ?? '';

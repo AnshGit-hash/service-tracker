@@ -9,6 +9,13 @@
 # packages, and plugins designed to encourage good coding practices.
 include: package:flutter_lints/flutter.yaml
 
+analyzer:
+  exclude:
+    # Pre-rebuild reference copy of the old hand-built screens — kept on
+    # disk for porting reference, not part of the compiled app. See
+    # CURRENT_ARCHITECTURE.md.
+    - legacy_reference/**
+
 linter:
   # The lint rules applied to this project can be customized in the
   # section below to disable rules from the `package:flutter_lints/flutter.yaml`

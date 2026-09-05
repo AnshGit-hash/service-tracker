@@ -1,5 +1,11 @@
-part of '../main.dart';
+import 'dart:convert';
 
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// Persists the session (token, decoded user, and optional custom API base
+/// URL) across app restarts. Logic ported unchanged from the original
+/// hand-built client — this piece was already correct.
 class SessionStore {
   static const _tokenKey = 'auth_token';
   static const _userKey = 'user_data';
@@ -39,6 +45,9 @@ class SessionStore {
   }
 }
 
+/// Talks to the live Next.js API at smarttcare.com. Auth is Bearer-JWT
+/// (see API_REFERENCE.md §1) — the login/register cookie the web app relies
+/// on is irrelevant here, we always send `Authorization: Bearer <token>`.
 class ApiClient {
   static String defaultBaseUrl() => 'https://smarttcare.com';
 
@@ -50,16 +59,27 @@ class ApiClient {
     if (token != null) 'Authorization': 'Bearer $token',
   };
 
-  Uri uri(String path) {
+  Uri uri(String path, [Map<String, dynamic>? query]) {
     final normalizedBase = baseUrl.endsWith('/')
         ? baseUrl.substring(0, baseUrl.length - 1)
         : baseUrl;
     final normalizedPath = path.startsWith('/') ? path : '/$path';
-    return Uri.parse('$normalizedBase$normalizedPath');
+    final base = Uri.parse('$normalizedBase$normalizedPath');
+    if (query == null || query.isEmpty) return base;
+    return base.replace(queryParameters: {
+      ...base.queryParameters,
+      for (final e in query.entries)
+        if (e.value != null) e.key: '${e.value}',
+    });
   }
 
-  Future<ApiResult> request(String method, String path, {Object? body}) async {
-    final url = uri(path);
+  Future<ApiResult> request(
+    String method,
+    String path, {
+    Object? body,
+    Map<String, dynamic>? query,
+  }) async {
+    final url = uri(path, query);
     late http.Response response;
     final encoded = body == null ? null : jsonEncode(body);
     switch (method.toUpperCase()) {
@@ -85,7 +105,7 @@ class ApiClient {
     final data = text.isEmpty ? null : jsonDecode(text);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       final message = data is Map
-          ? data['error'] ?? data['message'] ?? text
+          ? (data['error'] ?? data['message'] ?? text)
           : text;
       throw ApiException(message.toString(), response.statusCode);
     }
@@ -111,7 +131,7 @@ class ApiClient {
     final data = text.isEmpty ? null : jsonDecode(text);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       final message = data is Map
-          ? data['error'] ?? data['message'] ?? text
+          ? (data['error'] ?? data['message'] ?? text)
           : text;
       throw ApiException(message.toString(), response.statusCode);
     }
@@ -134,6 +154,9 @@ class ApiException implements Exception {
   String toString() => message;
 }
 
+/// Decoded JWT payload (also the exact `user` object returned by login) —
+/// see API_REFERENCE.md §1. Role strings are verbatim from the backend:
+/// masterAdmin, firmAdmin, employee, customer, service-center, engineer.
 class UserSession {
   UserSession({
     required this.id,
@@ -179,4 +202,18 @@ class UserSession {
       gracePeriodEndDate: json['gracePeriodEndDate']?.toString(),
     );
   }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'role': role,
+    'email': email,
+    'phone': phone,
+    'firmId': firmId,
+    'firmName': firmName,
+    'masterOverride': masterOverride,
+    if (impersonatedByName != null) 'impersonatedBy': {'name': impersonatedByName},
+    'isGracePeriod': isGracePeriod,
+    'gracePeriodEndDate': gracePeriodEndDate,
+  };
 }
