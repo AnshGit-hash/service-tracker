@@ -11,6 +11,7 @@ import { ServiceRequest, ServiceStatus, StatusUpdate } from "@/lib/models/servic
 import { updateServiceRequestItemStatus } from "./serviceRequest.service";
 import { addReturnedItemToReplacementStock } from "./replacementStock.service";
 import { allocateEvenly } from "@/lib/utils/service-charges";
+import { normalizeSerial } from "@/lib/utils";
 
 const TERMINAL_ITEM_STATUSES: ServiceStatus[] = ['closed', 'rejected_for_service', 'same_day_replacement'];
 
@@ -58,13 +59,14 @@ function getReturnedSerialNumber(item: {
 
 function statusUpdateBelongsToSerial(update: ServiceRequest['statusUpdates'][number], serialNumber: string) {
     const replacements = Array.isArray(update.details?.replacements) ? update.details.replacements : [];
+    const target = normalizeSerial(serialNumber);
 
-    return update.details?.item === serialNumber
-        || update.details?.serialNumber === serialNumber
-        || update.details?.originalSerialNumber === serialNumber
+    return normalizeSerial(update.details?.item) === target
+        || normalizeSerial(update.details?.serialNumber) === target
+        || normalizeSerial(update.details?.originalSerialNumber) === target
         || replacements.some((replacement: any) =>
-            replacement?.oldSerial === serialNumber
-            || replacement?.originalSerialNumber === serialNumber
+            normalizeSerial(replacement?.oldSerial) === target
+            || normalizeSerial(replacement?.originalSerialNumber) === target
         );
 }
 
@@ -635,7 +637,7 @@ export async function createTransportChallan(data: any, firmId: string, userId: 
             serviceRequestId: new ObjectId(item.serviceRequestId),
             rmaCode: item.rmaCode,
             customerName: item.customerName,
-            serialNumber: item.serialNumber,
+            serialNumber: normalizeSerial(item.serialNumber),
             productName: item.productName,
             modelNo: item.modelNo,
             problemDescription: item.problemDescription,
@@ -882,7 +884,7 @@ export async function updateTransportChallanStatus(
             });
             const currentServiceItem = serviceRequest?.servicedProducts
                 .flatMap((product) => product.items)
-                .find((serviceItem) => serviceItem.serialNumber === item.serialNumber);
+                .find((serviceItem) => normalizeSerial(serviceItem.serialNumber) === normalizeSerial(item.serialNumber));
 
             if (!currentServiceItem) {
                 console.log(`Skipping ${item.serialNumber}; current service item was not found.`);
@@ -1014,7 +1016,7 @@ export async function receiveTransportChallanItems(
         if (!challan) continue;
 
         for (const item of items) {
-            const originalItem = challan.items.find((i) => i.serialNumber === item.serialNumber);
+            const originalItem = challan.items.find((i) => normalizeSerial(i.serialNumber) === normalizeSerial(item.serialNumber));
             if (!originalItem) continue;
             if (originalItem.received) {
                 throw new Error(
@@ -1076,9 +1078,9 @@ export async function receiveTransportChallanItems(
             if (!serviceRequest) continue;
 
             const product = serviceRequest.servicedProducts.find((p) =>
-                p.items.some((i) => i.serialNumber === item.serialNumber)
+                p.items.some((i) => normalizeSerial(i.serialNumber) === normalizeSerial(item.serialNumber))
             );
-            const serviceItem = product?.items.find((i) => i.serialNumber === item.serialNumber);
+            const serviceItem = product?.items.find((i) => normalizeSerial(i.serialNumber) === normalizeSerial(item.serialNumber));
 
             if (!serviceItem || !product) continue;
 
@@ -1208,7 +1210,7 @@ export async function reverseReceivedTransportChallanItem(params: {
             );
             if (!challan) throw new Error("Transport challan not found.");
 
-            const challanItem = challan.items.find((i) => i.serialNumber === serialNumber);
+            const challanItem = challan.items.find((i) => normalizeSerial(i.serialNumber) === normalizeSerial(serialNumber));
             if (!challanItem) throw new Error("Item not found on the selected challan.");
             if (!challanItem.received || !challanItem.receiveDetails) {
                 throw new Error("This item is not marked as received.");
@@ -1221,12 +1223,12 @@ export async function reverseReceivedTransportChallanItem(params: {
             if (!serviceRequest) throw new Error("Linked service request not found.");
 
             const productIndex = serviceRequest.servicedProducts.findIndex((p) =>
-                p.items.some((i) => i.serialNumber === serialNumber)
+                p.items.some((i) => normalizeSerial(i.serialNumber) === normalizeSerial(serialNumber))
             );
             if (productIndex < 0) throw new Error("Service item not found in linked request.");
 
             const itemIndex = serviceRequest.servicedProducts[productIndex].items.findIndex(
-                (i) => i.serialNumber === serialNumber
+                (i) => normalizeSerial(i.serialNumber) === normalizeSerial(serialNumber)
             );
             const currentItem = serviceRequest.servicedProducts[productIndex].items[itemIndex];
 
