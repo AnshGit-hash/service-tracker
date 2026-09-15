@@ -27,4 +27,6 @@ const postHandler = async (request: NextRequest, token: DecodedToken) => {
     }
 };
 
-export const POST = withAuth(postHandler, ['firmAdmin', 'employee']);
+// Despite the URL, this is exclusively used by product-form.tsx (the service-request
+// line-item picker) — not the Products tab. Gate as service-requests, not products.
+export const POST = withAuth(postHandler, ['firmAdmin', 'employee'], 'service-requests');

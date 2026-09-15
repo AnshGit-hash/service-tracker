@@ -10,19 +10,38 @@ export const GET = withAuth(async (request, token) => {
         
         // Fetch users belonging to this firm with the role 'engineer'
         const engineers = await db.collection('users')
-            .find({ 
-                firmId: new ObjectId(token.firmId as string), 
-                role: 'engineer' 
+            .find({
+                firmId: new ObjectId(token.firmId as string),
+                role: 'engineer'
             })
             .project({ password: 0 }) // Do not send passwords to the frontend
             .sort({ createdAt: -1 })
             .toArray();
 
-        return NextResponse.json(engineers);
+        // Active job count per engineer, so dispatchers can see workload before
+        // assigning — without this, assignment is a guess based on name alone.
+        const workloadCounts = await db.collection('onSiteRequests').aggregate([
+            {
+                $match: {
+                    firmId: new ObjectId(token.firmId as string),
+                    status: { $nin: ['closed', 'cancelled'] },
+                    assignedEngineerId: { $ne: null },
+                },
+            },
+            { $group: { _id: '$assignedEngineerId', count: { $sum: 1 } } },
+        ]).toArray();
+        const workloadByEngineerId = new Map(workloadCounts.map((w) => [w._id.toString(), w.count]));
+
+        const engineersWithWorkload = engineers.map((engineer) => ({
+            ...engineer,
+            activeJobCount: workloadByEngineerId.get(engineer._id.toString()) || 0,
+        }));
+
+        return NextResponse.json(engineersWithWorkload);
     } catch (error: any) {
         return NextResponse.json({ error: error.message }, { status: 500 });
     }
-}, ['firmAdmin', 'employee']);
+}, ['firmAdmin', 'employee'], 'on-site');
 
 export const POST = withAuth(async (request, token) => {
     try {
@@ -57,6 +76,9 @@ export const POST = withAuth(async (request, token) => {
             address: body.address || "",
             area: body.area || "",
             pincode: body.pincode || "",
+            // Whitelisted to just this one elevation flag — this endpoint is engineer
+            // account management, not general permission management.
+            permissions: Array.isArray(body.permissions) && body.permissions.includes('on-site-create') ? ['on-site-create'] : [],
             createdAt: new Date(),
             updatedAt: new Date(),
         };

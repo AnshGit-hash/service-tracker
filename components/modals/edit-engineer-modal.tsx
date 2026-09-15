@@ -18,6 +18,7 @@ interface Engineer {
     area?: string;
     pincode?: string;
     status: "active" | "inactive";
+    permissions?: string[];
 }
 
 interface EditEngineerModalProps {
@@ -38,6 +39,7 @@ export function EditEngineerModal({ engineer, onClose, onSubmit }: EditEngineerM
         area: engineer.area || "",
         pincode: engineer.pincode || "",
     });
+    const [canCreateOnSite, setCanCreateOnSite] = useState(engineer.permissions?.includes('on-site-create') ?? false);
 
     const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
         setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -56,7 +58,7 @@ export function EditEngineerModal({ engineer, onClose, onSubmit }: EditEngineerM
             const res = await fetch(`/api/firm-admin/engineers/${engineer._id}`, {
                 method: "PATCH",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(formData),
+                body: JSON.stringify({ ...formData, permissions: canCreateOnSite ? ['on-site-create'] : [] }),
             });
 
             if (res.ok) {
@@ -120,6 +122,21 @@ export function EditEngineerModal({ engineer, onClose, onSubmit }: EditEngineerM
                             <Input id="edit-engineer-pincode" name="pincode" value={formData.pincode} onChange={handleChange} className="bg-gray-800 border-gray-700 text-white" />
                         </div>
                     </div>
+
+                    <label className="flex items-start gap-2 text-sm text-gray-200 cursor-pointer rounded-md border border-gray-700 bg-gray-900/40 p-3">
+                        <input
+                            type="checkbox"
+                            checked={canCreateOnSite}
+                            onChange={(e) => setCanCreateOnSite(e.target.checked)}
+                            className="h-4 w-4 mt-0.5"
+                        />
+                        <span>
+                            Can create on-site tickets (main engineer)
+                            <span className="block text-xs text-gray-400">
+                                Lets this engineer log new on-site service requests, not just work ones already assigned to them.
+                            </span>
+                        </span>
+                    </label>
 
                     <DialogFooter className="mt-2">
                         <Button type="button" variant="outline" onClick={onClose} disabled={loading} className="border-gray-700 bg-transparent text-white hover:bg-gray-800">Cancel</Button>

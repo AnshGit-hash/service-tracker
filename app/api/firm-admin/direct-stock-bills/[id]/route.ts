@@ -98,6 +98,6 @@ const deleteHandler = async (
     }
 };
 
-export const GET = withAuth(getHandler, ["firmAdmin", "employee"]);
-export const PUT = withAuth(putHandler, ["firmAdmin", "employee"]);
-export const DELETE = withAuth(deleteHandler, ["firmAdmin", "employee"]);
+export const GET = withAuth(getHandler, ["firmAdmin", "employee"], "stock");
+export const PUT = withAuth(putHandler, ["firmAdmin", "employee"], "stock");
+export const DELETE = withAuth(deleteHandler, ["firmAdmin", "employee"], "stock");

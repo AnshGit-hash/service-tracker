@@ -416,6 +416,8 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                                         key={product.clientId}
                                         product={product}
                                         allCompanies={allCompanies}
+                                        warrantyMonths={allProducts.find(p => p.id === product.productId)?.warranty}
+                                        contactId={selectedContact?._id || service.requesterInfo._id}
                                         onUpdate={handleUpdateProductInList}
                                         onRemove={handleRemoveProduct}
                                     />
@@ -427,6 +429,7 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                             <ProductForm
                                 allProducts={allProducts}
                                 allCompanies={allCompanies}
+                                contactId={selectedContact?._id || service.requesterInfo._id}
                                 onProductAdd={handleAddProductToList}
                                 onDataRefresh={fetchData}
                             />

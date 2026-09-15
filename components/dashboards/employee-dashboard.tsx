@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Edit, Search, Eye, Printer, X, Trash2, ShieldAlert, RefreshCw, Phone, Mail, Settings, Users, Download }
+import { Plus, LogOut, Edit, Search, Eye, Printer, X, Trash2, ShieldAlert, RefreshCw, Phone, Mail, Settings, Users, Download, AlertTriangle, ArrowUpRight, CalendarClock }
   from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -45,6 +45,14 @@ import { OnSiteDetailsModal, onSiteStatusColors } from "@/components/modals/on-s
 import { EngineerStatusModal } from "@/components/modals/engineer-status-modal"
 import { CloseOnSiteRequestModal } from "@/components/modals/close-on-site-request-modal"
 import { EditOnSiteRequestModal } from "@/components/modals/edit-on-site-request-modal"
+import { EscalateOnSiteModal } from "@/components/modals/escalate-on-site-modal"
+import { getOnSiteUrgency, compareOnSiteRequests } from "@/lib/utils/on-site"
+import { hasModuleAccess } from "@/lib/permissions"
+import { CreateInstallationModal } from "@/components/modals/create-installation-modal"
+import { AssignInstallationEngineersModal } from "@/components/modals/assign-installation-engineers-modal"
+import { InstallationBillUploadModal } from "@/components/modals/installation-bill-upload-modal"
+import { InstallationPaymentModal } from "@/components/modals/installation-payment-modal"
+import { InstallationDetailsModal, installationStatusColors, installationStatusLabels } from "@/components/modals/installation-details-modal"
 
 interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
@@ -129,9 +137,23 @@ function PrintSelectionModal({ service, onClose }: { service: ServiceRequest; on
   );
 }
 
+const TAB_TO_PERMISSION_KEY: Record<string, string> = {
+  requests: "service-requests",
+  "on-site": "on-site",
+  installation: "installation",
+  contacts: "contacts",
+  products: "products",
+  companies: "companies",
+  stock: "stock",
+  "tally-billing": "tally-billing",
+  "transport-challans": "transport-challans",
+};
+
 export function EmployeeDashboard() {
   const { user, logout } = useAuth();
   const { toast } = useToast();
+  const canSee = (key: string) => hasModuleAccess(user?.permissions, key);
+  const defaultTab = Object.entries(TAB_TO_PERMISSION_KEY).find(([, key]) => canSee(key))?.[0] || "requests";
 
   // --- REFRESH STATE ---
   const [refreshKey, setRefreshKey] = useState(0);
@@ -162,7 +184,17 @@ export function EmployeeDashboard() {
   const [viewingOnSiteRequest, setViewingOnSiteRequest] = useState<any | null>(null);
   const [editingOnSiteRequest, setEditingOnSiteRequest] = useState<any | null>(null);
   const [closingOnSiteRequest, setClosingOnSiteRequest] = useState<any | null>(null);
+  const [escalatingOnSiteRequest, setEscalatingOnSiteRequest] = useState<any | null>(null);
   const [onSiteStatusUpdate, setOnSiteStatusUpdate] = useState<{ request: any; status: string } | null>(null);
+
+  // --- INSTALLATION STATE ---
+  const [installations, setInstallations] = useState<any[]>([]);
+  const [installationSearchTerm, setInstallationSearchTerm] = useState("");
+  const [showCreateInstallation, setShowCreateInstallation] = useState(false);
+  const [viewingInstallation, setViewingInstallation] = useState<any | null>(null);
+  const [assigningInstallation, setAssigningInstallation] = useState<any | null>(null);
+  const [billUploadInstallation, setBillUploadInstallation] = useState<any | null>(null);
+  const [paymentInstallation, setPaymentInstallation] = useState<any | null>(null);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [editingCompany, setEditingCompany] = useState<Company | null>(null);
@@ -183,11 +215,15 @@ export function EmployeeDashboard() {
 
   useEffect(() => {
     if (user?.firmId) {
-      fetchProducts();
-      fetchCompanies();
-      fetchContacts();
-      fetchServiceRequests();
-      fetchOnSiteRequests();
+      // Products/companies/contacts are also needed as dropdown data by the Service
+      // Requests tab, so fetch them whenever either the owning tab or Service Requests
+      // is permitted — otherwise a billing-only employee gets spurious 403s on load.
+      if (canSee('products') || canSee('service-requests')) fetchProducts();
+      if (canSee('companies') || canSee('service-requests')) fetchCompanies();
+      if (canSee('contacts') || canSee('service-requests')) fetchContacts();
+      if (canSee('service-requests')) fetchServiceRequests();
+      if (canSee('on-site')) fetchOnSiteRequests();
+      if (canSee('installation')) fetchInstallations();
       fetchFirmDetails();
     }
   }, [user, refreshKey]);
@@ -284,24 +320,65 @@ export function EmployeeDashboard() {
     if (onSiteStatusFilter !== "all") {
       filtered = filtered.filter((req) => req.status === onSiteStatusFilter);
     }
-    if (!onSiteSearchTerm.trim()) return filtered;
-    const lowercasedFilter = onSiteSearchTerm.toLowerCase().trim();
-    return filtered.filter((req) =>
-      req.ticketId?.toLowerCase().includes(lowercasedFilter) ||
-      req.customerDetails?.name?.toLowerCase().includes(lowercasedFilter) ||
-      req.customerDetails?.phone?.toLowerCase().includes(lowercasedFilter) ||
-      req.customerDetails?.alternatePhone?.toLowerCase().includes(lowercasedFilter) ||
-      req.customerDetails?.address?.toLowerCase().includes(lowercasedFilter) ||
-      req.customerDetails?.pincode?.toLowerCase().includes(lowercasedFilter) ||
-      req.productDetails?.name?.toLowerCase().includes(lowercasedFilter) ||
-      req.productDetails?.model?.toLowerCase().includes(lowercasedFilter) ||
-      req.productDetails?.serialNumber?.toLowerCase().includes(lowercasedFilter) ||
-      req.assignedEngineerName?.toLowerCase().includes(lowercasedFilter) ||
-      req.assignedEngineerArea?.toLowerCase().includes(lowercasedFilter) ||
-      req.assignedEngineerPincode?.toLowerCase().includes(lowercasedFilter) ||
-      req.status?.toLowerCase().includes(lowercasedFilter)
-    );
+    if (onSiteSearchTerm.trim()) {
+      const lowercasedFilter = onSiteSearchTerm.toLowerCase().trim();
+      filtered = filtered.filter((req) =>
+        req.ticketId?.toLowerCase().includes(lowercasedFilter) ||
+        req.customerDetails?.name?.toLowerCase().includes(lowercasedFilter) ||
+        req.customerDetails?.phone?.toLowerCase().includes(lowercasedFilter) ||
+        req.customerDetails?.alternatePhone?.toLowerCase().includes(lowercasedFilter) ||
+        req.customerDetails?.address?.toLowerCase().includes(lowercasedFilter) ||
+        req.customerDetails?.pincode?.toLowerCase().includes(lowercasedFilter) ||
+        req.productDetails?.name?.toLowerCase().includes(lowercasedFilter) ||
+        req.productDetails?.model?.toLowerCase().includes(lowercasedFilter) ||
+        req.productDetails?.serialNumber?.toLowerCase().includes(lowercasedFilter) ||
+        req.assignedEngineerName?.toLowerCase().includes(lowercasedFilter) ||
+        req.assignedEngineerArea?.toLowerCase().includes(lowercasedFilter) ||
+        req.assignedEngineerPincode?.toLowerCase().includes(lowercasedFilter) ||
+        req.status?.toLowerCase().includes(lowercasedFilter)
+      );
+    }
+    return [...filtered].sort(compareOnSiteRequests);
   }, [onSiteRequests, onSiteSearchTerm, onSiteStatusFilter]);
+
+  const filteredInstallations = useMemo(() => {
+    if (!installationSearchTerm.trim()) return installations;
+    const q = installationSearchTerm.toLowerCase().trim();
+    return installations.filter((inst) =>
+      inst.installationCode?.toLowerCase().includes(q) ||
+      inst.customerDetails?.name?.toLowerCase().includes(q) ||
+      inst.customerDetails?.phone?.toLowerCase().includes(q) ||
+      inst.customerDetails?.address?.toLowerCase().includes(q) ||
+      inst.assignedEngineers?.some((e: any) => e.engineerName?.toLowerCase().includes(q)) ||
+      inst.status?.toLowerCase().includes(q)
+    );
+  }, [installations, installationSearchTerm]);
+
+  const todaysScheduleByEngineer = useMemo(() => {
+    const startOfDay = new Date();
+    startOfDay.setHours(0, 0, 0, 0);
+    const endOfDay = new Date();
+    endOfDay.setHours(23, 59, 59, 999);
+
+    const todays = onSiteRequests.filter((req) => {
+      const visitAt = req.assignmentDetails?.expectedVisitAt;
+      if (!visitAt) return false;
+      const visitDate = new Date(visitAt);
+      return visitDate >= startOfDay && visitDate <= endOfDay && req.status !== "closed" && req.status !== "cancelled";
+    });
+
+    const grouped = new Map<string, { engineerName: string; requests: any[] }>();
+    for (const req of todays) {
+      const key = req.assignedEngineerId || "unassigned";
+      const engineerName = req.assignedEngineerName || "Unassigned";
+      if (!grouped.has(key)) grouped.set(key, { engineerName, requests: [] });
+      grouped.get(key)!.requests.push(req);
+    }
+    for (const group of grouped.values()) {
+      group.requests.sort((a, b) => new Date(a.assignmentDetails.expectedVisitAt).getTime() - new Date(b.assignmentDetails.expectedVisitAt).getTime());
+    }
+    return Array.from(grouped.values()).sort((a, b) => a.engineerName.localeCompare(b.engineerName));
+  }, [onSiteRequests]);
 
   const fetchProducts = async () => { try { const res = await fetch(`/api/firm-admin/products`); if (res.ok) setProducts(await res.json()) } catch (e) { console.error(e) } };
   const fetchCompanies = async () => { try { const res = await fetch(`/api/firm-admin/companies`); if (res.ok) setCompanies(await res.json()) } catch (e) { console.error(e) } };
@@ -317,6 +394,7 @@ export function EmployeeDashboard() {
     } catch (e) { console.error(e) }
   };
   const fetchOnSiteRequests = async () => { try { const res = await fetch(`/api/on-site/requests`); if (res.ok) setOnSiteRequests(await res.json()) } catch (e) { console.error(e) } };
+  const fetchInstallations = async () => { try { const res = await fetch(`/api/installation/requests`); if (res.ok) setInstallations(await res.json()) } catch (e) { console.error(e) } };
   const fetchFirmDetails = async () => {
     if (!user?.firmId) return;
     try {
@@ -444,16 +522,17 @@ export function EmployeeDashboard() {
           })}
         </div>
 
-        <Tabs defaultValue="requests" className="space-y-6">
+        <Tabs defaultValue={defaultTab} className="space-y-6">
           <TabsList className="bg-gray-800 border-gray-700">
-            <TabsTrigger value="requests" className="data-[state=active]:bg-red-600">Service Requests</TabsTrigger>
-            <TabsTrigger value="on-site" className="data-[state=active]:bg-red-600">On-Site Service</TabsTrigger>
-            <TabsTrigger value="contacts" className="data-[state=active]:bg-red-600">Contacts</TabsTrigger>
-            <TabsTrigger value="products" className="data-[state=active]:bg-red-600">Products</TabsTrigger>
-            <TabsTrigger value="companies" className="data-[state=active]:bg-red-600">Companies</TabsTrigger>
-            <TabsTrigger value="stock" className="data-[state=active]:bg-red-600">Stock</TabsTrigger>
-            <TabsTrigger value="tally-billing" className="data-[state=active]:bg-red-600">Tally Billing</TabsTrigger>
-            <TabsTrigger value="transport-challans" className="data-[state=active]:bg-red-600">Transport Challans</TabsTrigger>
+            {canSee('service-requests') && <TabsTrigger value="requests" className="data-[state=active]:bg-red-600">Service Requests</TabsTrigger>}
+            {canSee('on-site') && <TabsTrigger value="on-site" className="data-[state=active]:bg-red-600">On-Site Service</TabsTrigger>}
+            {canSee('installation') && <TabsTrigger value="installation" className="data-[state=active]:bg-red-600">Installation</TabsTrigger>}
+            {canSee('contacts') && <TabsTrigger value="contacts" className="data-[state=active]:bg-red-600">Contacts</TabsTrigger>}
+            {canSee('products') && <TabsTrigger value="products" className="data-[state=active]:bg-red-600">Products</TabsTrigger>}
+            {canSee('companies') && <TabsTrigger value="companies" className="data-[state=active]:bg-red-600">Companies</TabsTrigger>}
+            {canSee('stock') && <TabsTrigger value="stock" className="data-[state=active]:bg-red-600">Stock</TabsTrigger>}
+            {canSee('tally-billing') && <TabsTrigger value="tally-billing" className="data-[state=active]:bg-red-600">Tally Billing</TabsTrigger>}
+            {canSee('transport-challans') && <TabsTrigger value="transport-challans" className="data-[state=active]:bg-red-600">Transport Challans</TabsTrigger>}
           </TabsList>
 
           <TabsContent value="requests" className="space-y-6">
@@ -531,81 +610,80 @@ export function EmployeeDashboard() {
           </TabsContent>
 
           <TabsContent value="on-site" className="space-y-4">
-              <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                  <h3 className="text-lg font-medium text-white">Active On-Site Tasks</h3>
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                      <div className="relative min-w-[280px]">
-                          <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
-                          <Input
-                              placeholder="Search by ticket, customer, phone, address, engineer, or status..."
-                              value={onSiteSearchTerm}
-                              onChange={(e) => setOnSiteSearchTerm(e.target.value)}
-                              className="pl-10 bg-gray-800 border-gray-600 text-white"
-                          />
-                      </div>
-                      <Select value={onSiteStatusFilter} onValueChange={setOnSiteStatusFilter}>
-                          <SelectTrigger className="w-full sm:w-48 bg-gray-800 border-gray-600 text-white">
-                              <SelectValue placeholder="Filter status" />
-                          </SelectTrigger>
-                          <SelectContent className="bg-gray-800 border-gray-600 text-white">
-                              <SelectItem value="all">All Status</SelectItem>
-                              {Object.entries(onSiteStatusLabels).map(([status, label]) => (
-                                  <SelectItem key={status} value={status}>{label}</SelectItem>
-                              ))}
-                          </SelectContent>
-                      </Select>
-                      <Button onClick={() => setShowCreateOnSiteRequest(true)} className="bg-blue-600 hover:bg-blue-700"><Plus className="h-4 w-4 mr-2"/> New On-Site Request</Button>
-                  </div>
-              </div>
+              <Tabs defaultValue="active-tasks" className="w-full">
+                  <TabsList className="bg-gray-700">
+                      <TabsTrigger value="active-tasks">Active Tasks</TabsTrigger>
+                      <TabsTrigger value="schedule">Today&apos;s Schedule</TabsTrigger>
+                  </TabsList>
 
-              <Card className="bg-gray-800 border-gray-700">
-                  <CardContent className="p-0">
-                      <Table>
-                          <TableHeader>
-                              <TableRow className="border-gray-700"><TableHead className="text-white">Ticket</TableHead><TableHead className="text-white">Customer</TableHead><TableHead className="text-white">Address</TableHead><TableHead className="text-white">Engineer</TableHead><TableHead className="text-white">Status</TableHead><TableHead className="text-white text-right">Actions</TableHead></TableRow>
-                          </TableHeader>
-                          <TableBody>
-                              {filteredOnSiteRequests.map(req => (
-                                  <TableRow key={req._id} className="border-gray-700">
-                                      <TableCell className="text-gray-300 font-mono">{req.ticketId}</TableCell>
-                                      <TableCell className="text-gray-300">
-                                          <div>{req.customerDetails.name}</div>
-                                          <div className="text-xs text-gray-500">{req.customerDetails.phone}</div>
-                                          {req.customerDetails.alternatePhone && <div className="text-xs text-gray-500">Alt: {req.customerDetails.alternatePhone}</div>}
-                                      </TableCell>
-                                      <TableCell className="text-gray-300 max-w-xs">
-                                          <div className="truncate">{req.customerDetails.address}</div>
-                                          {req.customerDetails.pincode && <div className="text-xs text-gray-500">PIN: {req.customerDetails.pincode}</div>}
-                                          {req.productDetails?.serialNumber && <div className="text-xs text-gray-500">SN: {req.productDetails.serialNumber}</div>}
-                                      </TableCell>
-                                      <TableCell className="text-gray-300">
-                                          {req.assignedEngineerName !== 'Unassigned' ? (
-                                              <div className="space-y-1">
-                                                  <div className="flex items-center text-green-400"><Users className="h-3 w-3 mr-1"/> {req.assignedEngineerName}</div>
-                                                  {(req.assignedEngineerArea || req.assignedEngineerPincode) && (
-                                                      <div className="text-xs text-gray-500">{[req.assignedEngineerArea, req.assignedEngineerPincode].filter(Boolean).join(" - ")}</div>
-                                                  )}
-                                                  {req.assignmentDetails?.expectedVisitAt && (
-                                                      <div className="text-xs text-gray-500">{new Date(req.assignmentDetails.expectedVisitAt).toLocaleString()}</div>
-                                                  )}
+                  <TabsContent value="active-tasks" className="space-y-4 pt-4">
+                      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                          <h3 className="text-lg font-medium text-white">Active On-Site Tasks</h3>
+                          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                              <div className="relative min-w-[280px]">
+                                  <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
+                                  <Input
+                                      placeholder="Search by ticket, customer, phone, address, engineer, or status..."
+                                      value={onSiteSearchTerm}
+                                      onChange={(e) => setOnSiteSearchTerm(e.target.value)}
+                                      className="pl-10 bg-gray-800 border-gray-600 text-white"
+                                  />
+                              </div>
+                              <Select value={onSiteStatusFilter} onValueChange={setOnSiteStatusFilter}>
+                                  <SelectTrigger className="w-full sm:w-48 bg-gray-800 border-gray-600 text-white">
+                                      <SelectValue placeholder="Filter status" />
+                                  </SelectTrigger>
+                                  <SelectContent className="bg-gray-800 border-gray-600 text-white">
+                                      <SelectItem value="all">All Status</SelectItem>
+                                      {Object.entries(onSiteStatusLabels).map(([status, label]) => (
+                                          <SelectItem key={status} value={status}>{label}</SelectItem>
+                                      ))}
+                                  </SelectContent>
+                              </Select>
+                              <Button onClick={() => setShowCreateOnSiteRequest(true)} className="bg-blue-600 hover:bg-blue-700"><Plus className="h-4 w-4 mr-2"/> New On-Site Request</Button>
+                          </div>
+                      </div>
+
+                      {/* MOBILE CARD LIST */}
+                      <div className="md:hidden space-y-3">
+                          {filteredOnSiteRequests.map(req => {
+                              const urgency = getOnSiteUrgency(req);
+                              return (
+                                  <Card key={req._id} className={`bg-gray-800 border-gray-700 ${urgency ? "ring-1 ring-red-500/60" : ""}`}>
+                                      <CardContent className="p-4 space-y-3">
+                                          <div className="flex justify-between items-start gap-2">
+                                              <div>
+                                                  <div className="text-white font-medium">{req.customerDetails.name}</div>
+                                                  <div className="text-xs text-gray-500 font-mono">{req.ticketId}</div>
                                               </div>
-                                          ) : <span className="text-yellow-500">Pending</span>}
-                                      </TableCell>
-                                      <TableCell><Badge className={`${onSiteStatusColors[req.status] || "bg-gray-600"} text-white`}>{onSiteStatusLabels[req.status as OnSiteStatusKey] || req.status.replace(/_/g, ' ')}</Badge></TableCell>
-                                      <TableCell className="text-right">
-                                          <div className="flex justify-end gap-2">
-                                              <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-700" onClick={() => setViewingOnSiteRequest(req)}>
-                                                  <Eye className="h-4 w-4" />
-                                              </Button>
+                                              <div className="flex flex-col items-end gap-1">
+                                                  <Badge className={`${onSiteStatusColors[req.status] || "bg-gray-600"} text-white`}>{onSiteStatusLabels[req.status as OnSiteStatusKey] || req.status.replace(/_/g, ' ')}</Badge>
+                                                  {urgency && <Badge className="bg-red-600 text-white flex items-center gap-1"><AlertTriangle className="h-3 w-3" />{urgency.label}</Badge>}
+                                              </div>
+                                          </div>
+                                          <div className="text-sm text-gray-300 space-y-1">
+                                              <div className="truncate">{req.customerDetails.address}{req.customerDetails.pincode ? ` - ${req.customerDetails.pincode}` : ""}</div>
+                                              <div>
+                                                  {req.assignedEngineerName !== 'Unassigned' ? (
+                                                      <span className="text-green-400 flex items-center gap-1"><Users className="h-3 w-3" /> {req.assignedEngineerName}</span>
+                                                  ) : <span className="text-yellow-500">Unassigned</span>}
+                                              </div>
+                                              {req.assignmentDetails?.expectedVisitAt && (
+                                                  <div className="text-xs text-gray-500">Scheduled: {new Date(req.assignmentDetails.expectedVisitAt).toLocaleString()}</div>
+                                              )}
+                                          </div>
+                                          <div className="flex flex-wrap gap-2 pt-1">
+                                              <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-700" onClick={() => setViewingOnSiteRequest(req)}><Eye className="h-4 w-4 mr-1" />View</Button>
                                               {req.status !== 'closed' && req.status !== 'cancelled' && (
-                                                  <Button size="sm" variant="outline" className="border-amber-500 text-amber-400" onClick={() => setEditingOnSiteRequest(req)}>
-                                                      <Edit className="h-4 w-4" />
-                                                  </Button>
+                                                  <Button size="sm" variant="outline" className="border-amber-500 text-amber-400" onClick={() => setEditingOnSiteRequest(req)}><Edit className="h-4 w-4 mr-1" />Edit</Button>
                                               )}
                                               {req.status !== 'closed' && req.status !== 'cancelled' && (
                                                   <Button size="sm" variant="outline" className="border-blue-500 text-blue-400" onClick={() => setAssigningRequest(req)}>
                                                       {req.assignedEngineerName !== 'Unassigned' ? 'Reassign' : 'Assign'}
                                                   </Button>
+                                              )}
+                                              {req.status !== 'closed' && req.status !== 'cancelled' && !req.escalatedToRma && (
+                                                  <Button size="sm" variant="outline" className="border-red-500 text-red-400" onClick={() => setEscalatingOnSiteRequest(req)}><ArrowUpRight className="h-4 w-4 mr-1" />Escalate</Button>
                                               )}
                                               {getOnSiteEditableStatuses(req.status).length > 0 && (
                                                   <Select onValueChange={(status) => status === "closed" ? setClosingOnSiteRequest(req) : setOnSiteStatusUpdate({ request: req, status })}>
@@ -620,14 +698,194 @@ export function EmployeeDashboard() {
                                                   </Select>
                                               )}
                                           </div>
-                                      </TableCell>
-                                  </TableRow>
+                                      </CardContent>
+                                  </Card>
+                              );
+                          })}
+                          {filteredOnSiteRequests.length === 0 && (
+                              <Card className="bg-gray-800 border-gray-700"><CardContent className="text-center text-gray-500 py-8">No matching on-site requests found.</CardContent></Card>
+                          )}
+                      </div>
+
+                      {/* DESKTOP TABLE */}
+                      <Card className="hidden md:block bg-gray-800 border-gray-700">
+                          <CardContent className="p-0 overflow-x-auto">
+                              <Table>
+                                  <TableHeader>
+                                      <TableRow className="border-gray-700"><TableHead className="text-white">Ticket</TableHead><TableHead className="text-white">Customer</TableHead><TableHead className="text-white">Address</TableHead><TableHead className="text-white">Engineer</TableHead><TableHead className="text-white">Status</TableHead><TableHead className="text-white text-right">Actions</TableHead></TableRow>
+                                  </TableHeader>
+                                  <TableBody>
+                                      {filteredOnSiteRequests.map(req => {
+                                          const urgency = getOnSiteUrgency(req);
+                                          return (
+                                          <TableRow key={req._id} className={`border-gray-700 ${urgency ? "bg-red-950/30" : ""}`}>
+                                              <TableCell className="text-gray-300 font-mono">
+                                                  {req.ticketId}
+                                                  {urgency && (
+                                                      <div className="mt-1"><Badge className="bg-red-600 text-white text-[10px] flex items-center gap-1 w-fit"><AlertTriangle className="h-3 w-3" />{urgency.label}</Badge></div>
+                                                  )}
+                                              </TableCell>
+                                              <TableCell className="text-gray-300">
+                                                  <div>{req.customerDetails.name}</div>
+                                                  <div className="text-xs text-gray-500">{req.customerDetails.phone}</div>
+                                                  {req.customerDetails.alternatePhone && <div className="text-xs text-gray-500">Alt: {req.customerDetails.alternatePhone}</div>}
+                                              </TableCell>
+                                              <TableCell className="text-gray-300 max-w-xs">
+                                                  <div className="truncate">{req.customerDetails.address}</div>
+                                                  {req.customerDetails.pincode && <div className="text-xs text-gray-500">PIN: {req.customerDetails.pincode}</div>}
+                                                  {req.productDetails?.serialNumber && <div className="text-xs text-gray-500">SN: {req.productDetails.serialNumber}</div>}
+                                              </TableCell>
+                                              <TableCell className="text-gray-300">
+                                                  {req.assignedEngineerName !== 'Unassigned' ? (
+                                                      <div className="space-y-1">
+                                                          <div className="flex items-center text-green-400"><Users className="h-3 w-3 mr-1"/> {req.assignedEngineerName}</div>
+                                                          {(req.assignedEngineerArea || req.assignedEngineerPincode) && (
+                                                              <div className="text-xs text-gray-500">{[req.assignedEngineerArea, req.assignedEngineerPincode].filter(Boolean).join(" - ")}</div>
+                                                          )}
+                                                          {req.assignmentDetails?.expectedVisitAt && (
+                                                              <div className="text-xs text-gray-500">{new Date(req.assignmentDetails.expectedVisitAt).toLocaleString()}</div>
+                                                          )}
+                                                      </div>
+                                                  ) : <span className="text-yellow-500">Pending</span>}
+                                              </TableCell>
+                                              <TableCell><Badge className={`${onSiteStatusColors[req.status] || "bg-gray-600"} text-white`}>{onSiteStatusLabels[req.status as OnSiteStatusKey] || req.status.replace(/_/g, ' ')}</Badge></TableCell>
+                                              <TableCell className="text-right">
+                                                  <div className="flex justify-end gap-2">
+                                                      <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-700" onClick={() => setViewingOnSiteRequest(req)}>
+                                                          <Eye className="h-4 w-4" />
+                                                      </Button>
+                                                      {req.status !== 'closed' && req.status !== 'cancelled' && (
+                                                          <Button size="sm" variant="outline" className="border-amber-500 text-amber-400" onClick={() => setEditingOnSiteRequest(req)}>
+                                                              <Edit className="h-4 w-4" />
+                                                          </Button>
+                                                      )}
+                                                      {req.status !== 'closed' && req.status !== 'cancelled' && (
+                                                          <Button size="sm" variant="outline" className="border-blue-500 text-blue-400" onClick={() => setAssigningRequest(req)}>
+                                                              {req.assignedEngineerName !== 'Unassigned' ? 'Reassign' : 'Assign'}
+                                                          </Button>
+                                                      )}
+                                                      {req.status !== 'closed' && req.status !== 'cancelled' && !req.escalatedToRma && (
+                                                          <Button size="sm" variant="outline" className="border-red-500 text-red-400" onClick={() => setEscalatingOnSiteRequest(req)}>
+                                                              <ArrowUpRight className="h-4 w-4" />
+                                                          </Button>
+                                                      )}
+                                                      {getOnSiteEditableStatuses(req.status).length > 0 && (
+                                                          <Select onValueChange={(status) => status === "closed" ? setClosingOnSiteRequest(req) : setOnSiteStatusUpdate({ request: req, status })}>
+                                                              <SelectTrigger className="h-9 w-[130px] bg-gray-800 border-gray-600 text-white">
+                                                                  <SelectValue placeholder="Status" />
+                                                              </SelectTrigger>
+                                                              <SelectContent className="bg-gray-800 border-gray-600 text-white">
+                                                                  {getOnSiteEditableStatuses(req.status).map((status) => (
+                                                                      <SelectItem key={status} value={status}>{onSiteStatusLabels[status]}</SelectItem>
+                                                                  ))}
+                                                              </SelectContent>
+                                                          </Select>
+                                                      )}
+                                                  </div>
+                                              </TableCell>
+                                          </TableRow>
+                                          );
+                                      })}
+                                      {filteredOnSiteRequests.length === 0 && <TableRow><TableCell colSpan={6} className="text-center text-gray-500 py-8">No matching on-site requests found.</TableCell></TableRow>}
+                                  </TableBody>
+                              </Table>
+                          </CardContent>
+                      </Card>
+                  </TabsContent>
+
+                  <TabsContent value="schedule" className="space-y-4 pt-4">
+                      <div>
+                          <h3 className="text-lg font-medium text-white flex items-center gap-2"><CalendarClock className="h-5 w-5 text-blue-400" /> Today&apos;s Visits By Engineer</h3>
+                          <p className="text-sm text-gray-400">Every scheduled on-site visit for today, grouped by who&apos;s going where.</p>
+                      </div>
+                      {todaysScheduleByEngineer.length === 0 ? (
+                          <Card className="bg-gray-800 border-gray-700"><CardContent className="text-center text-gray-500 py-8">No visits scheduled for today.</CardContent></Card>
+                      ) : (
+                          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                              {todaysScheduleByEngineer.map(group => (
+                                  <Card key={group.engineerName} className="bg-gray-800 border-gray-700">
+                                      <CardHeader className="pb-2">
+                                          <CardTitle className="text-white text-base flex items-center gap-2">
+                                              <Users className="h-4 w-4 text-green-400" /> {group.engineerName}
+                                              <Badge className="bg-gray-700 text-gray-200 ml-auto">{group.requests.length} visit{group.requests.length === 1 ? "" : "s"}</Badge>
+                                          </CardTitle>
+                                      </CardHeader>
+                                      <CardContent className="space-y-2">
+                                          {group.requests.map((req: any) => {
+                                              const urgency = getOnSiteUrgency(req);
+                                              return (
+                                                  <button
+                                                      key={req._id}
+                                                      onClick={() => setViewingOnSiteRequest(req)}
+                                                      className={`w-full text-left rounded-md border px-3 py-2 text-sm hover:bg-gray-700/60 transition-colors ${urgency ? "border-red-500/50 bg-red-950/20" : "border-gray-700 bg-gray-900/40"}`}
+                                                  >
+                                                      <div className="flex justify-between items-center gap-2">
+                                                          <span className="text-white font-medium">{new Date(req.assignmentDetails.expectedVisitAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                                                          <Badge className={`${onSiteStatusColors[req.status] || "bg-gray-600"} text-white text-[10px]`}>{onSiteStatusLabels[req.status as OnSiteStatusKey]}</Badge>
+                                                      </div>
+                                                      <div className="text-gray-300">{req.customerDetails.name} — {req.ticketId}</div>
+                                                      <div className="text-xs text-gray-500 truncate">{req.customerDetails.address}</div>
+                                                  </button>
+                                              );
+                                          })}
+                                      </CardContent>
+                                  </Card>
                               ))}
-                              {filteredOnSiteRequests.length === 0 && <TableRow><TableCell colSpan={6} className="text-center text-gray-500 py-8">No matching on-site requests found.</TableCell></TableRow>}
-                          </TableBody>
-                      </Table>
-                  </CardContent>
-              </Card>
+                          </div>
+                      )}
+                  </TabsContent>
+              </Tabs>
+          </TabsContent>
+
+          <TabsContent value="installation" className="space-y-6">
+              <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                  <h3 className="text-lg font-medium text-white">Installations</h3>
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                      <div className="relative min-w-[280px]">
+                          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+                          <Input
+                              placeholder="Search by ticket, customer, phone, address, or engineer..."
+                              value={installationSearchTerm}
+                              onChange={(e) => setInstallationSearchTerm(e.target.value)}
+                              className="pl-10 bg-gray-800 border-gray-600 text-white"
+                          />
+                      </div>
+                      <Button onClick={() => setShowCreateInstallation(true)} className="bg-blue-600 hover:bg-blue-700"><Plus className="h-4 w-4 mr-2"/> New Installation</Button>
+                  </div>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {filteredInstallations.map((inst) => (
+                      <Card key={inst._id} className="bg-gray-800 border-gray-700 cursor-pointer hover:border-blue-500 transition-colors" onClick={() => setViewingInstallation(inst)}>
+                          <CardHeader className="pb-2">
+                              <div className="flex justify-between items-start gap-2">
+                                  <div>
+                                      <CardTitle className="text-md text-white">{inst.customerDetails?.name}</CardTitle>
+                                      <CardDescription className="text-gray-500 font-mono text-xs">{inst.installationCode}</CardDescription>
+                                  </div>
+                                  <Badge className={`${installationStatusColors[inst.status] || "bg-gray-600"} text-white`}>{installationStatusLabels[inst.status] || inst.status}</Badge>
+                              </div>
+                          </CardHeader>
+                          <CardContent className="space-y-2 text-sm text-gray-300">
+                              <div className="truncate">{inst.customerDetails?.address}</div>
+                              <div>
+                                  {inst.assignedEngineers?.length > 0 ? (
+                                      <span className="text-green-400 flex items-center gap-1"><Users className="h-3 w-3" /> {inst.assignedEngineers.map((e: any) => e.engineerName).join(" & ")}</span>
+                                  ) : <span className="text-yellow-500">Unassigned</span>}
+                              </div>
+                              {inst.status !== 'completed' && inst.status !== 'cancelled' && (
+                                  <div className="flex flex-wrap gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
+                                      <Button size="sm" variant="outline" className="border-blue-500 text-blue-400" onClick={() => setAssigningInstallation(inst)}>{inst.assignedEngineers?.length ? 'Reassign' : 'Assign'}</Button>
+                                      <Button size="sm" variant="outline" className="border-amber-500 text-amber-400" onClick={() => setBillUploadInstallation(inst)}>Bill &amp; Items</Button>
+                                      <Button size="sm" variant="outline" className="border-green-500 text-green-400" onClick={() => setPaymentInstallation(inst)}>Payment</Button>
+                                  </div>
+                              )}
+                          </CardContent>
+                      </Card>
+                  ))}
+                  {filteredInstallations.length === 0 && (
+                      <Card className="bg-gray-800 border-gray-700 md:col-span-2 lg:col-span-3"><CardContent className="py-8 text-center text-gray-400">No installations found.</CardContent></Card>
+                  )}
+              </div>
           </TabsContent>
 
           <TabsContent value="contacts" className="space-y-6">
@@ -810,9 +1068,34 @@ export function EmployeeDashboard() {
 
       {showCreateOnSiteRequest && <CreateOnSiteRequestModal onClose={() => setShowCreateOnSiteRequest(false)} onSubmit={() => { setShowCreateOnSiteRequest(false); fetchOnSiteRequests(); }} />}
       {assigningRequest && <AssignEngineerModal request={assigningRequest} onClose={() => setAssigningRequest(null)} onSubmit={() => { setAssigningRequest(null); fetchOnSiteRequests(); }} />}
-      {viewingOnSiteRequest && <OnSiteDetailsModal request={viewingOnSiteRequest} onClose={() => setViewingOnSiteRequest(null)} />}
+      {viewingOnSiteRequest && (
+        <OnSiteDetailsModal
+          request={viewingOnSiteRequest}
+          onClose={() => setViewingOnSiteRequest(null)}
+          onEdit={(req) => { setViewingOnSiteRequest(null); setEditingOnSiteRequest(req); }}
+          onAssign={(req) => { setViewingOnSiteRequest(null); setAssigningRequest(req); }}
+          onClosure={(req) => { setViewingOnSiteRequest(null); setClosingOnSiteRequest(req); }}
+          onEscalate={(req) => { setViewingOnSiteRequest(null); setEscalatingOnSiteRequest(req); }}
+        />
+      )}
       {editingOnSiteRequest && <EditOnSiteRequestModal request={editingOnSiteRequest} onClose={() => setEditingOnSiteRequest(null)} onSubmit={() => { setEditingOnSiteRequest(null); fetchOnSiteRequests(); }} />}
       {closingOnSiteRequest && <CloseOnSiteRequestModal request={closingOnSiteRequest} onClose={() => setClosingOnSiteRequest(null)} onSubmit={() => { setClosingOnSiteRequest(null); fetchOnSiteRequests(); }} />}
+      {escalatingOnSiteRequest && <EscalateOnSiteModal request={escalatingOnSiteRequest} onClose={() => setEscalatingOnSiteRequest(null)} onSubmit={() => { setEscalatingOnSiteRequest(null); fetchOnSiteRequests(); }} />}
+
+      {showCreateInstallation && <CreateInstallationModal onClose={() => setShowCreateInstallation(false)} onSubmit={() => { setShowCreateInstallation(false); fetchInstallations(); }} />}
+      {assigningInstallation && <AssignInstallationEngineersModal installation={assigningInstallation} onClose={() => setAssigningInstallation(null)} onSubmit={() => { setAssigningInstallation(null); fetchInstallations(); }} />}
+      {billUploadInstallation && <InstallationBillUploadModal installation={billUploadInstallation} onClose={() => setBillUploadInstallation(null)} onSubmit={() => { setBillUploadInstallation(null); fetchInstallations(); }} />}
+      {paymentInstallation && <InstallationPaymentModal installation={paymentInstallation} onClose={() => setPaymentInstallation(null)} onSubmit={() => { setPaymentInstallation(null); fetchInstallations(); }} />}
+      {viewingInstallation && (
+        <InstallationDetailsModal
+          installation={viewingInstallation}
+          onClose={() => setViewingInstallation(null)}
+          onAssign={(inst) => { setViewingInstallation(null); setAssigningInstallation(inst); }}
+          onUploadBill={(inst) => { setViewingInstallation(null); setBillUploadInstallation(inst); }}
+          onRecordPayment={(inst) => { setViewingInstallation(null); setPaymentInstallation(inst); }}
+          onCompleted={() => { setViewingInstallation(null); fetchInstallations(); }}
+        />
+      )}
       {onSiteStatusUpdate && <EngineerStatusModal request={onSiteStatusUpdate.request} newStatus={onSiteStatusUpdate.status} onClose={() => setOnSiteStatusUpdate(null)} onSubmit={() => { setOnSiteStatusUpdate(null); fetchOnSiteRequests(); }} />}
     </div>
   )

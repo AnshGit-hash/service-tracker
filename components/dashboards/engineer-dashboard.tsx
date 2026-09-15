@@ -7,9 +7,15 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Badge } from "@/components/ui/badge"
 import { useAuth } from "@/components/auth-provider"
 import { useToast } from "@/hooks/use-toast"
-import { LogOut, MapPin, Phone, Clock, Play, Pause, CheckCircle, RefreshCw, Box, Wrench, Search } from "lucide-react"
+import { LogOut, MapPin, Phone, Clock, Play, Pause, CheckCircle, RefreshCw, Box, Wrench, Search, ArrowUpRight, AlertTriangle, Plus, Upload, Users } from "lucide-react"
 import { EngineerStatusModal } from "@/components/modals/engineer-status-modal"
 import { CloseOnSiteRequestModal } from "../modals/close-on-site-request-modal"
+import { EscalateOnSiteModal } from "../modals/escalate-on-site-modal"
+import { CreateOnSiteRequestModal } from "@/components/modals/create-on-site-request-modal"
+import { InstallationBillUploadModal } from "@/components/modals/installation-bill-upload-modal"
+import { InstallationPaymentModal } from "@/components/modals/installation-payment-modal"
+import { installationStatusColors, installationStatusLabels } from "@/components/modals/installation-details-modal"
+import { getOnSiteUrgency, compareOnSiteRequests } from "@/lib/utils/on-site"
 
 export function EngineerDashboard() {
     const { user, logout } = useAuth();
@@ -17,10 +23,20 @@ export function EngineerDashboard() {
     const [requests, setRequests] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState("");
-    
+    const canCreateOnSite = user?.permissions?.includes('on-site-create') ?? false;
+
     // Modal States
     const [statusModal, setStatusModal] = useState<{ req: any, status: string } | null>(null);
     const [closureModal, setClosureModal] = useState<any | null>(null);
+    const [escalateModal, setEscalateModal] = useState<any | null>(null);
+    const [showCreateModal, setShowCreateModal] = useState(false);
+
+    // Installation state
+    const [installations, setInstallations] = useState<any[]>([]);
+    const [installationsLoading, setInstallationsLoading] = useState(true);
+    const [billModal, setBillModal] = useState<any | null>(null);
+    const [paymentModal, setPaymentModal] = useState<any | null>(null);
+    const [completingId, setCompletingId] = useState<string | null>(null);
 
     const fetchRequests = async () => {
         setLoading(true);
@@ -37,8 +53,63 @@ export function EngineerDashboard() {
         }
     };
 
+    const fetchInstallations = async () => {
+        setInstallationsLoading(true);
+        try {
+            const res = await fetch("/api/installation/requests");
+            if (res.ok) {
+                setInstallations(await res.json());
+            }
+        } catch (e) {
+            console.error(e);
+        } finally {
+            setInstallationsLoading(false);
+        }
+    };
+
+    const startInstallationWork = async (installationId: string) => {
+        try {
+            const res = await fetch(`/api/installation/requests/${installationId}/status`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ status: "in_progress" }),
+            });
+            if (res.ok) {
+                fetchInstallations();
+            } else {
+                const data = await res.json().catch(() => ({}));
+                toast({ title: "Error", description: data.error || "Failed to update status.", variant: "destructive" });
+            }
+        } catch (e) {
+            toast({ title: "Error", description: "Network error", variant: "destructive" });
+        }
+    };
+
+    const completeInstallation = async (installation: any) => {
+        if (!installation.items?.length) {
+            toast({ title: "Cannot Complete", description: "Upload the bill and add items first.", variant: "destructive" });
+            return;
+        }
+        setCompletingId(installation._id);
+        try {
+            const res = await fetch(`/api/installation/requests/${installation._id}/complete`, { method: "POST" });
+            if (res.ok) {
+                toast({ title: "Installation Completed", description: "Warranty clock started." });
+                fetchInstallations();
+            } else {
+                const data = await res.json().catch(() => ({}));
+                toast({ title: "Error", description: data.error || "Failed to complete installation.", variant: "destructive" });
+            }
+        } catch (e) {
+            toast({ title: "Error", description: "Network error", variant: "destructive" });
+        } finally {
+            setCompletingId(null);
+        }
+    };
+
     useEffect(() => {
         fetchRequests();
+        fetchInstallations();
     }, []);
 
     const statusColors: any = {
@@ -54,20 +125,25 @@ export function EngineerDashboard() {
     const inProgressCount = requests.filter((req) => req.status === "work_in_progress").length;
     const holdCount = requests.filter((req) => req.status === "on_hold").length;
     const filteredRequests = useMemo(() => {
-        if (!searchTerm.trim()) return requests;
-        const query = searchTerm.toLowerCase().trim();
-        return requests.filter((req) =>
-            req.ticketId?.toLowerCase().includes(query) ||
-            req.customerDetails?.name?.toLowerCase().includes(query) ||
-            req.customerDetails?.phone?.toLowerCase().includes(query) ||
-            req.customerDetails?.alternatePhone?.toLowerCase().includes(query) ||
-            req.customerDetails?.address?.toLowerCase().includes(query) ||
-            req.customerDetails?.pincode?.toLowerCase().includes(query) ||
-            req.productDetails?.name?.toLowerCase().includes(query) ||
-            req.productDetails?.model?.toLowerCase().includes(query) ||
-            req.productDetails?.serialNumber?.toLowerCase().includes(query) ||
-            req.productDetails?.problemDescription?.toLowerCase().includes(query)
-        );
+        const base = !searchTerm.trim() ? requests : requests.filter((req) => {
+            const query = searchTerm.toLowerCase().trim();
+            return (
+                req.ticketId?.toLowerCase().includes(query) ||
+                req.customerDetails?.name?.toLowerCase().includes(query) ||
+                req.customerDetails?.phone?.toLowerCase().includes(query) ||
+                req.customerDetails?.alternatePhone?.toLowerCase().includes(query) ||
+                req.customerDetails?.address?.toLowerCase().includes(query) ||
+                req.customerDetails?.pincode?.toLowerCase().includes(query) ||
+                req.productDetails?.name?.toLowerCase().includes(query) ||
+                req.productDetails?.model?.toLowerCase().includes(query) ||
+                req.productDetails?.serialNumber?.toLowerCase().includes(query) ||
+                req.productDetails?.problemDescription?.toLowerCase().includes(query)
+            );
+        });
+        // Whatever needs attention first (overdue visits, then soonest-scheduled) leads
+        // the list — an engineer with several jobs today shouldn't have to read every
+        // card to find out which one is next or already late.
+        return [...base].sort(compareOnSiteRequests);
     }, [requests, searchTerm]);
 
     return (
@@ -81,7 +157,12 @@ export function EngineerDashboard() {
                             <p className="text-sm text-gray-400">Welcome back, {user?.name}</p>
                         </div>
                         <div className="flex gap-2">
-                            <Button size="icon" variant="outline" className="h-9 w-9 border-white/10 bg-white/5 hover:bg-white/10" onClick={fetchRequests}>
+                            {canCreateOnSite && (
+                                <Button size="icon" variant="outline" className="h-9 w-9 border-blue-500/40 bg-blue-500/10 hover:bg-blue-500/20" onClick={() => setShowCreateModal(true)} title="New On-Site Request">
+                                    <Plus className="h-4 w-4 text-blue-300" />
+                                </Button>
+                            )}
+                            <Button size="icon" variant="outline" className="h-9 w-9 border-white/10 bg-white/5 hover:bg-white/10" onClick={() => { fetchRequests(); fetchInstallations(); }}>
                                 <RefreshCw className="h-4 w-4 text-white" />
                             </Button>
                             <Button size="icon" variant="outline" className="h-9 w-9 border-white/10 bg-white/5 hover:bg-white/10" onClick={logout}>
@@ -124,32 +205,46 @@ export function EngineerDashboard() {
                         <p>No matching on-site tasks.</p>
                     </div>
                 ) : (
-                    filteredRequests.map((req) => (
-                        <Card key={req._id} className="bg-white/5 border-white/10 shadow-[0_24px_60px_rgba(0,0,0,0.35)] backdrop-blur-sm overflow-hidden">
-                            <div className="h-1 w-full bg-gradient-to-r from-blue-500 via-cyan-400 to-emerald-400" />
+                    filteredRequests.map((req) => {
+                        const urgency = getOnSiteUrgency(req);
+                        return (
+                        <Card key={req._id} className={`bg-white/5 border-white/10 shadow-[0_24px_60px_rgba(0,0,0,0.35)] backdrop-blur-sm overflow-hidden ${urgency ? "ring-1 ring-red-500/60" : ""}`}>
+                            <div className={`h-1 w-full ${urgency ? "bg-red-500" : "bg-gradient-to-r from-blue-500 via-cyan-400 to-emerald-400"}`} />
                             <CardHeader className="pb-3">
                                 <div className="flex justify-between items-start">
                                     <div>
                                         <CardTitle className="text-lg text-white">{req.customerDetails.name}</CardTitle>
                                         <CardDescription className="text-xs text-gray-400 tracking-[0.18em] uppercase">{req.ticketId}</CardDescription>
                                     </div>
-                                    <Badge className={`${statusColors[req.status] || "bg-gray-600"} text-[10px] shadow-sm`}>
-                                        {formatStatus(req.status)}
-                                    </Badge>
+                                    <div className="flex flex-col items-end gap-1.5">
+                                        <Badge className={`${statusColors[req.status] || "bg-gray-600"} text-[10px] shadow-sm`}>
+                                            {formatStatus(req.status)}
+                                        </Badge>
+                                        {urgency && (
+                                            <Badge className="bg-red-600 text-[10px] shadow-sm flex items-center gap-1">
+                                                <AlertTriangle className="h-3 w-3" /> {urgency.label}
+                                            </Badge>
+                                        )}
+                                    </div>
                                 </div>
                             </CardHeader>
                             <CardContent className="space-y-4">
                                 <div className="grid gap-3 text-sm">
                                     {req.assignmentDetails?.expectedVisitAt && (
-                                        <div className="flex items-center rounded-xl bg-black/20 border border-white/5 px-3 py-2 text-gray-300">
+                                        <div className={`flex items-center rounded-xl bg-black/20 border px-3 py-2 ${urgency ? "border-red-500/40 text-red-300" : "border-white/5 text-gray-300"}`}>
                                             <Clock className="h-4 w-4 mr-2 text-yellow-400 shrink-0"/>
                                             <span>Scheduled: {new Date(req.assignmentDetails.expectedVisitAt).toLocaleString()}</span>
                                         </div>
                                     )}
-                                    <div className="flex items-start rounded-xl bg-black/20 border border-white/5 px-3 py-2 text-gray-300">
+                                    <a
+                                        href={`https://maps.google.com/?q=${encodeURIComponent(`${req.customerDetails.address}${req.customerDetails.pincode ? ` ${req.customerDetails.pincode}` : ""}`)}`}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="flex items-start rounded-xl bg-black/20 border border-white/5 px-3 py-2 text-gray-300 hover:bg-black/30"
+                                    >
                                         <MapPin className="h-4 w-4 mr-2 mt-0.5 text-blue-400 shrink-0"/>
-                                        <span>{req.customerDetails.address}{req.customerDetails.pincode ? ` - ${req.customerDetails.pincode}` : ""}</span>
-                                    </div>
+                                        <span className="underline decoration-dotted">{req.customerDetails.address}{req.customerDetails.pincode ? ` - ${req.customerDetails.pincode}` : ""}</span>
+                                    </a>
                                     <div className="flex items-center rounded-xl bg-black/20 border border-white/5 px-3 py-2 text-gray-300">
                                         <Phone className="h-4 w-4 mr-2 text-green-400 shrink-0"/>
                                         <div className="flex flex-wrap gap-x-3 gap-y-1">
@@ -209,11 +304,93 @@ export function EngineerDashboard() {
                                                 <Play className="mr-2 h-4 w-4"/> Resume Work
                                             </Button>
                                         )}
+                                        {(req.status === 'work_in_progress' || req.status === 'on_hold') && (
+                                            <Button variant="outline" className="col-span-2 rounded-xl border-red-500/40 text-red-300 bg-transparent hover:bg-red-500/10" onClick={() => setEscalateModal(req)}>
+                                                <ArrowUpRight className="mr-2 h-4 w-4"/> Can&apos;t Fix On-Site — Escalate
+                                            </Button>
+                                        )}
                                     </div>
                                 )}
                             </CardContent>
                         </Card>
-                    ))
+                        );
+                    })
+                )}
+
+                {installations.length > 0 && (
+                    <div className="pt-6 space-y-4">
+                        <h2 className="text-lg font-semibold text-white">My Installations</h2>
+                        {installationsLoading ? (
+                            <div className="text-center text-gray-500">Loading installations...</div>
+                        ) : (
+                            installations.map((inst) => (
+                                <Card key={inst._id} className="bg-white/5 border-white/10 shadow-[0_24px_60px_rgba(0,0,0,0.35)] backdrop-blur-sm overflow-hidden">
+                                    <div className="h-1 w-full bg-gradient-to-r from-emerald-500 via-teal-400 to-cyan-400" />
+                                    <CardHeader className="pb-3">
+                                        <div className="flex justify-between items-start">
+                                            <div>
+                                                <CardTitle className="text-lg text-white">{inst.customerDetails?.name}</CardTitle>
+                                                <CardDescription className="text-xs text-gray-400 tracking-[0.18em] uppercase">{inst.installationCode}</CardDescription>
+                                            </div>
+                                            <Badge className={`${installationStatusColors[inst.status] || "bg-gray-600"} text-[10px] shadow-sm`}>
+                                                {installationStatusLabels[inst.status] || inst.status}
+                                            </Badge>
+                                        </div>
+                                    </CardHeader>
+                                    <CardContent className="space-y-4">
+                                        <div className="grid gap-3 text-sm">
+                                            <a
+                                                href={`https://maps.google.com/?q=${encodeURIComponent(`${inst.customerDetails?.address || ""}${inst.customerDetails?.pincode ? ` ${inst.customerDetails.pincode}` : ""}`)}`}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="flex items-start rounded-xl bg-black/20 border border-white/5 px-3 py-2 text-gray-300 hover:bg-black/30"
+                                            >
+                                                <MapPin className="h-4 w-4 mr-2 mt-0.5 text-blue-400 shrink-0"/>
+                                                <span className="underline decoration-dotted">{inst.customerDetails?.address}{inst.customerDetails?.pincode ? ` - ${inst.customerDetails.pincode}` : ""}</span>
+                                            </a>
+                                            <div className="flex items-center rounded-xl bg-black/20 border border-white/5 px-3 py-2 text-gray-300">
+                                                <Phone className="h-4 w-4 mr-2 text-green-400 shrink-0"/>
+                                                <a href={`tel:${inst.customerDetails?.phone}`} className="underline decoration-dotted">{inst.customerDetails?.phone}</a>
+                                            </div>
+                                            {inst.assignedEngineers?.length > 1 && (
+                                                <div className="flex items-center rounded-xl bg-black/20 border border-white/5 px-3 py-2 text-gray-300">
+                                                    <Users className="h-4 w-4 mr-2 text-cyan-400 shrink-0"/>
+                                                    <span>With: {inst.assignedEngineers.filter((e: any) => e.engineerId !== user?.id).map((e: any) => e.engineerName).join(", ")}</span>
+                                                </div>
+                                            )}
+                                        </div>
+
+                                        {inst.status !== 'completed' && inst.status !== 'cancelled' && (
+                                            <div className="grid grid-cols-2 gap-2 pt-1">
+                                                {inst.status === 'assigned' && (
+                                                    <Button className="w-full rounded-xl bg-cyan-500 text-black hover:bg-cyan-400 font-medium col-span-2" onClick={() => startInstallationWork(inst._id)}>
+                                                        <Play className="mr-2 h-4 w-4"/> Start Work
+                                                    </Button>
+                                                )}
+                                                {inst.status === 'in_progress' && (
+                                                    <>
+                                                        <Button variant="outline" className="rounded-xl border-amber-500/40 text-amber-300 bg-transparent hover:bg-amber-500/10" onClick={() => setBillModal(inst)}>
+                                                            <Upload className="mr-2 h-4 w-4"/> Bill &amp; Items
+                                                        </Button>
+                                                        <Button variant="outline" className="rounded-xl border-green-500/40 text-green-300 bg-transparent hover:bg-green-500/10" onClick={() => setPaymentModal(inst)}>
+                                                            Record Payment
+                                                        </Button>
+                                                        <Button
+                                                            className="rounded-xl bg-emerald-500 text-black hover:bg-emerald-400 font-medium col-span-2"
+                                                            disabled={completingId === inst._id}
+                                                            onClick={() => completeInstallation(inst)}
+                                                        >
+                                                            <CheckCircle className="mr-2 h-4 w-4"/> Complete
+                                                        </Button>
+                                                    </>
+                                                )}
+                                            </div>
+                                        )}
+                                    </CardContent>
+                                </Card>
+                            ))
+                        )}
+                    </div>
                 )}
             </main>
 
@@ -227,10 +404,41 @@ export function EngineerDashboard() {
             )}
 
             {closureModal && (
-                <CloseOnSiteRequestModal 
-                    request={closureModal} 
-                    onClose={() => setClosureModal(null)} 
-                    onSubmit={() => { setClosureModal(null); fetchRequests(); }} 
+                <CloseOnSiteRequestModal
+                    request={closureModal}
+                    onClose={() => setClosureModal(null)}
+                    onSubmit={() => { setClosureModal(null); fetchRequests(); }}
+                />
+            )}
+
+            {escalateModal && (
+                <EscalateOnSiteModal
+                    request={escalateModal}
+                    onClose={() => setEscalateModal(null)}
+                    onSubmit={() => { setEscalateModal(null); fetchRequests(); }}
+                />
+            )}
+
+            {showCreateModal && (
+                <CreateOnSiteRequestModal
+                    onClose={() => setShowCreateModal(false)}
+                    onSubmit={() => { setShowCreateModal(false); fetchRequests(); }}
+                />
+            )}
+
+            {billModal && (
+                <InstallationBillUploadModal
+                    installation={billModal}
+                    onClose={() => setBillModal(null)}
+                    onSubmit={() => { setBillModal(null); fetchInstallations(); }}
+                />
+            )}
+
+            {paymentModal && (
+                <InstallationPaymentModal
+                    installation={paymentModal}
+                    onClose={() => setPaymentModal(null)}
+                    onSubmit={() => { setPaymentModal(null); fetchInstallations(); }}
                 />
             )}
         </div>

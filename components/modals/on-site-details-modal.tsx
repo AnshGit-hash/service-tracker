@@ -13,11 +13,15 @@ import {
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { useToast } from "@/hooks/use-toast"
-import { FileText, Loader2, MapPin, Phone, Send, User, Wrench } from "lucide-react"
+import { FileText, Loader2, MapPin, Phone, Send, User, Wrench, Edit, ArrowUpRight, UserPlus } from "lucide-react"
 
 interface OnSiteDetailsModalProps {
     request: any
     onClose: () => void
+    onEdit?: (request: any) => void
+    onAssign?: (request: any) => void
+    onEscalate?: (request: any) => void
+    onClosure?: (request: any) => void
 }
 
 export const onSiteStatusColors: Record<string, string> = {
@@ -82,9 +86,10 @@ function MetadataList({ metadata }: { metadata: Record<string, any> }) {
     )
 }
 
-export function OnSiteDetailsModal({ request, onClose }: OnSiteDetailsModalProps) {
+export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onEscalate, onClosure }: OnSiteDetailsModalProps) {
     const { toast } = useToast()
     const [isResending, setIsResending] = useState(false)
+    const isActive = request.status !== "closed" && request.status !== "cancelled"
     const sortedLogs = [...(request.logs || [])].sort(
         (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
     )
@@ -168,6 +173,30 @@ export function OnSiteDetailsModal({ request, onClose }: OnSiteDetailsModalProps
                     <DialogDescription className="text-gray-400">
                         Full lifecycle and service details for ticket {request.ticketId}
                     </DialogDescription>
+                    {isActive && (onEdit || onAssign || onEscalate || onClosure) && (
+                        <div className="flex flex-wrap gap-2 pt-1">
+                            {onEdit && (
+                                <Button size="sm" variant="outline" className="border-amber-500 text-amber-400 bg-transparent hover:bg-amber-950/30" onClick={() => onEdit(request)}>
+                                    <Edit className="h-4 w-4 mr-1" /> Edit
+                                </Button>
+                            )}
+                            {onAssign && (
+                                <Button size="sm" variant="outline" className="border-blue-500 text-blue-400 bg-transparent hover:bg-blue-950/30" onClick={() => onAssign(request)}>
+                                    <UserPlus className="h-4 w-4 mr-1" /> {request.assignedEngineerName && request.assignedEngineerName !== "Unassigned" ? "Reassign" : "Assign"}
+                                </Button>
+                            )}
+                            {onClosure && (
+                                <Button size="sm" variant="outline" className="border-green-500 text-green-400 bg-transparent hover:bg-green-950/30" onClick={() => onClosure(request)}>
+                                    <FileText className="h-4 w-4 mr-1" /> Close Job
+                                </Button>
+                            )}
+                            {onEscalate && !request.escalatedToRma && (
+                                <Button size="sm" variant="outline" className="border-red-500 text-red-400 bg-transparent hover:bg-red-950/30" onClick={() => onEscalate(request)}>
+                                    <ArrowUpRight className="h-4 w-4 mr-1" /> Escalate
+                                </Button>
+                            )}
+                        </div>
+                    )}
                 </DialogHeader>
 
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

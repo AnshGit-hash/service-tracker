@@ -211,4 +211,4 @@ const getHandler = async (request: NextRequest, token: DecodedToken) => {
     }
 };
 
-export const GET = withAuth(getHandler, ['firmAdmin', 'employee']);
+export const GET = withAuth(getHandler, ['firmAdmin', 'employee'], 'tally-billing');

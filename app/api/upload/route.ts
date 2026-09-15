@@ -30,5 +30,6 @@ const postHandler = async (request: NextRequest, token: DecodedToken) => {
     }
 };
 
-// Protects the upload route for all authenticated user roles
-export const POST = withAuth(postHandler, ['masterAdmin', 'firmAdmin', 'employee', 'customer']);
+// Protects the upload route for all authenticated user roles. 'engineer' is needed
+// so field engineers can upload installation bills from their own dashboard.
+export const POST = withAuth(postHandler, ['masterAdmin', 'firmAdmin', 'employee', 'customer', 'engineer']);

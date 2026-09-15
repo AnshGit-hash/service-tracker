@@ -42,5 +42,5 @@ const getHandler = async (request: NextRequest, token: DecodedToken, { params }:
     }
 };
 
-export const PUT = withAuth(putHandler, ['firmAdmin', 'employee']);
-export const GET = withAuth(getHandler, ['firmAdmin', 'employee']);
+export const PUT = withAuth(putHandler, ['firmAdmin', 'employee'], 'service-requests');
+export const GET = withAuth(getHandler, ['firmAdmin', 'employee'], 'service-requests');

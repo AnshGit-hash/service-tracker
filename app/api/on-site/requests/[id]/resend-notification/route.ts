@@ -38,4 +38,4 @@ export const POST = withAuth(async (request, token, { params }) => {
                 : 500;
         return NextResponse.json({ error: message }, { status });
     }
-}, ["firmAdmin", "employee"]);
+}, ["firmAdmin", "employee"], 'on-site');

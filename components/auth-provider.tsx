@@ -23,6 +23,9 @@ interface User {
     email?: string | null;
     phone?: string | null;
   } | null;
+  // Per-employee module access set by firm admin. Undefined = full access
+  // (legacy accounts / firmAdmin / roles this doesn't apply to).
+  permissions?: string[];
 }
 
 // Define the structure for the login function's return value

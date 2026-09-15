@@ -19,9 +19,13 @@ type Role = 'masterAdmin' | 'firmAdmin' | 'employee' | 'customer' | "service-cen
  *
  * @param {AuthenticatedApiHandler} handler - The actual API route logic to execute if authentication succeeds.
  * @param {Role[]} allowedRoles - An array of roles that are permitted to access this endpoint.
+ * @param {string | string[]} [requiredPermission] - Module permission key(s) (any-of). Only
+ *   enforced for role 'employee' with an explicit `permissions` list on their token — firmAdmin
+ *   always has full access, and legacy employee tokens with no `permissions` array (predating
+ *   this field) are left unrestricted. Other roles (engineer, etc.) have their own gating.
  * @returns {Function} An API route handler function.
  */
-export function withAuth(handler: AuthenticatedApiHandler, allowedRoles: Role[]) {
+export function withAuth(handler: AuthenticatedApiHandler, allowedRoles: Role[], requiredPermission?: string | string[]) {
   return async (request: NextRequest, context: { params: any }) => {
     let tokenValue: string | undefined;
 
@@ -53,6 +57,16 @@ export function withAuth(handler: AuthenticatedApiHandler, allowedRoles: Role[])
     // 5. Check if the user's role is allowed
     if (!allowedRoles.includes(decodedToken.role)) {
         return NextResponse.json({ error: "Access denied. You do not have the required permissions." }, { status: 403 });
+    }
+
+    // 5b. Per-module permission check (employee accounts with an explicit permissions
+    // list only — see JSDoc above)
+    if (requiredPermission && decodedToken.role === 'employee' && decodedToken.permissions) {
+        const required = Array.isArray(requiredPermission) ? requiredPermission : [requiredPermission];
+        const hasAccess = required.some((key) => decodedToken.permissions!.includes(key));
+        if (!hasAccess) {
+            return NextResponse.json({ error: "Access denied. You do not have permission for this module." }, { status: 403 });
+        }
     }
 
     // 6. (Future) Subscription logic will go here

@@ -27,4 +27,4 @@ const getHandler = async (request: NextRequest, token: DecodedToken, { params }:
 };
 
 // Firm Admins and Employees can fetch these
-export const GET = withAuth(getHandler, ['firmAdmin', 'employee']);
+export const GET = withAuth(getHandler, ['firmAdmin', 'employee'], 'service-requests');

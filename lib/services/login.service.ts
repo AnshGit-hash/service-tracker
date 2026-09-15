@@ -80,6 +80,7 @@ async function createTokenAndUserPayload(user: any, db: any, options: LoginPaylo
         gracePeriodEndDate: gracePeriodEndDate, // Inject date
         masterOverride: Boolean(options.masterOverride),
         impersonatedBy: options.impersonatedBy || null,
+        permissions: Array.isArray(user.permissions) ? user.permissions : undefined,
     };
 
     const token = await new SignJWT(tokenPayload)
