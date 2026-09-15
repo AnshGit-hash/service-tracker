@@ -117,9 +117,11 @@ export function AssignEngineerModal({ request, onClose, onSubmit }: AssignEngine
                                     {engineers.length === 0 ? (
                                         <SelectItem value="none" disabled>No active engineers found</SelectItem>
                                     ) : (
-                                        engineers.map(eng => (
+                                        [...engineers].sort((a, b) => (a.activeJobCount || 0) - (b.activeJobCount || 0)).map(eng => (
                                             <SelectItem key={eng._id} value={eng._id}>
                                                 {eng.name} ({eng.phone}){eng.area ? ` - ${eng.area}` : ""}{eng.pincode ? ` ${eng.pincode}` : ""}
+                                                {" — "}
+                                                {eng.activeJobCount || 0} active job{eng.activeJobCount === 1 ? "" : "s"}
                                             </SelectItem>
                                         ))
                                     )}

@@ -7,11 +7,12 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { X, Plus, Trash2, Loader2, ChevronDown, ChevronUp } from "lucide-react";
+import { X, Plus, Trash2, Loader2, ChevronDown, ChevronUp, History } from "lucide-react";
 import { useToast } from "@/components/ui/use-toast"; // Ensure correct import path
 import { Combobox } from "@/components/ui/combobox";
 import { Separator } from "@/components/ui/separator";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { normalizeSerial } from "@/lib/utils";
 
 // --- ServiceStatus Type ---
 type ServiceStatus =
@@ -29,8 +30,87 @@ interface StatusUpdateDetailsModalProps {
     serialNumber: string;
     productId: string;
     newStatus: ServiceStatus;
+    statusUpdates?: any[];
     onClose: () => void;
     onSubmit: (details: Record<string, any>) => void;
+}
+
+interface OutboundChargeContext {
+    docketNumber: string;
+    courierName: string;
+    outboundCourierCharge: string;
+    serviceCenterSource?: 'registered' | 'manual';
+    serviceCenterId?: string;
+    serviceCenterName?: string;
+    serviceCenterPhone?: string;
+    serviceCenterAddress?: string;
+    updatedAt: string;
+}
+
+interface InboundChargeContext {
+    inboundDocketNumber: string;
+    courierName: string;
+    inboundCourierCharge: string;
+    serviceChargeOnReturn: string;
+    updatedAt: string;
+}
+
+/**
+ * An item can pick up more than one gone_for_service / back_from_service entry over
+ * its life (this app has no separate "revert" action — reverting an item's status is
+ * just picking an earlier status again from the dropdown, which appends a fresh entry
+ * the same way a forward move does). This finds the most recently recorded values for
+ * this item so the form can show them as visible, editable defaults instead of staff
+ * re-typing courier/service-center details that haven't changed.
+ */
+function getLatestOutboundContext(statusUpdates: any[] | undefined, serialNumber: string): OutboundChargeContext | null {
+    if (!Array.isArray(statusUpdates)) return null;
+    const target = normalizeSerial(serialNumber);
+    let best: any = null;
+    for (const update of statusUpdates) {
+        if (update?.status !== 'gone_for_service') continue;
+        const d = update.details || {};
+        if (d.reversed === true || d.voided === true) continue;
+        if (normalizeSerial(d.item) !== target) continue;
+        if (!best || new Date(update.updatedAt).getTime() > new Date(best.updatedAt).getTime()) {
+            best = { ...d, updatedAt: update.updatedAt };
+        }
+    }
+    if (!best) return null;
+    return {
+        docketNumber: best.docketNumber || '',
+        courierName: best.courierName || '',
+        outboundCourierCharge: best.outboundCourierCharge ? String(best.outboundCourierCharge) : '',
+        serviceCenterSource: best.serviceCenterSource,
+        serviceCenterId: best.serviceCenterId,
+        serviceCenterName: best.serviceCenterName,
+        serviceCenterPhone: best.serviceCenterPhone,
+        serviceCenterAddress: best.serviceCenterAddress,
+        updatedAt: best.updatedAt,
+    };
+}
+
+function getLatestInboundContext(statusUpdates: any[] | undefined, serialNumber: string): InboundChargeContext | null {
+    if (!Array.isArray(statusUpdates)) return null;
+    const target = normalizeSerial(serialNumber);
+    let best: any = null;
+    for (const update of statusUpdates) {
+        if (update?.status !== 'back_from_service') continue;
+        const d = update.details || {};
+        if (d.reversed === true || d.voided === true) continue;
+        if (normalizeSerial(d.item) !== target) continue;
+        if (!best || new Date(update.updatedAt).getTime() > new Date(best.updatedAt).getTime()) {
+            best = { ...d, updatedAt: update.updatedAt };
+        }
+    }
+    if (!best) return null;
+    return {
+        inboundDocketNumber: best.inboundDocketNumber || best.docketNumber || '',
+        courierName: best.courierName || '',
+        inboundCourierCharge: best.inboundCourierCharge ? String(best.inboundCourierCharge) : '',
+        serviceChargeOnReturn: best.serviceChargeOnReturn ? String(best.serviceChargeOnReturn) : '',
+        updatedAt: best.updatedAt,
+    };
 }
 
 interface StockOption {
@@ -66,7 +146,7 @@ const PAYMENT_MODES = [
     { value: "other", label: "Other" },
 ];
 
-export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, productId, newStatus, onClose, onSubmit }: StatusUpdateDetailsModalProps) {
+export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, productId, newStatus, statusUpdates, onClose, onSubmit }: StatusUpdateDetailsModalProps) {
     const { toast } = useToast();
     const [details, setDetails] = useState<Record<string, any>>({});
     const [loading, setLoading] = useState(false);
@@ -103,12 +183,41 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
     const [showOutboundCourier, setShowOutboundCourier] = useState(false);
     const [showReturnCharges, setShowReturnCharges] = useState(false);
     const [showPaymentCollection, setShowPaymentCollection] = useState(false);
+    const [outboundContext, setOutboundContext] = useState<OutboundChargeContext | null>(null);
+    const [inboundContext, setInboundContext] = useState<InboundChargeContext | null>(null);
 
     useEffect(() => {
         const setupForm = async () => {
             setInitialLoading(true);
             let initialFields: string[] = [];
             let fetchedSuggestions = false;
+
+            // Whatever was last recorded for this item — shown as visible, editable
+            // defaults on the relevant status, and as read-only context everywhere else
+            // (e.g. at close time) so staff can see the full charge picture without
+            // hunting through history.
+            const outCtx = getLatestOutboundContext(statusUpdates, serialNumber);
+            const inCtx = getLatestInboundContext(statusUpdates, serialNumber);
+            setOutboundContext(outCtx);
+            setInboundContext(inCtx);
+
+            if (newStatus === 'gone_for_service' && outCtx) {
+                setDocketNumber(outCtx.docketNumber);
+                setCourierName(outCtx.courierName);
+                setOutboundCourierCharge(outCtx.outboundCourierCharge);
+                if (outCtx.docketNumber || outCtx.courierName || outCtx.outboundCourierCharge) {
+                    setShowOutboundCourier(true);
+                }
+            }
+            if (newStatus === 'back_from_service' && inCtx) {
+                setInboundDocketNumber(inCtx.inboundDocketNumber);
+                setReturnCourierName(inCtx.courierName);
+                setInboundCourierCharge(inCtx.inboundCourierCharge);
+                setServiceChargeOnReturn(inCtx.serviceChargeOnReturn);
+                if (inCtx.inboundDocketNumber || inCtx.courierName || inCtx.inboundCourierCharge || inCtx.serviceChargeOnReturn) {
+                    setShowReturnCharges(true);
+                }
+            }
 
             const isReplacementStatus = newStatus === 'same_day_replacement' || newStatus === 'closed';
             if (isReplacementStatus) {
@@ -143,7 +252,19 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
                     if (res.ok) {
                         const contacts: ServiceCenterContact[] = await res.json();
                         setServiceCenters(contacts);
-                        setServiceCenterMode(contacts.length > 0 ? 'registered' : 'manual');
+                        if (newStatus === 'gone_for_service' && outCtx?.serviceCenterId && contacts.some(c => c._id === outCtx.serviceCenterId)) {
+                            setServiceCenterMode('registered');
+                            setSelectedServiceCenterId(outCtx.serviceCenterId);
+                        } else if (newStatus === 'gone_for_service' && outCtx?.serviceCenterName) {
+                            setServiceCenterMode('manual');
+                            setManualServiceCenter({
+                                name: outCtx.serviceCenterName,
+                                phone: outCtx.serviceCenterPhone || '',
+                                address: outCtx.serviceCenterAddress || '',
+                            });
+                        } else {
+                            setServiceCenterMode(contacts.length > 0 ? 'registered' : 'manual');
+                        }
                     }
                 } catch (error) {
                     console.error("Failed to load service centers", error);
@@ -428,6 +549,36 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
         );
     };
 
+    const renderChargeRollup = () => {
+        if (!outboundContext && !inboundContext) return null;
+        const outboundAmt = Number(outboundContext?.outboundCourierCharge || 0);
+        const inboundAmt = Number(inboundContext?.inboundCourierCharge || 0);
+        const repairAmt = Number(inboundContext?.serviceChargeOnReturn || 0);
+        const total = outboundAmt + inboundAmt + repairAmt;
+        return (
+            <div className="rounded-md border border-gray-700 bg-gray-900/40 p-3 text-xs text-gray-300 space-y-1.5">
+                <p className="flex items-center gap-1.5 text-gray-400 font-semibold uppercase tracking-wide text-[11px]">
+                    <History className="h-3.5 w-3.5" /> Already Recorded For This Item
+                </p>
+                {outboundContext && (
+                    <p>
+                        Dispatch: {outboundContext.courierName || outboundContext.serviceCenterName || 'N/A'}
+                        {outboundContext.docketNumber ? ` (docket ${outboundContext.docketNumber})` : ""} — Rs. {outboundAmt.toFixed(2)}
+                    </p>
+                )}
+                {inboundContext && (
+                    <p>
+                        Return: {inboundContext.courierName || 'N/A'}
+                        {inboundContext.inboundDocketNumber ? ` (docket ${inboundContext.inboundDocketNumber})` : ""} — courier Rs. {inboundAmt.toFixed(2)}, repair Rs. {repairAmt.toFixed(2)}
+                    </p>
+                )}
+                <p className="text-gray-200 font-semibold pt-1 border-t border-gray-700">
+                    Collectible so far (before this update): Rs. {total.toFixed(2)}
+                </p>
+            </div>
+        );
+    };
+
     const renderServiceCenterPicker = () => {
         const serviceCenterOptions = serviceCenters.map(sc => ({
             value: sc._id,
@@ -515,6 +666,7 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
             case 'in_house_repair':
                 return (
                     <div className="space-y-4">
+                        {renderChargeRollup()}
                         {renderServiceCenterPicker()}
                         {newStatus === 'gone_for_service' && (
                             <div className="space-y-3">
@@ -535,6 +687,11 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
                                 {showOutboundCourier && (
                                     <div className="space-y-3 rounded-md border border-gray-700 bg-gray-900/40 p-3">
                                         <Label className="text-white font-semibold">Outbound Courier / Docket</Label>
+                                        {outboundContext && (
+                                            <p className="text-xs text-blue-300">
+                                                Carried forward from the last update for this item — edit any field to record something new.
+                                            </p>
+                                        )}
                                         <div className="space-y-2">
                                             <Label className="text-white">Docket / Tracking No.</Label>
                                             <Input value={docketNumber} onChange={(e) => setDocketNumber(e.target.value)} placeholder="e.g. DTDC123456" className="bg-gray-700 border-gray-600 text-white" />
@@ -562,6 +719,7 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
             case 'back_from_service':
                 return (
                     <div className="space-y-4">
+                        {renderChargeRollup()}
                         <div className="space-y-3">
                             <Button
                                 type="button"
@@ -580,6 +738,11 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
                             {showReturnCharges && (
                                 <div className="space-y-3 rounded-md border border-amber-700/50 bg-amber-950/20 p-3">
                                     <Label className="text-amber-200 font-semibold">Return Courier & Amount to Collect</Label>
+                                    {inboundContext && (
+                                        <p className="text-xs text-blue-300">
+                                            Carried forward from the last update for this item — edit any field to record something new.
+                                        </p>
+                                    )}
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                                         <div className="space-y-2">
                                             <Label className="text-white">Return Docket No.</Label>
@@ -617,6 +780,7 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
             case 'closed':
                 return (
                     <div className="space-y-4">
+                        {renderChargeRollup()}
                         <div>
                             <Label className="text-white mb-2 block">Resolution Type *</Label>
                             <div className="flex gap-2">
@@ -713,6 +877,7 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
             case 'same_day_replacement':
                 return (
                     <div className="space-y-4">
+                        {renderChargeRollup()}
                         {renderReplacementUI()}
                     </div>
                 );

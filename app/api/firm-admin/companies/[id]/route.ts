@@ -22,4 +22,4 @@ const putHandler = async (request: NextRequest, token: DecodedToken, { params }:
     }
 };
 
-export const PUT = withAuth(putHandler, ['firmAdmin', 'employee']);
+export const PUT = withAuth(putHandler, ['firmAdmin', 'employee'], 'companies');

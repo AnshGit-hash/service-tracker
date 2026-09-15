@@ -43,7 +43,7 @@ export function allocateEvenly(total: number, count: number): number[] {
 }
 
 /** Prefer the latest non-reversed status-update entry per serial for a given status. */
-function latestDetailsByStatus(
+export function latestDetailsByStatus(
   statusUpdates: any[] | undefined,
   status: string
 ): Record<string, any>[] {
@@ -62,16 +62,34 @@ function latestDetailsByStatus(
   return Array.from(byItem.values());
 }
 
-/** All non-reversed updates that carried an outbound courier amount. */
-function allOutboundChargeDetails(statusUpdates: any[] | undefined): Record<string, any>[] {
+/**
+ * Outbound (dispatch) courier charge, latest entry per item — never summed across
+ * entries. An item can pick up more than one `gone_for_service` entry over its life
+ * (staff re-recording the same status — e.g. correcting a mistake, or the app's only
+ * form of "revert" for an item's status, which is just picking the earlier status
+ * again), and each one carries forward the last-known charge as an editable default.
+ * If that were summed instead of taking the latest, every re-record would inflate the
+ * customer's bill. A terminal/replaced item's dispatch charge is instead recorded via
+ * an `informationUpdated` entry (see transportChallan.service.ts) since it never
+ * passes through `gone_for_service` — that's included here too, same latest-wins rule.
+ */
+function latestOutboundChargeDetails(statusUpdates: any[] | undefined): Record<string, any>[] {
   if (!Array.isArray(statusUpdates)) return [];
-  return statusUpdates
-    .filter((update) => {
-      const details = update?.details || {};
-      if (details.reversed === true || details.voided === true) return false;
-      return toNumber(details.outboundCourierCharge) > 0;
-    })
-    .map((update) => update.details || {});
+  const byItem = new Map<string, any>();
+  const sorted = [...statusUpdates].sort(
+    (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+  );
+  for (const update of sorted) {
+    const details = update?.details || {};
+    if (details.reversed === true || details.voided === true) continue;
+    const isOutboundBearing =
+      update?.status === "gone_for_service" ||
+      (update?.status === "informationUpdated" && toNumber(details.outboundCourierCharge) > 0);
+    if (!isOutboundBearing) continue;
+    const itemKey = String(details.item || update._id || Math.random());
+    if (!byItem.has(itemKey)) byItem.set(itemKey, details);
+  }
+  return Array.from(byItem.values());
 }
 
 export interface CollectibleBreakdown {
@@ -107,8 +125,7 @@ export function getCollectibleBreakdown(serviceRequest: any): CollectibleBreakdo
     ? serviceRequest.payments
     : [];
 
-  const goneDetails = latestDetailsByStatus(statusUpdates, "gone_for_service");
-  const outboundChargeDetails = allOutboundChargeDetails(statusUpdates);
+  const outboundDetails = latestOutboundChargeDetails(statusUpdates);
   const backDetails = latestDetailsByStatus(statusUpdates, "back_from_service");
   const closedDetails = [
     ...latestDetailsByStatus(statusUpdates, "closed"),
@@ -119,19 +136,16 @@ export function getCollectibleBreakdown(serviceRequest: any): CollectibleBreakdo
   let courierCharge = 0;
   let otherCharges = 0;
 
-  // Prefer gone_for_service rows for docket display; fall back to any outbound charge rows.
-  const docketOutboundSource =
-    goneDetails.length > 0 ? goneDetails : outboundChargeDetails;
-
-  const docketOutbound = docketOutboundSource.map((d) => ({
+  const docketOutbound = outboundDetails.map((d) => ({
     serial: d.item,
     docketNumber: d.docketNumber || d.trackingNumber || "",
     courierName: d.courierName || d.personName || "",
     outboundCourierCharge: toNumber(d.outboundCourierCharge),
   }));
 
-  // Outbound courier is collectible from the customer.
-  for (const d of outboundChargeDetails) {
+  // Outbound courier is collectible from the customer — one charge per item
+  // (the latest recorded amount), never summed across re-recorded entries.
+  for (const d of outboundDetails) {
     courierCharge += toNumber(d.outboundCourierCharge);
   }
 

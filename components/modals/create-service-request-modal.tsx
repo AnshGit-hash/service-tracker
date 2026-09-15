@@ -362,6 +362,8 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
                     key={product.clientId}
                     product={product}
                     allCompanies={allCompanies} // <-- PASSED NEW PROP
+                    warrantyMonths={allProducts.find(p => p.id === product.productId)?.warranty}
+                    contactId={selectedContact?._id}
                     onUpdate={handleUpdateProductInList}
                     onRemove={handleRemoveProduct}
                   />
@@ -369,6 +371,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
                 <ProductForm
                   allProducts={allProducts}
                   allCompanies={allCompanies}
+                  contactId={selectedContact?._id}
                   onProductAdd={handleAddProductToList}
                   onDataRefresh={fetchData}
                 />

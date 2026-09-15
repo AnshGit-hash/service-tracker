@@ -30,4 +30,4 @@ export const POST = withAuth(async (request, token, { params }) => {
     } catch (error: any) {
         return NextResponse.json({ error: error.message }, { status: 500 });
     }
-}, ['engineer', 'firmAdmin', 'employee']);
+}, ['engineer', 'firmAdmin', 'employee'], 'on-site');

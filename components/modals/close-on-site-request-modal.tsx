@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -16,12 +16,27 @@ interface CloseOnSiteRequestModalProps {
     allowOtpBypass?: boolean;
 }
 
+// Mirrors the server-side constants in lib/services/onSiteRequest.service.ts —
+// purely to show staff an honest countdown/attempts-remaining; the server is the
+// actual source of truth and enforces these independently.
+const OTP_EXPIRY_MINUTES = 15;
+const OTP_RESEND_COOLDOWN_SECONDS = 60;
+const OTP_MAX_ATTEMPTS = 5;
+
+function formatCountdown(totalSeconds: number): string {
+    const m = Math.floor(totalSeconds / 60);
+    const s = totalSeconds % 60;
+    return `${m}:${String(s).padStart(2, "0")}`;
+}
+
 export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBypass = false }: CloseOnSiteRequestModalProps) {
     const { toast } = useToast();
     const [sendingOtp, setSendingOtp] = useState(false);
     const [closing, setClosing] = useState(false);
-    const [isEscalating, setIsEscalating] = useState(false);
     const [otpSent, setOtpSent] = useState(false);
+    const [otpGeneratedAt, setOtpGeneratedAt] = useState<number | null>(null);
+    const [attemptsUsed, setAttemptsUsed] = useState(0);
+    const [now, setNow] = useState(() => Date.now());
 
     const [formData, setFormData] = useState({
         faultyParts: "",
@@ -31,11 +46,21 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBy
         resolutionSummary: "",
         followUpRequired: false,
         followUpNotes: "",
-        escalationReason: "",
-        escalationNotes: "",
     });
 
-    const busy = sendingOtp || closing || isEscalating;
+    const busy = sendingOtp || closing;
+
+    useEffect(() => {
+        if (!otpSent) return;
+        const interval = setInterval(() => setNow(Date.now()), 1000);
+        return () => clearInterval(interval);
+    }, [otpSent]);
+
+    const secondsSinceGenerated = otpGeneratedAt ? Math.floor((now - otpGeneratedAt) / 1000) : 0;
+    const secondsUntilExpiry = Math.max(0, OTP_EXPIRY_MINUTES * 60 - secondsSinceGenerated);
+    const secondsUntilResend = Math.max(0, OTP_RESEND_COOLDOWN_SECONDS - secondsSinceGenerated);
+    const otpExpired = otpSent && secondsUntilExpiry <= 0;
+    const attemptsRemaining = Math.max(0, OTP_MAX_ATTEMPTS - attemptsUsed);
 
     const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
         const target = e.target as HTMLInputElement;
@@ -50,6 +75,9 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBy
             const data = await res.json().catch(() => ({}));
             if (res.ok) {
                 setOtpSent(true);
+                setOtpGeneratedAt(Date.now());
+                setAttemptsUsed(0);
+                setFormData(prev => ({ ...prev, otp: "" }));
                 toast({ title: "OTP Sent", description: "OTP has been sent to the customer's WhatsApp." });
             } else {
                 toast({ title: "Error", description: data.error || "Failed to send OTP", variant: "destructive" });
@@ -98,49 +126,20 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBy
                 }
                 onSubmit();
             } else {
+                if (!bypassOtp && /invalid otp/i.test(data.error || "")) {
+                    setAttemptsUsed(prev => prev + 1);
+                }
+                if (!bypassOtp && /attempt limit reached|expired/i.test(data.error || "")) {
+                    setOtpSent(false);
+                    setOtpGeneratedAt(null);
+                    setAttemptsUsed(0);
+                }
                 toast({ title: "Closure Failed", description: data.error || "Failed to close job.", variant: "destructive" });
             }
         } catch (error) {
             toast({ title: "Error", description: "Network error", variant: "destructive" });
         } finally {
             setClosing(false);
-        }
-    };
-
-    const handleEscalate = async () => {
-        if (!formData.escalationReason.trim()) {
-            toast({ title: "Validation Error", description: "Please provide an escalation reason.", variant: "destructive" });
-            return;
-        }
-
-        setIsEscalating(true);
-        try {
-            const res = await fetch(`/api/on-site/requests/${request._id}/escalate`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    reason: formData.escalationReason,
-                    notes: formData.escalationNotes,
-                })
-            });
-
-            const data = await res.json().catch(() => ({}));
-
-            if (res.ok) {
-                toast({
-                    title: "Escalated to RMA",
-                    description: data.notificationSent
-                        ? `Escalation created with code ${data.escalationCode}. Customer notified.`
-                        : `Escalation created with code ${data.escalationCode}.${data.notificationReason ? ` ${data.notificationReason}` : " WhatsApp was not sent."}`,
-                });
-                onSubmit();
-            } else {
-                toast({ title: "Escalation Failed", description: data.error || "Failed to escalate request.", variant: "destructive" });
-            }
-        } catch (error) {
-            toast({ title: "Error", description: "Network error", variant: "destructive" });
-        } finally {
-            setIsEscalating(false);
         }
     };
 
@@ -203,17 +202,25 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBy
                             </Button>
                         ) : (
                             <div className="space-y-3">
+                                <div className="flex items-center justify-between text-xs">
+                                    <span className={otpExpired ? "text-red-400" : "text-gray-400"}>
+                                        {otpExpired ? "OTP expired — resend to get a new one." : `Expires in ${formatCountdown(secondsUntilExpiry)}`}
+                                    </span>
+                                    <span className={attemptsRemaining <= 2 ? "text-amber-400" : "text-gray-400"}>
+                                        {attemptsRemaining} attempt{attemptsRemaining === 1 ? "" : "s"} left
+                                    </span>
+                                </div>
                                 <div className="grid gap-2">
                                     <Label htmlFor="otp" className="text-green-400">Enter 6-Digit OTP from Customer</Label>
-                                    <Input id="otp" name="otp" type="text" maxLength={6} value={formData.otp} onChange={handleChange} className="bg-gray-800 border-green-800 text-white text-center tracking-[0.5em] font-mono text-lg" placeholder="------" />
+                                    <Input id="otp" name="otp" type="text" maxLength={6} value={formData.otp} onChange={handleChange} disabled={otpExpired} className="bg-gray-800 border-green-800 text-white text-center tracking-[0.5em] font-mono text-lg" placeholder="------" />
                                 </div>
-                                <Button onClick={() => handleCloseJob(false)} disabled={busy} className="w-full bg-green-600 hover:bg-green-700">
+                                <Button onClick={() => handleCloseJob(false)} disabled={busy || otpExpired} className="w-full bg-green-600 hover:bg-green-700">
                                     {closing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                                     <CheckCircle className="mr-2 h-4 w-4" /> Verify & Close Job
                                 </Button>
-                                <Button onClick={handleSendOtp} disabled={busy} variant="outline" className="w-full border-gray-700 bg-transparent text-white hover:bg-gray-800">
+                                <Button onClick={handleSendOtp} disabled={busy || secondsUntilResend > 0} variant="outline" className="w-full border-gray-700 bg-transparent text-white hover:bg-gray-800">
                                     {sendingOtp && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                                    Resend OTP
+                                    {secondsUntilResend > 0 ? `Resend OTP (${secondsUntilResend}s)` : "Resend OTP"}
                                 </Button>
                             </div>
                         )}
@@ -228,30 +235,6 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBy
                                 Close Directly Without OTP
                             </Button>
                         )}
-                    </div>
-
-                    <div className="pt-4 border-t border-gray-800 space-y-3">
-                        <div className="text-sm font-medium text-orange-400">Or Escalate To RMA</div>
-                        <Textarea
-                            id="escalationReason"
-                            name="escalationReason"
-                            value={formData.escalationReason}
-                            onChange={handleChange}
-                            className="bg-gray-800 border-gray-700 text-white h-16"
-                            placeholder="Reason this issue must be escalated to workshop/RMA..."
-                        />
-                        <Textarea
-                            id="escalationNotes"
-                            name="escalationNotes"
-                            value={formData.escalationNotes}
-                            onChange={handleChange}
-                            className="bg-gray-800 border-gray-700 text-white h-16"
-                            placeholder="Optional escalation notes..."
-                        />
-                        <Button onClick={handleEscalate} disabled={busy} variant="outline" className="w-full border-orange-700 text-orange-400 bg-transparent hover:bg-orange-900/20">
-                            {isEscalating && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                            Escalate To RMA
-                        </Button>
                     </div>
                 </div>
 

@@ -26,4 +26,4 @@ const putHandler = async (
     }
 };
 
-export const PUT = withAuth(putHandler, ['firmAdmin', 'employee']);
+export const PUT = withAuth(putHandler, ['firmAdmin', 'employee'], 'service-requests');

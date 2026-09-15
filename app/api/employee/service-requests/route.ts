@@ -40,5 +40,5 @@ const postHandler = async (request: NextRequest, token: DecodedToken) => {
         return NextResponse.json({ error: "Failed to create service request.", details: errorMessage }, { status: 500 });
     }
 };
-export const GET = withAuth(getHandler, ['firmAdmin', 'employee']);
-export const POST = withAuth(postHandler, ['firmAdmin', 'employee']);
+export const GET = withAuth(getHandler, ['firmAdmin', 'employee'], 'service-requests');
+export const POST = withAuth(postHandler, ['firmAdmin', 'employee'], 'service-requests');
