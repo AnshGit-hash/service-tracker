@@ -513,6 +513,7 @@ export async function updateServiceRequestItemStatus(
                                 name: "service_request_item_update",
                                 language: "en",
                                 components: [
+                                    { type: "header", parameters: [ { type: "text", text: firmDetails.name } ] },
                                     {
                                         type: "body",
                                         parameters: [
@@ -721,6 +722,7 @@ export async function batchUpdateServiceRequestItemStatus(
                             name: "service_request_item_update",
                             language: "en",
                             components: [
+                                { type: "header", parameters: [ { type: "text", text: firmDetails.name } ] },
                                 {
                                     type: "body",
                                     parameters: [
@@ -1665,6 +1667,7 @@ export async function resendWhatsAppNotification(
                             name: "service_request_item_update",
                             language: "en",
                             components: [
+                                { type: "header", parameters: [ { type: "text", text: firmDetails.name } ] },
                                 {
                                     type: "body",
                                     parameters: [
@@ -1698,6 +1701,7 @@ export async function resendWhatsAppNotification(
                             name: "service_request_item_update",
                             language: "en",
                             components: [
+                                { type: "header", parameters: [ { type: "text", text: firmDetails.name } ] },
                                 {
                                     type: "body",
                                     parameters: [

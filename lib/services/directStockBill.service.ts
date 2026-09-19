@@ -222,7 +222,7 @@ export async function createDirectStockBill(
     createdBill.invoiceUrl = invoiceUrl;
 
     if (firm.enableWhatsApp) {
-        const sent = await notifyDirectStockBill(customerPhone, customerName, billNumber, invoiceUrl);
+        const sent = await notifyDirectStockBill(customerPhone, customerName, billNumber, invoiceUrl, firm.name);
         if (sent) {
             const sentAt = new Date();
             await billsCollection.updateOne(
