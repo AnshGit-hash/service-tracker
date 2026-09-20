@@ -68,19 +68,19 @@ async function createFirmNotification(firmId: ObjectId, message: string, created
     });
 }
 
-async function getFirmWhatsAppState(firmId: ObjectId | string): Promise<{ enabled: boolean; reason?: string }> {
+async function getFirmWhatsAppState(firmId: ObjectId | string): Promise<{ enabled: boolean; reason?: string; firmName?: string }> {
     const { db } = await connectToDatabase();
     const firm = await db.collection("firms").findOne(
         { _id: typeof firmId === "string" ? new ObjectId(firmId) : firmId },
-        { projection: { enableWhatsApp: 1 } }
+        { projection: { enableWhatsApp: 1, name: 1 } }
     );
     if (!firm) {
         return { enabled: false, reason: "Firm details not found." };
     }
     if (!firm.enableWhatsApp) {
-        return { enabled: false, reason: "WhatsApp messages are disabled for this firm." };
+        return { enabled: false, reason: "WhatsApp messages are disabled for this firm.", firmName: firm.name };
     }
-    return { enabled: true };
+    return { enabled: true, firmName: firm.name };
 }
 
 function normalizePhoneDigits(phone?: string | null): string {
@@ -294,7 +294,8 @@ export async function createOnSiteRequest(actor: OnSiteActor, body: any) {
             notificationSent = await notifyOnSiteCreation(
                 customerPhone,
                 body.customerDetails.name,
-                ticketId
+                ticketId,
+                whatsapp.firmName || ""
             );
             if (!notificationSent) {
                 notificationReason = "WhatsApp API failed to send the creation notification.";
@@ -474,7 +475,8 @@ export async function assignEngineerToOnSiteRequest(
                 request.customerDetails.name,
                 engineer.name,
                 engineer.phone,
-                request.ticketId
+                request.ticketId,
+                whatsapp.firmName || ""
             );
         } catch (error) {
             console.error(`Customer assignment notification failed for ${request.ticketId}:`, error);
@@ -487,7 +489,8 @@ export async function assignEngineerToOnSiteRequest(
                 request.customerDetails.name,
                 request.ticketId,
                 request.customerDetails.address,
-                expectedVisitDate ? expectedVisitDate.toISOString() : null
+                expectedVisitDate ? expectedVisitDate.toISOString() : null,
+                whatsapp.firmName || ""
             );
         } catch (error) {
             console.error(`Engineer assignment notification failed for ${request.ticketId}:`, error);
@@ -909,7 +912,8 @@ export async function resendOnSiteWhatsAppNotification(
         notificationSent = await notifyOnSiteCreation(
             request.customerDetails.phone,
             request.customerDetails.name,
-            request.ticketId
+            request.ticketId,
+            whatsapp.firmName || ""
         );
     } else if (resolvedEvent === "assigned") {
         if (!request.assignedEngineerId && !request.assignmentDetails?.engineerName) {
@@ -923,7 +927,8 @@ export async function resendOnSiteWhatsAppNotification(
             request.customerDetails.name,
             engineerName,
             engineerPhone,
-            request.ticketId
+            request.ticketId,
+            whatsapp.firmName || ""
         );
 
         if (engineerPhone) {
@@ -935,7 +940,8 @@ export async function resendOnSiteWhatsAppNotification(
                 request.customerDetails.address,
                 request.assignmentDetails?.expectedVisitAt
                     ? new Date(request.assignmentDetails.expectedVisitAt).toISOString()
-                    : null
+                    : null,
+                whatsapp.firmName || ""
             );
         }
     } else if (resolvedEvent === "closed") {

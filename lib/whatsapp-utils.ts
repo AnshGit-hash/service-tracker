@@ -1,13 +1,19 @@
+const WHATSAPP_GRAPH_API_VERSION = process.env.WHATSAPP_API_VERSION || "v23.0";
+
+// Callers still build the ChatMitra-shaped payload ({ recipient_mobile_number, messages: [{ kind, template|payload }] })
+// so none of the ~10 call sites across the codebase needed to change — this function alone translates
+// that shape into a WhatsApp Cloud API request.
 export async function sendWhatsAppMessage(payload: any): Promise<boolean> {
     try {
-        const authToken = process.env.CHATMITRA_AUTH_TOKEN;
-        if (!authToken) {
-            console.error("CHATMITRA_AUTH_TOKEN is not set in environment variables. Cannot send WhatsApp message.");
+        const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
+        const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+        if (!accessToken || !phoneNumberId) {
+            console.error("WHATSAPP_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID is not set in environment variables. Cannot send WhatsApp message.");
             return false;
         }
 
         const rawPhone = String(payload.phoneNumber || payload.recipient_mobile_number || '').trim();
-        
+
         let cleanPhone = rawPhone.replace(/\D/g, '');
 
         if (cleanPhone.startsWith('0')) {
@@ -18,36 +24,59 @@ export async function sendWhatsAppMessage(payload: any): Promise<boolean> {
             cleanPhone = '91' + cleanPhone;
         }
 
-        const apiBody = {
-            ...payload,
-            recipient_mobile_number: cleanPhone
-        };
+        const message = payload.messages?.[0];
+        if (!message) {
+            console.error("sendWhatsAppMessage called without a message payload.");
+            return false;
+        }
 
-        delete apiBody.phoneNumber;
+        let apiBody: Record<string, unknown>;
 
-        const response = await fetch("https://backend.chatmitra.com/developer/api/send_message", {
+        if (message.kind === "template") {
+            apiBody = {
+                messaging_product: "whatsapp",
+                to: cleanPhone,
+                type: "template",
+                template: {
+                    name: message.template.name,
+                    language: { code: message.template.language },
+                    ...(message.template.components?.length ? { components: message.template.components } : {}),
+                },
+            };
+        } else if (message.kind === "raw") {
+            // Free-form text — the Cloud API only accepts these inside an active
+            // 24-hour customer service session, unlike ChatMitra which allowed
+            // sending them unconditionally. Business-initiated sends outside that
+            // window need to be converted to an approved template instead.
+            apiBody = {
+                messaging_product: "whatsapp",
+                to: cleanPhone,
+                ...message.payload,
+            };
+        } else {
+            console.error(`Unsupported WhatsApp message kind: ${message.kind}`);
+            return false;
+        }
+
+        const response = await fetch(`https://graph.facebook.com/${WHATSAPP_GRAPH_API_VERSION}/${phoneNumberId}/messages`, {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
-                "Authorization": `Bearer ${authToken}`
+                "Authorization": `Bearer ${accessToken}`
             },
             body: JSON.stringify(apiBody)
         });
 
-        if (!response.ok) {
-            const errorBody = await response.text();
-            console.error(`Failed to send WhatsApp message. Status: ${response.status}. Body: ${errorBody}`);
-            return false;
-        } else {
-            const responseData = await response.json();
-            
-            let messageType = "Text/Raw";
-            if (payload.templateName) messageType = payload.templateName;
-            else if (payload.messages && payload.messages[0]?.template) messageType = payload.messages[0].template.name;
+        const responseData = await response.json();
 
-            console.log(`WhatsApp message sent successfully. Type: ${messageType}, JobID: ${responseData.jobId}`);
-            return true;
+        if (!response.ok) {
+            console.error(`Failed to send WhatsApp message. Status: ${response.status}. Body: ${JSON.stringify(responseData)}`);
+            return false;
         }
+
+        const messageType = message.kind === "template" ? message.template.name : "Text/Raw";
+        console.log(`WhatsApp message sent successfully. Type: ${messageType}, wamid: ${responseData.messages?.[0]?.id}`);
+        return true;
 
     } catch (error) {
         console.error("An exception occurred while trying to send a WhatsApp message:", error);
@@ -55,7 +84,7 @@ export async function sendWhatsAppMessage(payload: any): Promise<boolean> {
     }
 }
 
-export async function notifyOnSiteCreation(phone: string, customerName: string, ticketId: string): Promise<boolean> {
+export async function notifyOnSiteCreation(phone: string, customerName: string, ticketId: string, firmName: string): Promise<boolean> {
     return await sendWhatsAppMessage({
         recipient_mobile_number: phone,
         messages: [{
@@ -64,6 +93,7 @@ export async function notifyOnSiteCreation(phone: string, customerName: string, 
                 name: "onsite_request_created",
                 language: "en",
                 components: [
+                    { type: "header", parameters: [ { type: "text", text: firmName } ] },
                     { type: "body", parameters: [ { type: "text", text: customerName }, { type: "text", text: ticketId } ] }
                 ]
             }
@@ -71,7 +101,7 @@ export async function notifyOnSiteCreation(phone: string, customerName: string, 
     });
 }
 
-export async function notifyEngineerAssigned(phone: string, customerName: string, engineerName: string, engineerPhone: string, ticketId: string): Promise<boolean> {
+export async function notifyEngineerAssigned(phone: string, customerName: string, engineerName: string, engineerPhone: string, ticketId: string, firmName: string): Promise<boolean> {
     return await sendWhatsAppMessage({
         recipient_mobile_number: phone,
         messages: [{
@@ -80,11 +110,12 @@ export async function notifyEngineerAssigned(phone: string, customerName: string
                 name: "onsite_engineer_assigned",
                 language: "en",
                 components: [
-                    { type: "body", parameters: [ 
-                        { type: "text", text: customerName }, 
+                    { type: "header", parameters: [ { type: "text", text: firmName } ] },
+                    { type: "body", parameters: [
+                        { type: "text", text: customerName },
                         { type: "text", text: engineerName },
                         { type: "text", text: engineerPhone },
-                        { type: "text", text: ticketId } 
+                        { type: "text", text: ticketId }
                     ] }
                 ]
             }
@@ -127,7 +158,8 @@ export async function notifyEngineerAssignmentDetails(
     customerName: string,
     ticketId: string,
     address: string,
-    expectedVisitAt?: string | null
+    expectedVisitAt: string | null | undefined,
+    firmName: string
 ): Promise<boolean> {
     const expectedVisitText = expectedVisitAt
         ? new Date(expectedVisitAt).toLocaleString()
@@ -142,6 +174,7 @@ export async function notifyEngineerAssignmentDetails(
                 name: templateName,
                 language: "en",
                 components: [
+                    { type: "header", parameters: [ { type: "text", text: firmName } ] },
                     {
                         type: "body",
                         parameters: [
@@ -212,8 +245,8 @@ export async function notifyOnSiteEscalatedToRma(phone: string, customerName: st
     });
 }
 
-export async function notifyDirectStockBill(phone: string, customerName: string, billNumber: string, invoiceUrl: string): Promise<boolean> {
-    const templateName = process.env.CHATMITRA_DIRECT_STOCK_BILL_TEMPLATE || "direct_stock_bill_20260603002503";
+export async function notifyDirectStockBill(phone: string, customerName: string, billNumber: string, invoiceUrl: string, firmName: string): Promise<boolean> {
+    const templateName = process.env.CHATMITRA_DIRECT_STOCK_BILL_TEMPLATE || "direct_stock_bill";
 
     return await sendWhatsAppMessage({
         recipient_mobile_number: phone,
@@ -221,7 +254,7 @@ export async function notifyDirectStockBill(phone: string, customerName: string,
             kind: "template",
             template: {
                 name: templateName,
-                language: "en_US",
+                language: "en",
                 components: [
                     {
                         type: "header",
@@ -239,6 +272,7 @@ export async function notifyDirectStockBill(phone: string, customerName: string,
                         type: "body",
                         parameters: [
                             { type: "text", text: customerName },
+                            { type: "text", text: firmName },
                             { type: "text", text: billNumber }
                         ]
                     }

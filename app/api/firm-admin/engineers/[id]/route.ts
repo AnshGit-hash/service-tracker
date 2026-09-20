@@ -27,6 +27,11 @@ export const PATCH = withAuth(async (request, token, { params }) => {
         if (typeof body.address === "string") updateDoc.address = body.address.trim();
         if (typeof body.area === "string") updateDoc.area = body.area.trim();
         if (typeof body.pincode === "string") updateDoc.pincode = body.pincode.trim();
+        // Whitelisted to just this one elevation flag — this endpoint is engineer
+        // account management, not general permission management.
+        if (Array.isArray(body.permissions)) {
+            updateDoc.permissions = body.permissions.includes('on-site-create') ? ['on-site-create'] : [];
+        }
 
         if (!updateDoc.name || !updateDoc.phone) {
             return NextResponse.json({ error: "Engineer name and phone are required." }, { status: 400 });

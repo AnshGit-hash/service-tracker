@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { X } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
+import { EMPLOYEE_MODULE_PERMISSIONS, ALL_EMPLOYEE_PERMISSION_KEYS } from "@/lib/permissions"
 
 interface Employee {
     id: string
@@ -16,6 +17,7 @@ interface Employee {
     email: string
     phone: string
     status: 'active' | 'inactive'
+    permissions?: string[]
 }
 
 interface EditEmployeeModalProps {
@@ -33,10 +35,17 @@ export function EditEmployeeModal({ employee, onClose, onSubmit }: EditEmployeeM
         password: "",
         status: employee.status,
     })
+    // undefined permissions (legacy account) shows as "everything checked" here too —
+    // saving without touching anything keeps that same full-access behavior explicit.
+    const [permissions, setPermissions] = useState<string[]>(employee.permissions ?? ALL_EMPLOYEE_PERMISSION_KEYS)
     const [loading, setLoading] = useState(false)
 
     const handleInputChange = (field: string, value: string) => {
         setFormData((prev) => ({ ...prev, [field]: value }))
+    }
+
+    const togglePermission = (key: string) => {
+        setPermissions((prev) => prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key])
     }
 
     useEffect(() => {
@@ -67,6 +76,7 @@ export function EditEmployeeModal({ employee, onClose, onSubmit }: EditEmployeeM
                 name: formData.name,
                 email: formData.email,
                 phone: formData.phone,
+                permissions,
             };
             apiCalls.push(
                 fetch(`/api/firm-admin/employees/${employee.id}`, {
@@ -163,6 +173,22 @@ export function EditEmployeeModal({ employee, onClose, onSubmit }: EditEmployeeM
                                     <Label htmlFor="inactive" className="text-white">Inactive</Label>
                                 </div>
                             </RadioGroup>
+                        </div>
+                        <div className="space-y-2">
+                            <Label className="text-white">Module Access</Label>
+                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 rounded-md border border-gray-700 bg-gray-900/40 p-3">
+                                {EMPLOYEE_MODULE_PERMISSIONS.map((perm) => (
+                                    <label key={perm.key} className="flex items-center gap-2 text-sm text-gray-200 cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={permissions.includes(perm.key)}
+                                            onChange={() => togglePermission(perm.key)}
+                                            className="h-4 w-4"
+                                        />
+                                        {perm.label}
+                                    </label>
+                                ))}
+                            </div>
                         </div>
                         <div className="flex justify-end space-x-4 pt-4">
                             <Button type="button" variant="outline" onClick={onClose} className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">Cancel</Button>

@@ -82,5 +82,5 @@ const deleteHandler = async (request: NextRequest, token: DecodedToken, context:
     }
 };
 
-export const PUT = withAuth(putHandler, ['firmAdmin', 'employee']);
-export const DELETE = withAuth(deleteHandler, ['firmAdmin', 'employee']);
+export const PUT = withAuth(putHandler, ['firmAdmin', 'employee'], 'transport-challans');
+export const DELETE = withAuth(deleteHandler, ['firmAdmin', 'employee'], 'transport-challans');

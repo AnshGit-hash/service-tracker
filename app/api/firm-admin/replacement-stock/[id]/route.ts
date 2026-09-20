@@ -32,4 +32,4 @@ const deleteHandler = async (request: NextRequest, token: DecodedToken, { params
     }
 };
 
-export const DELETE = withAuth(deleteHandler, ['firmAdmin', 'employee']);
+export const DELETE = withAuth(deleteHandler, ['firmAdmin', 'employee'], 'stock');

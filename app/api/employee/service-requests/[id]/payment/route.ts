@@ -29,4 +29,4 @@ export const POST = withAuth(async (request: NextRequest, token, { params }) => 
             { status: 400 }
         );
     }
-}, ["firmAdmin", "employee"]);
+}, ["firmAdmin", "employee"], "service-requests");

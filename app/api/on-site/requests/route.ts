@@ -9,10 +9,16 @@ export const GET = withAuth(async (request, token) => {
     } catch (error: any) {
         return NextResponse.json({ error: error.message }, { status: 500 });
     }
-}, ['firmAdmin', 'employee', 'engineer']);
+}, ['firmAdmin', 'employee', 'engineer'], 'on-site');
 
 export const POST = withAuth(async (request, token) => {
     try {
+        // Engineers can't create on-site tickets by default — only the specific
+        // "main engineer" account(s) a firm admin has explicitly elevated for this.
+        if (token.role === 'engineer' && !token.permissions?.includes('on-site-create')) {
+            return NextResponse.json({ error: "You do not have permission to create on-site requests." }, { status: 403 });
+        }
+
         const body = await request.json();
         const result = await createOnSiteRequest(token, body);
 
@@ -28,4 +34,4 @@ export const POST = withAuth(async (request, token) => {
         const status = message.includes("required") || message.includes("valid") ? 400 : 500;
         return NextResponse.json({ error: message }, { status });
     }
-}, ['firmAdmin', 'employee']);
+}, ['firmAdmin', 'employee', 'engineer'], 'on-site');

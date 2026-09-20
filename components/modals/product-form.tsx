@@ -7,7 +7,9 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { PlusCircle, Check, ChevronsUpDown } from "lucide-react";
+import { PlusCircle, Check, ChevronsUpDown, History } from "lucide-react";
+import { computeInWarranty, formatDateDisplay } from "@/lib/utils";
+import { SerialHistoryModal } from "@/components/modals/serial-history-modal";
 
 // --- Self-Contained Combobox Component (Unchanged) ---
 interface ComboboxOption {
@@ -134,12 +136,42 @@ interface NewServicedProduct {
 interface ProductFormProps {
     allProducts: Product[];
     allCompanies: Company[];
+    contactId?: string; // Customer this RMA belongs to — scopes warranty-date inheritance to their own history
     onProductAdd: (product: NewServicedProduct) => void;
     onDataRefresh: () => void;
 }
 
+interface ReplacementHistoryHop {
+    rmaCode: string;
+    contactName: string;
+    eventDate: string;
+    fromSerial: string;
+    toSerial: string;
+    fromPurchaseDate: string | null;
+}
 
-export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRefresh }: ProductFormProps) {
+interface ReplacementLineage {
+    hasHistory: boolean;
+    history: ReplacementHistoryHop[];
+    sameCustomer: {
+        issuedAt: string;
+        rmaCode: string;
+        oldSerialNumber: string;
+        originalPurchaseDate: string | null;
+        originalRmaCode: string;
+    } | null;
+}
+
+interface InstallationLineage {
+    installed: boolean;
+    installationCode?: string;
+    installationDate?: string | null;
+    warrantyMonths?: number;
+    inWarranty?: boolean;
+}
+
+
+export function ProductForm({ allProducts, allCompanies, contactId, onProductAdd, onDataRefresh }: ProductFormProps) {
     const { toast } = useToast();
 
     const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
@@ -153,6 +185,11 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
         { serialNumber: '', problemDescription: '', purchaseDate: '', inWarranty: true }
     ]);
     const [isLoading, setIsLoading] = useState(false);
+    const [lineageByIndex, setLineageByIndex] = useState<Record<number, ReplacementLineage | null>>({});
+    const [lineageLoadingIndex, setLineageLoadingIndex] = useState<number | null>(null);
+    const [lineageCheckedSerial, setLineageCheckedSerial] = useState<Record<number, string>>({});
+    const [historyModalIndex, setHistoryModalIndex] = useState<number | null>(null);
+    const [installLineageByIndex, setInstallLineageByIndex] = useState<Record<number, InstallationLineage | null>>({});
 
     const productOptions = useMemo(() => allProducts.map(p => ({ value: p.id, label: `${p.modelNo} (${p.name})` })), [allProducts]);
     const companyOptions = useMemo(() => allCompanies.map(c => ({ value: c.id, label: c.name })), [allCompanies]);
@@ -209,10 +246,89 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
     const handleItemChange = (index: number, field: keyof Omit<ServicedItem, 'serviceCharge'>, value: string | boolean) => {
         setItems(prev => {
             const newItems = [...prev];
-            newItems[index] = { ...newItems[index], [field]: value };
+            const updatedItem = { ...newItems[index], [field]: value };
+
+            // Suggest In/Out of Warranty from the purchase date + this product's
+            // warranty period, same as the item-edit form. Staff can still flip
+            // the checkbox manually afterward — this only sets the default.
+            if (field === 'purchaseDate') {
+                const warrantyMonths = selectedProduct?.warranty ?? newProductDetails.warranty;
+                updatedItem.inWarranty = computeInWarranty(value as string, warrantyMonths);
+            }
+
+            newItems[index] = updatedItem;
             return newItems;
         });
     };
+
+    // A same-day-replaced unit's serial only ever shows up inside a past
+    // statusUpdate's `replacements[].newSerial` — never as an item's own serial —
+    // so if this serial was ever issued that way, surface where it came from and
+    // what purchase date its warranty should actually be judged against.
+    const checkReplacementLineage = async (index: number, rawSerial: string) => {
+        const serial = rawSerial.trim();
+        if (!serial) {
+            setLineageByIndex(prev => ({ ...prev, [index]: null }));
+            return;
+        }
+        if (lineageCheckedSerial[index] === serial) return;
+
+        setLineageLoadingIndex(index);
+        try {
+            const params = new URLSearchParams({ serialNumber: serial });
+            if (contactId) params.set('contactId', contactId);
+            const res = await fetch(`/api/firm-admin/service-requests/replacement-lineage?${params.toString()}`);
+            const data = res.ok ? await res.json() : null;
+            setLineageByIndex(prev => ({ ...prev, [index]: data }));
+        } catch {
+            setLineageByIndex(prev => ({ ...prev, [index]: null }));
+        } finally {
+            setLineageCheckedSerial(prev => ({ ...prev, [index]: serial }));
+            setLineageLoadingIndex(current => (current === index ? null : current));
+        }
+    };
+
+    const applyInheritedPurchaseDate = (index: number) => {
+        const originalPurchaseDate = lineageByIndex[index]?.sameCustomer?.originalPurchaseDate;
+        if (!originalPurchaseDate) return;
+        const dateStr = new Date(originalPurchaseDate).toISOString().slice(0, 10);
+        handleItemChange(index, 'purchaseDate', dateStr);
+    };
+
+    // Separate from replacement lineage — this checks whether we installed this
+    // exact serial ourselves, which carries its own exclusive 3-year warranty
+    // clock (never the product's own catalog warranty).
+    const checkInstallationLineage = async (index: number, rawSerial: string) => {
+        const serial = rawSerial.trim();
+        if (!serial) {
+            setInstallLineageByIndex(prev => ({ ...prev, [index]: null }));
+            return;
+        }
+        try {
+            const params = new URLSearchParams({ serialNumber: serial });
+            const res = await fetch(`/api/firm-admin/service-requests/installation-lineage?${params.toString()}`);
+            const data = res.ok ? await res.json() : null;
+            setInstallLineageByIndex(prev => ({ ...prev, [index]: data }));
+        } catch {
+            setInstallLineageByIndex(prev => ({ ...prev, [index]: null }));
+        }
+    };
+
+    // Applies the installation date AND the correct in-warranty state in one shot
+    // — the in-warranty flag here must come from the 3-year installation-warranty
+    // calculation, not the product's own warranty period that handleItemChange's
+    // purchaseDate branch would otherwise apply.
+    const applyInstallationDate = (index: number) => {
+        const lineage = installLineageByIndex[index];
+        if (!lineage?.installationDate) return;
+        const dateStr = new Date(lineage.installationDate).toISOString().slice(0, 10);
+        setItems(prev => {
+            const newItems = [...prev];
+            newItems[index] = { ...newItems[index], purchaseDate: dateStr, inWarranty: !!lineage.inWarranty };
+            return newItems;
+        });
+    };
+
     const resetForm = () => {
         setSelectedProduct(null);
         setIsCreatingNewProduct(false);
@@ -222,6 +338,10 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
         setNewCompanyDetails({ name: "", email: "", contact: "", address: "", website: "" });
         setQuantity(1);
         setItems([{ serialNumber: '', problemDescription: '', purchaseDate: '', inWarranty: true }]);
+        setLineageByIndex({});
+        setLineageLoadingIndex(null);
+        setLineageCheckedSerial({});
+        setHistoryModalIndex(null);
     };
 
     const handleAddClick = async () => {
@@ -392,9 +512,84 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
                             <div key={index} className="space-y-3 p-3 bg-gray-900/50 rounded-md border border-gray-700">
                                 <p className="text-sm font-semibold text-white">Item {index + 1}</p>
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                    <div className="space-y-2">
+                                    <div className="space-y-2 md:col-span-2">
                                         <Label htmlFor={`serial-${index}`} className="text-white text-xs">Serial Number</Label>
-                                        <Input id={`serial-${index}`} value={item.serialNumber} onChange={(e) => handleItemChange(index, 'serialNumber', e.target.value)} placeholder={`Serial Number ${index + 1}`} className="bg-gray-800 border-gray-600 text-white" required />
+                                        <Input
+                                            id={`serial-${index}`}
+                                            value={item.serialNumber}
+                                            onChange={(e) => handleItemChange(index, 'serialNumber', e.target.value)}
+                                            onBlur={(e) => { checkReplacementLineage(index, e.target.value); checkInstallationLineage(index, e.target.value); }}
+                                            placeholder={`Serial Number ${index + 1}`}
+                                            className="bg-gray-800 border-gray-600 text-white"
+                                            required
+                                        />
+                                        {lineageLoadingIndex === index && (
+                                            <p className="text-xs text-gray-400">Checking replacement history…</p>
+                                        )}
+                                        {lineageByIndex[index]?.hasHistory && (
+                                            <div className="rounded-md border border-amber-600/50 bg-amber-950/30 p-2 text-xs text-amber-100 space-y-1.5">
+                                                <p className="flex items-start gap-1.5">
+                                                    <History className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                                                    <span>
+                                                        {lineageByIndex[index]!.sameCustomer ? (
+                                                            <>
+                                                                This unit was issued as a replacement on {formatDateDisplay(lineageByIndex[index]!.sameCustomer!.issuedAt)} under RMA{" "}
+                                                                <span className="font-mono">{lineageByIndex[index]!.sameCustomer!.rmaCode}</span>.
+                                                                {lineageByIndex[index]!.sameCustomer!.originalPurchaseDate && (
+                                                                    <> Original purchase date: <span className="font-semibold">{formatDateDisplay(lineageByIndex[index]!.sameCustomer!.originalPurchaseDate!)}</span> (RMA{" "}
+                                                                    <span className="font-mono">{lineageByIndex[index]!.sameCustomer!.originalRmaCode}</span>).</>
+                                                                )}
+                                                            </>
+                                                        ) : (
+                                                            <>This serial has prior service history under a different account.</>
+                                                        )}
+                                                    </span>
+                                                </p>
+                                                <div className="flex gap-2">
+                                                    {lineageByIndex[index]!.sameCustomer?.originalPurchaseDate && (
+                                                        <Button
+                                                            type="button"
+                                                            size="sm"
+                                                            variant="outline"
+                                                            className="h-7 text-xs border-amber-500 text-amber-100 hover:bg-amber-900/40"
+                                                            onClick={() => applyInheritedPurchaseDate(index)}
+                                                        >
+                                                            Use this purchase date
+                                                        </Button>
+                                                    )}
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="outline"
+                                                        className="h-7 text-xs border-amber-500 text-amber-100 hover:bg-amber-900/40"
+                                                        onClick={() => setHistoryModalIndex(index)}
+                                                    >
+                                                        View History
+                                                    </Button>
+                                                </div>
+                                            </div>
+                                        )}
+                                        {installLineageByIndex[index]?.installed && (
+                                            <div className="rounded-md border border-emerald-600/50 bg-emerald-950/30 p-2 text-xs text-emerald-100 space-y-1.5">
+                                                <p className="flex items-start gap-1.5">
+                                                    <History className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                                                    <span>
+                                                        We installed this unit on {formatDateDisplay(installLineageByIndex[index]!.installationDate!)} (installation {installLineageByIndex[index]!.installationCode}) —
+                                                        exclusive {installLineageByIndex[index]!.warrantyMonths}-month installation warranty, currently{" "}
+                                                        <span className="font-semibold">{installLineageByIndex[index]!.inWarranty ? "in warranty" : "out of warranty"}</span>.
+                                                    </span>
+                                                </p>
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    variant="outline"
+                                                    className="h-7 text-xs border-emerald-500 text-emerald-100 hover:bg-emerald-900/40"
+                                                    onClick={() => applyInstallationDate(index)}
+                                                >
+                                                    Use installation date
+                                                </Button>
+                                            </div>
+                                        )}
                                     </div>
                                     <div className="space-y-2">
                                         <Label htmlFor={`purchaseDate-${index}`} className="text-white text-xs">Purchase Date</Label>
@@ -418,6 +613,13 @@ export function ProductForm({ allProducts, allCompanies, onProductAdd, onDataRef
                         <Button type="button" onClick={handleAddClick} disabled={isLoading} className="bg-red-600 hover:bg-red-700"><PlusCircle className="h-4 w-4 mr-2" />Add Product to Request</Button>
                     </div>
                 </div>
+            )}
+            {historyModalIndex !== null && (
+                <SerialHistoryModal
+                    serialNumber={items[historyModalIndex]?.serialNumber || ''}
+                    hops={lineageByIndex[historyModalIndex]?.history || []}
+                    onClose={() => setHistoryModalIndex(null)}
+                />
             )}
         </div>
     );

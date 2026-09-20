@@ -23,7 +23,13 @@ export interface ServicePaymentRecord {
 function toNumber(value: unknown): number {
   if (value == null || value === "") return 0;
   if (typeof value === "number") return Number.isFinite(value) ? value : 0;
-  const parsed = Number(String(value).replace(/[^\d.-]/g, ""));
+  const str = String(value).trim();
+  // A value with any letter in it is a note or an identifier (e.g. a serial
+  // number typed into the wrong field), never a real amount — stripping
+  // non-digit characters from it and parsing what's left would silently
+  // turn that text into a huge fake charge. Treat it as 0 instead.
+  if (/[a-zA-Z]/.test(str)) return 0;
+  const parsed = Number(str.replace(/[^\d.-]/g, ""));
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
@@ -37,7 +43,7 @@ export function allocateEvenly(total: number, count: number): number[] {
 }
 
 /** Prefer the latest non-reversed status-update entry per serial for a given status. */
-function latestDetailsByStatus(
+export function latestDetailsByStatus(
   statusUpdates: any[] | undefined,
   status: string
 ): Record<string, any>[] {
@@ -56,16 +62,34 @@ function latestDetailsByStatus(
   return Array.from(byItem.values());
 }
 
-/** All non-reversed updates that carried an outbound courier amount. */
-function allOutboundChargeDetails(statusUpdates: any[] | undefined): Record<string, any>[] {
+/**
+ * Outbound (dispatch) courier charge, latest entry per item — never summed across
+ * entries. An item can pick up more than one `gone_for_service` entry over its life
+ * (staff re-recording the same status — e.g. correcting a mistake, or the app's only
+ * form of "revert" for an item's status, which is just picking the earlier status
+ * again), and each one carries forward the last-known charge as an editable default.
+ * If that were summed instead of taking the latest, every re-record would inflate the
+ * customer's bill. A terminal/replaced item's dispatch charge is instead recorded via
+ * an `informationUpdated` entry (see transportChallan.service.ts) since it never
+ * passes through `gone_for_service` — that's included here too, same latest-wins rule.
+ */
+function latestOutboundChargeDetails(statusUpdates: any[] | undefined): Record<string, any>[] {
   if (!Array.isArray(statusUpdates)) return [];
-  return statusUpdates
-    .filter((update) => {
-      const details = update?.details || {};
-      if (details.reversed === true || details.voided === true) return false;
-      return toNumber(details.outboundCourierCharge) > 0;
-    })
-    .map((update) => update.details || {});
+  const byItem = new Map<string, any>();
+  const sorted = [...statusUpdates].sort(
+    (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+  );
+  for (const update of sorted) {
+    const details = update?.details || {};
+    if (details.reversed === true || details.voided === true) continue;
+    const isOutboundBearing =
+      update?.status === "gone_for_service" ||
+      (update?.status === "informationUpdated" && toNumber(details.outboundCourierCharge) > 0);
+    if (!isOutboundBearing) continue;
+    const itemKey = String(details.item || update._id || Math.random());
+    if (!byItem.has(itemKey)) byItem.set(itemKey, details);
+  }
+  return Array.from(byItem.values());
 }
 
 export interface CollectibleBreakdown {
@@ -101,8 +125,7 @@ export function getCollectibleBreakdown(serviceRequest: any): CollectibleBreakdo
     ? serviceRequest.payments
     : [];
 
-  const goneDetails = latestDetailsByStatus(statusUpdates, "gone_for_service");
-  const outboundChargeDetails = allOutboundChargeDetails(statusUpdates);
+  const outboundDetails = latestOutboundChargeDetails(statusUpdates);
   const backDetails = latestDetailsByStatus(statusUpdates, "back_from_service");
   const closedDetails = [
     ...latestDetailsByStatus(statusUpdates, "closed"),
@@ -113,30 +136,24 @@ export function getCollectibleBreakdown(serviceRequest: any): CollectibleBreakdo
   let courierCharge = 0;
   let otherCharges = 0;
 
-  // Prefer gone_for_service rows for docket display; fall back to any outbound charge rows.
-  const docketOutboundSource =
-    goneDetails.length > 0 ? goneDetails : outboundChargeDetails;
-
-  const docketOutbound = docketOutboundSource.map((d) => ({
+  const docketOutbound = outboundDetails.map((d) => ({
     serial: d.item,
     docketNumber: d.docketNumber || d.trackingNumber || "",
     courierName: d.courierName || d.personName || "",
     outboundCourierCharge: toNumber(d.outboundCourierCharge),
   }));
 
-  // Outbound courier is collectible from the customer.
-  for (const d of outboundChargeDetails) {
+  // Outbound courier is collectible from the customer — one charge per item
+  // (the latest recorded amount), never summed across re-recorded entries.
+  for (const d of outboundDetails) {
     courierCharge += toNumber(d.outboundCourierCharge);
   }
 
   const returnDetails = backDetails.map((d) => {
     const inbound = toNumber(d.inboundCourierCharge ?? d.courierCharge);
-    // `finalEstimate` is a free-text notes field everywhere else in the app
-    // (see status-update-details-modal.tsx) — it must never be parsed as a
-    // number here. toNumber() strips non-digit characters to tolerate
-    // formatted currency input, so any digits typed into that notes field
-    // (a serial number, a phone number, ...) were silently turned into a
-    // huge fake charge.
+    // finalEstimate is a free-text notes field ("Final Estimate Notes" in the
+    // UI) — it must never be read as a charge amount, even via toNumber's
+    // own safety net.
     const svc = toNumber(d.serviceChargeOnReturn ?? d.repairCost);
     courierCharge += inbound;
     serviceCharge += svc;

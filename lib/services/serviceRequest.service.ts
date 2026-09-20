@@ -7,6 +7,7 @@ import { sendWhatsAppMessage } from "@/lib/whatsapp-utils";
 import { markReplacementStockAsUsed } from "./replacementStock.service";
 import { deletePreServiceRequest } from "./preServiceRequest.service";
 import { getCollectibleBreakdown, type PaymentMode } from "@/lib/utils/service-charges";
+import { normalizeSerial } from "@/lib/utils";
 
 const OTP_TERMINAL_STATUSES: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
 
@@ -27,6 +28,138 @@ function resolveEffectiveItemStatus(
         return "same_day_replacement";
     }
     return requestedStatus;
+}
+
+export interface ReplacementHistoryHop {
+    rmaCode: string;
+    contactId: string;
+    contactName: string;
+    eventDate: Date;
+    fromSerial: string;
+    toSerial: string;
+    fromPurchaseDate: string | Date | null;
+}
+
+export interface ReplacementLineageResult {
+    hasHistory: boolean;
+    // Every hop this serial has passed through, oldest first. A unit recycled through
+    // replacement stock can pass through several *unrelated* customers (a dealer's
+    // returned defective unit gets repaired and handed to a completely different
+    // dealer's customer) — this is for display/audit only.
+    history: ReplacementHistoryHop[];
+    // Only set when the hops immediately preceding this serial's issuance all belong
+    // to the SAME customer (contactId) asking right now. This is the only thing safe
+    // to use for warranty-date inheritance — crediting a stranger's original purchase
+    // date to an unrelated customer would be wrong, even though the physical unit is
+    // the same.
+    sameCustomer: {
+        issuedAt: Date;
+        rmaCode: string;
+        oldSerialNumber: string;
+        originalPurchaseDate: string | Date | null;
+        originalRmaCode: string;
+    } | null;
+}
+
+/**
+ * A same-day-replaced unit's own serial is stamped forever as the *old* (defective)
+ * serial on its item record — the new unit's serial only ever appears inside
+ * `statusUpdates[].details.replacements[].newSerial`. This walks that trail backward,
+ * live, however many hops it takes, and separates two different questions:
+ *   1. What is this serial's full history? (`history` — always computed, any customer)
+ *   2. What purchase date should govern warranty for the customer asking right now?
+ *      (`sameCustomer` — only computed when the trail back to the true origin never
+ *      crosses to a different contactId; otherwise this customer's own recorded
+ *      purchase date for their own item is the correct origin, handled by the caller)
+ */
+export async function findReplacementLineage(
+    firmId: string,
+    serialNumber: string,
+    contactId?: string
+): Promise<ReplacementLineageResult> {
+    const target = normalizeSerial(serialNumber);
+    if (!target) return { hasHistory: false, history: [], sameCustomer: null };
+
+    const { db } = await connectToDatabase();
+    const firmObjectId = new ObjectId(firmId);
+    const history: ReplacementHistoryHop[] = [];
+    const contactNameCache = new Map<string, string>();
+    const visited = new Set<string>([target]);
+    let current = target;
+    // A serial's own prior issuance must chronologically precede the hop that reused
+    // it — otherwise the same digits showing up again later for an unrelated
+    // transaction (recycled stock reissued to someone new, potentially even using the
+    // very same serial text again down the line) gets mistaken for this unit's actual
+    // earlier history. Without this bound, walking "1234"'s origin can wander into a
+    // *later*, unrelated event that also happened to issue "1234" to someone else.
+    let beforeDate: Date | null = null;
+
+    for (let hop = 0; hop < 25; hop++) {
+        const candidates = await db.collection<ServiceRequest>('serviceRequests').find({
+            firmId: firmObjectId,
+            "statusUpdates.details.replacements.newSerial": current,
+        }).toArray();
+
+        let best: { update: StatusUpdate; entry: any; request: ServiceRequest } | null = null;
+        for (const request of candidates) {
+            for (const update of request.statusUpdates || []) {
+                const replacements = Array.isArray(update.details?.replacements) ? update.details.replacements : [];
+                for (const entry of replacements) {
+                    if (normalizeSerial(entry?.newSerial) !== current) continue;
+                    if (beforeDate && new Date(update.updatedAt).getTime() >= beforeDate.getTime()) continue;
+                    if (!best || new Date(update.updatedAt).getTime() > new Date(best.update.updatedAt).getTime()) {
+                        best = { update, entry, request };
+                    }
+                }
+            }
+        }
+        if (!best) break;
+        beforeDate = new Date(best.update.updatedAt);
+
+        const fromSerial = normalizeSerial(best.update.details?.item || best.entry.oldSerial);
+        const fromItem = best.request.servicedProducts
+            .flatMap((p) => p.items)
+            .find((i) => normalizeSerial(i.serialNumber) === fromSerial);
+
+        const contactIdStr = best.request.contactId.toString();
+        if (!contactNameCache.has(contactIdStr)) {
+            const contact = await db.collection('contacts').findOne({ _id: best.request.contactId });
+            contactNameCache.set(contactIdStr, contact?.name || 'Unknown');
+        }
+
+        history.push({
+            rmaCode: best.request.rmaCode,
+            contactId: contactIdStr,
+            contactName: contactNameCache.get(contactIdStr)!,
+            eventDate: best.update.updatedAt,
+            fromSerial,
+            toSerial: current,
+            fromPurchaseDate: fromItem?.purchaseDate ?? null,
+        });
+
+        if (!fromSerial || visited.has(fromSerial)) break; // no further hop, or a cyclic/corrupt chain
+        visited.add(fromSerial);
+        current = fromSerial;
+    }
+
+    history.reverse(); // oldest -> newest, last entry's toSerial === the queried serial
+
+    let sameCustomer: ReplacementLineageResult['sameCustomer'] = null;
+    if (contactId && history.length > 0 && history[history.length - 1].contactId === contactId) {
+        let idx = history.length - 1;
+        while (idx > 0 && history[idx - 1].contactId === contactId) idx--;
+        const originHop = history[idx];
+        const mostRecentHop = history[history.length - 1];
+        sameCustomer = {
+            issuedAt: mostRecentHop.eventDate,
+            rmaCode: mostRecentHop.rmaCode,
+            oldSerialNumber: mostRecentHop.fromSerial,
+            originalPurchaseDate: originHop.fromPurchaseDate,
+            originalRmaCode: originHop.rmaCode,
+        };
+    }
+
+    return { hasHistory: history.length > 0, history, sameCustomer };
 }
 
 function calculateOverallStatus(servicedProducts: ServicedProduct[]): ServiceStatus {
@@ -96,7 +229,7 @@ export async function createServiceRequest(
             companyName: p.companyName,
             quantity: p.quantity,
             items: p.items.map((item: any) => ({
-                serialNumber: item.serialNumber,
+                serialNumber: normalizeSerial(item.serialNumber),
                 problemDescription: item.problemDescription,
                 purchaseDate: item.purchaseDate ? new Date(item.purchaseDate) : null,
                 inWarranty: item.inWarranty,
@@ -250,7 +383,7 @@ export async function updateServiceRequestItemStatus(
 
     const updatedServicedProducts = existingRequest.servicedProducts.map(product => {
         const updatedItems = product.items.map(item => {
-            if (item.serialNumber === serialNumber) {
+            if (normalizeSerial(item.serialNumber) === normalizeSerial(serialNumber)) {
                 itemUpdated = true;
                const updatedItem = { ...item, status: effectiveStatus };
                 // Keep item.serialNumber as the defective unit (old serial) that goes to SC.
@@ -277,7 +410,7 @@ export async function updateServiceRequestItemStatus(
         details: {
             ...details,
             item: serialNumber,
-            from: existingRequest.servicedProducts.flatMap(p => p.items).find(i => i.serialNumber === serialNumber)?.status,
+            from: existingRequest.servicedProducts.flatMap(p => p.items).find(i => normalizeSerial(i.serialNumber) === normalizeSerial(serialNumber))?.status,
             to: effectiveStatus,
             requestedStatus: newStatus,
         },
@@ -365,7 +498,7 @@ export async function updateServiceRequestItemStatus(
         }
     } else {
         if (notifyCustomer && firmDetails.enableWhatsApp && contactDetails && contactDetails.phone) {
-            const productForItem = updatedServicedProducts.find(p => p.items.some(i => i.serialNumber === serialNumber));
+            const productForItem = updatedServicedProducts.find(p => p.items.some(i => normalizeSerial(i.serialNumber) === normalizeSerial(serialNumber)));
 
             if (productForItem) {
                 const statusLabel = newStatus.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
@@ -380,6 +513,7 @@ export async function updateServiceRequestItemStatus(
                                 name: "service_request_item_update",
                                 language: "en",
                                 components: [
+                                    { type: "header", parameters: [ { type: "text", text: firmDetails.name } ] },
                                     {
                                         type: "body",
                                         parameters: [
@@ -455,12 +589,14 @@ export async function batchUpdateServiceRequestItemStatus(
             }
         }
 
+        const effectiveStatusForItem = resolveEffectiveItemStatus(newStatus, details);
+
         updatedServicedProducts = updatedServicedProducts.map(product => {
             const updatedItems = product.items.map(item => {
-                if (item.serialNumber === serialNumber) {
+                if (normalizeSerial(item.serialNumber) === normalizeSerial(serialNumber)) {
                     itemUpdated = true;
                     const fromStatus = item.status;
-                    const effectiveStatus = resolveEffectiveItemStatus(newStatus, details);
+                    const effectiveStatus = effectiveStatusForItem;
                     if (effectiveStatus === "same_day_replacement" && newStatus === "closed") {
                         details.awaitingServiceCenterReturn = true;
                         details.customerHandedOver = true;
@@ -566,7 +702,7 @@ export async function batchUpdateServiceRequestItemStatus(
     if (notifyCustomer && !anyTerminal && firmDetails.enableWhatsApp && contactDetails && contactDetails.phone) {
         const statusTexts = updates.map(update => {
             const { serialNumber, newStatus } = update;
-            const productForItem = updatedServicedProducts.find(p => p.items.some(i => i.serialNumber === serialNumber));
+            const productForItem = updatedServicedProducts.find(p => p.items.some(i => normalizeSerial(i.serialNumber) === normalizeSerial(serialNumber)));
 
             if (productForItem) {
                 const statusLabel = newStatus.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
@@ -586,6 +722,7 @@ export async function batchUpdateServiceRequestItemStatus(
                             name: "service_request_item_update",
                             language: "en",
                             components: [
+                                { type: "header", parameters: [ { type: "text", text: firmDetails.name } ] },
                                 {
                                     type: "body",
                                     parameters: [
@@ -915,10 +1052,10 @@ export async function updateServiceRequestInfo(
 
     // Detect item serial renames so status-update / replacement history stays searchable.
     const oldSerials = existingRequest.servicedProducts.flatMap((p) =>
-        p.items.map((i) => i.serialNumber)
+        p.items.map((i) => normalizeSerial(i.serialNumber))
     );
     const newSerials = (servicedProducts as ServicedProduct[]).flatMap((p) =>
-        p.items.map((i) => i.serialNumber)
+        p.items.map((i) => normalizeSerial(i.serialNumber))
     );
     const serialRenameMap = new Map<string, string>();
     if (oldSerials.length === newSerials.length) {
@@ -988,7 +1125,7 @@ export async function updateServiceRequestInfo(
                 ...product,
                 productId: new ObjectId(product.productId),
                 companyId: new ObjectId(product.companyId),
-                items: product.items.map(item => ({ ...item, purchaseDate: item.purchaseDate ? new Date(item.purchaseDate) : null }))
+                items: product.items.map(item => ({ ...item, serialNumber: normalizeSerial(item.serialNumber), purchaseDate: item.purchaseDate ? new Date(item.purchaseDate) : null }))
             })),
             statusUpdates: [...statusUpdates, newLogEntry],
             rmaSlipUrl: newRmaSlipUrl,
@@ -1315,6 +1452,28 @@ export async function getDeletedServiceRequestsByFirm(firmId: string) {
     return deletedRequests;
 }
 
+/** Full snapshot of a deleted service request, reusing the exact same shaping
+ * pipeline as a live one — the deleted-logs collection stores a full copy of the
+ * original document (see deleteServiceRequest above), so nothing here is lossy. */
+export async function getDeletedServiceRequestById(deletedLogId: string, firmId: string): Promise<any | null> {
+    const { db } = await connectToDatabase();
+    const matchStage = { $match: { _id: new ObjectId(deletedLogId), firmId: new ObjectId(firmId) } };
+    const pipeline = buildFullServiceRequestPipeline(matchStage);
+    const requests = await db.collection('deletedServiceRequests').aggregate(pipeline).toArray();
+    if (requests.length === 0) return null;
+
+    const deletionMeta = await db.collection('deletedServiceRequests').findOne(
+        { _id: new ObjectId(deletedLogId), firmId: new ObjectId(firmId) },
+        { projection: { deletedAt: 1, deletedBy: 1 } }
+    );
+
+    return {
+        ...attachCollectibleBreakdown(requests[0]),
+        deletedAt: deletionMeta?.deletedAt || null,
+        deletedBy: deletionMeta?.deletedBy || 'Unknown User',
+    };
+}
+
 export async function resendWhatsAppNotification(
     serviceId: string,
     firmId: string,
@@ -1490,7 +1649,7 @@ export async function resendWhatsAppNotification(
         } else if (isBatchItemUpdate) {
             const statusTexts = lastUpdates.map(update => {
                 const serialNumber = update.details.item;
-                const productForItem = existingRequest.servicedProducts.find(p => p.items.some(i => i.serialNumber === serialNumber));
+                const productForItem = existingRequest.servicedProducts.find(p => p.items.some(i => normalizeSerial(i.serialNumber) === normalizeSerial(serialNumber)));
                 if (productForItem) {
                     const statusLabel = update.status.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase());
                     return `- ${productForItem.productName} (${serialNumber}): ${statusLabel}`;
@@ -1508,6 +1667,7 @@ export async function resendWhatsAppNotification(
                             name: "service_request_item_update",
                             language: "en",
                             components: [
+                                { type: "header", parameters: [ { type: "text", text: firmDetails.name } ] },
                                 {
                                     type: "body",
                                     parameters: [
@@ -1527,7 +1687,7 @@ export async function resendWhatsAppNotification(
         // 5. Single Status Update (Non-Terminal)
         } else if (firstOfLastUpdates.details.item && firstOfLastUpdates.status !== 'in_for_service' && firstOfLastUpdates.status !== 'informationUpdated') {
             const serialNumber = firstOfLastUpdates.details.item;
-            const productForItem = existingRequest.servicedProducts.find(p => p.items.some(i => i.serialNumber === serialNumber));
+            const productForItem = existingRequest.servicedProducts.find(p => p.items.some(i => normalizeSerial(i.serialNumber) === normalizeSerial(serialNumber)));
 
             if (productForItem) {
                 const statusLabel = firstOfLastUpdates.status.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase());
@@ -1541,6 +1701,7 @@ export async function resendWhatsAppNotification(
                             name: "service_request_item_update",
                             language: "en",
                             components: [
+                                { type: "header", parameters: [ { type: "text", text: firmDetails.name } ] },
                                 {
                                     type: "body",
                                     parameters: [

@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label"
 import { X } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { useToast } from "@/hooks/use-toast"
+import { EMPLOYEE_MODULE_PERMISSIONS, ALL_EMPLOYEE_PERMISSION_KEYS } from "@/lib/permissions"
 
 interface CreateEmployeeModalProps {
   onClose: () => void
@@ -24,10 +25,17 @@ export function CreateEmployeeModal({ onClose, onSubmit }: CreateEmployeeModalPr
     phone: "",
     password: "",
   })
+  // Full access by default — a new employee behaves exactly like today unless the
+  // firm admin deliberately narrows it here.
+  const [permissions, setPermissions] = useState<string[]>(ALL_EMPLOYEE_PERMISSION_KEYS)
   const [loading, setLoading] = useState(false)
 
   const handleInputChange = (field: string, value: string) => {
     setFormData((prev) => ({ ...prev, [field]: value }))
+  }
+
+  const togglePermission = (key: string) => {
+    setPermissions((prev) => prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key])
   }
 
   useEffect(() => {
@@ -56,7 +64,7 @@ export function CreateEmployeeModal({ onClose, onSubmit }: CreateEmployeeModalPr
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ ...formData, firmId: user?.firmId }),
+        body: JSON.stringify({ ...formData, firmId: user?.firmId, permissions }),
       })
 
       if (response.ok) {
@@ -148,6 +156,26 @@ export function CreateEmployeeModal({ onClose, onSubmit }: CreateEmployeeModalPr
                   className="bg-gray-700 border-gray-600 text-white"
                   required
                 />
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <Label className="text-white">Module Access</Label>
+              <p className="text-xs text-gray-400">
+                Which tabs this employee can use. All are checked by default — uncheck any this employee shouldn&apos;t see or access.
+              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 rounded-md border border-gray-700 bg-gray-900/40 p-3">
+                {EMPLOYEE_MODULE_PERMISSIONS.map((perm) => (
+                  <label key={perm.key} className="flex items-center gap-2 text-sm text-gray-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={permissions.includes(perm.key)}
+                      onChange={() => togglePermission(perm.key)}
+                      className="h-4 w-4"
+                    />
+                    {perm.label}
+                  </label>
+                ))}
               </div>
             </div>
 

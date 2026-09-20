@@ -932,6 +932,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
           serialNumber={showDetailsModal.item.serialNumber}
           newStatus={showDetailsModal.newStatus}
           productId={showDetailsModal.productId}
+          statusUpdates={service.statusUpdates}
           onClose={() => setShowDetailsModal(null)}
           companyId={companyId}
           onSubmit={handleDetailsSubmit}

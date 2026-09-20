@@ -63,6 +63,7 @@ export async function createEmployee(employeeData: Partial<User>, firmId: string
       status: 'active',
       firmId: new ObjectId(firmId),
       createdAt: new Date(),
+      ...(Array.isArray(employeeData.permissions) ? { permissions: employeeData.permissions } : {}),
     };
 
     const result = await db.collection('users').insertOne(newEmployee as any);
@@ -84,9 +85,13 @@ export async function createEmployee(employeeData: Partial<User>, firmId: string
  */
 export async function updateEmployeeDetails(employeeId: string, firmId: string, updateData: Partial<User>): Promise<boolean> {
     const { db } = await connectToDatabase();
+    const setFields: Record<string, any> = { name: updateData.name, email: updateData.email, phone: updateData.phone || "" };
+    if (Array.isArray(updateData.permissions)) {
+        setFields.permissions = updateData.permissions;
+    }
     const result = await db.collection("users").updateOne(
         { _id: new ObjectId(employeeId), firmId: new ObjectId(firmId), role: "employee" },
-        { $set: { name: updateData.name, email: updateData.email, phone: updateData.phone || "" } }
+        { $set: setFields }
     );
     if (result.matchedCount === 0) {
         throw new Error("Employee not found or access denied.");

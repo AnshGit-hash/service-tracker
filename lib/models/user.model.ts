@@ -13,9 +13,13 @@ export interface User {
     firmId: ObjectId | null;
     createdAt: Date;
     // Added address field (Mandatory for engineers)
-    address?: string; 
+    address?: string;
     area?: string;
     pincode?: string;
+    // Per-employee module access, set by firm admin. Undefined = legacy full access
+    // (existing accounts keep working exactly as before this field existed). For
+    // 'engineer' role, the only meaningful key today is 'on-site-create'.
+    permissions?: string[];
 }
 
 // Represents the payload decoded from a JWT
@@ -33,6 +37,7 @@ export interface DecodedToken {
     isGracePeriod?: boolean;
     gracePeriodEndDate?: string;
     masterOverride?: boolean;
+    permissions?: string[];
     impersonatedBy?: {
         id: string;
         name: string;
