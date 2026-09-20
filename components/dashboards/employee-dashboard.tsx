@@ -57,7 +57,7 @@ import { InstallationDetailsModal, installationStatusColors, installationStatusL
 interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
 interface Contact { _id: string; name: string; phone: string; email: string; address: string; type: 'customer' | 'dealer'; }
-type OnSiteStatusKey = "open" | "assigned" | "engineer_en_route" | "work_in_progress" | "on_hold" | "closed" | "cancelled";
+type OnSiteStatusKey = "open" | "assigned" | "engineer_en_route" | "work_in_progress" | "on_hold" | "awaiting_part" | "closed" | "cancelled";
 
 const statusLabels: Record<ServiceStatus, string> = {
   in_for_service: "In for Service",
@@ -87,6 +87,7 @@ const onSiteStatusLabels: Record<OnSiteStatusKey, string> = {
   engineer_en_route: "Engineer En Route",
   work_in_progress: "Work In Progress",
   on_hold: "On Hold",
+  awaiting_part: "Awaiting Part",
   closed: "Closed",
   cancelled: "Cancelled",
 };
@@ -1070,7 +1071,8 @@ export function EmployeeDashboard() {
       {assigningRequest && <AssignEngineerModal request={assigningRequest} onClose={() => setAssigningRequest(null)} onSubmit={() => { setAssigningRequest(null); fetchOnSiteRequests(); }} />}
       {viewingOnSiteRequest && (
         <OnSiteDetailsModal
-          request={viewingOnSiteRequest}
+          request={onSiteRequests.find((r: any) => r._id === viewingOnSiteRequest._id) || viewingOnSiteRequest}
+          onChanged={fetchOnSiteRequests}
           onClose={() => setViewingOnSiteRequest(null)}
           onEdit={(req) => { setViewingOnSiteRequest(null); setEditingOnSiteRequest(req); }}
           onAssign={(req) => { setViewingOnSiteRequest(null); setAssigningRequest(req); }}

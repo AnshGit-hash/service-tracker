@@ -561,9 +561,10 @@ class FilterChips extends StatelessWidget {
 
 /// Text-input field styled like the design's `.input`.
 class ScField extends StatelessWidget {
-  const ScField({super.key, required this.label, this.controller, this.hint, this.obscure = false, this.monospace = false, this.maxLines = 1, this.textCapitalization = TextCapitalization.none, this.onChanged, this.scan = false});
+  const ScField({super.key, required this.label, this.controller, this.hint, this.obscure = false, this.monospace = false, this.maxLines = 1, this.textCapitalization = TextCapitalization.none, this.onChanged, this.scan = false, this.keyboardType});
   final String label;
   final TextEditingController? controller;
+  final TextInputType? keyboardType;
 
   /// Adds a camera button that fills the field from a scanned barcode / QR code.
   final bool scan;
@@ -585,6 +586,7 @@ class ScField extends StatelessWidget {
           controller: controller,
           obscureText: obscure,
           maxLines: maxLines,
+          keyboardType: keyboardType,
           textCapitalization: textCapitalization,
           onChanged: onChanged,
           style: TextStyle(fontSize: 14.5, color: AppColors.text, fontFamily: monospace ? 'Menlo' : null, fontFamilyFallback: monospace ? ['monospace'] : null),

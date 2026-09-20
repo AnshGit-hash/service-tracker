@@ -15,6 +15,7 @@ import {
 import { useToast } from "@/hooks/use-toast"
 import { FileText, Loader2, MapPin, Phone, Send, User, Wrench, Edit, ArrowUpRight, UserPlus } from "lucide-react"
 import { VISIT_PHOTO_LABELS } from "@/lib/utils/on-site-visit"
+import { OnSitePartsPanel } from "@/components/modals/on-site-parts-panel"
 
 interface OnSiteDetailsModalProps {
     request: any
@@ -23,6 +24,8 @@ interface OnSiteDetailsModalProps {
     onAssign?: (request: any) => void
     onEscalate?: (request: any) => void
     onClosure?: (request: any) => void
+    /** Called after the office prices a part, changes the warranty decision etc., so the caller can reload the ticket. */
+    onChanged?: () => void
 }
 
 export const onSiteStatusColors: Record<string, string> = {
@@ -31,6 +34,7 @@ export const onSiteStatusColors: Record<string, string> = {
     engineer_en_route: "bg-yellow-600",
     work_in_progress: "bg-purple-600",
     on_hold: "bg-orange-600",
+    awaiting_part: "bg-amber-600",
     closed: "bg-green-600",
     cancelled: "bg-gray-600",
 }
@@ -87,7 +91,7 @@ function MetadataList({ metadata }: { metadata: Record<string, any> }) {
     )
 }
 
-export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onEscalate, onClosure }: OnSiteDetailsModalProps) {
+export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onEscalate, onClosure, onChanged }: OnSiteDetailsModalProps) {
     const { toast } = useToast()
     const [isResending, setIsResending] = useState(false)
     const isActive = request.status !== "closed" && request.status !== "cancelled"
@@ -358,6 +362,8 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onEscal
                         </CardContent>
                     </Card>
                 )}
+
+                <OnSitePartsPanel request={request} onChanged={() => onChanged?.()} />
 
                 <Card className="bg-gray-800 border-gray-700 mt-4">
                     <CardHeader>

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/helpers.dart';
+import '../../../core/onsite_parts.dart';
 import '../../../theme/ph_icons.dart';
 import '../../../widgets/common.dart';
 import '../../../widgets/dynamic_form_sheet.dart';
@@ -9,7 +10,7 @@ import '../../shared/error_retry.dart';
 import '../../shared/onsite_detail_screen.dart';
 import '../firm_data.dart';
 
-const _kOnSiteFilters = ['all', 'open', 'assigned', 'engineer_en_route', 'work_in_progress', 'on_hold', 'closed', 'cancelled'];
+const _kOnSiteFilters = ['all', 'open', 'assigned', 'engineer_en_route', 'work_in_progress', 'on_hold', 'awaiting_part', 'closed', 'cancelled'];
 
 class OnsiteTab extends StatefulWidget {
   const OnsiteTab({super.key});
@@ -90,7 +91,7 @@ class _OnsiteTabState extends State<OnsiteTab> with AutomaticKeepAliveClientMixi
       sub: '${customer['name'] ?? r['customerName'] ?? '—'} · ${customer['phone'] ?? r['phone'] ?? ''}',
       tag: ScTag.status(status),
       icon: PhosphorIconsRegular.wrench,
-      meta: '${r['assignedEngineerName'] ?? 'Unassigned'}',
+      meta: needsPricing(r) ? '${r['assignedEngineerName'] ?? 'Unassigned'} · needs pricing' : '${r['assignedEngineerName'] ?? 'Unassigned'}',
       onTap: () async {
         final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => OnsiteDetailScreen(job: r, engineers: d.engineers)));
         if (changed == true) d.reload(['onSite', 'engineers']);

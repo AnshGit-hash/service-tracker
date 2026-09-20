@@ -282,6 +282,95 @@ export async function notifyOnSiteEscalated(t: OnSiteRef, actorId: string, escal
     }
 }
 
+/* ---- parts and warranty ---- */
+
+const rupees = (n: number) => `₹${n.toLocaleString("en-IN")}`;
+
+/** The engineer needs a part: whoever logged the ticket and the firm admin(s) process it. */
+export async function notifyPartRequested(t: OnSiteRef, actorId: string, itemsSummary: string) {
+    try {
+        await notifyUsers({
+            ...onsiteBase(t, actorId),
+            recipients: [...(await ticketCreator(t)), ...(await firmAdminIds(t.firmId))],
+            title: "Part requested",
+            message: join(t.ticketId, itemsSummary),
+        });
+    } catch (err) {
+        console.error("notifyPartRequested failed:", err);
+    }
+}
+
+/** The firm priced the part: the engineer learns what to collect. */
+export async function notifyPartQuoted(t: OnSiteRef, actorId: string, collect: number) {
+    try {
+        await notifyUsers({
+            ...onsiteBase(t, actorId),
+            recipients: t.assignedEngineerId ? [t.assignedEngineerId] : [],
+            title: collect > 0 ? `Part approved: collect ${rupees(collect)}` : "Part approved: nothing to collect (warranty)",
+            message: join(t.ticketId, t.customerDetails?.name),
+        });
+    } catch (err) {
+        console.error("notifyPartQuoted failed:", err);
+    }
+}
+
+/** The part is on its way to the engineer. */
+export async function notifyPartSent(t: OnSiteRef, actorId: string) {
+    try {
+        await notifyUsers({
+            ...onsiteBase(t, actorId),
+            recipients: t.assignedEngineerId ? [t.assignedEngineerId] : [],
+            title: "Your part has been sent",
+            message: join(t.ticketId, t.customerDetails?.name),
+        });
+    } catch (err) {
+        console.error("notifyPartSent failed:", err);
+    }
+}
+
+/** The engineer has the part and resumed work: the firm can stop chasing it. */
+export async function notifyPartReceived(t: OnSiteRef, actorId: string) {
+    try {
+        await notifyUsers({
+            ...onsiteBase(t, actorId),
+            recipients: [...(await ticketCreator(t)), ...(await firmAdminIds(t.firmId))],
+            title: "Part received, work resumed",
+            message: join(t.ticketId, t.customerDetails?.name),
+        });
+    } catch (err) {
+        console.error("notifyPartReceived failed:", err);
+    }
+}
+
+/** A part request was called off. Tells the other side: the engineer if the office cancelled, the office if the engineer did. */
+export async function notifyPartCancelled(t: OnSiteRef, actor: { id: string; role: string }, reason?: string) {
+    try {
+        const byEngineer = actor.role === "engineer";
+        await notifyUsers({
+            ...onsiteBase(t, actor.id),
+            recipients: byEngineer ? [...(await ticketCreator(t)), ...(await firmAdminIds(t.firmId))] : t.assignedEngineerId ? [t.assignedEngineerId] : [],
+            title: "Part request cancelled",
+            message: join(t.ticketId, reason),
+        });
+    } catch (err) {
+        console.error("notifyPartCancelled failed:", err);
+    }
+}
+
+/** The firm changed the warranty decision: the engineer needs to know what the customer will pay. */
+export async function notifyWarrantyOverridden(t: OnSiteRef, actorId: string, inWarranty: boolean, reason: string) {
+    try {
+        await notifyUsers({
+            ...onsiteBase(t, actorId),
+            recipients: t.assignedEngineerId ? [t.assignedEngineerId] : [],
+            title: inWarranty ? "Warranty approved by the office" : "Warranty declined by the office",
+            message: join(t.ticketId, reason),
+        });
+    } catch (err) {
+        console.error("notifyWarrantyOverridden failed:", err);
+    }
+}
+
 /* ------------------------------------------------------------------ */
 /* Platform                                                            */
 /* ------------------------------------------------------------------ */
