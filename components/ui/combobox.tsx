@@ -14,9 +14,11 @@ interface ComboboxProps {
     onUnmatchedSubmit?: (inputValue: string) => void;
     placeholder?: string;
     emptyText?: string;
+    /** Styling for the text box (defaults to the RMA form's look). */
+    inputClassName?: string;
 }
 
-export function Combobox({ options, value, onChange, onUnmatchedSubmit, placeholder, emptyText }: ComboboxProps) {
+export function Combobox({ options, value, onChange, onUnmatchedSubmit, placeholder, emptyText, inputClassName }: ComboboxProps) {
     const [open, setOpen] = React.useState(false)
     const [inputValue, setInputValue] = React.useState("")
     const [activeIndex, setActiveIndex] = React.useState(-1);
@@ -103,7 +105,7 @@ export function Combobox({ options, value, onChange, onUnmatchedSubmit, placehol
                         onBlur={handleBlur} // Handle clicking away
                         onClick={() => setOpen(true)}
                         placeholder={placeholder}
-                        className="w-full bg-gray-700 border-gray-600 text-white pr-10"
+                        className={cn("w-full pr-10", inputClassName ?? "bg-gray-700 border-gray-600 text-white")}
                     />
                     <Button
                         type="button"

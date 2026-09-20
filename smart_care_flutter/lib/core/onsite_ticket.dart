@@ -69,9 +69,10 @@ DateTime visitTimeFor(DateTime date, String slot) {
   return DateTime(date.year, date.month, date.day, start);
 }
 
-/// What the purchase date and warranty months say about the warranty, or null until both are known.
-({bool ended, DateTime expires})? warrantyHint(DateTime? purchase, String months, {DateTime? now}) {
-  final m = int.tryParse(months.trim());
+/// What the purchase date and the product's warranty months (from the product list) say about the
+/// warranty, or null until both are known.
+({bool ended, DateTime expires})? warrantyHint(DateTime? purchase, int? months, {DateTime? now}) {
+  final m = months;
   if (purchase == null || m == null || m < 0) return null;
   final expires = addMonthsUtc(DateTime.utc(purchase.year, purchase.month, purchase.day), m);
   final today = now ?? DateTime.now();
@@ -92,7 +93,7 @@ class TicketDraft {
 
   /// The day of purchase (only the date counts).
   DateTime? purchaseDate;
-  String warrantyMonths = '', biller = '', invoiceUrl = '';
+  String biller = '', invoiceUrl = '';
   String landmark = '', mapLink = '', contactName = '', contactPhone = '';
 
   /// Assign while creating (new tickets only).
@@ -124,7 +125,6 @@ class TicketDraft {
       ..priority = job['priority'] == 'urgent' ? 'urgent' : 'normal'
       ..issueCategory = choiceLabel(issueCategories, job['issueCategory']).isEmpty ? '' : s(job['issueCategory'])
       ..purchaseDate = bought == null ? null : DateTime.utc(bought.toUtc().year, bought.toUtc().month, bought.toUtc().day)
-      ..warrantyMonths = s(billing['warrantyMonths'])
       ..biller = s(billing['billerName'])
       ..invoiceUrl = s(billing['invoiceUrl'])
       ..landmark = s(site['landmark'])
@@ -147,13 +147,11 @@ class TicketDraft {
     if (purchaseDate != null && DateTime.utc(purchaseDate!.year, purchaseDate!.month, purchaseDate!.day).isAfter(DateTime.utc(today.year, today.month, today.day))) {
       return "The purchase date can't be in the future.";
     }
-    if (warrantyMonths.trim().isNotEmpty && !RegExp(r'^\d{1,3}$').hasMatch(warrantyMonths.trim())) return 'Warranty months must be a whole number.';
     if (visitDate != null && engineerId == null) return 'Choose an engineer for the visit, or clear the visit date.';
     return null;
   }
 
   Map<String, dynamic> toBody({required bool editing}) {
-    final months = warrantyMonths.trim();
     final body = <String, dynamic>{
       'customerDetails': {
         'name': customerName.trim(),
@@ -166,7 +164,6 @@ class TicketDraft {
       'billingDetails': {
         'billerName': biller.trim(),
         'billingDate': purchaseDate == null ? null : _ymd(purchaseDate!),
-        'warrantyMonths': months.isEmpty ? null : int.parse(months),
         'invoiceUrl': invoiceUrl,
       },
       'serviceType': serviceType,

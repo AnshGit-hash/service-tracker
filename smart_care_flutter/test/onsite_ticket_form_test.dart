@@ -90,6 +90,10 @@ void main() {
     return session;
   }
 
+  /// The text box of the inline search whose hint starts with [hint] (customer / product search).
+  Finder searchBox(String hint) => find.descendant(of: find.byWidgetPredicate((w) => w is ScSearchBar && w.hint.startsWith(hint)), matching: find.byType(TextField));
+  String textOf(WidgetTester tester, String label) => tester.widget<TextField>(find.descendant(of: find.widgetWithText(ScField, label), matching: find.byType(TextField))).controller!.text;
+
   Finder field(String label) => find.descendant(of: find.widgetWithText(ScField, label), matching: find.byType(TextField));
   Future<void> type(WidgetTester tester, String label, String text) async {
     await tester.enterText(field(label), text);
@@ -158,7 +162,6 @@ void main() {
     await type(tester, 'Map link', 'https://maps.example/x');
     await type(tester, 'On-site contact person', 'Sita');
     await type(tester, 'On-site contact phone', '9811111111');
-    await type(tester, 'Warranty (months)', '24');
     await type(tester, 'Biller name', 'Shop');
     await tester.tap(find.widgetWithText(ScButton, 'Create ticket'));
     await tester.pump();
@@ -169,8 +172,8 @@ void main() {
     expect(b['issueCategory'], 'performance');
     expect(b['priority'], 'urgent');
     expect(b['siteDetails'], {'landmark': 'Blue gate', 'mapLink': 'https://maps.example/x', 'contactName': 'Sita', 'contactPhone': '9811111111', 'preferredTimeSlot': 'afternoon'});
-    expect((b['billingDetails'] as Map)['warrantyMonths'], 24);
     expect((b['billingDetails'] as Map)['billerName'], 'Shop');
+    expect((b['billingDetails'] as Map).containsKey('warrantyMonths'), isFalse, reason: 'the months come from the product list');
   }));
 
   testWidgets('tapping the chosen issue category again clears it', (tester) => withApi(() async {
@@ -186,60 +189,98 @@ void main() {
     expect(createCall().body['issueCategory'], '');
   }));
 
-  testWidgets('finding an existing customer fills the name, phone and address (dealers are not offered)', (tester) => withApi(() async {
+  testWidgets('searching for an existing customer fills the name, phone and address (dealers are not offered)', (tester) => withApi(() async {
     await openForm(tester);
-    await tester.tap(find.text('Find an existing customer'));
-    await tester.pumpAndSettle();
-    expect(find.text('Arun Traders'), findsNothing);
-    await tester.enterText(find.byType(TextField).last, 'meer');
+    await tester.enterText(searchBox('Search an existing customer'), 'arun');
     await tester.pump();
-    await tester.tap(find.text('Meera Sharma'));
+    expect(find.text('Arun Traders'), findsNothing, reason: 'a dealer is not a customer');
+    expect(find.textContaining('No matching customer'), findsOneWidget);
+
+    await tester.enterText(searchBox('Search an existing customer'), 'meer');
+    await tester.pump();
+    await tester.tap(find.widgetWithText(ScListRow, 'Meera Sharma'));
     await tester.pumpAndSettle();
 
-    expect(tester.widget<TextField>(field('Customer name *')).controller!.text, 'Meera Sharma');
-    expect(tester.widget<TextField>(field('Phone *')).controller!.text, '9822222222');
-    expect(tester.widget<TextField>(field('Address *')).controller!.text, '5 Lake Road');
+    expect(textOf(tester, 'Customer name *'), 'Meera Sharma');
+    expect(textOf(tester, 'Phone *'), '9822222222');
+    expect(textOf(tester, 'Address *'), '5 Lake Road');
+    expect(find.text('Change'), findsOneWidget, reason: 'the search collapses into a selected row');
+
+    await tester.tap(find.text('Change'));
+    await tester.pumpAndSettle();
+    expect(searchBox('Search an existing customer'), findsOneWidget, reason: 'and can be reopened');
   }));
 
-  testWidgets('picking a product fills the name, model and the warranty months (without overwriting typed months)', (tester) => withApi(() async {
+  testWidgets('a customer can be found by a piece of their phone number, in any spelling', (tester) => withApi(() async {
     await openForm(tester);
-    await tester.tap(find.text('Pick from your products'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ListTile, 'Split AC 1.5T'));
-    await tester.pumpAndSettle();
-    expect(tester.widget<TextField>(field('Product *')).controller!.text, 'Split AC 1.5T');
-    expect(tester.widget<TextField>(field('Model')).controller!.text, 'SA-15');
-    expect(tester.widget<TextField>(field('Warranty (months)')).controller!.text, '24');
+    await tester.enterText(searchBox('Search an existing customer'), '98222');
+    await tester.pump();
+    expect(find.widgetWithText(ScListRow, 'Meera Sharma'), findsOneWidget);
+  }));
 
-    await type(tester, 'Warranty (months)', '12');
-    await tester.tap(find.text('Pick from your products'));
+  testWidgets('searching the product list fills the name and model, and typing over them lets go of the product', (tester) => withApi(() async {
+    await openForm(tester);
+    await tester.enterText(searchBox('Search your products'), 'sa-15');
+    await tester.pump();
+    await tester.tap(find.widgetWithText(ScListRow, 'Split AC 1.5T'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ListTile, 'Split AC 1.5T'));
-    await tester.pumpAndSettle();
-    expect(tester.widget<TextField>(field('Warranty (months)')).controller!.text, '12');
+    expect(textOf(tester, 'Product *'), 'Split AC 1.5T');
+    expect(textOf(tester, 'Model'), 'SA-15');
+    expect(find.widgetWithText(ScField, 'Warranty (months)'), findsNothing, reason: 'the warranty period is not asked for');
+    expect(find.text('Change'), findsWidgets);
+
+    await type(tester, 'Model', 'SA-16');
+    expect(searchBox('Search your products'), findsOneWidget, reason: 'no longer the product that was picked');
+  }));
+
+  testWidgets('a product that is not in the list can just be typed', (tester) => withApi(() async {
+    await openForm(tester);
+    await tester.enterText(searchBox('Search your products'), 'zzz');
+    await tester.pump();
+    expect(find.textContaining('No matching product'), findsOneWidget);
+    await fillRequired(tester);
+    await tester.tap(find.widgetWithText(ScButton, 'Create ticket'));
+    await tester.pump();
+    await settleIo(tester);
+    expect((createCall().body['productDetails'] as Map)['name'], 'Split AC');
   }));
 
   testWidgets('the pickers are left out when there is nothing to pick from', (tester) => withApi(() async {
     await openForm(tester, withLists: false);
-    expect(find.text('Find an existing customer'), findsNothing);
-    expect(find.text('Pick from your products'), findsNothing);
+    expect(find.byType(ScSearchBar), findsNothing);
     expect(find.text('No engineers to choose from.'), findsOneWidget);
   }));
 
-  testWidgets('a warranty hint appears once the months are typed with a purchase date, not before', (tester) => withApi(() async {
-    await openForm(tester, job: {
-      'customerDetails': {'name': 'A', 'phone': '9876543210', 'address': 'a'},
-      'productDetails': {'name': 'AC', 'problemDescription': 'x'},
-      'billingDetails': {'billingDate': '2020-01-15T00:00:00.000Z'},
-      'ticketId': 'OS-1',
-      '_id': 'job1',
-    });
-    expect(find.textContaining('Warranty ended'), findsNothing);
-    await type(tester, 'Warranty (months)', '12');
-    expect(find.text('Warranty ended on 15 Jan 2021.'), findsOneWidget);
-    await type(tester, 'Warranty (months)', '120');
-    expect(find.textContaining('Under warranty until 15 Jan 2030'), findsOneWidget);
-  }));
+  group('the warranty hint (the period comes from the product list)', () {
+    Map<String, dynamic> ticket({String product = 'Split AC 1.5T', String model = 'SA-15', Object? suggested}) => {
+          '_id': 'job1',
+          'ticketId': 'OS-1',
+          'customerDetails': {'name': 'A', 'phone': '9876543210', 'address': 'a'},
+          'productDetails': {'name': product, 'model': model, 'problemDescription': 'x'},
+          'billingDetails': {'billingDate': '2020-01-15T00:00:00.000Z'},
+          'suggestedWarrantyMonths': ?suggested,
+        };
+
+    testWidgets('uses the listed product\'s months with the purchase date', (tester) => withApi(() async {
+      await openForm(tester, job: ticket());
+      expect(find.text('Warranty ended on 15 Jan 2022 (24 months, from your product list).'), findsOneWidget);
+    }));
+
+    testWidgets('a product typed in a different case still finds its months', (tester) => withApi(() async {
+      await openForm(tester, job: ticket(product: 'split ac 1.5t', model: 'sa-15'));
+      expect(find.textContaining('(24 months, from your product list)'), findsOneWidget);
+    }));
+
+    testWidgets('a product that is not listed has no hint, unless the ticket already knows its months', (tester) => withApi(() async {
+      await openForm(tester, job: ticket(product: 'Unlisted thing', model: ''));
+      expect(find.textContaining('months, from your product list'), findsNothing);
+    }));
+
+    testWidgets('falls back to the months the ticket list worked out', (tester) => withApi(() async {
+      await openForm(tester, job: ticket(product: 'Unlisted thing', model: '', suggested: 120), withLists: false);
+      expect(find.text('Under warranty until 15 Jan 2030 (120 months, from your product list).'), findsOneWidget);
+    }));
+  });
 
   group('an open ticket for the same customer or product', () {
     testWidgets('is warned about once a full phone number is typed, and never blocks saving', (tester) => withApi(() async {
@@ -296,6 +337,90 @@ void main() {
       await openForm(tester);
       await type(tester, 'Phone *', '+91 98222-22222');
       expect(find.text('Save this customer to Contacts'), findsNothing);
+    }));
+  });
+
+  group('the on-site contact person', () {
+    testWidgets('starts as the customer and follows them while they are typed', (tester) => withApi(() async {
+      await openForm(tester);
+      await type(tester, 'Customer name *', 'Rahul');
+      await type(tester, 'Phone *', '9876543210');
+      expect(textOf(tester, 'On-site contact person'), 'Rahul');
+      expect(textOf(tester, 'On-site contact phone'), '9876543210');
+      expect(find.text('Same as customer'), findsNothing, reason: 'nothing to reset yet');
+
+      await fillRequired(tester);
+      await tester.tap(find.widgetWithText(ScButton, 'Create ticket'));
+      await tester.pump();
+      await settleIo(tester);
+      expect((createCall().body['siteDetails'] as Map)['contactName'], 'Rahul');
+      expect((createCall().body['siteDetails'] as Map)['contactPhone'], '9876543210');
+    }));
+
+    testWidgets('picking a customer fills the contact person too', (tester) => withApi(() async {
+      await openForm(tester);
+      await tester.enterText(searchBox('Search an existing customer'), 'meer');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(ScListRow, 'Meera Sharma'));
+      await tester.pumpAndSettle();
+      expect(textOf(tester, 'On-site contact person'), 'Meera Sharma');
+      expect(textOf(tester, 'On-site contact phone'), '9822222222');
+    }));
+
+    testWidgets('can be someone else, and then no longer follows the customer', (tester) => withApi(() async {
+      await openForm(tester);
+      await type(tester, 'Customer name *', 'Rahul');
+      await type(tester, 'On-site contact person', 'Sita (tenant)');
+      await type(tester, 'On-site contact phone', '9811111111');
+      await type(tester, 'Customer name *', 'Rahul Kumar');
+      await type(tester, 'Phone *', '9876543210');
+      expect(textOf(tester, 'On-site contact person'), 'Sita (tenant)');
+      expect(textOf(tester, 'On-site contact phone'), '9811111111');
+
+      await fillRequired(tester);
+      await tester.tap(find.widgetWithText(ScButton, 'Create ticket'));
+      await tester.pump();
+      await settleIo(tester);
+      expect((createCall().body['siteDetails'] as Map)['contactName'], 'Sita (tenant)');
+      expect((createCall().body['siteDetails'] as Map)['contactPhone'], '9811111111');
+    }));
+
+    testWidgets('"Same as customer" puts the customer back and follows them again', (tester) => withApi(() async {
+      await openForm(tester);
+      await type(tester, 'Customer name *', 'Rahul');
+      await type(tester, 'Phone *', '9876543210');
+      await type(tester, 'On-site contact person', 'Sita');
+      await tester.tap(find.text('Same as customer'));
+      await tester.pump();
+      expect(textOf(tester, 'On-site contact person'), 'Rahul');
+      expect(textOf(tester, 'On-site contact phone'), '9876543210');
+      expect(find.text('Same as customer'), findsNothing);
+      await type(tester, 'Customer name *', 'Rahul K');
+      expect(textOf(tester, 'On-site contact person'), 'Rahul K');
+    }));
+
+    testWidgets('an old ticket, edited, starts with the customer as the contact', (tester) => withApi(() async {
+      await openForm(tester, job: {
+        '_id': 'old1',
+        'ticketId': 'OS-2025-0001',
+        'customerDetails': {'name': 'Old', 'phone': '9876543210', 'address': 'a'},
+        'productDetails': {'name': 'Fan', 'problemDescription': 'x'},
+      });
+      expect(textOf(tester, 'On-site contact person'), 'Old');
+      expect(textOf(tester, 'On-site contact phone'), '9876543210');
+    }));
+
+    testWidgets('a ticket that already has a different contact keeps it when the customer is edited', (tester) => withApi(() async {
+      await openForm(tester, job: {
+        '_id': 'job9',
+        'ticketId': 'OS-2026-0009',
+        'customerDetails': {'name': 'Nisha', 'phone': '9855500001', 'address': 'a'},
+        'productDetails': {'name': 'Fan', 'problemDescription': 'x'},
+        'siteDetails': {'contactName': 'Sita', 'contactPhone': '9811111111'},
+      });
+      await type(tester, 'Customer name *', 'Nisha V');
+      expect(textOf(tester, 'On-site contact person'), 'Sita');
+      expect(find.text('Same as customer'), findsOneWidget);
     }));
   });
 
@@ -437,7 +562,7 @@ void main() {
       await openForm(tester, job: job());
       expect(tester.widget<TextField>(field('Customer name *')).controller!.text, 'Nisha');
       expect(tester.widget<TextField>(field('Landmark')).controller!.text, 'Blue gate');
-      expect(tester.widget<TextField>(field('Warranty (months)')).controller!.text, '24');
+      expect(find.widgetWithText(ScField, 'Warranty (months)'), findsNothing);
       expect(find.text('ASSIGN NOW'), findsNothing);
       expect(find.text('MESSAGE TO THE CUSTOMER'), findsNothing);
       expect(find.text('Find an existing customer'), findsNothing);
@@ -454,6 +579,7 @@ void main() {
       expect((save.body['siteDetails'] as Map)['landmark'], 'Red gate');
       expect((save.body['siteDetails'] as Map)['preferredTimeSlot'], 'evening');
       expect((save.body['billingDetails'] as Map)['billingDate'], '2025-03-01');
+      expect((save.body['billingDetails'] as Map).containsKey('warrantyMonths'), isFalse);
       expect(save.body.containsKey('assignment'), isFalse);
       expect(calls.any((c) => c.path == '/api/on-site/requests/options'), isFalse, reason: 'nothing to ask about WhatsApp when editing');
       expect(result, isTrue);
@@ -544,6 +670,14 @@ void main() {
       expect(find.text('VISIT & SITE'), findsNothing);
       expect(find.text('Urgent'), findsNothing);
       expect(find.widgetWithText(ScButton, 'Open map'), findsNothing);
+    }));
+
+    testWidgets('the warranty months come from the product list when the ticket did not log any', (tester) => withApi(() async {
+      final job = logged();
+      (job['billingDetails'] as Map).remove('warrantyMonths');
+      job['suggestedWarrantyMonths'] = 12;
+      await openDetail(tester, job, role: 'firmAdmin');
+      expect(find.text('bought 1 Mar 2025 · 12 months'), findsOneWidget);
     }));
 
     testWidgets('a closed ticket is no longer tagged urgent', (tester) => withApi(() async {
