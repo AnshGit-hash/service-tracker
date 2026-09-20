@@ -92,24 +92,6 @@ const onSiteStatusLabels: Record<OnSiteStatusKey, string> = {
   cancelled: "Cancelled",
 };
 
-const onSiteEditableStatuses: OnSiteStatusKey[] = [
-  "open",
-  "assigned",
-  "engineer_en_route",
-  "work_in_progress",
-  "on_hold",
-  "closed",
-  "cancelled",
-];
-
-const getOnSiteEditableStatuses = (status: string): OnSiteStatusKey[] => {
-  if (status === "closed" || status === "cancelled") {
-    return [];
-  }
-
-  return onSiteEditableStatuses.filter((editableStatus) => editableStatus !== status);
-};
-
 function PrintSelectionModal({ service, onClose }: { service: ServiceRequest; onClose: () => void; }) {
   return (
     <div className="fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center p-4 z-[60]" onClick={onClose}>
@@ -675,29 +657,6 @@ export function EmployeeDashboard() {
                                           </div>
                                           <div className="flex flex-wrap gap-2 pt-1">
                                               <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-700" onClick={() => setViewingOnSiteRequest(req)}><Eye className="h-4 w-4 mr-1" />View</Button>
-                                              {req.status !== 'closed' && req.status !== 'cancelled' && (
-                                                  <Button size="sm" variant="outline" className="border-amber-500 text-amber-400" onClick={() => setEditingOnSiteRequest(req)}><Edit className="h-4 w-4 mr-1" />Edit</Button>
-                                              )}
-                                              {req.status !== 'closed' && req.status !== 'cancelled' && (
-                                                  <Button size="sm" variant="outline" className="border-blue-500 text-blue-400" onClick={() => setAssigningRequest(req)}>
-                                                      {req.assignedEngineerName !== 'Unassigned' ? 'Reassign' : 'Assign'}
-                                                  </Button>
-                                              )}
-                                              {req.status !== 'closed' && req.status !== 'cancelled' && !req.escalatedToRma && (
-                                                  <Button size="sm" variant="outline" className="border-red-500 text-red-400" onClick={() => setEscalatingOnSiteRequest(req)}><ArrowUpRight className="h-4 w-4 mr-1" />Escalate</Button>
-                                              )}
-                                              {getOnSiteEditableStatuses(req.status).length > 0 && (
-                                                  <Select onValueChange={(status) => status === "closed" ? setClosingOnSiteRequest(req) : setOnSiteStatusUpdate({ request: req, status })}>
-                                                      <SelectTrigger className="h-9 w-[130px] bg-gray-800 border-gray-600 text-white">
-                                                          <SelectValue placeholder="Status" />
-                                                      </SelectTrigger>
-                                                      <SelectContent className="bg-gray-800 border-gray-600 text-white">
-                                                          {getOnSiteEditableStatuses(req.status).map((status) => (
-                                                              <SelectItem key={status} value={status}>{onSiteStatusLabels[status]}</SelectItem>
-                                                          ))}
-                                                      </SelectContent>
-                                                  </Select>
-                                              )}
                                           </div>
                                       </CardContent>
                                   </Card>
@@ -755,33 +714,6 @@ export function EmployeeDashboard() {
                                                       <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-700" onClick={() => setViewingOnSiteRequest(req)}>
                                                           <Eye className="h-4 w-4" />
                                                       </Button>
-                                                      {req.status !== 'closed' && req.status !== 'cancelled' && (
-                                                          <Button size="sm" variant="outline" className="border-amber-500 text-amber-400" onClick={() => setEditingOnSiteRequest(req)}>
-                                                              <Edit className="h-4 w-4" />
-                                                          </Button>
-                                                      )}
-                                                      {req.status !== 'closed' && req.status !== 'cancelled' && (
-                                                          <Button size="sm" variant="outline" className="border-blue-500 text-blue-400" onClick={() => setAssigningRequest(req)}>
-                                                              {req.assignedEngineerName !== 'Unassigned' ? 'Reassign' : 'Assign'}
-                                                          </Button>
-                                                      )}
-                                                      {req.status !== 'closed' && req.status !== 'cancelled' && !req.escalatedToRma && (
-                                                          <Button size="sm" variant="outline" className="border-red-500 text-red-400" onClick={() => setEscalatingOnSiteRequest(req)}>
-                                                              <ArrowUpRight className="h-4 w-4" />
-                                                          </Button>
-                                                      )}
-                                                      {getOnSiteEditableStatuses(req.status).length > 0 && (
-                                                          <Select onValueChange={(status) => status === "closed" ? setClosingOnSiteRequest(req) : setOnSiteStatusUpdate({ request: req, status })}>
-                                                              <SelectTrigger className="h-9 w-[130px] bg-gray-800 border-gray-600 text-white">
-                                                                  <SelectValue placeholder="Status" />
-                                                              </SelectTrigger>
-                                                              <SelectContent className="bg-gray-800 border-gray-600 text-white">
-                                                                  {getOnSiteEditableStatuses(req.status).map((status) => (
-                                                                      <SelectItem key={status} value={status}>{onSiteStatusLabels[status]}</SelectItem>
-                                                                  ))}
-                                                              </SelectContent>
-                                                          </Select>
-                                                      )}
                                                   </div>
                                               </TableCell>
                                           </TableRow>
@@ -1078,6 +1010,7 @@ export function EmployeeDashboard() {
           onAssign={(req) => { setViewingOnSiteRequest(null); setAssigningRequest(req); }}
           onClosure={(req) => { setViewingOnSiteRequest(null); setClosingOnSiteRequest(req); }}
           onEscalate={(req) => { setViewingOnSiteRequest(null); setEscalatingOnSiteRequest(req); }}
+          onStatusChange={(req, status) => { setViewingOnSiteRequest(null); setOnSiteStatusUpdate({ request: req, status }); }}
         />
       )}
       {editingOnSiteRequest && <EditOnSiteRequestModal request={editingOnSiteRequest} onClose={() => setEditingOnSiteRequest(null)} onSubmit={() => { setEditingOnSiteRequest(null); fetchOnSiteRequests(); }} />}

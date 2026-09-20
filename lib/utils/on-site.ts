@@ -61,3 +61,12 @@ export function compareOnSiteRequests(a: any, b: any): number {
     const createdB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
     return createdB - createdA;
 }
+
+/** Statuses the office can set by hand. `awaiting_part` is set by the part-request flow, never here. */
+const OFFICE_SETTABLE_STATUSES = ["open", "assigned", "engineer_en_route", "work_in_progress", "on_hold", "closed", "cancelled"] as const;
+
+/** What the office may move a ticket to from its current status (nothing once it is closed or cancelled). */
+export function getOnSiteEditableStatuses(status: string): string[] {
+    if (status === "closed" || status === "cancelled") return [];
+    return OFFICE_SETTABLE_STATUSES.filter((s) => s !== status);
+}
