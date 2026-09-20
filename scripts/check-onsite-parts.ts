@@ -192,7 +192,7 @@ async function main() {
     check("office told the part arrived", (await inbox(admin)).includes("Part received, work resumed"));
     check("can't receive twice", await throwsWith(() => parts.receivePartRequest(job, partId, act(engA)), /already finished/));
     check("every step is in the job's log", ["Part requested", "Part priced", "Part sent", "Part received"].every((s) => t4.logs.some((l: any) => (l.notes || "").startsWith(s))));
-    check("status changes work again after receiving", (await os.updateOnSiteStatus(job, act(engA), "on_hold" as any, "x", "x")) === true);
+    check("status changes work again after receiving", (await os.updateOnSiteStatus(job, act(engA), "on_hold" as any, "waiting", "waiting for the customer")) === true);
     await os.updateOnSiteStatus(job, act(engA), "work_in_progress" as any);
 
     // --- a second part request is fine once the first is done; the engineer can withdraw before pricing
