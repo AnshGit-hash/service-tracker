@@ -298,14 +298,17 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onEscal
                                 <div>{request.productDetails?.problemDescription || "N/A"}</div>
                             </div>
                             <div>
-                                <div className="text-gray-400">Warranty (as logged)</div>
+                                <div className="text-gray-400">Warranty</div>
                                 <div>
-                                    {request.billingDetails?.billingDate || request.billingDetails?.warrantyMonths != null
-                                        ? [
+                                    {(() => {
+                                        // The months come from the product list (older tickets may carry their own).
+                                        const months = request.billingDetails?.warrantyMonths ?? request.suggestedWarrantyMonths
+                                        const parts = [
                                             request.billingDetails?.billingDate ? `bought ${formatDay(request.billingDetails.billingDate)}` : "",
-                                            request.billingDetails?.warrantyMonths != null ? `${request.billingDetails.warrantyMonths} months` : "",
-                                        ].filter(Boolean).join(" · ")
-                                        : "N/A"}
+                                            months != null ? `${months} months` : "",
+                                        ].filter(Boolean)
+                                        return parts.length > 0 ? parts.join(" · ") : "N/A"
+                                    })()}
                                 </div>
                                 {request.billingDetails?.invoiceUrl && (
                                     <a href={request.billingDetails.invoiceUrl} target="_blank" rel="noreferrer" className="text-blue-400 underline text-xs">View invoice</a>

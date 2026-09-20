@@ -44,13 +44,27 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
   late final _model = TextEditingController(text: _d.model);
   late final _serial = TextEditingController(text: _d.serial);
   late final _problem = TextEditingController(text: _d.problem);
-  late final _months = TextEditingController(text: _d.warrantyMonths);
   late final _biller = TextEditingController(text: _d.biller);
   late final _landmark = TextEditingController(text: _d.landmark);
   late final _mapLink = TextEditingController(text: _d.mapLink);
   late final _contactName = TextEditingController(text: _d.contactName);
   late final _contactPhone = TextEditingController(text: _d.contactPhone);
   late final _assignNotes = TextEditingController(text: _d.assignmentNotes);
+
+  // The same inline search as the RMA form: type, tap a match, it collapses to a "selected" row.
+  final _customerQuery = TextEditingController();
+  final _productQuery = TextEditingController();
+  String? _contactId;
+  String? _productId;
+  bool _customerSearchOpen = false;
+  bool _productSearchOpen = false;
+
+  /// The person to ask for on site is the customer unless someone else is entered: it follows the
+  /// customer's name and phone until the contact fields are edited by hand.
+  late bool _contactTouched = () {
+    final name = _d.contactName.trim(), phone = _d.contactPhone.trim();
+    return (name.isNotEmpty || phone.isNotEmpty) && (name != _d.customerName.trim() || phone != _d.customerPhone.trim());
+  }();
 
   List<UploadedPhoto> _invoice = [];
   bool _uploading = false;
@@ -75,6 +89,15 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
   void initState() {
     super.initState();
     if (_d.invoiceUrl.isNotEmpty) _invoice = [UploadedPhoto(_d.invoiceUrl)];
+    // An older ticket has no contact person: start from the customer.
+    if (_editing && _contactName.text.isEmpty && _contactPhone.text.isEmpty) {
+      _contactName.text = _name.text;
+      _contactPhone.text = _phone.text;
+    }
+    _name.addListener(_followCustomer);
+    _phone.addListener(_followCustomer);
+    _product.addListener(_forgetPickedProduct);
+    _model.addListener(_forgetPickedProduct);
     _loadOptions();
     _phone.addListener(_scheduleDuplicateCheck);
     _serial.addListener(_scheduleDuplicateCheck);
@@ -84,7 +107,9 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
   @override
   void dispose() {
     _dupTimer?.cancel();
-    for (final c in [_name, _phone, _altPhone, _address, _pincode, _product, _model, _serial, _problem, _months, _biller, _landmark, _mapLink, _contactName, _contactPhone, _assignNotes]) {
+    _customerQuery.dispose();
+    _productQuery.dispose();
+    for (final c in [_name, _phone, _altPhone, _address, _pincode, _product, _model, _serial, _problem, _biller, _landmark, _mapLink, _contactName, _contactPhone, _assignNotes]) {
       c.dispose();
     }
     super.dispose();
@@ -102,7 +127,6 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
       ..model = _model.text
       ..serial = _serial.text
       ..problem = _problem.text
-      ..warrantyMonths = _months.text
       ..biller = _biller.text
       ..landmark = _landmark.text
       ..mapLink = _mapLink.text
@@ -110,6 +134,37 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
       ..contactPhone = _contactPhone.text
       ..assignmentNotes = _assignNotes.text
       ..invoiceUrl = _invoice.isEmpty ? '' : _invoice.first.url;
+  }
+
+  void _followCustomer() {
+    if (_contactTouched) return;
+    if (_contactName.text != _name.text) _contactName.text = _name.text;
+    if (_contactPhone.text != _phone.text) _contactPhone.text = _phone.text;
+  }
+
+  void _sameAsCustomer() {
+    setState(() => _contactTouched = false);
+    _followCustomer();
+  }
+
+  /// Typing over the product name or model means it is no longer the catalogue product that was tapped.
+  void _forgetPickedProduct() {
+    final picked = _pickedProduct;
+    if (picked == null) return;
+    if ('${picked['name'] ?? ''}' != _product.text || '${picked['modelNo'] ?? ''}' != _model.text) setState(() => _productId = null);
+  }
+
+  Map<String, dynamic>? get _pickedProduct => _productId == null ? null : widget.products.where((p) => recordId(p) == _productId).firstOrNull;
+
+  /// The warranty months the product list has for the chosen (or typed) product; the server uses the same rule.
+  int? get _catalogueMonths {
+    String norm(Object? v) => '${v ?? ''}'.trim().toLowerCase();
+    final byName = widget.products.where((p) => norm(p['name']) == norm(_product.text));
+    final hit = _pickedProduct ?? byName.where((p) => norm(p['modelNo']) == norm(_model.text)).firstOrNull ?? byName.firstOrNull;
+    final w = hit?['warranty'];
+    if (w is num) return w.toInt();
+    final suggested = widget.job?['suggestedWarrantyMonths'];
+    return suggested is num ? suggested.toInt() : null;
   }
 
   Future<void> _loadOptions() async {
@@ -153,38 +208,25 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
 
   // ---------------------------------------------------------------- pickers
 
-  Future<void> _pickCustomer() async {
-    final picked = await _pickFrom(
-      title: 'Find a customer',
-      hint: 'Name or phone',
-      items: widget.contacts.where((c) => c['type'] != 'dealer').toList(),
-      match: (c, q) => '${c['name']} ${c['phone']}'.toLowerCase().contains(q) || (RegExp(r'\d').hasMatch(q) && localPhoneDigits('${c['phone']}').contains(q.replaceAll(RegExp(r'\D'), ''))),
-      title1: (c) => '${c['name'] ?? ''}',
-      title2: (c) => '${c['phone'] ?? ''}',
-    );
-    if (picked == null) return;
+  void _chooseCustomer(Map<String, dynamic> c) {
     setState(() {
-      _name.text = '${picked['name'] ?? _name.text}';
-      _phone.text = '${picked['phone'] ?? _phone.text}';
-      if ('${picked['address'] ?? ''}'.isNotEmpty) _address.text = '${picked['address']}';
+      _contactId = recordId(c);
+      _customerSearchOpen = false;
+      _customerQuery.clear();
+      _name.text = '${c['name'] ?? _name.text}';
+      _phone.text = '${c['phone'] ?? _phone.text}';
+      if ('${c['address'] ?? ''}'.isNotEmpty) _address.text = '${c['address']}';
     });
+    _followCustomer();
   }
 
-  Future<void> _pickProduct() async {
-    final picked = await _pickFrom(
-      title: 'Pick a product',
-      hint: 'Product name or model',
-      items: widget.products,
-      match: (p, q) => '${p['name']} ${p['modelNo']}'.toLowerCase().contains(q),
-      title1: (p) => '${p['name'] ?? ''}',
-      title2: (p) => '${p['modelNo'] ?? ''}',
-    );
-    if (picked == null) return;
+  void _chooseProduct(Map<String, dynamic> p) {
     setState(() {
-      _product.text = '${picked['name'] ?? _product.text}';
-      _model.text = '${picked['modelNo'] ?? _model.text}';
-      final w = picked['warranty'];
-      if (_months.text.trim().isEmpty && w is num) _months.text = '${w.toInt()}';
+      _product.text = '${p['name'] ?? _product.text}';
+      _model.text = '${p['modelNo'] ?? _model.text}';
+      _productId = recordId(p);
+      _productSearchOpen = false;
+      _productQuery.clear();
     });
   }
 
@@ -291,7 +333,8 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
   @override
   Widget build(BuildContext context) {
     final fmt = DateFormat('d MMM yyyy');
-    final hint = warrantyHint(_d.purchaseDate, _months.text);
+    final catalogueMonths = _catalogueMonths;
+    final hint = warrantyHint(_d.purchaseDate, catalogueMonths);
     final engineer = _d.engineerId == null ? null : widget.engineers.where((e) => recordId(e) == _d.engineerId).firstOrNull;
     final phoneKnown = widget.contacts.any((c) => isValidPhone10(_phone.text) && localPhoneDigits('${c['phone']}') == localPhoneDigits(_phone.text));
     final busy = _saving || _uploading;
@@ -309,7 +352,7 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
           // ---- customer
           const SectionLabel('Customer'),
           if (!_editing && widget.contacts.isNotEmpty) ...[
-            ScButton(label: 'Find an existing customer', icon: PhosphorIconsRegular.magnifyingGlass, kind: ScButtonKind.secondary, expand: true, onTap: _pickCustomer),
+            _customerPicker(),
             const SizedBox(height: 12),
           ],
           ScField(label: 'Customer name *', controller: _name, onChanged: (_) => setState(() {})),
@@ -335,7 +378,7 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
           const SizedBox(height: 22),
           const SectionLabel('Product & issue'),
           if (widget.products.isNotEmpty) ...[
-            ScButton(label: 'Pick from your products', icon: PhosphorIconsRegular.package, kind: ScButtonKind.secondary, expand: true, onTap: _pickProduct),
+            _productPicker(),
             const SizedBox(height: 12),
           ],
           ScField(label: 'Product *', controller: _product),
@@ -355,7 +398,7 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
           // ---- purchase and warranty
           const SizedBox(height: 22),
           const SectionLabel('Purchase & warranty'),
-          Text('Optional, but the engineer\'s warranty check then starts filled in.', style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(0.5))),
+          Text('Optional, but the engineer\'s warranty check then starts filled in. The warranty period comes from your product list.', style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(0.5))),
           const SizedBox(height: 10),
           _DateTile(
             label: 'Purchase date',
@@ -363,8 +406,6 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
             onTap: () => _pickDate(current: _d.purchaseDate, first: DateTime(DateTime.now().year - 15), last: DateTime.now(), onPicked: (d) => _d.purchaseDate = d),
             onClear: _d.purchaseDate == null ? null : () => setState(() => _d.purchaseDate = null),
           ),
-          const SizedBox(height: 12),
-          ScField(label: 'Warranty (months)', controller: _months, keyboardType: TextInputType.number, hint: 'e.g. 24', onChanged: (_) => setState(() {})),
           const SizedBox(height: 12),
           ScField(label: 'Biller name', controller: _biller),
           const SizedBox(height: 12),
@@ -378,7 +419,7 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
           if (hint != null) ...[
             const SizedBox(height: 10),
             Text(
-              hint.ended ? 'Warranty ended on ${fmt.format(hint.expires)}.' : 'Under warranty until ${fmt.format(hint.expires)}.',
+              '${hint.ended ? 'Warranty ended on' : 'Under warranty until'} ${fmt.format(hint.expires)} ($catalogueMonths months, from your product list).',
               style: TextStyle(fontSize: 12.5, color: hint.ended ? AppColors.warning : AppColors.success),
             ),
             Text('The engineer still checks the product itself.', style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(0.5))),
@@ -393,9 +434,16 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
           const SizedBox(height: 12),
           ScField(label: 'Map link', controller: _mapLink, keyboardType: TextInputType.url, hint: 'https://maps.google.com/…'),
           const SizedBox(height: 12),
-          ScField(label: 'On-site contact person', controller: _contactName, hint: 'Who to ask for'),
+          ScField(label: 'On-site contact person', controller: _contactName, hint: 'Who to ask for', onChanged: (_) => setState(() => _contactTouched = true)),
           const SizedBox(height: 12),
-          ScField(label: 'On-site contact phone', controller: _contactPhone, keyboardType: TextInputType.phone),
+          ScField(label: 'On-site contact phone', controller: _contactPhone, keyboardType: TextInputType.phone, onChanged: (_) => setState(() => _contactTouched = true)),
+          const SizedBox(height: 6),
+          Text('The on-site contact is the customer unless you change it: enter someone else if another person will be there.', style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(0.5))),
+          if (_contactTouched)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(onPressed: _sameAsCustomer, style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap), child: const Text('Same as customer', style: TextStyle(fontSize: 12, color: AppColors.accent))),
+            ),
           const SizedBox(height: 14),
           _ChoiceGroup(label: 'Preferred time slot', choices: timeSlots, value: _d.timeSlot, onChanged: (v) => setState(() => _d.timeSlot = v)),
 
@@ -465,6 +513,92 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  /// Search the firm's customers: type a name or phone, tap a match, and it collapses into a "selected" row.
+  Widget _customerPicker() {
+    final selected = _contactId == null ? null : widget.contacts.where((c) => recordId(c) == _contactId).firstOrNull;
+    if (selected != null && !_customerSearchOpen) {
+      return ScListRow(
+        title: '${selected['name'] ?? ''}',
+        sub: '${selected['phone'] ?? ''}',
+        tag: const Text('Change', style: TextStyle(fontSize: 11.5, color: AppColors.accent)),
+        icon: PhosphorIconsRegular.addressBook,
+        meta: '',
+        onTap: () => setState(() => _customerSearchOpen = true),
+      );
+    }
+    final q = _customerQuery.text.trim().toLowerCase();
+    final digits = q.replaceAll(RegExp(r'\D'), '');
+    final matches = q.isEmpty
+        ? const <Map<String, dynamic>>[]
+        : widget.contacts
+            .where((c) => c['type'] != 'dealer' && ('${c['name'] ?? ''}'.toLowerCase().contains(q) || (digits.isNotEmpty && localPhoneDigits('${c['phone']}').contains(digits))))
+            .take(20)
+            .toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ScSearchBar(controller: _customerQuery, hint: 'Search an existing customer by name or phone', onChanged: (_) => setState(() {})),
+        if (q.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          if (matches.isEmpty)
+            Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Text('No matching customer: fill in the details below.', style: TextStyle(fontSize: 12, color: AppColors.textMuted(0.5))))
+          else
+            ...matches.map((c) => Padding(
+                  padding: const EdgeInsets.only(bottom: 7),
+                  child: ScListRow(
+                    title: '${c['name'] ?? ''}',
+                    sub: '${c['phone'] ?? ''}',
+                    tag: Icon(PhosphorIconsRegular.checkCircle, size: 17, color: AppColors.textMuted(0.37)),
+                    icon: PhosphorIconsRegular.addressBook,
+                    meta: '',
+                    onTap: () => _chooseCustomer(c),
+                  ),
+                )),
+        ],
+      ],
+    );
+  }
+
+  /// Search the product list by name or model; picking one fills the name and model (and gives the warranty period).
+  Widget _productPicker() {
+    final selected = _pickedProduct;
+    if (selected != null && !_productSearchOpen) {
+      return ScListRow(
+        title: '${selected['name'] ?? ''}',
+        sub: '${selected['modelNo'] ?? ''}${'${selected['companyName'] ?? ''}'.isEmpty ? '' : ' · ${selected['companyName']}'}',
+        tag: const Text('Change', style: TextStyle(fontSize: 11.5, color: AppColors.accent)),
+        icon: PhosphorIconsRegular.package,
+        meta: '',
+        onTap: () => setState(() => _productSearchOpen = true),
+      );
+    }
+    final q = _productQuery.text.trim().toLowerCase();
+    final matches = q.isEmpty ? const <Map<String, dynamic>>[] : widget.products.where((p) => '${p['modelNo'] ?? ''}'.toLowerCase().contains(q) || '${p['name'] ?? ''}'.toLowerCase().contains(q)).take(20).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ScSearchBar(controller: _productQuery, hint: 'Search your products by name or model', onChanged: (_) => setState(() {})),
+        if (q.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          if (matches.isEmpty)
+            Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Text('No matching product: type it in below.', style: TextStyle(fontSize: 12, color: AppColors.textMuted(0.5))))
+          else
+            ...matches.map((p) => Padding(
+                  padding: const EdgeInsets.only(bottom: 7),
+                  child: ScListRow(
+                    title: '${p['name'] ?? ''}',
+                    sub: '${p['modelNo'] ?? ''}${'${p['companyName'] ?? ''}'.isEmpty ? '' : ' · ${p['companyName']}'}',
+                    tag: Icon(PhosphorIconsRegular.checkCircle, size: 17, color: AppColors.textMuted(0.37)),
+                    icon: PhosphorIconsRegular.package,
+                    meta: '',
+                    onTap: () => _chooseProduct(p),
+                  ),
+                )),
+        ],
+      ],
     );
   }
 }

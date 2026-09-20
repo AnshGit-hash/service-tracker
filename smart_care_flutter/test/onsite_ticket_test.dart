@@ -66,20 +66,20 @@ void main() {
   group('warranty hint', () {
     final now = DateTime(2026, 9, 20);
     test('nothing until both the date and the months are known', () {
-      expect(warrantyHint(null, '24', now: now), isNull);
-      expect(warrantyHint(DateTime.utc(2025, 3, 1), '', now: now), isNull);
-      expect(warrantyHint(DateTime.utc(2025, 3, 1), 'abc', now: now), isNull);
+      expect(warrantyHint(null, 24, now: now), isNull);
+      expect(warrantyHint(DateTime.utc(2025, 3, 1), null, now: now), isNull);
+      expect(warrantyHint(DateTime.utc(2025, 3, 1), -1, now: now), isNull);
     });
     test('under warranty until the end date', () {
-      final h = warrantyHint(DateTime.utc(2025, 3, 1), '24', now: now)!;
+      final h = warrantyHint(DateTime.utc(2025, 3, 1), 24, now: now)!;
       expect(h.ended, isFalse);
       expect(h.expires, DateTime.utc(2027, 3, 1));
     });
     test('ended after it; still in warranty on the last day', () {
-      expect(warrantyHint(DateTime.utc(2024, 9, 20), '12', now: now)!.ended, isTrue);
-      expect(warrantyHint(DateTime.utc(2025, 9, 20), '12', now: now)!.ended, isFalse, reason: 'expires 20 Sep 2026 = today: still covered');
+      expect(warrantyHint(DateTime.utc(2024, 9, 20), 12, now: now)!.ended, isTrue);
+      expect(warrantyHint(DateTime.utc(2025, 9, 20), 12, now: now)!.ended, isFalse, reason: 'expires 20 Sep 2026 = today: still covered');
     });
-    test('a month-end purchase clamps (31 Jan + 1 month = 28 Feb)', () => expect(warrantyHint(DateTime.utc(2026, 1, 31), '1', now: now)!.expires, DateTime.utc(2026, 2, 28)));
+    test('a month-end purchase clamps (31 Jan + 1 month = 28 Feb)', () => expect(warrantyHint(DateTime.utc(2026, 1, 31), 1, now: now)!.expires, DateTime.utc(2026, 2, 28)));
   });
 
   group('validation', () {
@@ -112,13 +112,6 @@ void main() {
       expect((valid()..purchaseDate = DateTime.utc(2026, 9, 21)).problemWith(now: now), contains('future'));
     });
 
-    test('warranty months must be a whole number', () {
-      expect((valid()..warrantyMonths = '24').problemWith(), isNull);
-      expect((valid()..warrantyMonths = '1.5').problemWith(), contains('whole number'));
-      expect((valid()..warrantyMonths = '-1').problemWith(), contains('whole number'));
-      expect((valid()..warrantyMonths = '1234').problemWith(), contains('whole number'));
-    });
-
     test('a visit date needs an engineer', () {
       expect((valid()..visitDate = DateTime.utc(2026, 9, 21)).problemWith(), contains('engineer'));
       expect((valid()
@@ -136,7 +129,7 @@ void main() {
       expect(b['serviceType'], 'repair');
       expect(b['priority'], 'normal');
       expect(b['issueCategory'], '');
-      expect(b['billingDetails'], {'billerName': '', 'billingDate': null, 'warrantyMonths': null, 'invoiceUrl': ''});
+      expect(b['billingDetails'], {'billerName': '', 'billingDate': null, 'invoiceUrl': ''});
       expect((b['siteDetails'] as Map)['preferredTimeSlot'], 'anytime');
       expect(b['notifyCustomer'], true);
       expect(b['saveContact'], false);
@@ -150,7 +143,6 @@ void main() {
         ..priority = 'urgent'
         ..issueCategory = 'performance'
         ..purchaseDate = DateTime.utc(2025, 3, 1)
-        ..warrantyMonths = ' 24 '
         ..biller = 'Shop'
         ..invoiceUrl = 'https://storage.example/onsite/i.jpg'
         ..landmark = ' Blue gate '
@@ -162,10 +154,21 @@ void main() {
       final b = d.toBody(editing: false);
       expect((b['customerDetails'] as Map)['name'], 'Rahul K');
       expect(b['priority'], 'urgent');
-      expect(b['billingDetails'], {'billerName': 'Shop', 'billingDate': '2025-03-01', 'warrantyMonths': 24, 'invoiceUrl': 'https://storage.example/onsite/i.jpg'});
+      expect(b['billingDetails'], {'billerName': 'Shop', 'billingDate': '2025-03-01', 'invoiceUrl': 'https://storage.example/onsite/i.jpg'});
       expect(b['siteDetails'], {'landmark': 'Blue gate', 'mapLink': '', 'contactName': 'Sita', 'contactPhone': '9811111111', 'preferredTimeSlot': 'afternoon'});
       expect(b['notifyCustomer'], false);
       expect(b['saveContact'], true);
+    });
+
+    test('the warranty period is never sent: it comes from the product list', () {
+      final d = TicketDraft.fromJob({
+        'customerDetails': {'name': 'x', 'phone': '9876543210', 'address': 'a'},
+        'productDetails': {'name': 'x', 'problemDescription': 'x'},
+        'billingDetails': {'warrantyMonths': 24, 'billingDate': '2025-03-01T00:00:00.000Z'},
+      });
+      for (final editing in [true, false]) {
+        expect((d.toBody(editing: editing)['billingDetails'] as Map).containsKey('warrantyMonths'), isFalse);
+      }
     });
 
     test('assigning while creating: engineer, visit time as UTC, note', () {
@@ -211,7 +214,6 @@ void main() {
       expect(d.issueCategory, '');
       expect(d.timeSlot, 'anytime');
       expect(d.purchaseDate, isNull);
-      expect(d.warrantyMonths, '');
       expect(d.problemWith(), isNull, reason: 'it can be saved as it is');
     });
 
@@ -229,7 +231,6 @@ void main() {
       expect(d.priority, 'urgent');
       expect(d.issueCategory, 'noise_or_leak');
       expect(d.purchaseDate, DateTime.utc(2025, 3, 1));
-      expect(d.warrantyMonths, '24');
       expect(d.biller, 'Shop');
       expect(d.invoiceUrl, 'https://x/onsite/i.jpg');
       expect(d.landmark, 'Blue gate');
@@ -258,7 +259,7 @@ void main() {
         'siteDetails': {'landmark': 'Blue gate', 'mapLink': '', 'contactName': '', 'contactPhone': '', 'preferredTimeSlot': 'evening'},
       };
       final b = TicketDraft.fromJob(job).toBody(editing: true);
-      expect(b['billingDetails'], {'billerName': 'Shop', 'billingDate': '2025-03-01', 'warrantyMonths': 24, 'invoiceUrl': ''});
+      expect(b['billingDetails'], {'billerName': 'Shop', 'billingDate': '2025-03-01', 'invoiceUrl': ''});
       expect(b['serviceType'], 'maintenance');
       expect(b['priority'], 'urgent');
       expect(b['issueCategory'], 'performance');

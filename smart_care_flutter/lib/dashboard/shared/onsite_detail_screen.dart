@@ -133,7 +133,8 @@ class OnsiteDetailScreen extends StatelessWidget {
 
     final contact = [text(site['contactName']), text(site['contactPhone'])].where((e) => e.isNotEmpty).join(' · ');
     final bought = DateTime.tryParse(text(billing['billingDate']));
-    final months = billing['warrantyMonths'];
+    // The months come from the product list (older tickets may carry their own).
+    final months = billing['warrantyMonths'] ?? r['suggestedWarrantyMonths'];
     final warranty = [
       if (bought != null) 'bought ${DateFormat('d MMM yyyy').format(DateTime.utc(bought.toUtc().year, bought.toUtc().month, bought.toUtc().day))}',
       if (months is num) '${months.toInt()} months',
