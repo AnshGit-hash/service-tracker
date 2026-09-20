@@ -31,6 +31,8 @@ export interface OnSiteClosureDetails {
     visitOutcome?: 'resolved_on_site' | 'escalated_to_rma';
     followUpRequired?: boolean;
     followUpNotes?: string;
+    /** What the engineer found damaged (also flattened into faultyParts / faultyPartsList). */
+    damagedItems?: { name: string; note?: string }[];
 }
 
 export interface OnSiteAssignmentDetails {
@@ -132,6 +134,29 @@ export interface PartRequest {
     cancelReason?: string;
 }
 
+/** What the job cost the customer, worked out by the server when the job is closed. */
+export interface OnSiteBillingRecord {
+    source: 'parts_quote' | 'service_charge' | 'none';
+    warranty: WarrantyDecision | null;
+    partsCost: number;
+    serviceCharge: number;
+    amountDue: number;
+    parts: { name: string; quantity: number }[];
+}
+
+/** How the customer paid, as recorded by whoever collected it. */
+export interface OnSitePayment {
+    mode: 'cash' | 'online';
+    amountDue: number;
+    amountCollected: number;
+    balance: number;
+    reference?: string;
+    screenshotUrl?: string;
+    notes?: string;
+    collectedByUserId: ObjectId;
+    collectedAt: Date;
+}
+
 export interface OnSiteRequest {
     _id: ObjectId;
     firmId: ObjectId;
@@ -184,6 +209,10 @@ export interface OnSiteRequest {
 
     /** Parts the engineer asked for, oldest first. */
     partRequests?: PartRequest[];
+
+    /** Set when the job is closed. */
+    billing?: OnSiteBillingRecord | null;
+    payment?: OnSitePayment | null;
     
     fsrUrl?: string | null;
     escalatedToRma?: string | null;

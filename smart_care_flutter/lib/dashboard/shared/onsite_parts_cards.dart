@@ -297,3 +297,55 @@ Future<Map<String, dynamic>?> _showQuoteSheet(BuildContext context, {required bo
     }),
   );
 }
+
+/// What the visit cost and how it was paid, plus what was damaged and the
+/// customer's report. Shown once the job is closed (for every role).
+class OnsiteBillingCard extends StatelessWidget {
+  const OnsiteBillingCard({super.key, required this.job});
+  final Map<String, dynamic> job;
+
+  @override
+  Widget build(BuildContext context) {
+    final billing = job['billing'] is Map ? job['billing'] as Map : null;
+    final payment = job['payment'] is Map ? job['payment'] as Map : null;
+    final closure = job['closureDetails'] is Map ? job['closureDetails'] as Map : const {};
+    final damaged = (closure['damagedItems'] as List? ?? const []).whereType<Map>().toList();
+    final fsr = '${job['fsrUrl'] ?? ''}';
+    if (billing == null && payment == null && damaged.isEmpty && fsr.isEmpty) return const SizedBox.shrink();
+
+    final due = ((billing?['amountDue'] ?? payment?['amountDue'] ?? 0) as num).toDouble();
+    final collected = ((payment?['amountCollected'] ?? 0) as num).toDouble();
+    final balance = payment != null ? ((payment['balance'] ?? 0) as num).toDouble() : due;
+    final screenshot = '${payment?['screenshotUrl'] ?? ''}';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 24),
+        const SectionLabel('Payment'),
+        FactCard(rows: [
+          FactRow(k: 'Amount due', v: formatRupees(due), width: 120),
+          if (((billing?['partsCost'] ?? 0) as num) > 0) FactRow(k: 'Part cost', v: formatRupees(billing!['partsCost']), width: 120),
+          if (((billing?['serviceCharge'] ?? 0) as num) > 0) FactRow(k: 'Service charge', v: formatRupees(billing!['serviceCharge']), width: 120),
+          if (payment != null) ...[
+            FactRow(k: 'Collected', v: formatRupees(collected), width: 120),
+            FactRow(k: 'Paid by', v: '${payment['mode']}' == 'online' ? 'Online' : 'Cash', width: 120),
+            if ('${payment['reference'] ?? ''}'.isNotEmpty) FactRow(k: 'Reference', v: '${payment['reference']}', width: 120),
+            if ('${payment['notes'] ?? ''}'.isNotEmpty) FactRow(k: 'Note', v: '${payment['notes']}', width: 120),
+          ],
+          if (balance > 0) FactRow(k: 'Still to pay', v: formatRupees(balance), width: 120),
+        ]),
+        if (due > 0 && payment == null) Padding(padding: const EdgeInsets.only(top: 8), child: Text('No payment was recorded for this job.', style: TextStyle(fontSize: 12, color: AppColors.textMuted(0.55)))),
+        if (screenshot.isNotEmpty) ...[const SizedBox(height: 12), PhotoStrip(photos: [(url: screenshot, label: 'Payment')])],
+        if (damaged.isNotEmpty) ...[
+          const SizedBox(height: 24),
+          const SectionLabel('Damaged items'),
+          for (final d in damaged) Padding(padding: const EdgeInsets.only(bottom: 4), child: Text('${d['name']}${'${d['note'] ?? ''}'.isEmpty ? '' : ' · ${d['note']}'}', style: const TextStyle(fontSize: 13.5))),
+        ],
+        if (fsr.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          ScButton(label: 'View service report', icon: PhosphorIconsRegular.filePdf, kind: ScButtonKind.secondary, expand: true, onTap: () => openExternalUrl(context, fsr)),
+        ],
+      ],
+    );
+  }
+}

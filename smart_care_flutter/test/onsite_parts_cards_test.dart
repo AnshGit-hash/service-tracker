@@ -67,12 +67,12 @@ void main() {
   group('warranty card', () {
     testWidgets('nothing shows until the engineer has checked the warranty', (tester) async {
       await show(tester, OnsiteWarrantyCard(job: job(), canOverride: true, onChanged: () {}));
-      expect(find.text('Warranty'), findsNothing);
+      expect(find.text('WARRANTY'), findsNothing);
     });
 
     testWidgets('in warranty: decision, dates and no reasons', (tester) async {
       await show(tester, OnsiteWarrantyCard(job: job(warranty: inWarranty()), canOverride: false, onChanged: () {}));
-      expect(find.text('Warranty'), findsOneWidget);
+      expect(find.text('WARRANTY'), findsOneWidget);
       expect(find.text('In warranty'), findsOneWidget);
       expect(find.text('12 months'), findsOneWidget);
       expect(find.text('Because'), findsNothing);
@@ -101,7 +101,7 @@ void main() {
 
     testWidgets('nothing shows when there are no part requests', (tester) async {
       await show(tester, OnsitePartsCard(job: job(), isEngineer: false, onChanged: () {}));
-      expect(find.text('Part requests'), findsNothing);
+      expect(find.text('PART REQUESTS'), findsNothing);
     });
 
     testWidgets('a new request needs pricing: price it or cancel it', (tester) async {

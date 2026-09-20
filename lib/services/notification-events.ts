@@ -252,14 +252,14 @@ export async function notifyOnSiteStatus(t: OnSiteRef, actor: { id: string; role
     }
 }
 
-/** A ticket was closed on site: whoever logged it and the firm admin(s). */
-export async function notifyOnSiteClosed(t: OnSiteRef, actorId: string, closedBy: string) {
+/** A ticket was closed on site: whoever logged it and the firm admin(s), with what was collected. */
+export async function notifyOnSiteClosed(t: OnSiteRef, actorId: string, closedBy: string, paymentSummary?: string) {
     try {
         await notifyUsers({
             ...onsiteBase(t, actorId),
             recipients: [...(await ticketCreator(t)), ...(await firmAdminIds(t.firmId))],
             title: `Ticket closed by ${closedBy}`,
-            message: join(t.ticketId, t.customerDetails?.name),
+            message: join(t.ticketId, t.customerDetails?.name, paymentSummary),
             dedupeKey: `onsite:${t._id}:closed`,
         });
     } catch (err) {

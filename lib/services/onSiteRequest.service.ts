@@ -12,6 +12,8 @@ import { DecodedToken } from "@/lib/models/user.model";
 import { OnSiteRequest, OnSiteStatus } from "@/lib/models/onSiteRequest.model";
 import { PUBLIC_URL_BASE } from "@/lib/services/upload.service";
 import { validateVisitPhotos } from "@/lib/utils/on-site-visit";
+import { OnSiteFlowError } from "@/lib/services/on-site-flow-error";
+import { cleanDamagedItems, computeOnSiteBilling, validatePayment, type PaymentInput } from "@/lib/utils/on-site-billing";
 import {
     notifyOnSiteCreation,
     notifyEngineerAssigned,
@@ -38,7 +40,12 @@ type CloseRequestData = {
     otp?: string;
     faultyParts?: string;
     replacedParts?: string;
-    serviceCharge?: number;
+    /** Only used when no part was needed. On a parts job the office's approved amounts are used. */
+    serviceCharge?: unknown;
+    /** What the engineer found damaged. */
+    damagedItems?: unknown;
+    /** How the customer paid (required from engineers whenever something is due). */
+    payment?: PaymentInput | null;
     resolutionSummary?: string;
     followUpRequired?: boolean;
     followUpNotes?: string;
@@ -776,6 +783,21 @@ export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, 
         throw new Error("This job is waiting for a part. Receive or cancel the part request before closing it.");
     }
 
+    // What the customer owes and how they paid are checked before the OTP, so a
+    // mistake here never uses up one of the customer's OTP attempts.
+    const isEngineer = actor.role === "engineer";
+    let billing, damagedItems, payment;
+    try {
+        billing = computeOnSiteBilling(request, { serviceCharge: data.serviceCharge, enforceWarranty: isEngineer });
+        damagedItems = cleanDamagedItems(data.damagedItems);
+        if (isEngineer && damagedItems.length === 0 && !String(data.faultyParts ?? "").trim()) {
+            throw new Error("Record what was damaged.");
+        }
+        payment = validatePayment(data.payment, billing.amountDue, { required: isEngineer, publicUrlBase: PUBLIC_URL_BASE });
+    } catch (e: any) {
+        throw new OnSiteFlowError(e?.message || "Check the closing details.");
+    }
+
     const isFirmAdminOtpBypass = actor.role === "firmAdmin" && !data.otp;
 
     if (!isFirmAdminOtpBypass && !request.pendingOtp) {
@@ -820,13 +842,20 @@ export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, 
     const engineer = await db.collection("users").findOne({ _id: new ObjectId(actor.id) });
     const engineerName = engineer?.name || actor.name || "Unknown Engineer";
 
+    // Damaged items and replaced parts feed the older text fields too, so reports and the PDF keep working.
+    const faultyParts = String(data.faultyParts ?? "").trim() || damagedItems.map((d) => d.name).join(", ");
+    const partsSummary = billing.parts.map((p) => `${p.name}${p.quantity > 1 ? ` x${p.quantity}` : ""}`).join(", ");
+    const replacedParts = String(data.replacedParts ?? "").trim() || partsSummary;
+
     const closureDetails = {
         ...request.closureDetails,
-        faultyParts: data.faultyParts || "",
-        replacedParts: data.replacedParts || "",
-        faultyPartsList: splitToList(data.faultyParts),
-        replacedPartsList: splitToList(data.replacedParts),
-        serviceCharge: data.serviceCharge || 0,
+        faultyParts,
+        replacedParts,
+        faultyPartsList: damagedItems.length > 0 ? damagedItems.map((d) => d.name) : splitToList(faultyParts),
+        replacedPartsList: billing.parts.length > 0 && !String(data.replacedParts ?? "").trim() ? billing.parts.map((p) => p.name) : splitToList(replacedParts),
+        damagedItems,
+        // What the customer owes for the visit (kept under the old name for existing reports).
+        serviceCharge: billing.amountDue,
         closureOtpUsed: isFirmAdminOtpBypass ? "FIRM_ADMIN_BYPASS" : data.otp,
         resolutionSummary: data.resolutionSummary || "",
         visitOutcome: "resolved_on_site" as const,
@@ -834,10 +863,14 @@ export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, 
         followUpNotes: data.followUpNotes || "",
     };
 
+    const paymentRecord = payment ? { ...payment, collectedByUserId: new ObjectId(actor.id), collectedAt: new Date() } : null;
+
     const completedRequest = {
         ...request,
         status: "closed" as OnSiteStatus,
         closureDetails,
+        billing,
+        payment: paymentRecord,
     };
 
     const fsrUrl = await generateFieldServiceReport(firm, completedRequest, engineerName);
@@ -848,6 +881,8 @@ export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, 
             $set: {
                 status: "closed",
                 closureDetails,
+                billing,
+                payment: paymentRecord,
                 fsrUrl,
                 pendingOtp: null,
                 updatedAt: new Date(),
@@ -862,6 +897,9 @@ export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, 
                         : "Job closed successfully with OTP verification.",
                     metadata: {
                         serviceCharge: closureDetails.serviceCharge,
+                        amountDue: billing.amountDue,
+                        amountCollected: paymentRecord?.amountCollected ?? 0,
+                        paymentMode: paymentRecord?.mode ?? null,
                         resolutionSummary: closureDetails.resolutionSummary,
                         otpBypassedByFirmAdmin: isFirmAdminOtpBypass,
                     },
@@ -870,7 +908,7 @@ export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, 
         }
     );
 
-    await notifyOnSiteClosed(request, actor.id, engineerName);
+    await notifyOnSiteClosed(request, actor.id, engineerName, paymentRecord ? `Collected ₹${paymentRecord.amountCollected.toLocaleString("en-IN")} (${paymentRecord.mode})${paymentRecord.balance > 0 ? `, ₹${paymentRecord.balance.toLocaleString("en-IN")} still due` : ""}` : billing.amountDue > 0 ? `₹${billing.amountDue.toLocaleString("en-IN")} due, not collected` : undefined);
 
     let notificationSent = false;
     let notificationReason: string | undefined;

@@ -1,3 +1,4 @@
+import { WARRANTY_REASON_LABELS } from "@/lib/utils/on-site-warranty";
 import jsPDF from "jspdf";
 import autoTable from 'jspdf-autotable';
 import JsBarcode from 'jsbarcode';
@@ -697,11 +698,22 @@ export async function regeneratePdfsForRequest(
     }
 }
 
-export const generateFieldServiceReport = async (firmDetails: any, onSiteRequest: any, engineerName: string) => {
+const FSR_HEAD = { fillColor: [85, 85, 85] as [number, number, number], textColor: [255, 255, 255] as [number, number, number] };
+const FSR_STYLES = { lineColor: [0, 0, 0] as [number, number, number], lineWidth: 0.2, cellPadding: 3, fontSize: 10 };
+const rs = (n: number) => `Rs. ${Number(n || 0).toFixed(2)}`;
+const fsrDate = (v: any) => (v ? new Date(v).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "N/A");
+
+/**
+ * Builds the Field Service Report the customer receives when a job is closed:
+ * ticket and customer, product and what was found and done, the warranty check,
+ * the charges and how they were paid, and the OTP verification.
+ */
+export const buildFieldServiceReport = (firmDetails: any, onSiteRequest: any, engineerName: string): jsPDF => {
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
     const pageHeight = doc.internal.pageSize.getHeight();
     let currentY = 20;
+    const closure = onSiteRequest.closureDetails || {};
 
     doc.setFontSize(20);
     doc.setFont('helvetica', 'bold');
@@ -710,11 +722,11 @@ export const generateFieldServiceReport = async (firmDetails: any, onSiteRequest
 
     doc.setFontSize(10);
     doc.setFont('helvetica', 'normal');
-    const addressLines = doc.splitTextToSize(firmDetails.address, pageWidth - 40);
+    const addressLines = doc.splitTextToSize(firmDetails.address || "", pageWidth - 40);
     doc.text(addressLines, pageWidth / 2, currentY, { align: 'center' });
     currentY += (addressLines.length * 5);
     doc.text(`Email: ${firmDetails.email} | Phone: ${firmDetails.phone}`, pageWidth / 2, currentY, { align: 'center' });
-    
+
     currentY += 5;
     doc.setLineWidth(0.5);
     doc.line(14, currentY, pageWidth - 14, currentY);
@@ -733,47 +745,112 @@ export const generateFieldServiceReport = async (firmDetails: any, onSiteRequest
             `Name: ${onSiteRequest.customerDetails.name}\nPhone: ${onSiteRequest.customerDetails.phone}\nAlternate Phone: ${onSiteRequest.customerDetails.alternatePhone || 'N/A'}\nPincode: ${onSiteRequest.customerDetails.pincode || 'N/A'}\nAddress: ${onSiteRequest.customerDetails.address}`
         ]],
         theme: 'grid',
-        headStyles: { fillColor: [85, 85, 85], textColor: [255, 255, 255] },
-        styles: { lineColor: [0, 0, 0], lineWidth: 0.2, cellPadding: 3, fontSize: 10 }
+        headStyles: FSR_HEAD,
+        styles: FSR_STYLES
     });
-
     currentY = (doc as any).lastAutoTable.finalY + 10;
+
+    const damaged: { name: string; note?: string }[] = closure.damagedItems || [];
+    const damagedText = damaged.length > 0
+        ? damaged.map((d) => `- ${d.name}${d.note ? ` (${d.note})` : ''}`).join('\n')
+        : (closure.faultyParts || 'None');
 
     autoTable(doc, {
         startY: currentY,
         head: [['Product Details', 'Service Details']],
         body: [[
             `Product: ${onSiteRequest.productDetails.name}\nModel: ${onSiteRequest.productDetails.model || 'N/A'}\nSerial Number: ${onSiteRequest.productDetails.serialNumber || 'N/A'}\nReported Issue: ${onSiteRequest.productDetails.problemDescription}`,
-            `Status: ${onSiteRequest.status.toUpperCase()}\nFaulty Parts: ${onSiteRequest.closureDetails.faultyParts || 'None'}\nReplaced Parts: ${onSiteRequest.closureDetails.replacedParts || 'None'}`
+            `Status: ${onSiteRequest.status.toUpperCase()}\nDamaged / Faulty:\n${damagedText}\nReplaced Parts: ${closure.replacedParts || 'None'}${closure.resolutionSummary ? `\nWhat was done: ${closure.resolutionSummary}` : ''}${closure.followUpRequired ? `\nFollow-up needed: ${closure.followUpNotes || 'Yes'}` : ''}`
         ]],
         theme: 'grid',
-        headStyles: { fillColor: [85, 85, 85], textColor: [255, 255, 255] },
-        styles: { lineColor: [0, 0, 0], lineWidth: 0.2, cellPadding: 3, fontSize: 10 }
+        headStyles: FSR_HEAD,
+        styles: FSR_STYLES
     });
-
     currentY = (doc as any).lastAutoTable.finalY + 10;
 
-    const serviceCharge = onSiteRequest.closureDetails.serviceCharge || 0;
-    
-    autoTable(doc, {
-        startY: currentY,
-        body: [
-            [{ content: 'Total Service Charge:', styles: { halign: 'right', fontStyle: 'bold' } }, { content: `Rs. ${serviceCharge.toFixed(2)}`, styles: { halign: 'right' } }]
-        ],
-        theme: 'grid',
-        styles: { lineColor: [0, 0, 0], lineWidth: 0.2 }
-    });
+    // --- Warranty
+    const warranty = onSiteRequest.warranty;
+    if (warranty) {
+        const decision = warranty.override?.decision ?? warranty.decision;
+        const reasons: string[] = (warranty.reasons || []).map((r: string) => (WARRANTY_REASON_LABELS as Record<string, string>)[r] || r);
+        autoTable(doc, {
+            startY: currentY,
+            head: [['Warranty', '']],
+            body: [
+                ['Decision', decision === 'in_warranty' ? 'In warranty' : 'Out of warranty'],
+                ...(reasons.length > 0 ? [['Because', reasons.join(', ')]] : []),
+                ['Date of sale', fsrDate(warranty.saleDate)],
+                ['Warranty period', warranty.warrantyMonths != null ? `${warranty.warrantyMonths} months` : 'N/A'],
+                ['Warranty ends', fsrDate(warranty.expiresOn)],
+                ...(warranty.override ? [['Reviewed by the office', warranty.override.reason]] : []),
+            ],
+            theme: 'grid',
+            headStyles: FSR_HEAD,
+            styles: FSR_STYLES,
+            columnStyles: { 0: { cellWidth: 55, fontStyle: 'bold' } }
+        });
+        currentY = (doc as any).lastAutoTable.finalY + 10;
+    }
 
+    // --- Charges and payment
+    const billing = onSiteRequest.billing;
+    const payment = onSiteRequest.payment;
+    const bold = (content: string) => ({ content, styles: { fontStyle: 'bold' as const } });
+    const right = (content: string, fontStyle: 'bold' | 'normal' = 'normal') => ({ content, styles: { halign: 'right' as const, fontStyle } });
+    if (billing) {
+        const covered = Math.round((billing.partsCost + billing.serviceCharge - billing.amountDue) * 100) / 100;
+        const partsText = (billing.parts || []).map((p: any) => `${p.name}${p.quantity > 1 ? ` x${p.quantity}` : ''}`).join(', ');
+        const rows: any[] = [
+            ...(partsText ? [['Parts replaced', right(partsText)]] : []),
+            ...(billing.partsCost > 0 ? [['Parts cost', right(rs(billing.partsCost))]] : []),
+            ...(billing.serviceCharge > 0 ? [['Service charge', right(rs(billing.serviceCharge))]] : []),
+            ...(covered > 0 ? [[billing.warranty === 'in_warranty' ? 'Covered by warranty' : 'Adjustment', right(`- ${rs(covered)}`)]] : []),
+            [bold('Total payable by customer'), right(rs(billing.amountDue), 'bold')],
+        ];
+        if (payment) {
+            rows.push(['Payment mode', right(payment.mode === 'online' ? 'Online' : 'Cash')]);
+            if (payment.reference) rows.push(['Payment reference', right(payment.reference)]);
+            rows.push([bold('Amount collected'), right(rs(payment.amountCollected), 'bold')]);
+            if (payment.balance > 0) rows.push([bold('Balance due'), right(rs(payment.balance), 'bold')]);
+        } else if (billing.amountDue > 0) {
+            rows.push([bold('Balance due'), right(rs(billing.amountDue), 'bold')]);
+        } else {
+            rows.push(['Payment', right(billing.warranty === 'in_warranty' ? 'Nothing to pay (covered by warranty)' : 'Nothing to pay')]);
+        }
+        autoTable(doc, {
+            startY: currentY,
+            head: [['Charges & Payment', '']],
+            body: rows,
+            theme: 'grid',
+            headStyles: FSR_HEAD,
+            styles: FSR_STYLES,
+            columnStyles: { 0: { cellWidth: 70 } }
+        });
+    } else {
+        // Jobs closed before charges were itemised.
+        const serviceCharge = closure.serviceCharge || 0;
+        autoTable(doc, {
+            startY: currentY,
+            body: [[{ content: 'Total Service Charge:', styles: { halign: 'right', fontStyle: 'bold' } }, { content: rs(serviceCharge), styles: { halign: 'right' } }]],
+            theme: 'grid',
+            styles: { lineColor: [0, 0, 0], lineWidth: 0.2 }
+        });
+    }
     currentY = (doc as any).lastAutoTable.finalY + 15;
+
+    if (currentY > pageHeight - 60) {
+        doc.addPage();
+        currentY = 25;
+    }
 
     doc.setFontSize(10);
     doc.setFont('helvetica', 'italic');
-    if (onSiteRequest.closureDetails.closureOtpUsed) {
-        doc.text(`✓ Job closed and verified digitally by customer via OTP: ${onSiteRequest.closureDetails.closureOtpUsed}`, 14, currentY);
+    if (closure.closureOtpUsed) {
+        doc.text(`✓ Job closed and verified digitally by customer via OTP: ${closure.closureOtpUsed}`, 14, currentY);
     } else {
         doc.text("Job closed without digital OTP verification.", 14, currentY);
     }
-    
+
     currentY += 25;
     doc.setFont('helvetica', 'normal');
     doc.text(`Engineer Signature: ${engineerName}`, 14, currentY);
@@ -785,7 +862,11 @@ export const generateFieldServiceReport = async (firmDetails: any, onSiteRequest
     doc.setFontSize(8);
     doc.setTextColor(150);
     doc.text("Powered by Smart Care", pageWidth / 2, pageHeight - 10, { align: 'center' });
+    return doc;
+};
 
+export const generateFieldServiceReport = async (firmDetails: any, onSiteRequest: any, engineerName: string) => {
+    const doc = buildFieldServiceReport(firmDetails, onSiteRequest, engineerName);
     const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
     return await uploadPdfToMinio(pdfBuffer, 'fsr', onSiteRequest.ticketId);
 };
