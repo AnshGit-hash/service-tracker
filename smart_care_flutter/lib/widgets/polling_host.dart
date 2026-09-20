@@ -82,11 +82,14 @@ class AlertsSync extends StatefulWidget {
 
 class _AlertsSyncState extends State<AlertsSync> {
   late final AlertsStore _store = context.read<AlertsStore>();
-  late int _seen = _store.arrivals;
+  // Read now, not lazily: read on first use it would already include the very
+  // arrival it is meant to detect, so the first alert after start-up was missed.
+  late int _seen;
 
   @override
   void initState() {
     super.initState();
+    _seen = _store.arrivals;
     _store.addListener(_check);
   }
 

@@ -180,7 +180,7 @@ void main() {
     for (final role in ['firmAdmin', 'employee']) {
       testWidgets('$role can escalate and it is sent to the escalate route', (tester) => withApi(() async {
         await open(tester, role: role, j: job());
-        await tester.tap(find.text('Escalate to the firm'));
+        await tester.tap(find.text('Escalate to RMA'));
         await tester.pumpAndSettle();
         await tester.enterText(find.byType(TextField).first, 'Needs the workshop');
         await tester.tap(find.widgetWithText(ScButton, 'Escalate'));

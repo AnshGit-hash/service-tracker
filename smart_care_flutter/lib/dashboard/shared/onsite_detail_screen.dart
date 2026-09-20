@@ -193,7 +193,7 @@ class OnsiteDetailScreen extends StatelessWidget {
       actions.add(ScButton(label: 'Update status', icon: PhosphorIconsRegular.arrowsClockwise, kind: ScButtonKind.secondary, expand: true, onTap: () => _updateStatus(context, session, r)));
       actions.add(const SizedBox(height: 9));
       // Escalating to an RMA is the office's call; an engineer holds the job or requests a part instead.
-      actions.add(ScButton(label: 'Escalate to the firm', icon: PhosphorIconsRegular.warningOctagon, kind: ScButtonKind.danger, expand: true, onTap: () => _escalate(context, session, r)));
+      actions.add(ScButton(label: 'Escalate to RMA', icon: PhosphorIconsRegular.warningOctagon, kind: ScButtonKind.danger, expand: true, onTap: () => _escalate(context, session, r)));
     }
     return actions;
   }
@@ -343,7 +343,7 @@ class OnsiteDetailScreen extends StatelessWidget {
   }
 
   Future<void> _escalate(BuildContext context, AppSession session, Map<String, dynamic> r) async {
-    final body = await showDynamicFormSheet(context, title: 'Escalate to the firm', submitLabel: 'Escalate', fields: const [
+    final body = await showDynamicFormSheet(context, title: 'Escalate to RMA', submitLabel: 'Escalate', fields: const [
       FieldSpec('reason', 'Reason', required: true, multiline: true),
       FieldSpec('notes', 'Notes'),
     ]);
