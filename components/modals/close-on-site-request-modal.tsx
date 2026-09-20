@@ -7,7 +7,11 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { useToast } from "@/hooks/use-toast"
-import { Loader2, KeyRound, CheckCircle } from "lucide-react"
+import { Loader2, KeyRound, CheckCircle, Camera } from "lucide-react"
+import { useAuth } from "@/components/auth-provider"
+import { computeOnSiteBilling, PAYMENT_MODE_LABELS, type PaymentMode } from "@/lib/utils/on-site-billing"
+import { ONSITE_UPLOAD_TYPE } from "@/lib/utils/on-site-visit"
+import { shrinkImage } from "@/lib/utils/shrink-image"
 
 interface CloseOnSiteRequestModalProps {
     request: any;
@@ -31,6 +35,8 @@ function formatCountdown(totalSeconds: number): string {
 
 export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBypass = false }: CloseOnSiteRequestModalProps) {
     const { toast } = useToast();
+    const { user } = useAuth();
+    const isEngineer = user?.role === "engineer";
     const [sendingOtp, setSendingOtp] = useState(false);
     const [closing, setClosing] = useState(false);
     const [otpSent, setOtpSent] = useState(false);
@@ -48,7 +54,48 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBy
         followUpNotes: "",
     });
 
-    const busy = sendingOtp || closing;
+    // How the customer paid (needed whenever something is due).
+    const [payMode, setPayMode] = useState<PaymentMode>("cash");
+    const [collected, setCollected] = useState<string | null>(null); // null = the full amount due
+    const [payReference, setPayReference] = useState("");
+    const [payNotes, setPayNotes] = useState("");
+    const [screenshotUrl, setScreenshotUrl] = useState("");
+    const [uploading, setUploading] = useState(false);
+
+    // What is due, the same way the server works it out (the office's approved
+    // amounts on a parts job, else the service charge).
+    let billing: ReturnType<typeof computeOnSiteBilling> | null = null;
+    let billingProblem: string | null = null;
+    try {
+        billing = computeOnSiteBilling(request, { serviceCharge: formData.serviceCharge, enforceWarranty: isEngineer });
+    } catch (e: any) {
+        billingProblem = e?.message || "Check the service charge.";
+    }
+    const due = billing?.amountDue ?? 0;
+    const collectedValue = collected === null ? due : Number(collected);
+    const warrantyDecision = billing?.warranty ?? null;
+    const showChargeInput = !billing || billing.source !== "parts_quote"
+    // An engineer can only charge an out-of-warranty product whose warranty was checked.
+    const chargeAllowed = !isEngineer || warrantyDecision === "out_of_warranty";
+
+    const busy = sendingOtp || closing || uploading;
+
+    const uploadScreenshot = async (files: FileList | null) => {
+        if (!files || files.length === 0) return;
+        setUploading(true);
+        try {
+            const file = await shrinkImage(files[0]);
+            const form = new FormData();
+            form.append("file", file);
+            form.append("type", ONSITE_UPLOAD_TYPE);
+            const res = await fetch("/api/upload", { method: "POST", body: form });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok && data.fileUrl) setScreenshotUrl(data.fileUrl);
+            else toast({ title: "Upload failed", description: data.error || "Could not upload the screenshot.", variant: "destructive" });
+        } finally {
+            setUploading(false);
+        }
+    };
 
     useEffect(() => {
         if (!otpSent) return;
@@ -90,6 +137,14 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBy
     };
 
     const handleCloseJob = async (bypassOtp = false) => {
+        if (billingProblem) {
+            toast({ title: "Check the charges", description: billingProblem, variant: "destructive" });
+            return;
+        }
+        if (isEngineer && !formData.faultyParts.trim()) {
+            toast({ title: "Validation Error", description: "Record what was damaged.", variant: "destructive" });
+            return;
+        }
         if (!bypassOtp && (!formData.otp || formData.otp.length !== 6)) {
             toast({ title: "Validation Error", description: "Please enter a valid 6-digit OTP.", variant: "destructive" });
             return;
@@ -102,8 +157,21 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBy
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     ...formData,
+                    // On a parts job the office's amounts are used; the server ignores anything typed here.
+                    serviceCharge: showChargeInput && chargeAllowed ? formData.serviceCharge : "",
                     otp: bypassOtp ? "" : formData.otp,
                     bypassOtp,
+                    ...(due > 0
+                        ? {
+                            payment: {
+                                mode: payMode,
+                                amountCollected: collectedValue,
+                                reference: payReference,
+                                notes: payNotes,
+                                ...(payMode === "online" && screenshotUrl ? { screenshotUrl } : {}),
+                            },
+                        }
+                        : {}),
                 })
             });
 
@@ -158,19 +226,78 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBy
                 <div className="grid gap-4 py-4">
                     <div className="text-sm font-medium text-gray-200">Service Details</div>
                     <div className="grid gap-2">
-                        <Label htmlFor="faultyParts" className="text-gray-300">Faulty Parts (Optional)</Label>
-                        <Textarea id="faultyParts" name="faultyParts" value={formData.faultyParts} onChange={handleChange} className="bg-gray-800 border-gray-700 text-white h-16" placeholder="List any faulty parts found..." />
+                        <Label htmlFor="faultyParts" className="text-gray-300">Damaged / Faulty Items{isEngineer ? " *" : " (Optional)"}</Label>
+                        <Textarea id="faultyParts" name="faultyParts" value={formData.faultyParts} onChange={handleChange} className="bg-gray-800 border-gray-700 text-white h-16" placeholder="List what was damaged, one per line..." />
                     </div>
 
                     <div className="grid gap-2">
                         <Label htmlFor="replacedParts" className="text-gray-300">Replaced Parts (Optional)</Label>
-                        <Textarea id="replacedParts" name="replacedParts" value={formData.replacedParts} onChange={handleChange} className="bg-gray-800 border-gray-700 text-white h-16" placeholder="List any parts replaced..." />
+                        <Textarea id="replacedParts" name="replacedParts" value={formData.replacedParts} onChange={handleChange} className="bg-gray-800 border-gray-700 text-white h-16" placeholder={billing?.parts.length ? billing.parts.map((p) => `${p.name}${p.quantity > 1 ? ` x${p.quantity}` : ""}`).join(", ") + " (filled in from the part request)" : "List any parts replaced..."} />
                     </div>
 
-                    <div className="grid gap-2">
-                        <Label htmlFor="serviceCharge" className="text-gray-300">Total Service Charge (Rs.)</Label>
-                        <Input id="serviceCharge" name="serviceCharge" type="number" value={formData.serviceCharge} onChange={handleChange} className="bg-gray-800 border-gray-700 text-white" placeholder="0" />
+                    <div className="rounded-lg border border-gray-800 bg-gray-800/40 p-3 space-y-3">
+                        <div className="text-sm font-medium text-gray-200">Charges</div>
+                        {billing?.source === "parts_quote" ? (
+                            <div className="grid grid-cols-3 gap-3 text-sm">
+                                <div><div className="text-xs text-gray-400">Part cost</div><div>Rs. {billing.partsCost}</div></div>
+                                <div><div className="text-xs text-gray-400">Service charge</div><div>Rs. {billing.serviceCharge}</div></div>
+                                <div><div className="text-xs text-gray-400">To collect</div><div className="font-medium text-white">Rs. {billing.amountDue}</div></div>
+                                <div className="col-span-3 text-xs text-gray-400">{warrantyDecision === "in_warranty" ? "In warranty: the office covered the cost." : "Set by the office when it approved the part."}</div>
+                            </div>
+                        ) : isEngineer && warrantyDecision === null ? (
+                            <div className="text-sm text-gray-400">No charge for this visit. To charge the customer, check the warranty in the SmartCare app first.</div>
+                        ) : isEngineer && warrantyDecision === "in_warranty" ? (
+                            <div className="text-sm text-gray-400">In warranty: nothing to pay.</div>
+                        ) : (
+                            <div className="grid gap-2">
+                                <Label htmlFor="serviceCharge" className="text-gray-300">Service Charge (Rs.)</Label>
+                                <Input id="serviceCharge" name="serviceCharge" type="number" min="0" value={formData.serviceCharge} onChange={handleChange} className="bg-gray-800 border-gray-700 text-white" placeholder="0" />
+                                {billingProblem && <div className="text-xs text-red-400">{billingProblem}</div>}
+                            </div>
+                        )}
                     </div>
+
+                    {due > 0 && (
+                        <div className="rounded-lg border border-gray-800 bg-gray-800/40 p-3 space-y-3">
+                            <div className="text-sm font-medium text-gray-200">Payment · Rs. {due} due</div>
+                            <div className="grid gap-2">
+                                <Label className="text-gray-300">How was it paid?</Label>
+                                <select className="bg-gray-800 border border-gray-700 text-white rounded-md px-3 py-2 text-sm" value={payMode} onChange={(e) => setPayMode(e.target.value as PaymentMode)}>
+                                    {(Object.keys(PAYMENT_MODE_LABELS) as PaymentMode[]).map((m) => <option key={m} value={m}>{PAYMENT_MODE_LABELS[m]}</option>)}
+                                </select>
+                            </div>
+                            <div className="grid gap-2">
+                                <Label className="text-gray-300">Amount collected (Rs.)</Label>
+                                <Input type="number" min="0" step="0.01" className="bg-gray-800 border-gray-700 text-white" value={collected === null ? String(due) : collected} onChange={(e) => setCollected(e.target.value)} />
+                            </div>
+                            {collectedValue < due && (
+                                <div className="grid gap-2">
+                                    <Label className="text-gray-300">Rs. {Math.round((due - collectedValue) * 100) / 100} still to be paid. Why wasn&apos;t the full amount collected? *</Label>
+                                    <Textarea className="bg-gray-800 border-gray-700 text-white h-16" value={payNotes} onChange={(e) => setPayNotes(e.target.value)} />
+                                </div>
+                            )}
+                            <div className="grid gap-2">
+                                <Label className="text-gray-300">{payMode === "online" ? "Transaction / UPI reference (optional)" : "Receipt number (optional)"}</Label>
+                                <Input className="bg-gray-800 border-gray-700 text-white" value={payReference} onChange={(e) => setPayReference(e.target.value)} />
+                            </div>
+                            {payMode === "online" && collectedValue > 0 && (
+                                <div className="grid gap-2">
+                                    <Label className="text-gray-300">Payment screenshot{isEngineer ? " *" : ""}</Label>
+                                    <div className="flex items-center gap-3">
+                                        <label className="inline-flex cursor-pointer items-center rounded-md border border-gray-700 px-3 py-2 text-sm hover:bg-gray-800">
+                                            {uploading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Camera className="mr-2 h-4 w-4" />}
+                                            {screenshotUrl ? "Replace" : "Add screenshot"}
+                                            <input type="file" accept="image/*" className="hidden" disabled={busy} onChange={(e) => { uploadScreenshot(e.target.files); e.target.value = "" }} />
+                                        </label>
+                                        {screenshotUrl && (
+                                            // eslint-disable-next-line @next/next/no-img-element
+                                            <img src={screenshotUrl} alt="Payment screenshot" className="h-16 w-16 rounded-md object-cover border border-gray-700" />
+                                        )}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    )}
                     <div className="grid gap-2">
                         <Label htmlFor="resolutionSummary" className="text-gray-300">Resolution Summary</Label>
                         <Textarea id="resolutionSummary" name="resolutionSummary" value={formData.resolutionSummary} onChange={handleChange} className="bg-gray-800 border-gray-700 text-white h-16" placeholder="Summarize the work completed on-site..." />

@@ -1,7 +1,13 @@
-import { type NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
 import { closeOnSiteRequest } from "@/lib/services/onSiteRequest.service";
+import { OnSiteFlowError } from "@/lib/services/on-site-flow-error";
 
+/**
+ * Closes a job. Body: { otp, resolutionSummary?, damagedItems?: [{ name, note? }], faultyParts?, replacedParts?,
+ * serviceCharge? (only when no part was needed), payment?: { mode: 'cash'|'online', amountCollected, reference?, screenshotUrl?, notes? },
+ * followUpRequired?, followUpNotes? }. What is due is worked out on the server; engineers must record the payment when something is due.
+ */
 export const POST = withAuth(async (request, token, { params }) => {
     try {
         const body = await request.json();
@@ -14,7 +20,9 @@ export const POST = withAuth(async (request, token, { params }) => {
             otp: body.otp,
             faultyParts: body.faultyParts,
             replacedParts: body.replacedParts,
-            serviceCharge: body.serviceCharge ? Number(body.serviceCharge) : 0,
+            serviceCharge: body.serviceCharge,
+            damagedItems: body.damagedItems,
+            payment: body.payment,
             resolutionSummary: body.resolutionSummary,
             followUpRequired: Boolean(body.followUpRequired),
             followUpNotes: body.followUpNotes,
@@ -28,6 +36,6 @@ export const POST = withAuth(async (request, token, { params }) => {
             notificationReason: result.notificationReason,
         });
     } catch (error: any) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
+        return NextResponse.json({ error: error.message }, { status: error instanceof OnSiteFlowError ? 400 : 500 });
     }
 }, ['engineer', 'firmAdmin', 'employee'], 'on-site');

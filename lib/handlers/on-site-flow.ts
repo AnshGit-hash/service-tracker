@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { OnSiteFlowError } from "@/lib/services/onSiteParts.service";
+import { OnSiteFlowError } from "@/lib/services/on-site-flow-error";
 
 /** Runs an on-site flow action: its outcome is the JSON body, a problem the caller can fix is a 400, anything else a 500. */
 export async function onSiteFlow(action: () => Promise<unknown>, status = 200) {

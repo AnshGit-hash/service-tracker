@@ -497,9 +497,15 @@ All routes wrapped by `withAuth`; exact roles per-route below. `actor` context p
 #### `POST /api/on-site/requests/{id}/close`
 - Purpose: close a job (engineer completes the visit).
 - Role: `['engineer', 'firmAdmin', 'employee']`.
-- Body: `{ otp?: string (required unless caller is firmAdmin, who can bypass), faultyParts?, replacedParts?, serviceCharge?: number, resolutionSummary?, followUpRequired?: boolean, followUpNotes? }`.
+- Body: `{ otp?: string (required unless caller is firmAdmin, who can bypass), damagedItems?: [{ name, note? }], faultyParts?, replacedParts?, serviceCharge?, payment?: { mode: 'cash'|'online', amountCollected, reference?, screenshotUrl?, notes? }, resolutionSummary?, followUpRequired?: boolean, followUpNotes? }`.
+- **What is due is worked out on the server** (`lib/utils/on-site-billing.ts`), never taken from the client:
+  - A job that needed parts is billed exactly as the office approved it (the quotes on the received part requests). Sending a `serviceCharge` for such a job is refused.
+  - Otherwise `serviceCharge` is what is due. An **engineer** can only charge once the warranty is checked and the product is out of warranty (400 otherwise); the office can charge freely.
+- **Engineers** must send `damagedItems` (or `faultyParts`) and, whenever something is due, `payment`. Online payments need a `screenshotUrl` (uploaded via `POST /api/upload` with `type: "onsite"`); collecting less than the amount due needs `notes` saying why; `amountCollected` can't exceed the amount due. The office may close without recording a payment (the balance stays due).
+- These checks run **before** the OTP is checked, so a mistake never uses up one of the customer's OTP attempts. Problems the caller can fix are `400 { error }`; a wrong or expired OTP and the like keep their earlier status codes.
+- Stored on the ticket: `billing { source: 'parts_quote'|'service_charge'|'none', warranty, partsCost, serviceCharge, amountDue, parts }`, `payment { mode, amountDue, amountCollected, balance, reference?, screenshotUrl?, notes?, collectedByUserId, collectedAt }` (null when nothing was recorded), and `closureDetails.damagedItems`. `closureDetails.serviceCharge` still carries the amount due, for existing reports. Replaced parts are filled in from the received part requests unless given.
 - Response: `{ success: true, message: "Request closed successfully.", fsrUrl, notificationSent, notificationReason? }`.
-- Side effects: generates Field Service Report PDF (`fsrUrl`); sends WhatsApp closure message with PDF if enabled; OTP has max 5 attempts (invalidated after) and is checked against `pendingOtp`.
+- Side effects: generates the Field Service Report PDF (`fsrUrl`) with the warranty check, parts, charges and payment; sends the WhatsApp closure message with the PDF if enabled; notifies the ticket's creator and the firm admin(s) with what was collected. The OTP has max 5 attempts (invalidated after) and is checked against `pendingOtp`.
 
 #### `POST /api/on-site/requests/{id}/escalate`
 - Purpose: escalate an on-site job to a full RMA (in-shop) flow.

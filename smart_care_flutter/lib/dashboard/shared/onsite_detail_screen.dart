@@ -6,13 +6,13 @@ import '../../core/offline_queue.dart';
 import '../../core/onsite_parts.dart';
 import '../../core/onsite_photos.dart';
 import '../../core/session.dart';
-import '../../sheets/otp_close_sheet.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/ph_icons.dart';
 import '../../widgets/common.dart';
 import '../../widgets/dynamic_form_sheet.dart';
 import '../../widgets/photo_strip.dart';
 import 'onsite_check_in_screen.dart';
+import 'onsite_close_screen.dart';
 import 'onsite_part_request_screen.dart';
 import 'onsite_parts_cards.dart';
 import 'onsite_warranty_screen.dart';
@@ -100,6 +100,7 @@ class OnsiteDetailScreen extends StatelessWidget {
           ..._visitPhotos(r),
           OnsiteWarrantyCard(job: r, canOverride: !isEngineer && status != 'closed' && status != 'cancelled', onChanged: () => Navigator.of(context).pop(true)),
           OnsitePartsCard(job: r, isEngineer: isEngineer, onChanged: () => Navigator.of(context).pop(true)),
+          OnsiteBillingCard(job: r),
           const SizedBox(height: 24),
           const SectionLabel('Ticket details'),
           FactCard(rows: [
@@ -153,7 +154,7 @@ class OnsiteDetailScreen extends StatelessWidget {
           );
           actions.add(const SizedBox(height: 9));
         case 'work_in_progress':
-          actions.add(ScButton(label: 'Close with customer OTP', icon: PhosphorIconsRegular.password, expand: true, onTap: () => _closeJob(context, session, r)));
+          actions.add(ScButton(label: 'Close job', icon: PhosphorIconsRegular.password, expand: true, onTap: () => _closeJob(context, session, r)));
           actions.add(const SizedBox(height: 9));
           actions.addAll(_repairActions(context, r));
           actions.add(ScButton(label: 'Hold', icon: PhosphorIconsRegular.clockCountdown, kind: ScButtonKind.secondary, expand: true, onTap: () => setStatus('on_hold', 'Hold')));
@@ -167,7 +168,7 @@ class OnsiteDetailScreen extends StatelessWidget {
           actions.add(const InfoBanner(icon: PhosphorIconsRegular.hourglass, text: 'Waiting for the part. Work resumes when you mark it received.'));
           actions.add(const SizedBox(height: 9));
         default:
-          actions.add(ScButton(label: 'Close with customer OTP', icon: PhosphorIconsRegular.password, expand: true, onTap: () => _closeJob(context, session, r)));
+          actions.add(ScButton(label: 'Close job', icon: PhosphorIconsRegular.password, expand: true, onTap: () => _closeJob(context, session, r)));
           actions.add(const SizedBox(height: 9));
       }
     } else {
@@ -299,22 +300,8 @@ class OnsiteDetailScreen extends StatelessWidget {
   }
 
   Future<void> _closeJob(BuildContext context, AppSession session, Map<String, dynamic> r) async {
-    final phone = (r['customerDetails'] as Map?)?['phone']?.toString() ?? '';
-    await showOtpCloseSheet(
-      context,
-      phone: phone,
-      onSendOtp: () => session.api.request('POST', '/api/on-site/requests/${recordId(r)}/otp'),
-      onVerify: (otp, resolutionSummary, serviceCharge) async {
-        final ok = await session.send(
-          'POST',
-          '/api/on-site/requests/${recordId(r)}/close',
-          body: {'otp': otp, 'resolutionSummary': resolutionSummary, 'serviceCharge': serviceCharge},
-          success: 'Job closed.',
-        );
-        if (ok && context.mounted) Navigator.of(context).pop(true);
-        return ok;
-      },
-    );
+    final closed = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => OnsiteCloseScreen(job: r)));
+    if (closed == true && context.mounted) Navigator.of(context).pop(true);
   }
 
   Future<void> _escalate(BuildContext context, AppSession session, Map<String, dynamic> r) async {

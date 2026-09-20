@@ -413,6 +413,47 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onEscal
                     </CardContent>
                 </Card>
 
+                {(request.billing || request.payment) && (
+                    <Card className="bg-gray-800 border-gray-700 mt-4">
+                        <CardHeader>
+                            <CardTitle className="text-white text-base">Charges &amp; Payment</CardTitle>
+                        </CardHeader>
+                        <CardContent className="grid grid-cols-2 md:grid-cols-3 gap-4 text-sm text-gray-300">
+                            <div><div className="text-gray-400">Amount due</div><div className="font-medium text-white">Rs. {request.billing?.amountDue ?? request.payment?.amountDue ?? 0}</div></div>
+                            {request.billing?.partsCost > 0 && <div><div className="text-gray-400">Part cost</div><div>Rs. {request.billing.partsCost}</div></div>}
+                            {request.billing?.serviceCharge > 0 && <div><div className="text-gray-400">Service charge</div><div>Rs. {request.billing.serviceCharge}</div></div>}
+                            {request.payment ? (
+                                <>
+                                    <div><div className="text-gray-400">Collected</div><div className="font-medium text-white">Rs. {request.payment.amountCollected}</div></div>
+                                    <div><div className="text-gray-400">Paid by</div><div>{request.payment.mode === "online" ? "Online" : "Cash"}</div></div>
+                                    {request.payment.reference && <div><div className="text-gray-400">Reference</div><div>{request.payment.reference}</div></div>}
+                                    {request.payment.balance > 0 && <div><div className="text-gray-400">Still to pay</div><div className="font-medium text-amber-300">Rs. {request.payment.balance}</div></div>}
+                                    {request.payment.notes && <div className="col-span-2 md:col-span-3"><div className="text-gray-400">Note</div><div>{request.payment.notes}</div></div>}
+                                    {request.payment.screenshotUrl && (
+                                        <div>
+                                            <div className="text-gray-400">Payment screenshot</div>
+                                            <a href={request.payment.screenshotUrl} target="_blank" rel="noreferrer">
+                                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                                <img src={request.payment.screenshotUrl} alt="Payment screenshot" className="mt-1 h-20 w-20 rounded-md object-cover border border-gray-700" />
+                                            </a>
+                                        </div>
+                                    )}
+                                </>
+                            ) : (request.billing?.amountDue ?? 0) > 0 ? (
+                                <div className="col-span-2 text-amber-300">No payment was recorded. Rs. {request.billing.amountDue} is still due.</div>
+                            ) : null}
+                            {request.closureDetails?.damagedItems?.length > 0 && (
+                                <div className="col-span-2 md:col-span-3">
+                                    <div className="text-gray-400">Damaged items</div>
+                                    <ul className="list-disc pl-5">
+                                        {request.closureDetails.damagedItems.map((d: any, idx: number) => <li key={idx}>{d.name}{d.note ? ` (${d.note})` : ""}</li>)}
+                                    </ul>
+                                </div>
+                            )}
+                        </CardContent>
+                    </Card>
+                )}
+
                 {request.escalationDetails && (
                     <Card className="bg-gray-800 border-gray-700 mt-4">
                         <CardHeader>

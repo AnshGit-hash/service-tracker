@@ -3,6 +3,7 @@ import { connectToDatabase } from "@/lib/mongodb";
 import type { DecodedToken } from "@/lib/models/user.model";
 import type { OnSiteRequest, OnSiteWarranty, PartRequest, PartRequestItem, PartRequestStatus } from "@/lib/models/onSiteRequest.model";
 import { getAuthorizedOnSiteRequest } from "@/lib/services/onSiteRequest.service";
+import { OnSiteFlowError } from "@/lib/services/on-site-flow-error";
 import { PUBLIC_URL_BASE } from "@/lib/services/upload.service";
 import {
     notifyPartCancelled,
@@ -36,8 +37,7 @@ import {
 
 type Actor = Pick<DecodedToken, "id" | "role" | "firmId" | "name">;
 
-/** A problem the caller can fix (bad input, wrong state, not allowed). Shown as-is and answered with a 400. */
-export class OnSiteFlowError extends Error {}
+export { OnSiteFlowError };
 
 const FIRM_ROLES = ["firmAdmin", "employee"];
 const WORKING_STATUSES = ["work_in_progress", "on_hold", "awaiting_part"];
