@@ -25,4 +25,4 @@ export const POST = withAuth(async (request: NextRequest, token, { params }) => 
     } catch (error: any) {
         return NextResponse.json({ error: error.message }, { status: 500 });
     }
-}, ["engineer", "firmAdmin", "employee"], 'on-site');
+}, ["firmAdmin", "employee"], 'on-site'); // office only: an engineer who can't fix it on site raises a part request or tells the office

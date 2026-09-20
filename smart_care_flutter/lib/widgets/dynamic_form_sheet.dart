@@ -16,6 +16,7 @@ class FieldSpec {
     this.obscure = false,
     this.number = false,
     this.multiline = false,
+    this.autofocus = false,
     this.options,
     this.hint,
   });
@@ -26,6 +27,9 @@ class FieldSpec {
   final bool obscure;
   final bool number;
   final bool multiline;
+
+  /// Opens the keyboard on this field as soon as the sheet shows.
+  final bool autofocus;
   final List<String>? options;
   final String? hint;
 }
@@ -82,6 +86,7 @@ Future<Map<String, String>?> showDynamicFormSheet(
                           obscure: f.obscure,
                           hint: f.hint,
                           maxLines: f.multiline ? 3 : 1,
+                          autofocus: f.autofocus,
                         ),
                 )),
             if (error != null)

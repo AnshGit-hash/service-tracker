@@ -192,8 +192,9 @@ class OnsiteDetailScreen extends StatelessWidget {
       actions.add(const SizedBox(height: 9));
       actions.add(ScButton(label: 'Update status', icon: PhosphorIconsRegular.arrowsClockwise, kind: ScButtonKind.secondary, expand: true, onTap: () => _updateStatus(context, session, r)));
       actions.add(const SizedBox(height: 9));
+      // Escalating to an RMA is the office's call; an engineer holds the job or requests a part instead.
+      actions.add(ScButton(label: 'Escalate to the firm', icon: PhosphorIconsRegular.warningOctagon, kind: ScButtonKind.danger, expand: true, onTap: () => _escalate(context, session, r)));
     }
-    actions.add(ScButton(label: 'Escalate to the firm', icon: PhosphorIconsRegular.warningOctagon, kind: ScButtonKind.danger, expand: true, onTap: () => _escalate(context, session, r)));
     return actions;
   }
 
@@ -335,7 +336,7 @@ class OnsiteDetailScreen extends StatelessWidget {
       title: 'Put on hold',
       subtitle: 'Say why, so the office knows what the job is waiting for.',
       submitLabel: 'Put on hold',
-      fields: const [FieldSpec('reason', 'Reason', required: true, multiline: true, hint: 'e.g. Customer not home, waiting for access')],
+      fields: const [FieldSpec('reason', 'Reason', required: true, multiline: true, autofocus: true, hint: 'e.g. Customer not home, waiting for access')],
     );
     final reason = body?['reason']?.trim();
     return reason == null || reason.isEmpty ? null : reason;

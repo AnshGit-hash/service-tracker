@@ -561,8 +561,9 @@ class FilterChips extends StatelessWidget {
 
 /// Text-input field styled like the design's `.input`.
 class ScField extends StatelessWidget {
-  const ScField({super.key, required this.label, this.controller, this.hint, this.obscure = false, this.monospace = false, this.maxLines = 1, this.textCapitalization = TextCapitalization.none, this.onChanged, this.scan = false, this.keyboardType});
+  const ScField({super.key, required this.label, this.controller, this.hint, this.obscure = false, this.monospace = false, this.maxLines = 1, this.textCapitalization = TextCapitalization.none, this.onChanged, this.scan = false, this.keyboardType, this.autofocus = false});
   final String label;
+  final bool autofocus;
   final TextEditingController? controller;
   final TextInputType? keyboardType;
 
@@ -584,6 +585,7 @@ class ScField extends StatelessWidget {
         const SizedBox(height: 6),
         TextField(
           controller: controller,
+          autofocus: autofocus,
           obscureText: obscure,
           maxLines: maxLines,
           keyboardType: keyboardType,
