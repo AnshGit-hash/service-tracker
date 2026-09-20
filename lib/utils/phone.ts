@@ -6,10 +6,20 @@
  * leading +91 / 91 / 0. Anything that isn't a 10-digit local number (e.g. an
  * international number) falls back to the exact string.
  */
-export function phoneMatchFilter(phone: string) {
-    const digits = phone.replace(/\D/g, "");
-    const local = digits.startsWith("91") && digits.length === 12 ? digits.slice(2) : digits.startsWith("0") && digits.length === 11 ? digits.slice(1) : digits;
-    if (local.length !== 10) return { phone };
+export function phoneMatchFilter(phone: string, field = "phone") {
+    const local = localPhoneDigits(phone);
+    if (local.length !== 10) return { [field]: phone };
     const pattern = `^\\D*(?:(?:91|0)\\D*)?${local.split("").join("\\D*")}\\D*$`;
-    return { $or: [{ phone }, { phone: { $regex: pattern } }] };
+    return { $or: [{ [field]: phone }, { [field]: { $regex: pattern } }] };
+}
+
+/** The digits of a phone number without a leading +91 / 91 / 0 (so two spellings of one number compare equal). */
+export function localPhoneDigits(phone: string | null | undefined): string {
+    const digits = String(phone ?? "").replace(/\D/g, "");
+    return digits.startsWith("91") && digits.length === 12 ? digits.slice(2) : digits.startsWith("0") && digits.length === 11 ? digits.slice(1) : digits;
+}
+
+/** True for a 10-digit Indian mobile number, however it was typed. */
+export function isValidPhone10(phone: string | null | undefined): boolean {
+    return localPhoneDigits(phone).length === 10;
 }

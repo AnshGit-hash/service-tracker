@@ -1,5 +1,6 @@
 import { ObjectId } from "mongodb";
 import type { WarrantyDecision, WarrantyExclusion, WarrantyReason } from "@/lib/utils/on-site-warranty";
+import type { OnSiteIssueCategory, OnSitePriority, OnSiteServiceType, OnSiteSiteDetails } from "@/lib/utils/on-site-ticket";
 
 export type OnSiteStatus = 
     | 'open' 
@@ -177,10 +178,22 @@ export interface OnSiteRequest {
         problemDescription: string;
     };
 
+    /** `billingDate` is the day the customer bought the product; it starts the engineer's warranty check. */
     billingDetails?: {
         billerName?: string;
         billingDate?: Date | null;
+        /** Warranty length in months, if the office knew it when logging the ticket. */
+        warrantyMonths?: number | null;
+        /** Photo of the purchase invoice, uploaded when logging the ticket. */
+        invoiceUrl?: string;
     };
+
+    /** Kind of visit, how urgent it is and what the issue is about. Tickets logged before these existed have none. */
+    serviceType?: OnSiteServiceType;
+    priority?: OnSitePriority;
+    issueCategory?: OnSiteIssueCategory | "";
+    /** Where exactly to go and who to ask for. */
+    siteDetails?: OnSiteSiteDetails;
 
     assignedEngineerId: ObjectId | null;
     assignmentDetails?: OnSiteAssignmentDetails | null;

@@ -476,15 +476,29 @@ All routes wrapped by `withAuth`; exact roles per-route below. `actor` context p
 - Response 200: array of on-site request docs, each with `assignedEngineerName`, `assignedEngineerPhone`, `assignedEngineerArea`, `assignedEngineerPincode` fields merged in (falls back to snapshot fields on `assignmentDetails` if the engineer user record is missing). If caller is `engineer`, results are filtered to `assignedEngineerId === actor.id`.
 
 #### `POST /api/on-site/requests`
-- Role: `['firmAdmin', 'employee']`.
-- Body: `{ customerDetails: { name (required), phone (required, valid 10-digit), address (required), alternatePhone?, pincode? }, productDetails: { name (required), model?, serialNumber?, problemDescription (required) }, billingDetails?: { billerName?, billingDate? } }`.
-- Response 200: `{ success: true, id, ticketId, notificationSent, notificationReason? }`. `ticketId` format `OS-<year>-<seq>`.
-- Side effects: creates a firm-level `notifications` doc; sends WhatsApp creation notice to customer if `firm.enableWhatsApp`.
+- Role: `['firmAdmin', 'employee']` (an engineer holding the `on-site-create` permission may also create, but cannot assign while creating).
+- Body: `{ customerDetails: { name (required), phone (required, valid 10-digit), address (required), alternatePhone?, pincode? }, productDetails: { name (required), model?, serialNumber?, problemDescription (required) }, billingDetails?: { billerName?, billingDate? (the day the customer bought it, not in the future), warrantyMonths? (0–120), invoiceUrl? (from `POST /api/upload` with `type: "onsite"`) }, serviceType?, priority?, issueCategory?, siteDetails?, assignment?, notifyCustomer?, saveContact? }`.
+  - `serviceType`: `repair` (default) | `maintenance` | `inspection` | `amc`. `priority`: `normal` (default) | `urgent`. `issueCategory`: `not_working` | `performance` | `noise_or_leak` | `physical_damage` | `display_or_controls` | `other` (or empty). The lists come from `GET /api/on-site/requests/options`.
+  - `siteDetails`: `{ landmark?, mapLink? (http/https), contactName?, contactPhone? (10-digit), preferredTimeSlot?: 'anytime'|'morning'|'afternoon'|'evening' }`.
+  - `assignment`: `{ engineerId, expectedVisitAt? (ISO), notes? }` — assigns while creating (same effects as the assign route; the engineer must be an active engineer of the firm). Office only.
+  - `notifyCustomer`: `false` skips the WhatsApp messages to the customer (creation and assignment); the engineer is still told. Default `true`.
+  - `saveContact`: `true` adds the customer to the firm's Contacts unless that phone number (in any spelling) is already there.
+- Everything is validated before anything is saved: a bad value, a foreign invoice URL or an invalid engineer answers `400 { error }` and no ticket is created.
+- Response 200: `{ success: true, id, ticketId, notificationSent, notificationReason?, assigned, assignmentError? }`. `ticketId` format `OS-<year>-<seq>`. If the ticket was saved but the assignment then failed, `assigned` is `false` and `assignmentError` says why.
+- Side effects: notifies the firm admin(s) (title "Urgent on-site ticket" when urgent); sends the WhatsApp creation notice to the customer if `firm.enableWhatsApp` and `notifyCustomer` isn't `false`; with `assignment`, also the assignment notifications ("Urgent job assigned to you" for an urgent ticket).
+
+#### `GET /api/on-site/requests/options`
+- Role: `['firmAdmin', 'employee', 'engineer']`.
+- Response: `{ whatsappEnabled, whatsappNote, firmName, serviceTypes, priorities, issueCategories: [{ value, label }], timeSlots: [{ value, label, startHour }] }` — what the new-ticket form offers, and whether the customer will actually get a WhatsApp message. A visit date plus a slot become `expectedVisitAt` at the slot's `startHour`.
+
+#### `GET /api/on-site/requests/duplicates?phone=&serial=&excludeId=`
+- Role: `['firmAdmin', 'employee', 'engineer']`.
+- Response: `{ duplicates: [{ id, ticketId, status, customerName, productName, serialNumber, createdAt, matchedOn: ('phone'|'serial')[] }] }` — up to 5 open (not closed/cancelled) tickets of the firm for the same phone number (any spelling) or serial number (case-insensitive, at least 3 characters). `excludeId` leaves out the ticket being edited. A warning only: creating is never blocked.
 
 #### `PATCH /api/on-site/requests/{id}`
 - Purpose: edit customer/product/billing details of an open request.
 - Role: `['firmAdmin', 'employee']`.
-- Body: same shape as POST customerDetails/productDetails/billingDetails (all required fields as above). 500 error if request already `closed`/`cancelled`.
+- Body: same shape as POST customerDetails/productDetails/billingDetails (all required fields as above), plus optionally `serviceType`, `priority`, `issueCategory`, `siteDetails`, `billingDetails.warrantyMonths` and `billingDetails.invoiceUrl`. **Fields that are not sent are left as they are** (so an older client can't wipe them); `siteDetails` is replaced as a whole when sent. 500 error if request already `closed`/`cancelled`.
 - Response: `{ success: true, message: "On-site request updated successfully." }`.
 
 #### `POST /api/on-site/requests/{id}/assign`
