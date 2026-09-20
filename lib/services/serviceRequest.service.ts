@@ -8,6 +8,7 @@ import { markReplacementStockAsUsed } from "./replacementStock.service";
 import { deletePreServiceRequest } from "./preServiceRequest.service";
 import { getCollectibleBreakdown, type PaymentMode } from "@/lib/utils/service-charges";
 import { normalizeSerial } from "@/lib/utils";
+import { notifyRmaCreated, notifyRmaStatusChange } from "./notification-events";
 
 const OTP_TERMINAL_STATUSES: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
 
@@ -256,6 +257,12 @@ export async function createServiceRequest(
     await db.collection('firms').updateOne(
         { _id: new ObjectId(firmId) },
         { $inc: { monthlyRequestCount: 1 } }
+    );
+
+    await notifyRmaCreated(
+        { _id: result.insertedId, rmaCode, firmId: new ObjectId(firmId), createdByUserId: new ObjectId(userId), contactId: new ObjectId(contactId) },
+        userId,
+        newServiceRequest.servicedProducts.map((p) => p.productName).filter(Boolean).join(", ")
     );
 
     if (preRmaCode) {
@@ -534,6 +541,12 @@ export async function updateServiceRequestItemStatus(
     }
 
     await serviceRequestCollection.updateOne({ _id: new ObjectId(serviceId) }, updateOperation);
+
+    const productName = updatedServicedProducts.find((p) => p.items.some((i) => normalizeSerial(i.serialNumber) === normalizeSerial(serialNumber)))?.productName;
+    await notifyRmaStatusChange(existingRequest, userId, effectiveStatus, {
+        detail: [productName, serialNumber].filter(Boolean).join(" · "),
+        notifyCustomer,
+    });
     return true;
 }
 
@@ -742,6 +755,18 @@ export async function batchUpdateServiceRequestItemStatus(
     }
 
     await serviceRequestCollection.updateOne({ _id: new ObjectId(serviceId) }, updateOperation);
+
+    const serialsByStatus = new Map<string, string[]>();
+    for (const u of updates) {
+        const status = resolveEffectiveItemStatus(u.newStatus, u.details ?? {});
+        serialsByStatus.set(status, [...(serialsByStatus.get(status) ?? []), u.serialNumber]);
+    }
+    for (const [status, serials] of serialsByStatus) {
+        await notifyRmaStatusChange(existingRequest, userId, status, {
+            detail: serials.length === 1 ? serials[0] : `${serials.length} items`,
+            notifyCustomer,
+        });
+    }
     return true;
 }
 

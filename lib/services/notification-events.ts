@@ -1,0 +1,321 @@
+import { ObjectId } from "mongodb";
+import { connectToDatabase } from "@/lib/mongodb";
+import {
+    activeFirmUserIds,
+    firmAdminIds,
+    masterAdminIds,
+    notifyUsers,
+    userIdsByPhone,
+} from "@/lib/services/notification.service";
+
+/**
+ * Who hears about what. Each function here is called where the event happens
+ * and decides the audience; notification.service.ts does the delivery.
+ *
+ * Rules of thumb:
+ *  - the person who did the thing is never told about it (notifyUsers drops
+ *    the actor);
+ *  - a customer only hears about their own RMAs;
+ *  - an engineer only hears about jobs assigned to them;
+ *  - a service centre only hears about shipments addressed to it;
+ *  - staff hear about what needs them (ready to hand back, closed, escalated),
+ *    not every step.
+ *
+ * Everything is best effort and never throws.
+ */
+
+const s = (v: unknown) => String(v ?? "").trim();
+const join = (...parts: unknown[]) => parts.map(s).filter(Boolean).join(" · ");
+
+/* ------------------------------------------------------------------ */
+/* RMA (repair) events                                                 */
+/* ------------------------------------------------------------------ */
+
+const customerTitle: Record<string, string> = {
+    in_for_service: "Your repair was logged",
+    gone_for_service: "Your item was sent to the service centre",
+    in_house_repair: "Repair work has started",
+    back_from_service: "Your repair is ready for pickup",
+    same_day_replacement: "A replacement was issued",
+    rejected_for_service: "Your repair was rejected",
+    closed: "Your repair was delivered",
+};
+
+/** Statuses the firm's own staff need to act on. */
+const staffTitle: Record<string, string> = {
+    back_from_service: "Ready for pickup — call the customer",
+    rejected_for_service: "A repair was rejected",
+    closed: "A repair was delivered",
+};
+
+type RmaRef = {
+    _id: ObjectId;
+    rmaCode: string;
+    firmId: ObjectId;
+    createdByUserId?: ObjectId | null;
+    contactId?: ObjectId | null;
+};
+
+async function contactOf(rma: RmaRef) {
+    if (!rma.contactId) return null;
+    const { db } = await connectToDatabase();
+    return db.collection("contacts").findOne({ _id: rma.contactId }, { projection: { name: 1, phone: 1 } });
+}
+
+/** The firm's own people who look after an RMA: whoever logged it, and the firm admin(s). */
+async function firmStaffFor(rma: RmaRef): Promise<ObjectId[]> {
+    const creator = await activeFirmUserIds(rma.firmId, [rma.createdByUserId]);
+    return [...creator, ...(await firmAdminIds(rma.firmId))];
+}
+
+/** A new RMA: tell the customer it was logged. */
+export async function notifyRmaCreated(rma: RmaRef, actorId: string, productSummary = "") {
+    try {
+        const contact = await contactOf(rma);
+        await notifyUsers({
+            recipients: await userIdsByPhone(contact?.phone, "customer"),
+            actorId,
+            firmId: rma.firmId,
+            kind: "rma",
+            title: customerTitle.in_for_service,
+            message: join(rma.rmaCode, productSummary),
+            ref: rma._id.toString(),
+            refLabel: rma.rmaCode,
+            dedupeKey: `rma:${rma._id}:created`,
+        });
+    } catch (err) {
+        console.error("notifyRmaCreated failed:", err);
+    }
+}
+
+/**
+ * An RMA item moved to a new status. [notifyCustomer] false means the firm
+ * deliberately doesn't want the customer told (e.g. internal challan moves).
+ */
+export async function notifyRmaStatusChange(
+    rma: RmaRef,
+    actorId: string,
+    status: string,
+    opts: { detail?: string; notifyCustomer?: boolean } = {}
+) {
+    try {
+        const message = join(rma.rmaCode, opts.detail);
+        const common = { actorId, firmId: rma.firmId, kind: "rma" as const, message, ref: rma._id.toString(), refLabel: rma.rmaCode };
+
+        if (opts.notifyCustomer !== false && customerTitle[status]) {
+            const contact = await contactOf(rma);
+            await notifyUsers({ ...common, recipients: await userIdsByPhone(contact?.phone, "customer"), title: customerTitle[status] });
+        }
+
+        if (staffTitle[status]) {
+            const contact = await contactOf(rma);
+            await notifyUsers({ ...common, recipients: await firmStaffFor(rma), title: staffTitle[status], message: join(rma.rmaCode, contact?.name, opts.detail) });
+        }
+    } catch (err) {
+        console.error("notifyRmaStatusChange failed:", err);
+    }
+}
+
+/** A service centre accepted an item, or posted an update on one. Tells the firm. */
+export async function notifyServiceCentreActivity(rma: RmaRef, actorId: string, title: string, detail?: string) {
+    try {
+        await notifyUsers({
+            recipients: await firmStaffFor(rma),
+            actorId,
+            firmId: rma.firmId,
+            kind: "rma",
+            title,
+            message: join(rma.rmaCode, detail),
+            ref: rma._id.toString(),
+            refLabel: rma.rmaCode,
+        });
+    } catch (err) {
+        console.error("notifyServiceCentreActivity failed:", err);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Transport challans                                                  */
+/* ------------------------------------------------------------------ */
+
+/** A challan was dispatched: tell the service centre it's addressed to. */
+export async function notifyChallanSent(
+    challan: { _id: ObjectId; firmId: ObjectId; challanNumber: string; serviceCenterId: ObjectId; items: unknown[] },
+    actorId: string
+) {
+    try {
+        const { db } = await connectToDatabase();
+        // The challan is addressed to one of the firm's saved service-centre contacts;
+        // the centre's login is the service-centre user with that phone number.
+        const contact = await db.collection("service_contacts").findOne({ _id: challan.serviceCenterId }, { projection: { phone: 1 } });
+        const n = challan.items.length;
+        await notifyUsers({
+            recipients: await userIdsByPhone(contact?.phone, "service-center"),
+            actorId,
+            firmId: challan.firmId,
+            kind: "challan",
+            title: "A shipment is on its way to you",
+            message: join(challan.challanNumber, `${n} ${n === 1 ? "item" : "items"}`),
+            ref: challan._id.toString(),
+            refLabel: challan.challanNumber,
+            dedupeKey: `challan:${challan._id}:sent`,
+        });
+    } catch (err) {
+        console.error("notifyChallanSent failed:", err);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* On-site tickets                                                     */
+/* ------------------------------------------------------------------ */
+
+type OnSiteRef = {
+    _id: ObjectId;
+    firmId: ObjectId;
+    ticketId: string;
+    createdByUserId?: ObjectId | null;
+    assignedEngineerId?: ObjectId | null;
+    customerDetails?: { name?: string };
+};
+
+async function ticketCreator(t: OnSiteRef) {
+    return activeFirmUserIds(t.firmId, [t.createdByUserId]);
+}
+
+function onsiteBase(t: OnSiteRef, actorId: string) {
+    return { actorId, firmId: t.firmId, kind: "onsite" as const, ref: t._id.toString(), refLabel: t.ticketId };
+}
+
+/** A new ticket: the firm admin(s) see it (unless one of them made it). */
+export async function notifyOnSiteCreated(t: OnSiteRef, actorId: string) {
+    try {
+        await notifyUsers({
+            ...onsiteBase(t, actorId),
+            recipients: await firmAdminIds(t.firmId),
+            title: "New on-site ticket",
+            message: join(t.ticketId, t.customerDetails?.name),
+            dedupeKey: `onsite:${t._id}:created`,
+        });
+    } catch (err) {
+        console.error("notifyOnSiteCreated failed:", err);
+    }
+}
+
+/** An engineer was assigned: they get the job, whoever logged it hears who took it. */
+export async function notifyOnSiteAssigned(t: OnSiteRef, actorId: string, engineerId: ObjectId, engineerName: string) {
+    try {
+        await notifyUsers({
+            ...onsiteBase(t, actorId),
+            recipients: [engineerId],
+            title: "New job assigned to you",
+            message: join(t.ticketId, t.customerDetails?.name),
+        });
+        await notifyUsers({
+            ...onsiteBase(t, actorId),
+            recipients: await ticketCreator(t),
+            title: `Ticket assigned to ${engineerName}`,
+            message: join(t.ticketId, t.customerDetails?.name),
+        });
+    } catch (err) {
+        console.error("notifyOnSiteAssigned failed:", err);
+    }
+}
+
+const onsiteStatusLabel: Record<string, string> = {
+    assigned: "assigned",
+    engineer_en_route: "engineer is on the way",
+    work_in_progress: "work started",
+    on_hold: "put on hold",
+    cancelled: "cancelled",
+};
+
+/**
+ * A ticket's status changed. Whoever logged it hears about every step; the
+ * firm admin(s) only when it stalls (on hold / cancelled); and the assigned
+ * engineer when someone else (the office) changed it.
+ */
+export async function notifyOnSiteStatus(t: OnSiteRef, actor: { id: string; role: string }, status: string, note?: string) {
+    try {
+        const label = onsiteStatusLabel[status] ?? status.replace(/_/g, " ");
+        const stalled = status === "on_hold" || status === "cancelled";
+        const recipients: ObjectId[] = [...(await ticketCreator(t))];
+        if (stalled) recipients.push(...(await firmAdminIds(t.firmId)));
+        if (actor.role !== "engineer" && t.assignedEngineerId) recipients.push(t.assignedEngineerId);
+        await notifyUsers({
+            ...onsiteBase(t, actor.id),
+            recipients,
+            title: `Ticket ${label}`,
+            message: join(t.ticketId, t.customerDetails?.name, note),
+        });
+    } catch (err) {
+        console.error("notifyOnSiteStatus failed:", err);
+    }
+}
+
+/** A ticket was closed on site: whoever logged it and the firm admin(s). */
+export async function notifyOnSiteClosed(t: OnSiteRef, actorId: string, closedBy: string) {
+    try {
+        await notifyUsers({
+            ...onsiteBase(t, actorId),
+            recipients: [...(await ticketCreator(t)), ...(await firmAdminIds(t.firmId))],
+            title: `Ticket closed by ${closedBy}`,
+            message: join(t.ticketId, t.customerDetails?.name),
+            dedupeKey: `onsite:${t._id}:closed`,
+        });
+    } catch (err) {
+        console.error("notifyOnSiteClosed failed:", err);
+    }
+}
+
+/** A ticket was escalated to an RMA: whoever logged it and the firm admin(s). */
+export async function notifyOnSiteEscalated(t: OnSiteRef, actorId: string, escalationCode: string) {
+    try {
+        await notifyUsers({
+            ...onsiteBase(t, actorId),
+            recipients: [...(await ticketCreator(t)), ...(await firmAdminIds(t.firmId))],
+            title: "Ticket escalated to an RMA",
+            message: join(t.ticketId, escalationCode, t.customerDetails?.name),
+            dedupeKey: `onsite:${t._id}:escalated:${escalationCode}`,
+        });
+    } catch (err) {
+        console.error("notifyOnSiteEscalated failed:", err);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Platform                                                            */
+/* ------------------------------------------------------------------ */
+
+/** A new inquiry or registration request: master admins only. */
+export async function notifyInquiryReceived(inquiry: { _id: ObjectId; name?: string; firmName?: string; type?: string }) {
+    try {
+        const registration = inquiry.type === "registration_request";
+        await notifyUsers({
+            recipients: await masterAdminIds(),
+            kind: "inquiry",
+            title: registration ? "New registration inquiry" : "New inquiry",
+            message: join(inquiry.name, inquiry.firmName),
+            ref: inquiry._id.toString(),
+            dedupeKey: `inquiry:${inquiry._id}`,
+        });
+    } catch (err) {
+        console.error("notifyInquiryReceived failed:", err);
+    }
+}
+
+/** A message from the master admin to one firm (e.g. a payment reminder): that firm's admin(s) only. */
+export async function notifyFirmFromPlatform(firmId: ObjectId, actorId: string, message: string, type?: string): Promise<number> {
+    try {
+        return await notifyUsers({
+            recipients: await firmAdminIds(firmId),
+            actorId,
+            firmId,
+            kind: "system",
+            title: type === "payment_reminder" ? "Payment reminder" : "Notice from SmartCare",
+            message,
+        });
+    } catch (err) {
+        console.error("notifyFirmFromPlatform failed:", err);
+        return 0;
+    }
+}

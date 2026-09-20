@@ -1,4 +1,11 @@
 import { connectToDatabase } from "@/lib/mongodb";
+import {
+    notifyOnSiteAssigned,
+    notifyOnSiteClosed,
+    notifyOnSiteCreated,
+    notifyOnSiteEscalated,
+    notifyOnSiteStatus,
+} from "@/lib/services/notification-events";
 import { ObjectId } from "mongodb";
 import { generateFieldServiceReport } from "@/lib/pdf-utils";
 import { DecodedToken } from "@/lib/models/user.model";
@@ -54,18 +61,6 @@ function generateOtp(): string {
 
 function generateEscalationCode(): string {
     return `RMA-${new Date().getFullYear()}-${new ObjectId().toString().slice(-6).toUpperCase()}`;
-}
-
-async function createFirmNotification(firmId: ObjectId, message: string, createdByUserId: ObjectId) {
-    const { db } = await connectToDatabase();
-    await db.collection("notifications").insertOne({
-        firmId,
-        message,
-        type: "system_alert",
-        isRead: false,
-        createdAt: new Date(),
-        createdByUserId,
-    });
 }
 
 async function getFirmWhatsAppState(firmId: ObjectId | string): Promise<{ enabled: boolean; reason?: string; firmName?: string }> {
@@ -277,11 +272,7 @@ export async function createOnSiteRequest(actor: OnSiteActor, body: any) {
 
     const result = await db.collection("onSiteRequests").insertOne(newRequest);
 
-    await createFirmNotification(
-        firmObjectId,
-        `New on-site ticket ${ticketId} created for ${body.customerDetails.name}.`,
-        new ObjectId(actor.id)
-    );
+    await notifyOnSiteCreated({ ...newRequest, _id: result.insertedId }, actor.id);
 
     const whatsapp = await getFirmWhatsAppState(firmObjectId);
     let notificationSent = false;
@@ -455,11 +446,7 @@ export async function assignEngineerToOnSiteRequest(
         }
     );
 
-    await createFirmNotification(
-        firmObjectId,
-        `On-site ticket ${request.ticketId} assigned to ${engineer.name}.`,
-        new ObjectId(actor.id)
-    );
+    await notifyOnSiteAssigned(request, actor.id, new ObjectId(engineerId), engineer.name);
 
     const whatsapp = await getFirmWhatsAppState(firmObjectId);
     let customerNotified = false;
@@ -572,6 +559,8 @@ export async function updateOnSiteStatus(
             },
         }
     );
+
+    await notifyOnSiteStatus(request, actor, newStatus, notes);
 
     return true;
 }
@@ -761,11 +750,7 @@ export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, 
         }
     );
 
-    await createFirmNotification(
-        request.firmId,
-        `On-site ticket ${request.ticketId} closed by ${engineerName}.`,
-        new ObjectId(actor.id)
-    );
+    await notifyOnSiteClosed(request, actor.id, engineerName);
 
     let notificationSent = false;
     let notificationReason: string | undefined;
@@ -845,11 +830,7 @@ export async function escalateOnSiteRequestToRma(
         }
     );
 
-    await createFirmNotification(
-        request.firmId,
-        `On-site ticket ${request.ticketId} escalated to RMA (${escalationCode}).`,
-        new ObjectId(actor.id)
-    );
+    await notifyOnSiteEscalated(request, actor.id, escalationCode);
 
     let notificationSent = false;
     let notificationReason: string | undefined;

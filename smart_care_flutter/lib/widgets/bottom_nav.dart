@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../core/offline_queue.dart';
 import '../dashboard/shared/offline_queue_screen.dart';
 import 'common.dart';
+import 'polling_host.dart';
 
 import '../theme/app_theme.dart';
 
@@ -85,7 +86,7 @@ class ScBottomNav extends StatelessWidget {
 /// tab keeps its scroll position and loaded data) with [ScBottomNav] below,
 /// inside one `SafeArea` so the home indicator inset is applied once.
 class NavShell extends StatelessWidget {
-  const NavShell({super.key, required this.tabs, required this.index, required this.onTap, this.banner});
+  const NavShell({super.key, required this.tabs, required this.index, required this.onTap, this.banner, this.onAlertArrival});
   final List<NavSpec> tabs;
   final int index;
   final ValueChanged<int> onTap;
@@ -94,43 +95,50 @@ class NavShell extends StatelessWidget {
   /// notice). It sits inside the safe area, so it never hides under the notch.
   final Widget? banner;
 
+  /// Called when a new notification for this user arrives, so the role's own
+  /// data can reload straight away.
+  final VoidCallback? onAlertArrival;
+
   @override
   Widget build(BuildContext context) {
     final queue = context.watch<OfflineQueue>();
     final showQueue = queue.count > 0;
     final onTop = banner != null || showQueue;
-    return Scaffold(
-      body: SafeArea(
-        top: false,
-        child: Column(
-          children: [
-            ?banner,
-            if (showQueue)
-              SafeArea(
-                bottom: false,
-                // With a banner above, that banner already cleared the notch.
-                top: banner == null,
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: OfflineBar(
-                    count: queue.count,
-                    failed: queue.failedCount,
-                    syncing: queue.syncing,
-                    onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const OfflineQueueScreen())),
+    return AlertsSync(
+      onArrival: onAlertArrival,
+      child: Scaffold(
+        body: SafeArea(
+          top: false,
+          child: Column(
+            children: [
+              ?banner,
+              if (showQueue)
+                SafeArea(
+                  bottom: false,
+                  // With a banner above, that banner already cleared the notch.
+                  top: banner == null,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: OfflineBar(
+                      count: queue.count,
+                      failed: queue.failedCount,
+                      syncing: queue.syncing,
+                      onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const OfflineQueueScreen())),
+                    ),
                   ),
                 ),
+              // The banner already consumed the status-bar inset; without this each
+              // tab's header would add it a second time.
+              Expanded(
+                child: MediaQuery.removePadding(
+                  context: context,
+                  removeTop: onTop,
+                  child: IndexedStack(index: index, children: tabs.map((t) => t.screen).toList()),
+                ),
               ),
-            // The banner already consumed the status-bar inset; without this each
-            // tab's header would add it a second time.
-            Expanded(
-              child: MediaQuery.removePadding(
-                context: context,
-                removeTop: onTop,
-                child: IndexedStack(index: index, children: tabs.map((t) => t.screen).toList()),
-              ),
-            ),
-            ScBottomNav(tabs: tabs, index: index, onTap: onTap),
-          ],
+              ScBottomNav(tabs: tabs, index: index, onTap: onTap),
+            ],
+          ),
         ),
       ),
     );

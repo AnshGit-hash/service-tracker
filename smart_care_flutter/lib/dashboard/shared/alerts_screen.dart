@@ -23,6 +23,8 @@ IconData _iconFor(AlertKind k) {
       return PhosphorIconsRegular.arrowsClockwise;
     case AlertKind.onsite:
       return PhosphorIconsRegular.wrench;
+    case AlertKind.challan:
+      return PhosphorIconsRegular.package;
     case AlertKind.inquiry:
       return PhosphorIconsRegular.tray;
     case AlertKind.system:
@@ -49,14 +51,20 @@ class AlertsScreen extends StatelessWidget {
         showBack: showBack,
         actions: [if (store.unread > 0) ScIconButton(icon: PhosphorIconsRegular.checks, onTap: store.markAllRead)],
       ),
-      body: alerts.isEmpty
-          ? ListView(children: const [EmptyState(icon: PhosphorIconsRegular.bellSimple, text: 'No alerts yet.\nYou\'ll see changes to your repairs and jobs here.', padding: EdgeInsets.symmetric(vertical: 70))])
-          : ListView.separated(
-              padding: const EdgeInsets.fromLTRB(14, 2, 14, 24),
-              itemCount: alerts.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 8),
-              itemBuilder: (context, i) => _AlertRow(alert: alerts[i], onOpen: onOpen),
-            ),
+      body: RefreshIndicator(
+        onRefresh: () => store.refresh(announce: false),
+        child: alerts.isEmpty
+            ? ListView(children: [EmptyState(icon: PhosphorIconsRegular.bellSimple, text: store.loadedOnce ? 'No alerts yet.\nYou\'ll see updates that concern you here.' : 'Loading…', padding: const EdgeInsets.symmetric(vertical: 70))])
+            : ListView.separated(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(14, 2, 14, 24),
+                itemCount: alerts.length + (store.hasMore ? 1 : 0),
+                separatorBuilder: (_, _) => const SizedBox(height: 8),
+                itemBuilder: (context, i) => i == alerts.length
+                    ? Center(child: TextButton(onPressed: store.loading ? null : store.loadMore, child: Text(store.loading ? 'Loading…' : 'Show earlier')))
+                    : _AlertRow(alert: alerts[i], onOpen: onOpen),
+              ),
+      ),
     );
   }
 }

@@ -1,6 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/mongodb";
 import { Inquiry } from "@/lib/models/inquiry.model";
+import { notifyInquiryReceived } from "@/lib/services/notification-events";
 
 export async function POST(request: NextRequest) {
     try {
@@ -37,6 +38,7 @@ export async function POST(request: NextRequest) {
         };
 
         const result = await db.collection("inquiries").insertOne(newInquiry);
+        await notifyInquiryReceived({ _id: result.insertedId, name: newInquiry.name, firmName: newInquiry.firmName, type: newInquiry.type });
 
         return NextResponse.json(
             { message: "Inquiry submitted successfully", id: result.insertedId },

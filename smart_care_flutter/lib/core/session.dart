@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'alerts.dart';
@@ -24,7 +26,7 @@ class AppSession extends ChangeNotifier {
   /// Writes that couldn't reach the server (on-site status updates, ...).
   late final OfflineQueue queue = OfflineQueue(this);
 
-  /// The in-app alerts inbox (changes worked out on the device).
+  /// The signed-in user's notification inbox (served per user by the backend).
   late final AlertsStore alerts = AlertsStore(this);
   UserSession? user;
   bool restoring = true;
@@ -43,7 +45,7 @@ class AppSession extends ChangeNotifier {
       api.token = stored.token;
       user = UserSession.fromJson(stored.user!);
       await queue.load(user!.id);
-      await alerts.load(user!.id);
+      unawaited(alerts.load(user!.id)); // fills in when the network answers; never blocks start-up
     }
     restoring = false;
     notifyListeners();
@@ -54,7 +56,7 @@ class AppSession extends ChangeNotifier {
     await SessionStore.save(token: token, user: rawUser, baseUrl: api.baseUrl);
     user = UserSession.fromJson(rawUser);
     await queue.load(user!.id);
-    await alerts.load(user!.id);
+    unawaited(alerts.load(user!.id));
     notifyListeners();
   }
 

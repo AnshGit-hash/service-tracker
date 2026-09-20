@@ -1,200 +1,194 @@
-import 'dart:convert';
-
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
+import 'api_client.dart';
 import 'session.dart';
 
 /// What an alert is about (drives its icon and where tapping it goes).
-enum AlertKind { rma, onsite, inquiry, system }
+enum AlertKind { rma, onsite, challan, inquiry, system }
 
 class AppAlert {
-  AppAlert({
-    required this.id,
-    required this.kind,
-    required this.title,
-    required this.at,
-    this.sub = '',
-    this.ref,
-    this.serverId,
-    this.read = false,
-  });
+  AppAlert({required this.id, required this.kind, required this.title, required this.at, this.sub = '', this.ref, this.read = false});
 
-  /// Unique and stable, so the same change is never alerted twice.
+  /// The server's notification id.
   final String id;
   final AlertKind kind;
   final String title;
   final String sub;
   final DateTime at;
 
-  /// The record it's about (an RMA id, a job id) for opening it on tap.
+  /// The record it's about (an RMA id, an on-site request id) for opening it on tap.
+  /// Notifications from before per-user delivery may carry a ticket number instead.
   final String? ref;
-
-  /// Set when this alert mirrors a server-side notification (firm admin), so
-  /// reading it can be reported back.
-  final String? serverId;
   bool read;
 
-  Map<String, dynamic> toJson() => {'id': id, 'kind': kind.name, 'title': title, 'sub': sub, 'at': at.toIso8601String(), 'ref': ref, 'serverId': serverId, 'read': read};
+  static final _ticket = RegExp(r'OS-\d{4}-\d+', caseSensitive: false);
 
-  factory AppAlert.fromJson(Map<String, dynamic> j) => AppAlert(
-        id: '${j['id']}',
-        kind: AlertKind.values.firstWhere((k) => k.name == j['kind'], orElse: () => AlertKind.system),
-        title: '${j['title']}',
-        sub: '${j['sub'] ?? ''}',
-        at: DateTime.tryParse('${j['at']}') ?? DateTime.now(),
-        ref: j['ref'] as String?,
-        serverId: j['serverId'] as String?,
-        read: j['read'] == true,
-      );
+  factory AppAlert.fromServer(Map<String, dynamic> j) {
+    final title = '${j['title'] ?? ''}'.trim();
+    final message = '${j['message'] ?? ''}'.trim();
+    var ref = j['ref'] as String?;
+    // Old firm-wide notifications have no ref; their text names the ticket.
+    ref ??= _ticket.firstMatch('$title $message')?.group(0);
+    return AppAlert(
+      id: '${j['id'] ?? j['_id']}',
+      kind: AlertKind.values.firstWhere((k) => k.name == j['kind'], orElse: () => AlertKind.system),
+      title: title.isEmpty ? 'Notification' : title,
+      sub: message,
+      at: DateTime.tryParse('${j['createdAt']}')?.toLocal() ?? DateTime.now(),
+      ref: ref,
+      read: j['isRead'] == true,
+    );
+  }
 }
 
-/// Decides what (if anything) a change is worth telling the user about.
-/// [before] is null when the record wasn't there last time.
-typedef AlertBuilder = AppAlert? Function(String id, String? before, String now);
-
-/// The in-app inbox. The backend has no per-user notification feed (only firm
-/// notifications for the firm admin), so alerts are worked out on the device:
-/// each time a list is refreshed it's compared with what was seen last time,
-/// and differences become alerts. Stored per signed-in user.
+/// The in-app inbox for the signed-in user.
+///
+/// It only mirrors the server's per-user inbox (`/api/notifications`): the
+/// backend decides who each notification is for, so everything here is
+/// already meant for this user and nobody else. Nothing is worked out on the
+/// device any more.
 class AlertsStore extends ChangeNotifier {
   AlertsStore(this._session);
   final AppSession _session;
 
-  static const _maxAlerts = 100;
-  static const _burst = 10;
+  static const _pageSize = 40;
 
   final List<AppAlert> _alerts = [];
-  final Map<String, Map<String, String>> _snapshots = {};
+  int _unread = 0;
+  bool _hasMore = false;
+  bool _loadedOnce = false;
+  bool _loading = false;
   String? _userId;
 
+  /// Bumped whenever a refresh brings in notifications that weren't there
+  /// before; screens listen to it to reload the records they show.
+  int arrivals = 0;
+
   List<AppAlert> get alerts => List.unmodifiable(_alerts);
-  int get unread => _alerts.where((a) => !a.read).length;
+  int get unread => _unread;
+  bool get hasMore => _hasMore;
+  bool get loadedOnce => _loadedOnce;
+  bool get loading => _loading;
 
-  String get _prefsKey => 'alerts_v1_$_userId';
-
+  /// Starts (or restarts) the inbox for [userId]. Whatever is already waiting
+  /// is shown without announcing it.
   Future<void> load(String userId) async {
+    reset(notify: false);
     _userId = userId;
-    _alerts.clear();
-    _snapshots.clear();
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_prefsKey);
-    if (raw != null && raw.isNotEmpty) {
-      try {
-        final j = jsonDecode(raw) as Map<String, dynamic>;
-        _alerts.addAll((j['alerts'] as List? ?? []).map((e) => AppAlert.fromJson(Map<String, dynamic>.from(e as Map))));
-        (j['snapshots'] as Map? ?? {}).forEach((k, v) => _snapshots['$k'] = Map<String, String>.from(v as Map));
-      } catch (_) {
-        await prefs.remove(_prefsKey);
-      }
-    }
-    notifyListeners();
+    await refresh(announce: false);
   }
 
-  void reset() {
+  void reset({bool notify = true}) {
     _alerts.clear();
-    _snapshots.clear();
+    _unread = 0;
+    _hasMore = false;
+    _loadedOnce = false;
+    _loading = false;
     _userId = null;
-    notifyListeners();
+    if (notify) notifyListeners();
   }
 
-  Future<void> _save() async {
-    if (_userId == null) return;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_prefsKey, jsonEncode({'alerts': _alerts.map((a) => a.toJson()).toList(), 'snapshots': _snapshots}));
-  }
+  /// Fetches the newest notifications. Failures are silent (the inbox just
+  /// stays as it was); a later refresh tries again.
+  Future<void> refresh({bool announce = true}) async {
+    final userId = _userId;
+    if (userId == null || _loading) return;
+    _loading = true;
+    try {
+      final res = await _session.api.request('GET', '/api/notifications', query: {'limit': _pageSize});
+      if (_userId != userId) return; // signed out / switched account meanwhile
+      final data = res.data;
+      final rows = data is Map ? (data['notifications'] as List? ?? const []) : const [];
+      final fresh = [for (final r in rows) AppAlert.fromServer(Map<String, dynamic>.from(r as Map))];
 
-  /// Compares [states] (record id → a string describing its current state)
-  /// with what was seen for [source] last time and turns differences into
-  /// alerts via [build]. The very first look at a source only records a
-  /// baseline, so signing in never dumps a backlog of "new" alerts.
-  /// Returns how many alerts were added.
-  ///
-  /// More than [_burst] changes at once (a bulk import, a first look after a long
-  /// absence) collapse into one alert using [bulkTitle], rather than burying the
-  /// inbox. Only call this after a *successful* fetch — a failed one would look
-  /// like everything vanished and then reappeared as new.
-  int observe({required String source, required Map<String, String> states, required AlertBuilder build, String Function(int n)? bulkTitle}) {
-    final previous = _snapshots[source];
-    _snapshots[source] = Map<String, String>.from(states);
-    final fresh = <AppAlert>[];
-    if (previous != null) {
-      for (final e in states.entries) {
-        final before = previous[e.key];
-        if (before == e.value) continue;
-        final alert = build(e.key, before, e.value);
-        if (alert != null && !_alerts.any((x) => x.id == alert.id)) fresh.add(alert);
+      final known = _alerts.map((a) => a.id).toSet();
+      final arrived = fresh.where((a) => !known.contains(a.id) && !a.read).toList();
+
+      // Keep older pages that were loaded, replace the newest page with what the server says now.
+      final freshIds = fresh.map((a) => a.id).toSet();
+      final older = _alerts.where((a) => !freshIds.contains(a.id) && fresh.isNotEmpty && a.at.isBefore(fresh.last.at)).toList();
+      _alerts
+        ..clear()
+        ..addAll(fresh)
+        ..addAll(older);
+      _unread = data is Map ? (data['unread'] as num?)?.toInt() ?? fresh.where((a) => !a.read).length : fresh.where((a) => !a.read).length;
+      _hasMore = older.isNotEmpty ? _hasMore : data is Map && data['hasMore'] == true;
+
+      final firstLoad = !_loadedOnce;
+      _loadedOnce = true;
+      if (!firstLoad && arrived.isNotEmpty) {
+        arrivals++;
+        if (announce) _session.showToast(arrived.length == 1 ? arrived.first.title : '${arrived.length} new alerts');
       }
+      notifyListeners();
+    } catch (_) {
+      // Keep what we have.
+    } finally {
+      _loading = false;
     }
-    var added = 0;
-    if (bulkTitle != null && fresh.length > _burst) {
-      _alerts.add(AppAlert(id: '$source:bulk:${DateTime.now().microsecondsSinceEpoch}', kind: fresh.first.kind, title: bulkTitle(fresh.length), at: DateTime.now()));
-      added = 1;
-    } else {
-      _alerts.addAll(fresh);
-      added = fresh.length;
-    }
-    _finish(added);
-    return added;
   }
 
-  /// Mirrors server-side notifications (firm admin). New ones become unread
-  /// alerts; ones already read on the server are marked read here too.
-  int mergeServer(List<AppAlert> serverAlerts) {
-    // The first sync after sign-in shows what's already waiting; only later
-    // arrivals are "new" enough to announce.
-    final firstSync = !_alerts.any((a) => a.serverId != null);
-    var added = 0;
-    for (final s in serverAlerts) {
-      final i = _alerts.indexWhere((a) => a.id == s.id);
-      if (i == -1) {
-        _alerts.add(s);
-        added++;
-      } else if (s.read && !_alerts[i].read) {
-        _alerts[i].read = true;
-      }
-    }
-    _finish(added, announce: !firstSync);
-    return added;
-  }
-
-  void _finish(int added, {bool announce = true}) {
-    _alerts.sort((a, b) => b.at.compareTo(a.at));
-    if (_alerts.length > _maxAlerts) _alerts.removeRange(_maxAlerts, _alerts.length);
-    if (added > 0 && announce) {
-      final latest = _alerts.firstWhere((a) => !a.read, orElse: () => _alerts.first);
-      _session.showToast(added == 1 ? latest.title : '$added new alerts');
-    }
-    _save();
+  /// Loads the next, older page.
+  Future<void> loadMore() async {
+    final userId = _userId;
+    if (userId == null || _loading || !_hasMore || _alerts.isEmpty) return;
+    _loading = true;
     notifyListeners();
+    try {
+      final res = await _session.api.request('GET', '/api/notifications', query: {'limit': _pageSize, 'before': _alerts.last.at.toUtc().toIso8601String()});
+      if (_userId != userId) return;
+      final data = res.data;
+      final rows = data is Map ? (data['notifications'] as List? ?? const []) : const [];
+      final known = _alerts.map((a) => a.id).toSet();
+      _alerts.addAll([for (final r in rows) AppAlert.fromServer(Map<String, dynamic>.from(r as Map))].where((a) => !known.contains(a.id)));
+      _hasMore = data is Map && data['hasMore'] == true;
+    } catch (_) {
+      // Leave the button; they can try again.
+    } finally {
+      _loading = false;
+      notifyListeners();
+    }
   }
 
   Future<void> markRead(AppAlert a) async {
     if (a.read) return;
     a.read = true;
-    await _save();
+    if (_unread > 0) _unread--;
     notifyListeners();
-    if (a.serverId != null && _session.user?.role == 'firmAdmin') {
-      // Best effort: the local copy is already read either way.
-      try {
-        await _session.api.request('PATCH', '/api/firm-admin/notifications', body: {'notificationId': a.serverId});
-      } catch (_) {}
+    try {
+      await _session.api.request('PATCH', '/api/notifications/${a.id}/read');
+    } on ApiException catch (e) {
+      // Not ours / already gone: nothing to undo. Anything else: put it back so it isn't lost.
+      if (e.statusCode != 404) _restoreUnread(a);
+    } catch (_) {
+      _restoreUnread(a);
     }
+  }
+
+  void _restoreUnread(AppAlert a) {
+    if (!a.read) return;
+    a.read = false;
+    _unread++;
+    notifyListeners();
   }
 
   Future<void> markAllRead() async {
     final unread = _alerts.where((a) => !a.read).toList();
+    if (unread.isEmpty && _unread == 0) return;
     for (final a in unread) {
       a.read = true;
     }
-    await _save();
+    final before = _unread;
+    _unread = 0;
     notifyListeners();
-    if (_session.user?.role == 'firmAdmin') {
-      for (final a in unread.where((a) => a.serverId != null)) {
-        try {
-          await _session.api.request('PATCH', '/api/firm-admin/notifications', body: {'notificationId': a.serverId});
-        } catch (_) {}
+    try {
+      await _session.api.request('POST', '/api/notifications/read-all');
+    } catch (_) {
+      for (final a in unread) {
+        a.read = false;
       }
+      _unread = before;
+      notifyListeners();
     }
   }
 }

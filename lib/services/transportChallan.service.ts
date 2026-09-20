@@ -1,4 +1,5 @@
 import { connectToDatabase } from "@/lib/mongodb";
+import { notifyChallanSent } from "@/lib/services/notification-events";
 import { ObjectId } from "mongodb";
 import {
     TransportChallan,
@@ -867,6 +868,8 @@ export async function updateTransportChallanStatus(
     );
 
     if (result.matchedCount === 0) throw new Error("Challan not found.");
+
+    if (status === "sent") await notifyChallanSent(challan, actorUserId);
 
     // 3. LOGIC: If marking as 'sent', automatically update the Service Request Items
     //    for internal tracking only. Transport challan movements should not

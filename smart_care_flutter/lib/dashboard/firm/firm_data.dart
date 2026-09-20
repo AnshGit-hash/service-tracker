@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../../core/alert_rules.dart';
 import '../../core/api_client.dart';
 import '../../core/helpers.dart';
 import '../../core/session.dart';
@@ -47,7 +46,6 @@ class FirmData extends ChangeNotifier {
   List<Map<String, dynamic>> serviceRequests = [];
   List<Map<String, dynamic>> deletionLogs = [];
   List<Map<String, dynamic>> transactions = [];
-  List<Map<String, dynamic>> notifications = [];
 
   /// Readable names for the banner.
   static const sectionLabels = {
@@ -60,7 +58,6 @@ class FirmData extends ChangeNotifier {
     'contacts': 'contacts',
     'deleted': 'deletion log',
     'transactions': 'billing',
-    'notifications': 'notifications',
     'firm': 'firm details',
   };
 
@@ -81,7 +78,6 @@ class FirmData extends ChangeNotifier {
         'employees': (path: '/api/firm-admin/employees', assign: (d) => employees = normalizeItems(d)),
         'deleted': (path: '/api/firm-admin/deleted-logs', assign: (d) => deletionLogs = normalizeItems(d)),
         'transactions': (path: '/api/firm-admin/transactions', assign: (d) => transactions = normalizeItems(d)),
-        'notifications': (path: '/api/firm-admin/notifications', assign: (d) => notifications = normalizeItems(d)),
       },
       if (firmId != null) 'firm': (path: '/api/firms/$firmId', assign: (d) => firm = d is Map ? Map<String, dynamic>.from(d) : null),
     };
@@ -122,11 +118,6 @@ class FirmData extends ChangeNotifier {
       notifyListeners();
     }));
     loading = false;
-    // Alerts are worked out only from lists that loaded fine this time — a failed
-    // fetch must never look like "everything was deleted, then re-added".
-    if (loaded.contains('requests')) observeFirmRepairs(session.alerts, serviceRequests);
-    if (loaded.contains('onSite')) observeFirmOnSite(session.alerts, onSiteRequests);
-    if (loaded.contains('notifications')) mergeFirmNotifications(session.alerts, notifications);
     notifyListeners();
   }
 

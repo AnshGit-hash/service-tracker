@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../../core/alert_rules.dart';
 import '../../core/alerts.dart';
 import '../../core/helpers.dart';
 import '../../core/session.dart';
@@ -65,7 +64,7 @@ class _ServiceCenterHomeState extends State<ServiceCenterHome> {
     return PollingHost(
       every: const Duration(minutes: 3),
       onTick: () async => _queueKey.currentState?._load(quiet: true),
-      child: NavShell(tabs: tabs, index: _tab, onTap: (i) => setState(() => _tab = i)),
+      child: NavShell(tabs: tabs, index: _tab, onTap: (i) => setState(() => _tab = i), onAlertArrival: () => _queueRefresh.value++),
     );
   }
 }
@@ -222,7 +221,6 @@ class _QueueTabState extends State<_QueueTab> with AutomaticKeepAliveClientMixin
     try {
       final res = await session.api.request('GET', '/api/service-center/requests');
       final requests = normalizeItems(res.data);
-      observeCentreRepairs(session.alerts, requests);
       final cards = <Map<String, dynamic>>[];
       for (final r in requests) {
         final products = (r['servicedProducts'] as List? ?? []).cast<Map>();
