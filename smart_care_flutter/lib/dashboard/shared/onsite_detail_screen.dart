@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/helpers.dart';
 import '../../core/offline_queue.dart';
 import '../../core/onsite_parts.dart';
 import '../../core/onsite_photos.dart';
+import '../../core/onsite_ticket.dart';
 import '../../core/session.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/ph_icons.dart';
@@ -15,6 +17,7 @@ import 'onsite_check_in_screen.dart';
 import 'onsite_close_screen.dart';
 import 'onsite_part_request_screen.dart';
 import 'onsite_parts_cards.dart';
+import 'onsite_ticket_form_screen.dart';
 import 'onsite_warranty_screen.dart';
 
 /// On-site job detail — self-contained (talks to `AppSession` directly,
@@ -80,7 +83,7 @@ class OnsiteDetailScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
         children: [
-          Wrap(spacing: 8, children: [ScTag.status(status)]),
+          Wrap(spacing: 8, children: [ScTag.status(status), if (isUrgentTicket(r)) const ScTag('Urgent', bg: AppColors.dangerBg, fg: AppColors.dangerFg)]),
           if (_flowIndex(status) != null) ...[
             const SizedBox(height: 14),
             Container(
@@ -115,9 +118,59 @@ class OnsiteDetailScreen extends StatelessWidget {
             FactRow(k: 'Serial', v: '${product['serialNumber'] ?? '—'}'),
             FactRow(k: 'Engineer', v: '${r['assignedEngineerName'] ?? 'Unassigned'}'),
           ]),
+          ..._visitAndSite(context, r),
         ],
       ),
     );
+  }
+
+  /// What the office logged about the visit itself: kind of visit, where exactly to go, who to ask
+  /// for, and what was known about the purchase. Nothing is shown for tickets that have none of it.
+  List<Widget> _visitAndSite(BuildContext context, Map<String, dynamic> r) {
+    final site = (r['siteDetails'] as Map?) ?? const {};
+    final billing = (r['billingDetails'] as Map?) ?? const {};
+    String text(Object? v) => v == null ? '' : '$v'.trim();
+
+    final contact = [text(site['contactName']), text(site['contactPhone'])].where((e) => e.isNotEmpty).join(' · ');
+    final bought = DateTime.tryParse(text(billing['billingDate']));
+    final months = billing['warrantyMonths'];
+    final warranty = [
+      if (bought != null) 'bought ${DateFormat('d MMM yyyy').format(DateTime.utc(bought.toUtc().year, bought.toUtc().month, bought.toUtc().day))}',
+      if (months is num) '${months.toInt()} months',
+    ].join(' · ');
+
+    final rows = <FactRow>[
+      if (choiceLabel(serviceTypes, r['serviceType']).isNotEmpty) FactRow(k: 'Visit', v: choiceLabel(serviceTypes, r['serviceType'])),
+      if (r['priority'] == 'urgent') const FactRow(k: 'Priority', v: 'Urgent'),
+      if (choiceLabel(issueCategories, r['issueCategory']).isNotEmpty) FactRow(k: 'Issue type', v: choiceLabel(issueCategories, r['issueCategory'])),
+      if (text(site['landmark']).isNotEmpty) FactRow(k: 'Landmark', v: text(site['landmark'])),
+      if (contact.isNotEmpty) FactRow(k: 'Ask for', v: contact),
+      if (choiceLabel(timeSlots, site['preferredTimeSlot']).isNotEmpty && site['preferredTimeSlot'] != 'anytime') FactRow(k: 'Time slot', v: choiceLabel(timeSlots, site['preferredTimeSlot'])),
+      if (warranty.isNotEmpty) FactRow(k: 'Warranty', v: warranty),
+      if (text(billing['billerName']).isNotEmpty) FactRow(k: 'Biller', v: text(billing['billerName'])),
+    ];
+    final mapLink = text(site['mapLink']);
+    final invoice = text(billing['invoiceUrl']);
+    final contactPhone = text(site['contactPhone']);
+    if (rows.isEmpty && mapLink.isEmpty && invoice.isEmpty) return const [];
+
+    return [
+      const SizedBox(height: 22),
+      const SectionLabel('Visit & site'),
+      if (rows.isNotEmpty) FactCard(rows: rows),
+      if (mapLink.isNotEmpty || contactPhone.isNotEmpty || invoice.isNotEmpty) ...[
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 9,
+          runSpacing: 9,
+          children: [
+            if (mapLink.isNotEmpty) ScButton(label: 'Open map', icon: PhosphorIconsRegular.mapPin, kind: ScButtonKind.secondary, onTap: () => openExternalUrl(context, mapLink)),
+            if (contactPhone.isNotEmpty) ScButton(label: 'Call contact', icon: PhosphorIconsRegular.phone, kind: ScButtonKind.secondary, onTap: () => callNumber(context, contactPhone)),
+            if (invoice.isNotEmpty) ScButton(label: 'View invoice', icon: PhosphorIconsRegular.receipt, kind: ScButtonKind.secondary, onTap: () => openExternalUrl(context, invoice)),
+          ],
+        ),
+      ],
+    ];
   }
 
   /// Why the job is on hold (empty if none was recorded, e.g. holds from before a reason was required).
@@ -255,35 +308,8 @@ class OnsiteDetailScreen extends StatelessWidget {
   }
 
   Future<void> _edit(BuildContext context, AppSession session, Map<String, dynamic> r) async {
-    final customer = (r['customerDetails'] as Map?) ?? {};
-    final product = (r['productDetails'] as Map?) ?? {};
-    final body = await showDynamicFormSheet(context, title: 'Edit on-site request', submitLabel: 'Save', initial: {
-      'customerName': '${customer['name'] ?? ''}',
-      'phone': '${customer['phone'] ?? ''}',
-      'alternatePhone': '${customer['alternatePhone'] ?? ''}',
-      'address': '${customer['address'] ?? ''}',
-      'pincode': '${customer['pincode'] ?? ''}',
-      'productName': '${product['name'] ?? ''}',
-      'model': '${product['model'] ?? ''}',
-      'serialNumber': '${product['serialNumber'] ?? ''}',
-      'problemDescription': '${product['problemDescription'] ?? ''}',
-    }, fields: const [
-      FieldSpec('customerName', 'Customer name', required: true),
-      FieldSpec('phone', 'Phone', required: true),
-      FieldSpec('alternatePhone', 'Alternate phone'),
-      FieldSpec('address', 'Address', required: true, multiline: true),
-      FieldSpec('pincode', 'Pincode'),
-      FieldSpec('productName', 'Product name', required: true),
-      FieldSpec('model', 'Model'),
-      FieldSpec('serialNumber', 'Serial number'),
-      FieldSpec('problemDescription', 'Problem description', required: true, multiline: true),
-    ]);
-    if (body == null) return;
-    final ok = await session.send('PATCH', '/api/on-site/requests/${recordId(r)}', body: {
-      'customerDetails': {'name': body['customerName'], 'phone': body['phone'], 'alternatePhone': body['alternatePhone'], 'address': body['address'], 'pincode': body['pincode']},
-      'productDetails': {'name': body['productName'], 'model': body['model'], 'serialNumber': body['serialNumber'], 'problemDescription': body['problemDescription']},
-    }, success: 'On-site request updated.');
-    if (ok && context.mounted) Navigator.of(context).pop(true);
+    final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => OnsiteTicketFormScreen(job: r, engineers: engineers)));
+    if (saved == true && context.mounted) Navigator.of(context).pop(true);
   }
 
   Future<void> _assign(BuildContext context, AppSession session, Map<String, dynamic> r) async {

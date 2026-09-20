@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../core/alerts.dart';
 import '../../core/helpers.dart';
 import '../../core/offline_queue.dart';
+import '../../core/onsite_ticket.dart';
 import '../../core/session.dart';
 import '../../theme/ph_icons.dart';
 import '../../widgets/bottom_nav.dart';
@@ -210,7 +211,7 @@ class _JobsTabState extends State<_JobsTab> {
       tag: ScTag.status(status),
       icon: priority ? PhosphorIconsRegular.warningOctagon : PhosphorIconsRegular.mapPin,
       meta: '${customer['address'] ?? ''}',
-      flag: priority ? 'Escalated' : null,
+      flag: priority ? 'Escalated' : (isUrgentTicket(j) ? 'Urgent' : null),
       onTap: () async {
         final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => OnsiteDetailScreen(job: j)));
         if (changed == true) widget.onRefresh();

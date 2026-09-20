@@ -1,6 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
 import { createOnSiteRequest, getOnSiteRequestsForActor } from "@/lib/services/onSiteRequest.service";
+import { OnSiteFlowError } from "@/lib/services/on-site-flow-error";
 
 export const GET = withAuth(async (request, token) => {
     try {
@@ -28,10 +29,12 @@ export const POST = withAuth(async (request, token) => {
             ticketId: result.ticketId,
             notificationSent: result.notificationSent,
             notificationReason: result.notificationReason,
+            assigned: result.assigned,
+            assignmentError: result.assignmentError,
         });
     } catch (error: any) {
         const message = error.message || "Failed to create request.";
-        const status = message.includes("required") || message.includes("valid") ? 400 : 500;
+        const status = error instanceof OnSiteFlowError || message.includes("required") || message.includes("valid") ? 400 : 500;
         return NextResponse.json({ error: message }, { status });
     }
 }, ['firmAdmin', 'employee', 'engineer'], 'on-site');

@@ -240,7 +240,7 @@ export function EngineerDashboard() {
                                         </div>
                                     )}
                                     <a
-                                        href={`https://maps.google.com/?q=${encodeURIComponent(`${req.customerDetails.address}${req.customerDetails.pincode ? ` ${req.customerDetails.pincode}` : ""}`)}`}
+                                        href={req.siteDetails?.mapLink || `https://maps.google.com/?q=${encodeURIComponent(`${req.customerDetails.address}${req.customerDetails.pincode ? ` ${req.customerDetails.pincode}` : ""}`)}`}
                                         target="_blank"
                                         rel="noopener noreferrer"
                                         className="flex items-start rounded-xl bg-black/20 border border-white/5 px-3 py-2 text-gray-300 hover:bg-black/30"
@@ -248,6 +248,20 @@ export function EngineerDashboard() {
                                         <MapPin className="h-4 w-4 mr-2 mt-0.5 text-blue-400 shrink-0"/>
                                         <span className="underline decoration-dotted">{req.customerDetails.address}{req.customerDetails.pincode ? ` - ${req.customerDetails.pincode}` : ""}</span>
                                     </a>
+                                    {req.siteDetails?.landmark && (
+                                        <div className="rounded-xl bg-black/20 border border-white/5 px-3 py-2 text-gray-300">
+                                            <span className="text-gray-500">Landmark: </span>{req.siteDetails.landmark}
+                                        </div>
+                                    )}
+                                    {(req.siteDetails?.contactName || req.siteDetails?.contactPhone) && (
+                                        <div className="flex items-center rounded-xl bg-black/20 border border-white/5 px-3 py-2 text-gray-300">
+                                            <Phone className="h-4 w-4 mr-2 text-emerald-400 shrink-0"/>
+                                            <span>
+                                                <span className="text-gray-500">Ask for: </span>{req.siteDetails.contactName || "on-site contact"}
+                                                {req.siteDetails.contactPhone && <a href={`tel:${req.siteDetails.contactPhone}`} className="ml-2 underline decoration-dotted">{req.siteDetails.contactPhone}</a>}
+                                            </span>
+                                        </div>
+                                    )}
                                     <div className="flex items-center rounded-xl bg-black/20 border border-white/5 px-3 py-2 text-gray-300">
                                         <Phone className="h-4 w-4 mr-2 text-green-400 shrink-0"/>
                                         <div className="flex flex-wrap gap-x-3 gap-y-1">

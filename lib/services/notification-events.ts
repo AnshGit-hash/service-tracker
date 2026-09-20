@@ -176,6 +176,7 @@ type OnSiteRef = {
     createdByUserId?: ObjectId | null;
     assignedEngineerId?: ObjectId | null;
     customerDetails?: { name?: string };
+    priority?: string;
 };
 
 async function ticketCreator(t: OnSiteRef) {
@@ -192,7 +193,7 @@ export async function notifyOnSiteCreated(t: OnSiteRef, actorId: string) {
         await notifyUsers({
             ...onsiteBase(t, actorId),
             recipients: await firmAdminIds(t.firmId),
-            title: "New on-site ticket",
+            title: t.priority === "urgent" ? "Urgent on-site ticket" : "New on-site ticket",
             message: join(t.ticketId, t.customerDetails?.name),
             dedupeKey: `onsite:${t._id}:created`,
         });
@@ -207,7 +208,7 @@ export async function notifyOnSiteAssigned(t: OnSiteRef, actorId: string, engine
         await notifyUsers({
             ...onsiteBase(t, actorId),
             recipients: [engineerId],
-            title: "New job assigned to you",
+            title: t.priority === "urgent" ? "Urgent job assigned to you" : "New job assigned to you",
             message: join(t.ticketId, t.customerDetails?.name),
         });
         await notifyUsers({

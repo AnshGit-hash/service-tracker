@@ -13,9 +13,11 @@ import {
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { useToast } from "@/hooks/use-toast"
-import { FileText, Loader2, MapPin, Phone, Send, User, Wrench, Edit, ArrowUpRight, UserPlus } from "lucide-react"
+import { ArrowUpRight, ChevronDown, Edit, FileText, Loader2, MapPin, Phone, RefreshCw, Send, User, UserPlus, Wrench, Pause } from "lucide-react"
 import { VISIT_PHOTO_LABELS } from "@/lib/utils/on-site-visit"
 import { OnSitePartsPanel } from "@/components/modals/on-site-parts-panel"
+import { getOnSiteEditableStatuses } from "@/lib/utils/on-site"
+import { ISSUE_CATEGORIES, PRIORITIES, SERVICE_TYPES, TIME_SLOTS } from "@/lib/utils/on-site-ticket"
 
 interface OnSiteDetailsModalProps {
     request: any
@@ -24,6 +26,8 @@ interface OnSiteDetailsModalProps {
     onAssign?: (request: any) => void
     onEscalate?: (request: any) => void
     onClosure?: (request: any) => void
+    /** Moves the ticket to another status (never "closed": that is `onClosure`). Going on hold asks for a reason. */
+    onStatusChange?: (request: any, status: string) => void
     /** Called after the office prices a part, changes the warranty decision etc., so the caller can reload the ticket. */
     onChanged?: () => void
 }
@@ -41,6 +45,15 @@ export const onSiteStatusColors: Record<string, string> = {
 
 function formatStatus(status: string) {
     return status.replace(/_/g, " ").toUpperCase()
+}
+
+const labelOf = (list: readonly { value: string; label: string }[], value?: string) => list.find((o) => o.value === value)?.label || ""
+
+/** A calendar day (the purchase date): no time, and no shift by the viewer's time zone. */
+function formatDay(value?: string | Date | null) {
+    if (!value) return "N/A"
+    const d = new Date(value)
+    return Number.isNaN(d.getTime()) ? "N/A" : d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" })
 }
 
 function formatDate(value?: string | Date | null) {
@@ -91,10 +104,12 @@ function MetadataList({ metadata }: { metadata: Record<string, any> }) {
     )
 }
 
-export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onEscalate, onClosure, onChanged }: OnSiteDetailsModalProps) {
+export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onEscalate, onClosure, onStatusChange, onChanged }: OnSiteDetailsModalProps) {
     const { toast } = useToast()
     const [isResending, setIsResending] = useState(false)
     const isActive = request.status !== "closed" && request.status !== "cancelled"
+    const statusOptions = onStatusChange ? getOnSiteEditableStatuses(request.status).filter((s) => s !== "closed") : []
+    const holdReason = request.status === "on_hold" ? String(request.closureDetails?.holdReason || "").trim() : ""
     const sortedLogs = [...(request.logs || [])].sort(
         (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
     )
@@ -141,6 +156,7 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onEscal
                             <Badge className={onSiteStatusColors[request.status] || "bg-gray-600"}>
                                 {formatStatus(request.status)}
                             </Badge>
+                            {request.priority === "urgent" && isActive && <Badge className="bg-red-600 text-white">URGENT</Badge>}
                         </div>
                         <DropdownMenu>
                             <DropdownMenuTrigger asChild>
@@ -178,7 +194,7 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onEscal
                     <DialogDescription className="text-gray-400">
                         Full lifecycle and service details for ticket {request.ticketId}
                     </DialogDescription>
-                    {isActive && (onEdit || onAssign || onEscalate || onClosure) && (
+                    {isActive && (onEdit || onAssign || onEscalate || onClosure || statusOptions.length > 0) && (
                         <div className="flex flex-wrap gap-2 pt-1">
                             {onEdit && (
                                 <Button size="sm" variant="outline" className="border-amber-500 text-amber-400 bg-transparent hover:bg-amber-950/30" onClick={() => onEdit(request)}>
@@ -189,6 +205,22 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onEscal
                                 <Button size="sm" variant="outline" className="border-blue-500 text-blue-400 bg-transparent hover:bg-blue-950/30" onClick={() => onAssign(request)}>
                                     <UserPlus className="h-4 w-4 mr-1" /> {request.assignedEngineerName && request.assignedEngineerName !== "Unassigned" ? "Reassign" : "Assign"}
                                 </Button>
+                            )}
+                            {statusOptions.length > 0 && (
+                                <DropdownMenu>
+                                    <DropdownMenuTrigger asChild>
+                                        <Button size="sm" variant="outline" className="border-gray-500 text-gray-200 bg-transparent hover:bg-gray-800">
+                                            <RefreshCw className="h-4 w-4 mr-1" /> Update Status <ChevronDown className="h-3 w-3 ml-1" />
+                                        </Button>
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent className="bg-gray-800 border-gray-700 text-white w-52">
+                                        {statusOptions.map((status) => (
+                                            <DropdownMenuItem key={status} onClick={() => onStatusChange?.(request, status)} className="hover:bg-gray-700 cursor-pointer">
+                                                {status.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())}
+                                            </DropdownMenuItem>
+                                        ))}
+                                    </DropdownMenuContent>
+                                </DropdownMenu>
                             )}
                             {onClosure && (
                                 <Button size="sm" variant="outline" className="border-green-500 text-green-400 bg-transparent hover:bg-green-950/30" onClick={() => onClosure(request)}>
@@ -203,6 +235,13 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onEscal
                         </div>
                     )}
                 </DialogHeader>
+
+                {request.status === "on_hold" && (
+                    <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">
+                        <Pause className="h-4 w-4 mt-0.5 shrink-0" />
+                        <div>{holdReason ? `On hold: ${holdReason}` : "On hold (no reason was recorded)."}</div>
+                    </div>
+                )}
 
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                     <Card className="bg-gray-800 border-gray-700">
@@ -258,6 +297,62 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onEscal
                                 <div className="text-gray-400">Reported Issue</div>
                                 <div>{request.productDetails?.problemDescription || "N/A"}</div>
                             </div>
+                            <div>
+                                <div className="text-gray-400">Warranty (as logged)</div>
+                                <div>
+                                    {request.billingDetails?.billingDate || request.billingDetails?.warrantyMonths != null
+                                        ? [
+                                            request.billingDetails?.billingDate ? `bought ${formatDay(request.billingDetails.billingDate)}` : "",
+                                            request.billingDetails?.warrantyMonths != null ? `${request.billingDetails.warrantyMonths} months` : "",
+                                        ].filter(Boolean).join(" · ")
+                                        : "N/A"}
+                                </div>
+                                {request.billingDetails?.invoiceUrl && (
+                                    <a href={request.billingDetails.invoiceUrl} target="_blank" rel="noreferrer" className="text-blue-400 underline text-xs">View invoice</a>
+                                )}
+                            </div>
+                        </CardContent>
+                    </Card>
+
+                    <Card className="bg-gray-800 border-gray-700">
+                        <CardHeader>
+                            <CardTitle className="text-white text-base">Visit & Site</CardTitle>
+                        </CardHeader>
+                        <CardContent className="space-y-3 text-sm text-gray-300">
+                            <div>
+                                <div className="text-gray-400">Type of visit</div>
+                                <div>{labelOf(SERVICE_TYPES, request.serviceType) || "N/A"}</div>
+                            </div>
+                            <div>
+                                <div className="text-gray-400">Priority</div>
+                                <div className={request.priority === "urgent" ? "text-red-400 font-medium" : ""}>{labelOf(PRIORITIES, request.priority) || "Normal"}</div>
+                            </div>
+                            <div>
+                                <div className="text-gray-400">Issue category</div>
+                                <div>{labelOf(ISSUE_CATEGORIES, request.issueCategory) || "N/A"}</div>
+                            </div>
+                            <div>
+                                <div className="text-gray-400">Landmark</div>
+                                <div>{request.siteDetails?.landmark || "N/A"}</div>
+                            </div>
+                            <div>
+                                <div className="text-gray-400">Map</div>
+                                {request.siteDetails?.mapLink ? (
+                                    <a href={request.siteDetails.mapLink} target="_blank" rel="noreferrer" className="text-blue-400 underline">Open location</a>
+                                ) : <div>N/A</div>}
+                            </div>
+                            <div>
+                                <div className="text-gray-400">On-site contact</div>
+                                <div>
+                                    {request.siteDetails?.contactName || request.siteDetails?.contactPhone
+                                        ? [request.siteDetails?.contactName, request.siteDetails?.contactPhone].filter(Boolean).join(" · ")
+                                        : "N/A"}
+                                </div>
+                            </div>
+                            <div>
+                                <div className="text-gray-400">Preferred time slot</div>
+                                <div>{labelOf(TIME_SLOTS, request.siteDetails?.preferredTimeSlot) || "N/A"}</div>
+                            </div>
                         </CardContent>
                     </Card>
 
@@ -307,8 +402,8 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onEscal
                                 <div>{request.billingDetails?.billerName || "N/A"}</div>
                             </div>
                             <div>
-                                <div className="text-gray-400">Billing Date</div>
-                                <div>{formatDate(request.billingDetails?.billingDate)}</div>
+                                <div className="text-gray-400">Purchase / Billing Date</div>
+                                <div>{formatDay(request.billingDetails?.billingDate)}</div>
                             </div>
                             <div>
                                 <div className="text-gray-400">Created</div>

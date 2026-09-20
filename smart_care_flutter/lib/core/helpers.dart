@@ -166,6 +166,14 @@ Future<void> openExternalUrl(BuildContext context, String? url) async {
   }
 }
 
+/// Opens the phone's dialler with [phone] ready to call.
+Future<void> callNumber(BuildContext context, String? phone) async {
+  final number = (phone ?? '').trim();
+  if (number.isEmpty) return;
+  final launched = await launchUrl(Uri(scheme: 'tel', path: number));
+  if (!launched && context.mounted) showSnack(context, 'Could not open the dialler.', error: true);
+}
+
 Future<void> copyAndOpenUrl(BuildContext context, String? url) async {
   final trimmed = url?.trim() ?? '';
   if (trimmed.isEmpty) {

@@ -13,6 +13,8 @@ import { OnSiteRequest, OnSiteStatus } from "@/lib/models/onSiteRequest.model";
 import { PUBLIC_URL_BASE } from "@/lib/services/upload.service";
 import { validateVisitPhotos } from "@/lib/utils/on-site-visit";
 import { OnSiteFlowError } from "@/lib/services/on-site-flow-error";
+import { cleanAssignment, cleanPurchaseDate, cleanTicketExtras, ISSUE_CATEGORIES, PRIORITIES, SERVICE_TYPES, TIME_SLOTS } from "@/lib/utils/on-site-ticket";
+import { localPhoneDigits, phoneMatchFilter } from "@/lib/utils/phone";
 import { cleanDamagedItems, computeOnSiteBilling, validatePayment, type PaymentInput } from "@/lib/utils/on-site-billing";
 import {
     notifyOnSiteCreation,
@@ -266,8 +268,24 @@ export async function createOnSiteRequest(actor: OnSiteActor, body: any) {
         assertValidPhone(body.customerDetails.alternatePhone, "alternate phone");
     }
 
+    // Everything that can be wrong with the new fields is found before anything is saved.
+    const extras = cleanTicketExtras(body, PUBLIC_URL_BASE);
+    const purchaseDate = cleanPurchaseDate(body.billingDetails?.billingDate);
+    const assignment = cleanAssignment(body.assignment);
+    if (assignment && actor.role === "engineer") {
+        throw new OnSiteFlowError("Only the office can assign an engineer.");
+    }
+    const notifyCustomer = body.notifyCustomer !== false;
+
     const { db } = await connectToDatabase();
     const firmObjectId = new ObjectId(actor.firmId);
+    if (assignment) {
+        const engineer = await db.collection("users").findOne(
+            { _id: new ObjectId(assignment.engineerId), role: "engineer", firmId: firmObjectId, status: "active" },
+            { projection: { _id: 1 } }
+        );
+        if (!engineer) throw new OnSiteFlowError("Invalid engineer selected.");
+    }
     const ticketId = await getNextTicketId(actor.firmId);
 
     const newRequest: Omit<OnSiteRequest, "_id"> = {
@@ -288,8 +306,14 @@ export async function createOnSiteRequest(actor: OnSiteActor, body: any) {
         },
         billingDetails: {
             billerName: body.billingDetails?.billerName || "",
-            billingDate: body.billingDetails?.billingDate ? new Date(body.billingDetails.billingDate) : null,
+            billingDate: purchaseDate,
+            ...(extras.warrantyMonths !== null ? { warrantyMonths: extras.warrantyMonths } : {}),
+            ...(extras.invoiceUrl ? { invoiceUrl: extras.invoiceUrl } : {}),
         },
+        serviceType: extras.serviceType,
+        priority: extras.priority,
+        issueCategory: extras.issueCategory,
+        siteDetails: extras.siteDetails,
         assignedEngineerId: null,
         assignmentDetails: null,
         status: "open",
@@ -313,11 +337,17 @@ export async function createOnSiteRequest(actor: OnSiteActor, body: any) {
 
     await notifyOnSiteCreated({ ...newRequest, _id: result.insertedId }, actor.id);
 
+    if (body.saveContact === true) {
+        await saveCustomerAsContact(db, firmObjectId, body.customerDetails.name, customerPhone, body.customerDetails.address);
+    }
+
     const whatsapp = await getFirmWhatsAppState(firmObjectId);
     let notificationSent = false;
     let notificationReason: string | undefined;
 
-    if (!whatsapp.enabled) {
+    if (!notifyCustomer) {
+        notificationReason = "The customer was not messaged, as chosen.";
+    } else if (!whatsapp.enabled) {
         notificationReason = whatsapp.reason;
     } else {
         try {
@@ -336,7 +366,85 @@ export async function createOnSiteRequest(actor: OnSiteActor, body: any) {
         }
     }
 
-    return { id: result.insertedId, ticketId, notificationSent, notificationReason };
+    let assigned = false;
+    let assignmentError: string | undefined;
+    if (assignment) {
+        try {
+            await assignEngineerToOnSiteRequest(
+                result.insertedId.toString(),
+                actor,
+                assignment.engineerId,
+                assignment.expectedVisitAt ? assignment.expectedVisitAt.toISOString() : undefined,
+                assignment.notes,
+                { notifyCustomer }
+            );
+            assigned = true;
+        } catch (error: any) {
+            console.error(`Could not assign the engineer while creating ${ticketId}:`, error);
+            assignmentError = error?.message || "The engineer could not be assigned.";
+        }
+    }
+
+    return { id: result.insertedId, ticketId, notificationSent, notificationReason, assigned, assignmentError };
+}
+
+/** Adds the customer to the firm's Contacts unless that phone number is already there. Never throws. */
+async function saveCustomerAsContact(db: Db, firmId: ObjectId, name: string, phone: string, address: string) {
+    try {
+        const exists = await db.collection("contacts").findOne({ firmId, ...phoneMatchFilter(phone) }, { projection: { _id: 1 } });
+        if (exists) return;
+        await db.collection("contacts").insertOne({ firmId, name, phone, type: "customer", email: "", address, createdAt: new Date() });
+    } catch (error) {
+        console.error("Could not save the on-site customer as a contact:", error);
+    }
+}
+
+/** Open tickets for the same phone number or serial number, so the office can avoid logging a job twice. */
+export async function findOpenDuplicates(actor: OnSiteActor, query: { phone?: string; serial?: string; excludeId?: string }) {
+    if (!actor.firmId) throw new Error("Firm information is missing.");
+    const { db } = await connectToDatabase();
+
+    const phone = String(query.phone ?? "").trim();
+    const serial = String(query.serial ?? "").trim();
+    const filters: any[] = [];
+    if (localPhoneDigits(phone).length === 10) filters.push(phoneMatchFilter(phone, "customerDetails.phone"));
+    if (serial.length >= 3) filters.push({ "productDetails.serialNumber": { $regex: `^\\s*${serial.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, $options: "i" } });
+    if (filters.length === 0) return [];
+
+    const match: any = { firmId: new ObjectId(actor.firmId), status: { $nin: ["closed", "cancelled"] }, $or: filters };
+    if (query.excludeId && ObjectId.isValid(query.excludeId)) match._id = { $ne: new ObjectId(query.excludeId) };
+    const rows = await db.collection<OnSiteRequest>("onSiteRequests").find(match).sort({ createdAt: -1 }).limit(5).toArray();
+
+    return rows.map((r) => {
+        const matchedOn: string[] = [];
+        if (localPhoneDigits(phone).length === 10 && localPhoneDigits(r.customerDetails?.phone) === localPhoneDigits(phone)) matchedOn.push("phone");
+        if (serial.length >= 3 && String(r.productDetails?.serialNumber ?? "").trim().toLowerCase() === serial.toLowerCase()) matchedOn.push("serial");
+        return {
+            id: r._id.toString(),
+            ticketId: r.ticketId,
+            status: r.status,
+            customerName: r.customerDetails?.name ?? "",
+            productName: r.productDetails?.name ?? "",
+            serialNumber: r.productDetails?.serialNumber ?? "",
+            createdAt: r.createdAt,
+            matchedOn,
+        };
+    });
+}
+
+/** The choices the new-ticket form offers, plus whether the customer will actually be messaged. */
+export async function getOnSiteCreateOptions(actor: OnSiteActor) {
+    if (!actor.firmId) throw new Error("Firm information is missing.");
+    const whatsapp = await getFirmWhatsAppState(actor.firmId);
+    return {
+        whatsappEnabled: whatsapp.enabled,
+        whatsappNote: whatsapp.enabled ? "" : whatsapp.reason || "",
+        firmName: whatsapp.firmName || "",
+        serviceTypes: SERVICE_TYPES,
+        priorities: PRIORITIES,
+        issueCategories: ISSUE_CATEGORIES,
+        timeSlots: TIME_SLOTS.map(({ value, label, startHour }) => ({ value, label, startHour })),
+    };
 }
 
 export async function updateOnSiteRequestDetails(requestId: string, actor: OnSiteActor, body: any) {
@@ -367,6 +475,12 @@ export async function updateOnSiteRequestDetails(requestId: string, actor: OnSit
         assertValidPhone(body.customerDetails.alternatePhone, "alternate phone");
     }
 
+    // The new fields are only touched when the caller sent them, so an older client can't wipe them.
+    const extras = cleanTicketExtras(body, PUBLIC_URL_BASE);
+    const purchaseDate = cleanPurchaseDate(body.billingDetails?.billingDate);
+    const has = (key: string) => body[key] !== undefined;
+    const hasBilling = (key: string) => body.billingDetails?.[key] !== undefined;
+
     const { db } = await connectToDatabase();
     const now = new Date();
 
@@ -374,6 +488,10 @@ export async function updateOnSiteRequestDetails(requestId: string, actor: OnSit
         { _id: request._id, firmId: new ObjectId(actor.firmId) },
         {
             $set: {
+                ...(has("serviceType") ? { serviceType: extras.serviceType } : {}),
+                ...(has("priority") ? { priority: extras.priority } : {}),
+                ...(has("issueCategory") ? { issueCategory: extras.issueCategory } : {}),
+                ...(has("siteDetails") ? { siteDetails: extras.siteDetails } : {}),
                 customerDetails: {
                     name: body.customerDetails.name,
                     phone: customerPhone,
@@ -388,8 +506,11 @@ export async function updateOnSiteRequestDetails(requestId: string, actor: OnSit
                     problemDescription: body.productDetails.problemDescription,
                 },
                 billingDetails: {
-                    billerName: body.billingDetails?.billerName || "",
-                    billingDate: body.billingDetails?.billingDate ? new Date(body.billingDetails.billingDate) : null,
+                    ...(request.billingDetails ?? {}),
+                    ...(hasBilling("billerName") ? { billerName: body.billingDetails.billerName || "" } : {}),
+                    ...(hasBilling("billingDate") ? { billingDate: purchaseDate } : {}),
+                    ...(hasBilling("warrantyMonths") ? { warrantyMonths: extras.warrantyMonths } : {}),
+                    ...(hasBilling("invoiceUrl") ? { invoiceUrl: extras.invoiceUrl } : {}),
                 },
                 updatedAt: now,
             },
@@ -400,7 +521,7 @@ export async function updateOnSiteRequestDetails(requestId: string, actor: OnSit
                     updatedByUserId: new ObjectId(actor.id),
                     notes: "On-site request details edited.",
                     metadata: {
-                        editedFields: ["customerDetails", "productDetails", "billingDetails"],
+                        editedFields: ["customerDetails", "productDetails", "billingDetails", ...["serviceType", "priority", "issueCategory", "siteDetails"].filter(has)],
                     },
                 },
             },
@@ -415,7 +536,8 @@ export async function assignEngineerToOnSiteRequest(
     actor: OnSiteActor,
     engineerId: string,
     expectedVisitAt?: string,
-    assignmentNotes?: string
+    assignmentNotes?: string,
+    opts: { notifyCustomer?: boolean } = {}
 ) {
     if (!actor.firmId) {
         throw new Error("Firm information is missing.");
@@ -496,7 +618,7 @@ export async function assignEngineerToOnSiteRequest(
         notificationReason = whatsapp.reason;
     } else {
         try {
-            customerNotified = await notifyEngineerAssigned(
+            customerNotified = opts.notifyCustomer === false ? false : await notifyEngineerAssigned(
                 request.customerDetails.phone,
                 request.customerDetails.name,
                 engineer.name,
@@ -524,7 +646,7 @@ export async function assignEngineerToOnSiteRequest(
 
         if (!customerNotified || !engineerNotified) {
             const parts: string[] = [];
-            if (!customerNotified) parts.push("customer");
+            if (!customerNotified && opts.notifyCustomer !== false) parts.push("customer");
             if (!engineerNotified) parts.push("engineer");
             notificationReason = `WhatsApp notification failed for: ${parts.join(" and ")}.`;
         }

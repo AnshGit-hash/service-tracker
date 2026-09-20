@@ -50,8 +50,17 @@ class _OnsiteWarrantyScreenState extends State<OnsiteWarrantyScreen> {
       // Start from what the ticket already knows.
       final billing = j['billingDetails'];
       _saleDate = billing is Map ? DateTime.tryParse('${billing['billingDate'] ?? ''}') : null;
+      // The office's months when they logged the ticket, else the catalogue's for this product.
+      final logged = billing is Map ? billing['warrantyMonths'] : null;
       final suggested = j['suggestedWarrantyMonths'];
-      if (suggested is num) _months.text = '${suggested.toInt()}';
+      if (logged is num) {
+        _months.text = '${logged.toInt()}';
+      } else if (suggested is num) {
+        _months.text = '${suggested.toInt()}';
+      }
+      // The invoice photo the office attached (the engineer can replace it).
+      final invoice = billing is Map ? '${billing['invoiceUrl'] ?? ''}' : '';
+      if (invoice.isNotEmpty) _invoice = [UploadedPhoto(invoice)];
     }
   }
 
