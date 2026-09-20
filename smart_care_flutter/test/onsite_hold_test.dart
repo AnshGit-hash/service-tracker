@@ -72,6 +72,13 @@ void main() {
     expect(received, isEmpty, reason: 'no reason, no request');
   }));
 
+  testWidgets('engineer: the reason box is focused straight away, so the keyboard is already up', (tester) => withApi(() async {
+    await open(tester, role: 'engineer', j: job());
+    await tester.tap(find.text('Hold'));
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isTrue);
+  }));
+
   testWidgets('engineer: with a reason, the hold is sent with it', (tester) => withApi(() async {
     await open(tester, role: 'engineer', j: job());
     await tester.tap(find.text('Hold'));
@@ -161,4 +168,27 @@ void main() {
     await settleIo(tester);
     expect(received.single.body, {'status': 'cancelled', 'notes': ''});
   }));
+
+  group("escalate to the firm is the office's button", () {
+    for (final status in ['assigned', 'work_in_progress', 'on_hold', 'awaiting_part', 'engineer_en_route']) {
+      testWidgets('engineer never sees it ($status)', (tester) => withApi(() async {
+        await open(tester, role: 'engineer', j: job(status: status));
+        expect(find.textContaining('Escalate'), findsNothing);
+      }));
+    }
+
+    for (final role in ['firmAdmin', 'employee']) {
+      testWidgets('$role can escalate and it is sent to the escalate route', (tester) => withApi(() async {
+        await open(tester, role: role, j: job());
+        await tester.tap(find.text('Escalate to the firm'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField).first, 'Needs the workshop');
+        await tester.tap(find.widgetWithText(ScButton, 'Escalate'));
+        await tester.pump();
+        await settleIo(tester);
+        expect(received.single.path, '/api/on-site/requests/job1/escalate');
+        expect(received.single.body['reason'], 'Needs the workshop');
+      }));
+    }
+  });
 }
