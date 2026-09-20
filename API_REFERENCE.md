@@ -523,8 +523,15 @@ All routes wrapped by `withAuth`; exact roles per-route below. `actor` context p
 #### `POST /api/on-site/requests/{id}/status`
 - Purpose: manual status transition (excludes closing, which has its own flow).
 - Role: `['engineer', 'firmAdmin', 'employee']`.
-- Body: `{ status: OnSiteStatus (required, NOT 'closed' — rejected), notes?, holdReason? }`. `OnSiteStatus = 'open'|'assigned'|'engineer_en_route'|'work_in_progress'|'on_hold'|'closed'|'cancelled'`. Engineers are restricted to a defined transition graph (`open→assigned` not directly settable by anyone via this route in practice since assign has its own endpoint; engineer-allowed edges: `assigned→engineer_en_route`, `engineer_en_route→work_in_progress|on_hold`, `work_in_progress→on_hold`, `on_hold→work_in_progress`); firmAdmin/employee can set any of the non-closed `OPERATOR_EDITABLE_ON_SITE_STATUSES`.
+- Body: `{ status: OnSiteStatus (required, NOT 'closed' — rejected), notes?, holdReason? }`. `OnSiteStatus = 'open'|'assigned'|'engineer_en_route'|'work_in_progress'|'on_hold'|'closed'|'cancelled'`. Engineers are restricted to a defined transition graph (`open→assigned` not directly settable by anyone via this route in practice since assign has its own endpoint; engineer-allowed edges: `engineer_en_route→on_hold` (legacy tickets only), `work_in_progress→on_hold`, `on_hold→work_in_progress`. Engineers can no longer start work (or "start travel") through this route: work starts with `POST /api/on-site/requests/{id}/check-in`, which needs photos); firmAdmin/employee can set any of the non-closed `OPERATOR_EDITABLE_ON_SITE_STATUSES`.
 - Response: `{ success: true, message: "Status updated successfully." }`.
+
+#### `POST /api/on-site/requests/{id}/check-in`
+- Purpose: the engineer has reached the customer and starts work. Moves the ticket `assigned` (or a legacy `engineer_en_route`) → `work_in_progress` and records the visit photos.
+- Role: `['engineer']` only, and only for a ticket assigned to them.
+- Body: `{ photos: [{ kind: 'serial'|'product'|'issue'|'other', url }], notes? }`. Serial number, product and issue photos are required (at least one of each); at most 20 photos. Each `url` must be a file already uploaded via `POST /api/upload` with `type: "onsite"` — URLs pointing anywhere else are rejected.
+- Response 200: `{ success: true, message }`. 400 for validation problems (missing photo kinds, foreign URLs, not your ticket, already started); a repeated or simultaneous check-in is refused, so only one succeeds.
+- Effects: stores `visit: { checkedInAt, checkedInByUserId, photos: [{ kind, url, uploadedAt }], notes? }` on the ticket (returned with `GET /api/on-site/requests`), adds a log entry, and notifies the ticket's creator.
 
 ---
 
@@ -621,8 +628,8 @@ All routes wrapped by `withAuth`; exact roles per-route below. `actor` context p
 
 #### `POST /api/upload`
 - Purpose: generic file upload to MinIO object storage (used for bill images etc. before attaching the returned URL to another create/update call).
-- Role: `['masterAdmin', 'firmAdmin', 'employee', 'customer']`.
-- Body: `multipart/form-data` with fields `file` (File, required) and `type` (string, required — must be one of `'bills' | 'slips' | 'delivery-challans'`).
+- Role: `['masterAdmin', 'firmAdmin', 'employee', 'customer', 'engineer']`.
+- Body: `multipart/form-data` with fields `file` (File, required) and `type` (string, required — must be one of `'bills' | 'slips' | 'delivery-challans' | 'onsite'`). For `onsite` (job photos) only JPG/PNG/WebP/HEIC images up to 12 MB are accepted.
 - Response 200: `{ success: true, fileUrl: string }`.
 - Response 400: `{ error }` if file missing or `type` invalid.
 - Note: uploaded object name is `${type}/${Date.now()}-${sanitizedFilename}`; the returned `fileUrl` is a public MinIO URL (`https://storage.smarttcare.com/smart-care/<type>/<file>`) — no auth needed to fetch it afterward.

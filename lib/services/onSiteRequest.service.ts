@@ -10,6 +10,8 @@ import { ObjectId } from "mongodb";
 import { generateFieldServiceReport } from "@/lib/pdf-utils";
 import { DecodedToken } from "@/lib/models/user.model";
 import { OnSiteRequest, OnSiteStatus } from "@/lib/models/onSiteRequest.model";
+import { PUBLIC_URL_BASE } from "@/lib/services/upload.service";
+import { validateVisitPhotos } from "@/lib/utils/on-site-visit";
 import {
     notifyOnSiteCreation,
     notifyEngineerAssigned,
@@ -111,10 +113,17 @@ async function getNextTicketId(firmId: string): Promise<string> {
 }
 
 function assertAllowedStatusTransition(currentStatus: OnSiteStatus, newStatus: OnSiteStatus) {
+    // Starting work is no longer a plain status change: the engineer checks in
+    // with photos (see checkInOnSiteRequest). "Start travel" is gone; tickets
+    // already marked en route can still be checked in or put on hold.
+    if (newStatus === "work_in_progress" && (currentStatus === "assigned" || currentStatus === "engineer_en_route")) {
+        throw new Error("Check in with the serial number, product and issue photos to start work.");
+    }
+
     const allowedTransitions: Partial<Record<OnSiteStatus, OnSiteStatus[]>> = {
         open: ["assigned"],
-        assigned: ["engineer_en_route"],
-        engineer_en_route: ["work_in_progress", "on_hold"],
+        assigned: [],
+        engineer_en_route: ["on_hold"],
         work_in_progress: ["on_hold"],
         on_hold: ["work_in_progress"],
     };
@@ -562,6 +571,63 @@ export async function updateOnSiteStatus(
 
     await notifyOnSiteStatus(request, actor, newStatus, notes);
 
+    return true;
+}
+
+/**
+ * The engineer has reached the customer: they upload photos of the serial
+ * number, the product and the fault, and work starts. Only the assigned
+ * engineer can do this, and only before work has begun.
+ */
+export async function checkInOnSiteRequest(requestId: string, actor: OnSiteActor, data: { photos: unknown; notes?: string }) {
+    if (actor.role !== "engineer") {
+        throw new Error("Only the assigned engineer can check in.");
+    }
+    const request = await getAuthorizedOnSiteRequest(requestId, actor);
+
+    if (request.status !== "assigned" && request.status !== "engineer_en_route") {
+        throw new Error(
+            request.status === "work_in_progress" || request.status === "on_hold"
+                ? "You have already started this job."
+                : "This job can't be started in its current state."
+        );
+    }
+
+    const photos = validateVisitPhotos(data.photos, PUBLIC_URL_BASE);
+    const now = new Date();
+    const notes = String(data.notes ?? "").trim().slice(0, 1000);
+    const { db } = await connectToDatabase();
+
+    // Only one check-in wins if the app sends it twice.
+    const updated = await db.collection<OnSiteRequest>("onSiteRequests").updateOne(
+        { _id: request._id, status: { $in: ["assigned", "engineer_en_route"] } },
+        {
+            $set: {
+                status: "work_in_progress",
+                updatedAt: now,
+                visit: {
+                    checkedInAt: now,
+                    checkedInByUserId: new ObjectId(actor.id),
+                    photos: photos.map((p) => ({ ...p, uploadedAt: now })),
+                    ...(notes ? { notes } : {}),
+                },
+            },
+            $push: {
+                logs: {
+                    status: "work_in_progress",
+                    updatedAt: now,
+                    updatedByUserId: new ObjectId(actor.id),
+                    notes: notes || "Checked in at the site and started work.",
+                    metadata: { checkIn: true, photoCount: photos.length },
+                },
+            },
+        }
+    );
+    if (updated.matchedCount === 0) {
+        throw new Error("You have already started this job.");
+    }
+
+    await notifyOnSiteStatus(request, actor, "work_in_progress", "Photos uploaded");
     return true;
 }
 

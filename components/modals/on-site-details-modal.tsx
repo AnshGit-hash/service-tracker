@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { useToast } from "@/hooks/use-toast"
 import { FileText, Loader2, MapPin, Phone, Send, User, Wrench, Edit, ArrowUpRight, UserPlus } from "lucide-react"
+import { VISIT_PHOTO_LABELS } from "@/lib/utils/on-site-visit"
 
 interface OnSiteDetailsModalProps {
     request: any
@@ -334,6 +335,29 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onEscal
                         </CardContent>
                     </Card>
                 </div>
+
+                {request.visit?.photos?.length > 0 && (
+                    <Card className="bg-gray-800 border-gray-700 mt-4">
+                        <CardHeader>
+                            <CardTitle className="text-white text-base">Visit photos</CardTitle>
+                        </CardHeader>
+                        <CardContent className="space-y-3 text-sm text-gray-300">
+                            <div className="text-xs text-gray-400">
+                                Checked in {request.visit.checkedInAt ? new Date(request.visit.checkedInAt).toLocaleString() : ""}
+                                {request.visit.notes ? ` · ${request.visit.notes}` : ""}
+                            </div>
+                            <div className="flex flex-wrap gap-3">
+                                {request.visit.photos.map((p: any) => (
+                                    <a key={p.url} href={p.url} target="_blank" rel="noreferrer" className="block">
+                                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                                        <img src={p.url} alt={VISIT_PHOTO_LABELS[p.kind as keyof typeof VISIT_PHOTO_LABELS] || "Photo"} className="h-24 w-24 rounded-md object-cover border border-gray-700" />
+                                        <div className="mt-1 text-center text-[11px] text-gray-400">{VISIT_PHOTO_LABELS[p.kind as keyof typeof VISIT_PHOTO_LABELS] || p.kind}</div>
+                                    </a>
+                                ))}
+                            </div>
+                        </CardContent>
+                    </Card>
+                )}
 
                 <Card className="bg-gray-800 border-gray-700 mt-4">
                     <CardHeader>

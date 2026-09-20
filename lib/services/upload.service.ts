@@ -10,7 +10,7 @@ const minioClient = new Minio.Client({
 });
 
 const BUCKET_NAME = 'smart-care';
-const PUBLIC_URL_BASE = `https://storage.smarttcare.com/${BUCKET_NAME}`;
+export const PUBLIC_URL_BASE = `https://storage.smarttcare.com/${BUCKET_NAME}`;
 
 /**
  * Uploads a file to MinIO storage.

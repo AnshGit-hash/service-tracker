@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:http_parser/http_parser.dart' show MediaType;
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Persists the session (token, decoded user, and optional custom API base
@@ -118,12 +119,13 @@ class ApiClient {
     required String fileName,
     required List<int> bytes,
     required Map<String, String> fields,
+    String? contentType,
   }) async {
     final request = http.MultipartRequest('POST', uri(path));
     if (token != null) request.headers['Authorization'] = 'Bearer $token';
     request.fields.addAll(fields);
     request.files.add(
-      http.MultipartFile.fromBytes(fieldName, bytes, filename: fileName),
+      http.MultipartFile.fromBytes(fieldName, bytes, filename: fileName, contentType: contentType == null ? null : MediaType.parse(contentType)),
     );
     final streamed = await request.send();
     final response = await http.Response.fromStream(streamed);
