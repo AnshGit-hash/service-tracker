@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/helpers.dart';
 import '../../core/offline_queue.dart';
+import '../../core/onsite_parts.dart';
 import '../../core/onsite_photos.dart';
 import '../../core/session.dart';
 import '../../sheets/otp_close_sheet.dart';
@@ -12,6 +13,9 @@ import '../../widgets/common.dart';
 import '../../widgets/dynamic_form_sheet.dart';
 import '../../widgets/photo_strip.dart';
 import 'onsite_check_in_screen.dart';
+import 'onsite_part_request_screen.dart';
+import 'onsite_parts_cards.dart';
+import 'onsite_warranty_screen.dart';
 
 /// On-site job detail — self-contained (talks to `AppSession` directly,
 /// not the firm-wide `FirmData` cache) so it's reusable from both the
@@ -38,6 +42,7 @@ int? _flowIndex(String status) {
       return 0;
     case 'work_in_progress':
     case 'on_hold':
+    case 'awaiting_part':
       return 1;
     case 'closed':
       return 2;
@@ -93,6 +98,8 @@ class OnsiteDetailScreen extends StatelessWidget {
           const SizedBox(height: 20),
           if (status != 'cancelled' && status != 'closed') ..._actions(context, session, r, status, isEngineer),
           ..._visitPhotos(r),
+          OnsiteWarrantyCard(job: r, canOverride: !isEngineer && status != 'closed' && status != 'cancelled', onChanged: () => Navigator.of(context).pop(true)),
+          OnsitePartsCard(job: r, isEngineer: isEngineer, onChanged: () => Navigator.of(context).pop(true)),
           const SizedBox(height: 24),
           const SectionLabel('Ticket details'),
           FactCard(rows: [
@@ -146,12 +153,18 @@ class OnsiteDetailScreen extends StatelessWidget {
           );
           actions.add(const SizedBox(height: 9));
         case 'work_in_progress':
-          actions.add(ScButton(label: 'Hold', icon: PhosphorIconsRegular.clockCountdown, kind: ScButtonKind.secondary, expand: true, onTap: () => setStatus('on_hold', 'Hold')));
-          actions.add(const SizedBox(height: 9));
           actions.add(ScButton(label: 'Close with customer OTP', icon: PhosphorIconsRegular.password, expand: true, onTap: () => _closeJob(context, session, r)));
+          actions.add(const SizedBox(height: 9));
+          actions.addAll(_repairActions(context, r));
+          actions.add(ScButton(label: 'Hold', icon: PhosphorIconsRegular.clockCountdown, kind: ScButtonKind.secondary, expand: true, onTap: () => setStatus('on_hold', 'Hold')));
           actions.add(const SizedBox(height: 9));
         case 'on_hold':
           actions.add(ScButton(label: 'Resume work', icon: PhosphorIconsRegular.arrowsClockwise, expand: true, onTap: () => setStatus('work_in_progress', 'Resume work')));
+          actions.add(const SizedBox(height: 9));
+          actions.addAll(_repairActions(context, r));
+        case 'awaiting_part':
+          // Everything for this state (received / withdraw) is on the part request below.
+          actions.add(const InfoBanner(icon: PhosphorIconsRegular.hourglass, text: 'Waiting for the part. Work resumes when you mark it received.'));
           actions.add(const SizedBox(height: 9));
         default:
           actions.add(ScButton(label: 'Close with customer OTP', icon: PhosphorIconsRegular.password, expand: true, onTap: () => _closeJob(context, session, r)));
@@ -165,6 +178,38 @@ class OnsiteDetailScreen extends StatelessWidget {
     }
     actions.add(ScButton(label: 'Escalate to the firm', icon: PhosphorIconsRegular.warningOctagon, kind: ScButtonKind.danger, expand: true, onTap: () => _escalate(context, session, r)));
     return actions;
+  }
+
+  /// The engineer's warranty check and part request buttons.
+  List<Widget> _repairActions(BuildContext context, Map<String, dynamic> r) {
+    final checked = warrantyCheckedOf(r);
+    final w = r['warranty'];
+    final decidedByOffice = w is Map && w['override'] is Map;
+    final priced = ['quoted', 'sent'].contains('${activePartOf(r)?['status']}');
+    return [
+      if (!decidedByOffice && !priced) ...[
+        ScButton(label: checked ? 'Update warranty check' : 'Check warranty', icon: PhosphorIconsRegular.shieldCheck, kind: ScButtonKind.secondary, expand: true, onTap: () => _checkWarranty(context, r)),
+        const SizedBox(height: 9),
+      ],
+      ScButton(label: 'Request a part', icon: PhosphorIconsRegular.package, kind: ScButtonKind.secondary, expand: true, onTap: () => _requestPart(context, r)),
+      const SizedBox(height: 9),
+    ];
+  }
+
+  Future<void> _checkWarranty(BuildContext context, Map<String, dynamic> r) async {
+    final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => OnsiteWarrantyScreen(job: r)));
+    if (saved == true && context.mounted) Navigator.of(context).pop(true);
+  }
+
+  Future<void> _requestPart(BuildContext context, Map<String, dynamic> r) async {
+    if (!warrantyCheckedOf(r)) {
+      // The office prices a part from the warranty, so that comes first.
+      context.read<AppSession>().showToast('Check the warranty first. Then you can request the part.');
+      await _checkWarranty(context, r);
+      return;
+    }
+    final requested = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => OnsitePartRequestScreen(job: r)));
+    if (requested == true && context.mounted) Navigator.of(context).pop(true);
   }
 
   /// What the engineer photographed on arrival, for the office and the engineer.

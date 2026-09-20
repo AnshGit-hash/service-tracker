@@ -6,7 +6,7 @@ import {
     notifyOnSiteEscalated,
     notifyOnSiteStatus,
 } from "@/lib/services/notification-events";
-import { ObjectId } from "mongodb";
+import { ObjectId, type Db } from "mongodb";
 import { generateFieldServiceReport } from "@/lib/pdf-utils";
 import { DecodedToken } from "@/lib/models/user.model";
 import { OnSiteRequest, OnSiteStatus } from "@/lib/models/onSiteRequest.model";
@@ -126,7 +126,11 @@ function assertAllowedStatusTransition(currentStatus: OnSiteStatus, newStatus: O
         engineer_en_route: ["on_hold"],
         work_in_progress: ["on_hold"],
         on_hold: ["work_in_progress"],
+        awaiting_part: [],
     };
+    if (currentStatus === "awaiting_part") {
+        throw new Error("This job is waiting for a part. Mark the part as received to continue.");
+    }
 
     const nextStatuses = allowedTransitions[currentStatus] || [];
     if (!nextStatuses.includes(newStatus)) {
@@ -144,7 +148,7 @@ const OPERATOR_EDITABLE_ON_SITE_STATUSES: OnSiteStatus[] = [
     "cancelled",
 ];
 
-async function getAuthorizedOnSiteRequest(
+export async function getAuthorizedOnSiteRequest(
     requestId: string,
     actor: OnSiteActor
 ): Promise<OnSiteRequest> {
@@ -215,7 +219,26 @@ export async function getOnSiteRequestsForActor(actor: OnSiteActor) {
         { $sort: { createdAt: -1 } },
     ]).toArray();
 
-    return requests;
+    // Prefill for the engineer's warranty check: the warranty months of the firm's
+    // catalogue product with the same name (and model, when both have one).
+    const products = await db
+        .collection("products")
+        .find({ firmId: new ObjectId(actor.firmId) }, { projection: { name: 1, modelNo: 1, warranty: 1 } })
+        .toArray();
+    const norm = (v: unknown) => String(v ?? "").trim().toLowerCase();
+    const byNameAndModel = new Map<string, number>();
+    const byName = new Map<string, number>();
+    for (const p of products) {
+        if (typeof p.warranty !== "number" || !p.name) continue;
+        byNameAndModel.set(`${norm(p.name)}|${norm(p.modelNo)}`, p.warranty);
+        if (!byName.has(norm(p.name))) byName.set(norm(p.name), p.warranty);
+    }
+
+    return requests.map((r: any) => ({
+        ...r,
+        suggestedWarrantyMonths:
+            byNameAndModel.get(`${norm(r.productDetails?.name)}|${norm(r.productDetails?.model)}`) ?? byName.get(norm(r.productDetails?.name)) ?? null,
+    }));
 }
 
 export async function createOnSiteRequest(actor: OnSiteActor, body: any) {
@@ -536,6 +559,9 @@ export async function updateOnSiteStatus(
     }
 
     if (canOverrideStatusFlow) {
+        if (newStatus === "awaiting_part") {
+            throw new Error("A job goes to \"awaiting part\" when the engineer requests a part.");
+        }
         if (!OPERATOR_EDITABLE_ON_SITE_STATUSES.includes(newStatus)) {
             throw new Error("This status cannot be set from the operator dashboard.");
         }
@@ -569,9 +595,33 @@ export async function updateOnSiteStatus(
         }
     );
 
+    // The office moved a job that was waiting for a part: that request is off.
+    if (request.status === "awaiting_part" && newStatus !== "awaiting_part") {
+        await cancelActivePartRequest(db, request, actor.id, "Job status changed by the office.");
+    }
+
     await notifyOnSiteStatus(request, actor, newStatus, notes);
 
     return true;
+}
+
+const ACTIVE_PART_REQUEST_STATUSES = ["requested", "quoted", "sent"];
+
+/** Marks any open part request on [request] as cancelled (its ticket status is set by the caller). */
+export async function cancelActivePartRequest(db: Db, request: OnSiteRequest, byUserId: string, reason: string) {
+    const active = (request.partRequests ?? []).find((p) => ACTIVE_PART_REQUEST_STATUSES.includes(p.status));
+    if (!active) return;
+    await db.collection<OnSiteRequest>("onSiteRequests").updateOne(
+        { _id: request._id, "partRequests._id": active._id },
+        {
+            $set: {
+                "partRequests.$.status": "cancelled",
+                "partRequests.$.cancelledAt": new Date(),
+                "partRequests.$.cancelledByUserId": new ObjectId(byUserId),
+                "partRequests.$.cancelReason": reason,
+            },
+        }
+    );
 }
 
 /**
@@ -720,6 +770,10 @@ export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, 
 
     if (request.status === "cancelled") {
         throw new Error("Cancelled requests cannot be closed.");
+    }
+
+    if (request.status === "awaiting_part") {
+        throw new Error("This job is waiting for a part. Receive or cancel the part request before closing it.");
     }
 
     const isFirmAdminOtpBypass = actor.role === "firmAdmin" && !data.otp;
@@ -895,6 +949,10 @@ export async function escalateOnSiteRequestToRma(
             },
         }
     );
+
+    if (request.status === "awaiting_part") {
+        await cancelActivePartRequest(db, request, actor.id, "Job escalated to an RMA.");
+    }
 
     await notifyOnSiteEscalated(request, actor.id, escalationCode);
 

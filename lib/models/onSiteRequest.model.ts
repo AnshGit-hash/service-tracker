@@ -1,4 +1,5 @@
 import { ObjectId } from "mongodb";
+import type { WarrantyDecision, WarrantyExclusion, WarrantyReason } from "@/lib/utils/on-site-warranty";
 
 export type OnSiteStatus = 
     | 'open' 
@@ -6,6 +7,7 @@ export type OnSiteStatus =
     | 'engineer_en_route' 
     | 'work_in_progress' 
     | 'on_hold' 
+    | 'awaiting_part'
     | 'closed'
     | 'cancelled';
 
@@ -66,6 +68,70 @@ export interface OnSiteVisit {
     notes?: string;
 }
 
+/** The engineer's warranty check, plus the firm's override if it disagrees. */
+export interface OnSiteWarranty {
+    /** Worked out by the server from the answers below, never taken from the client. */
+    decision: WarrantyDecision;
+    reasons: WarrantyReason[];
+    saleDate: Date | null;
+    warrantyMonths: number | null;
+    expiresOn: Date | null;
+    exclusions: WarrantyExclusion[];
+    noInvoice: boolean;
+    invoiceUrl?: string | null;
+    evidencePhotos: string[];
+    notes?: string;
+    assessedByUserId: ObjectId;
+    assessedAt: Date;
+    override?: {
+        decision: WarrantyDecision;
+        reason: string;
+        byUserId: ObjectId;
+        at: Date;
+    } | null;
+}
+
+export type PartRequestStatus = 'requested' | 'quoted' | 'sent' | 'received' | 'cancelled';
+
+export interface PartRequestItem {
+    name: string;
+    quantity: number;
+    notes?: string;
+}
+
+/** A part the engineer needs. One is active at a time; the ticket waits ("awaiting_part") until it is received. */
+export interface PartRequest {
+    _id: ObjectId;
+    status: PartRequestStatus;
+    items: PartRequestItem[];
+    notes?: string;
+    photos: string[];
+    requestedByUserId: ObjectId;
+    requestedAt: Date;
+    /** Set by the firm: what the part costs and what to collect from the customer. */
+    quote?: {
+        partsCost: number;
+        serviceCharge: number;
+        /** What the engineer collects. Computed from the warranty unless the firm typed a different amount. */
+        collectFromCustomer: number;
+        /** True when the firm typed the amount, so a warranty override doesn't recalculate it. */
+        manualAmount: boolean;
+        warrantyDecision: WarrantyDecision;
+        notes?: string;
+        quotedByUserId: ObjectId;
+        quotedAt: Date;
+    } | null;
+    sentAt?: Date;
+    sentByUserId?: ObjectId;
+    expectedAt?: Date | null;
+    sentNotes?: string;
+    receivedAt?: Date;
+    receivedByUserId?: ObjectId;
+    cancelledAt?: Date;
+    cancelledByUserId?: ObjectId;
+    cancelReason?: string;
+}
+
 export interface OnSiteRequest {
     _id: ObjectId;
     firmId: ObjectId;
@@ -112,6 +178,12 @@ export interface OnSiteRequest {
 
     /** Set when the engineer checks in at the customer's site. */
     visit?: OnSiteVisit | null;
+
+    /** The engineer's warranty check (needed before a part can be requested). */
+    warranty?: OnSiteWarranty | null;
+
+    /** Parts the engineer asked for, oldest first. */
+    partRequests?: PartRequest[];
     
     fsrUrl?: string | null;
     escalatedToRma?: string | null;

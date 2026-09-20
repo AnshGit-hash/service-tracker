@@ -119,6 +119,7 @@ export function EngineerDashboard() {
         engineer_en_route: "bg-yellow-500",
         work_in_progress: "bg-purple-500",
         on_hold: "bg-orange-500",
+        awaiting_part: "bg-amber-500",
         closed: "bg-green-500"
     };
 
@@ -300,6 +301,11 @@ export function EngineerDashboard() {
                                             <Button className="col-span-2 rounded-xl bg-blue-500 text-black hover:bg-blue-400 font-medium" onClick={() => setStatusModal({ req, status: 'work_in_progress' })}>
                                                 <Play className="mr-2 h-4 w-4"/> Resume Work
                                             </Button>
+                                        )}
+                                        {req.status === 'awaiting_part' && (
+                                            <p className="col-span-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">
+                                                Waiting for a part. Use the SmartCare app to check the warranty, request parts and mark a part received.
+                                            </p>
                                         )}
                                         {(req.status === 'work_in_progress' || req.status === 'on_hold') && (
                                             <Button variant="outline" className="col-span-2 rounded-xl border-red-500/40 text-red-300 bg-transparent hover:bg-red-500/10" onClick={() => setEscalateModal(req)}>

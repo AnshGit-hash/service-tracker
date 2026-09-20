@@ -56,3 +56,12 @@ export function validateVisitPhotos(photos: unknown, publicUrlBase: string): { k
     }
     return clean;
 }
+
+/** A single file URL that must come from our own `onsite/` storage folder (photos, invoices, payment screenshots). */
+export function assertOnsiteUploadUrl(url: unknown, publicUrlBase: string, what = "file"): string {
+    const value = String(url ?? "");
+    if (!value.startsWith(`${publicUrlBase}/${ONSITE_UPLOAD_TYPE}/`) || value.length > 500 || /\s/.test(value)) {
+        throw new Error(`The ${what} was not uploaded through the app. Please upload it again.`);
+    }
+    return value;
+}

@@ -72,7 +72,7 @@ interface Company { id: string; name: string; address: string; contact: string; 
 interface Contact { _id: string; name: string; phone: string; email: string; address: string; type: 'customer' | 'dealer'; }
 interface Transaction { _id: string; systemTransactionId: string; amount: number; currency: string; paymentMode: string; createdAt: string; receiptUrl?: string; durationMonths: number; }
 interface DeletionLog { id: string; rmaCode: string; requesterName: string; deletedAt: string; deletedBy: string; }
-type OnSiteStatusKey = "open" | "assigned" | "engineer_en_route" | "work_in_progress" | "on_hold" | "closed" | "cancelled";
+type OnSiteStatusKey = "open" | "assigned" | "engineer_en_route" | "work_in_progress" | "on_hold" | "awaiting_part" | "closed" | "cancelled";
 
 interface UINotification {
   _id: string;
@@ -109,6 +109,7 @@ const onSiteStatusLabels: Record<OnSiteStatusKey, string> = {
   engineer_en_route: "Engineer En Route",
   work_in_progress: "Work In Progress",
   on_hold: "On Hold",
+  awaiting_part: "Awaiting Part",
   closed: "Closed",
   cancelled: "Cancelled",
 };
@@ -1226,7 +1227,8 @@ export function FirmAdminDashboard() {
       {assigningRequest && <AssignEngineerModal request={assigningRequest} onClose={() => setAssigningRequest(null)} onSubmit={() => { setAssigningRequest(null); fetchOnSiteRequests(); }} />}
       {viewingOnSiteRequest && (
         <OnSiteDetailsModal
-          request={viewingOnSiteRequest}
+          request={onSiteRequests.find((r: any) => r._id === viewingOnSiteRequest._id) || viewingOnSiteRequest}
+          onChanged={fetchOnSiteRequests}
           onClose={() => setViewingOnSiteRequest(null)}
           onEdit={(req) => { setViewingOnSiteRequest(null); setEditingOnSiteRequest(req); }}
           onAssign={(req) => { setViewingOnSiteRequest(null); setAssigningRequest(req); }}

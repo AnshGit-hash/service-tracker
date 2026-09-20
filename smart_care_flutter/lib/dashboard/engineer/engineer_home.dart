@@ -145,7 +145,7 @@ class _JobsTabState extends State<_JobsTab> {
       case 'Working':
         return s == 'work_in_progress';
       case 'On hold':
-        return s == 'on_hold';
+        return s == 'on_hold' || s == 'awaiting_part';
       case 'Closed':
         return s == 'closed';
       default:
@@ -163,7 +163,7 @@ class _JobsTabState extends State<_JobsTab> {
     final filtered = jobs.where(_matchesFilter).where((j) => q.isEmpty || prettyJson(j).toLowerCase().contains(q)).toList();
     final active = jobs.where((j) => j['status'] != 'closed').length;
     final working = jobs.where((j) => j['status'] == 'work_in_progress').length;
-    final onHold = jobs.where((j) => j['status'] == 'on_hold').length;
+    final onHold = jobs.where((j) => j['status'] == 'on_hold' || j['status'] == 'awaiting_part').length;
 
     return Scaffold(
       appBar: AppHeader(title: 'My jobs', subtitle: widget.loading && jobs.isEmpty ? (session.user?.name ?? '') : '$active open · ${session.user?.name ?? ''}', showBack: false),
