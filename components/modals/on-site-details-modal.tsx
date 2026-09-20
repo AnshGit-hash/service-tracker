@@ -17,6 +17,7 @@ import { ArrowUpRight, ChevronDown, Edit, FileText, Loader2, MapPin, Phone, Refr
 import { VISIT_PHOTO_LABELS } from "@/lib/utils/on-site-visit"
 import { OnSitePartsPanel } from "@/components/modals/on-site-parts-panel"
 import { getOnSiteEditableStatuses } from "@/lib/utils/on-site"
+import { ISSUE_CATEGORIES, PRIORITIES, SERVICE_TYPES, TIME_SLOTS } from "@/lib/utils/on-site-ticket"
 
 interface OnSiteDetailsModalProps {
     request: any
@@ -44,6 +45,15 @@ export const onSiteStatusColors: Record<string, string> = {
 
 function formatStatus(status: string) {
     return status.replace(/_/g, " ").toUpperCase()
+}
+
+const labelOf = (list: readonly { value: string; label: string }[], value?: string) => list.find((o) => o.value === value)?.label || ""
+
+/** A calendar day (the purchase date): no time, and no shift by the viewer's time zone. */
+function formatDay(value?: string | Date | null) {
+    if (!value) return "N/A"
+    const d = new Date(value)
+    return Number.isNaN(d.getTime()) ? "N/A" : d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" })
 }
 
 function formatDate(value?: string | Date | null) {
@@ -146,6 +156,7 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onEscal
                             <Badge className={onSiteStatusColors[request.status] || "bg-gray-600"}>
                                 {formatStatus(request.status)}
                             </Badge>
+                            {request.priority === "urgent" && isActive && <Badge className="bg-red-600 text-white">URGENT</Badge>}
                         </div>
                         <DropdownMenu>
                             <DropdownMenuTrigger asChild>
@@ -286,6 +297,62 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onEscal
                                 <div className="text-gray-400">Reported Issue</div>
                                 <div>{request.productDetails?.problemDescription || "N/A"}</div>
                             </div>
+                            <div>
+                                <div className="text-gray-400">Warranty (as logged)</div>
+                                <div>
+                                    {request.billingDetails?.billingDate || request.billingDetails?.warrantyMonths != null
+                                        ? [
+                                            request.billingDetails?.billingDate ? `bought ${formatDay(request.billingDetails.billingDate)}` : "",
+                                            request.billingDetails?.warrantyMonths != null ? `${request.billingDetails.warrantyMonths} months` : "",
+                                        ].filter(Boolean).join(" · ")
+                                        : "N/A"}
+                                </div>
+                                {request.billingDetails?.invoiceUrl && (
+                                    <a href={request.billingDetails.invoiceUrl} target="_blank" rel="noreferrer" className="text-blue-400 underline text-xs">View invoice</a>
+                                )}
+                            </div>
+                        </CardContent>
+                    </Card>
+
+                    <Card className="bg-gray-800 border-gray-700">
+                        <CardHeader>
+                            <CardTitle className="text-white text-base">Visit & Site</CardTitle>
+                        </CardHeader>
+                        <CardContent className="space-y-3 text-sm text-gray-300">
+                            <div>
+                                <div className="text-gray-400">Type of visit</div>
+                                <div>{labelOf(SERVICE_TYPES, request.serviceType) || "N/A"}</div>
+                            </div>
+                            <div>
+                                <div className="text-gray-400">Priority</div>
+                                <div className={request.priority === "urgent" ? "text-red-400 font-medium" : ""}>{labelOf(PRIORITIES, request.priority) || "Normal"}</div>
+                            </div>
+                            <div>
+                                <div className="text-gray-400">Issue category</div>
+                                <div>{labelOf(ISSUE_CATEGORIES, request.issueCategory) || "N/A"}</div>
+                            </div>
+                            <div>
+                                <div className="text-gray-400">Landmark</div>
+                                <div>{request.siteDetails?.landmark || "N/A"}</div>
+                            </div>
+                            <div>
+                                <div className="text-gray-400">Map</div>
+                                {request.siteDetails?.mapLink ? (
+                                    <a href={request.siteDetails.mapLink} target="_blank" rel="noreferrer" className="text-blue-400 underline">Open location</a>
+                                ) : <div>N/A</div>}
+                            </div>
+                            <div>
+                                <div className="text-gray-400">On-site contact</div>
+                                <div>
+                                    {request.siteDetails?.contactName || request.siteDetails?.contactPhone
+                                        ? [request.siteDetails?.contactName, request.siteDetails?.contactPhone].filter(Boolean).join(" · ")
+                                        : "N/A"}
+                                </div>
+                            </div>
+                            <div>
+                                <div className="text-gray-400">Preferred time slot</div>
+                                <div>{labelOf(TIME_SLOTS, request.siteDetails?.preferredTimeSlot) || "N/A"}</div>
+                            </div>
                         </CardContent>
                     </Card>
 
@@ -335,8 +402,8 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onEscal
                                 <div>{request.billingDetails?.billerName || "N/A"}</div>
                             </div>
                             <div>
-                                <div className="text-gray-400">Billing Date</div>
-                                <div>{formatDate(request.billingDetails?.billingDate)}</div>
+                                <div className="text-gray-400">Purchase / Billing Date</div>
+                                <div>{formatDay(request.billingDetails?.billingDate)}</div>
                             </div>
                             <div>
                                 <div className="text-gray-400">Created</div>

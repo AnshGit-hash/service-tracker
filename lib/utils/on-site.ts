@@ -6,7 +6,7 @@
 const STALE_UNASSIGNED_HOURS = 4;
 
 export interface OnSiteUrgency {
-    level: "overdue" | "unassigned";
+    level: "overdue" | "urgent" | "unassigned";
     label: string;
 }
 
@@ -20,15 +20,20 @@ export function getOnSiteUrgency(req: any): OnSiteUrgency | null {
     if (!req) return null;
     const status = req.status;
 
+    // Someone marked it urgent when logging it. A missed visit time is the stronger signal, so it wins below.
+    const markedUrgent = req.priority === "urgent" && status !== "closed" && status !== "cancelled";
+
+    const urgent: OnSiteUrgency = { level: "urgent", label: "Urgent" };
+
     if (status === "open") {
         const createdAt = req.createdAt ? new Date(req.createdAt) : null;
         if (createdAt) {
             const hoursOpen = (Date.now() - createdAt.getTime()) / (1000 * 60 * 60);
             if (hoursOpen >= STALE_UNASSIGNED_HOURS) {
-                return { level: "unassigned", label: "Unassigned" };
+                return markedUrgent ? urgent : { level: "unassigned", label: "Unassigned" };
             }
         }
-        return null;
+        return markedUrgent ? urgent : null;
     }
 
     if (status === "assigned" || status === "engineer_en_route") {
@@ -38,11 +43,11 @@ export function getOnSiteUrgency(req: any): OnSiteUrgency | null {
         }
     }
 
-    return null;
+    return markedUrgent ? urgent : null;
 }
 
 /**
- * "What needs attention first": overdue/unassigned first (soonest-overdue first
+ * "What needs attention first": overdue/urgent/unassigned first (soonest-overdue first
  * among those), then by scheduled visit time (soonest first, unscheduled last),
  * then newest-created first.
  */
