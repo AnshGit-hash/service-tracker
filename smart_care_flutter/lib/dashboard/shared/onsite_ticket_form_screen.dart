@@ -56,8 +56,9 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
   bool _uploading = false;
   bool _saving = false;
 
+  // Until the server says otherwise the customer is messaged (when the firm has WhatsApp on); the server decides.
   bool _whatsappKnown = false;
-  bool _whatsappOn = false;
+  bool _whatsappOn = true;
   String _whatsappNote = '';
 
   List<Map<String, dynamic>> _duplicates = [];
@@ -444,7 +445,7 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
               title: const Text('Send a WhatsApp confirmation', style: TextStyle(fontSize: 13.5)),
               subtitle: Text(
                 !_whatsappKnown
-                    ? 'Checking…'
+                    ? (_d.notifyCustomer ? 'The customer is messaged if WhatsApp is on for this firm.' : "The customer won't be messaged.")
                     : !_whatsappOn
                         ? "${_whatsappNote.isEmpty ? 'WhatsApp is off for this firm.' : _whatsappNote} The customer won't be messaged."
                         : (_d.notifyCustomer

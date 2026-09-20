@@ -371,6 +371,29 @@ void main() {
     }));
   });
 
+  testWidgets('if the server cannot say whether WhatsApp is on, the box still works and shows what will be sent', (tester) => http.runWithClient(() async {
+    await openForm(tester);
+    await tester.pumpAndSettle();
+    final box = tester.widget<CheckboxListTile>(find.byType(CheckboxListTile).last);
+    expect(box.onChanged, isNotNull);
+    expect(box.value, isTrue);
+    expect(find.text('The customer is messaged if WhatsApp is on for this firm.'), findsOneWidget);
+    await fillRequired(tester);
+    await tester.tap(find.text('Send a WhatsApp confirmation'));
+    await tester.pump();
+    expect(find.text("The customer won't be messaged."), findsOneWidget);
+    await tester.tap(find.widgetWithText(ScButton, 'Create ticket'));
+    await tester.pump();
+    await settleIo(tester);
+    expect(createCall().body['notifyCustomer'], false);
+  }, () => MockClient((req) async {
+        final json = req.body.isEmpty ? <String, dynamic>{} : Map<String, dynamic>.from(jsonDecode(req.body) as Map);
+        calls.add((method: req.method, path: req.url.path, body: json));
+        // An older server: the new read routes do not exist.
+        if (req.method == 'GET') return http.Response(jsonEncode({'error': 'not found'}), 404, headers: {'content-type': 'application/json'});
+        return http.Response(jsonEncode(createReply), 200, headers: {'content-type': 'application/json'});
+      })));
+
   testWidgets('what the server says about the new ticket is shown', (tester) => withApi(() async {
     createReply = {'success': true, 'ticketId': 'OS-2026-0042', 'assigned': true, 'notificationSent': true};
     final session = await openForm(tester);
