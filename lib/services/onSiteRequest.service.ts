@@ -507,8 +507,8 @@ export async function updateOnSiteRequestDetails(requestId: string, actor: OnSit
                 },
                 billingDetails: {
                     ...(request.billingDetails ?? {}),
-                    billerName: body.billingDetails?.billerName || "",
-                    billingDate: purchaseDate,
+                    ...(hasBilling("billerName") ? { billerName: body.billingDetails.billerName || "" } : {}),
+                    ...(hasBilling("billingDate") ? { billingDate: purchaseDate } : {}),
                     ...(hasBilling("warrantyMonths") ? { warrantyMonths: extras.warrantyMonths } : {}),
                     ...(hasBilling("invoiceUrl") ? { invoiceUrl: extras.invoiceUrl } : {}),
                 },
