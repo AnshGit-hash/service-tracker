@@ -89,6 +89,10 @@ class OnsiteDetailScreen extends StatelessWidget {
               child: FlowStepper(labels: _flowLabels, icons: _flowIcons, currentIndex: _flowIndex(status)!),
             ),
           ],
+          if (status == 'on_hold' && _holdReasonOf(r).isNotEmpty) ...[
+            const SizedBox(height: 14),
+            InfoBanner(icon: PhosphorIconsRegular.clockCountdown, text: 'On hold: ${_holdReasonOf(r)}'),
+          ],
           const SizedBox(height: 16),
           Container(
             padding: const EdgeInsets.all(13),
@@ -116,17 +120,29 @@ class OnsiteDetailScreen extends StatelessWidget {
     );
   }
 
+  /// Why the job is on hold (empty if none was recorded, e.g. holds from before a reason was required).
+  static String _holdReasonOf(Map<String, dynamic> r) {
+    final c = r['closureDetails'];
+    return c is Map ? '${c['holdReason'] ?? ''}'.trim() : '';
+  }
+
   List<Widget> _actions(BuildContext context, AppSession session, Map<String, dynamic> r, String status, bool isEngineer) {
     final actions = <Widget>[];
     if (isEngineer) {
       // Engineers are restricted to a fixed transition graph server-side —
       // see API_REFERENCE.md `POST /api/on-site/requests/{id}/status`.
       Future<void> setStatus(String next, String step) async {
+        // A job can't be put on hold without saying why.
+        String? holdReason;
+        if (next == 'on_hold') {
+          holdReason = await _askHoldReason(context);
+          if (holdReason == null) return;
+        }
         final res = await session.queue.perform(
           label: 'Ticket ${r['ticketId'] ?? ''} · $step',
           method: 'POST',
           path: '/api/on-site/requests/${recordId(r)}/status',
-          body: {'status': next},
+          body: {'status': next, 'holdReason': ?holdReason},
           key: recordId(r),
         );
         if (res.outcome == QueueOutcome.rejected) {
@@ -295,13 +311,34 @@ class OnsiteDetailScreen extends StatelessWidget {
       const FieldSpec('notes', 'Notes'),
     ]);
     if (body == null) return;
-    final ok = await session.send('PATCH', '/api/on-site/requests/${recordId(r)}/status', body: body, success: 'Status updated.');
+    var notes = body['notes'] ?? '';
+    if (body['status'] == 'on_hold' && notes.trim().length < 3) {
+      if (!context.mounted) return;
+      // Holding a job always needs a reason; the notes field doubles as the reason if it was filled in.
+      final reason = await _askHoldReason(context);
+      if (reason == null) return;
+      notes = reason;
+    }
+    final ok = await session.send('POST', '/api/on-site/requests/${recordId(r)}/status', body: {'status': body['status'], 'notes': notes, if (body['status'] == 'on_hold') 'holdReason': notes}, success: 'Status updated.');
     if (ok && context.mounted) Navigator.of(context).pop(true);
   }
 
   Future<void> _closeJob(BuildContext context, AppSession session, Map<String, dynamic> r) async {
     final closed = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => OnsiteCloseScreen(job: r)));
     if (closed == true && context.mounted) Navigator.of(context).pop(true);
+  }
+
+  /// Asks why a job is being put on hold. Null if they back out.
+  Future<String?> _askHoldReason(BuildContext context) async {
+    final body = await showDynamicFormSheet(
+      context,
+      title: 'Put on hold',
+      subtitle: 'Say why, so the office knows what the job is waiting for.',
+      submitLabel: 'Put on hold',
+      fields: const [FieldSpec('reason', 'Reason', required: true, multiline: true, hint: 'e.g. Customer not home, waiting for access')],
+    );
+    final reason = body?['reason']?.trim();
+    return reason == null || reason.isEmpty ? null : reason;
   }
 
   Future<void> _escalate(BuildContext context, AppSession session, Map<String, dynamic> r) async {

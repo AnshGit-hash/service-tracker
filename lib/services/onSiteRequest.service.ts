@@ -576,14 +576,20 @@ export async function updateOnSiteStatus(
         assertAllowedStatusTransition(request.status, newStatus);
     }
 
-    const metadata = newStatus === "on_hold" ? { holdReason: holdReason || notes || "" } : undefined;
+    // Putting a job on hold always needs a reason, so the office knows why it stalled.
+    const reason = newStatus === "on_hold" ? String(holdReason || notes || "").trim() : "";
+    if (newStatus === "on_hold" && reason.length < 3) {
+        throw new OnSiteFlowError("Give a reason for putting the job on hold.");
+    }
+
+    const metadata = newStatus === "on_hold" ? { holdReason: reason } : undefined;
     const updatePayload: any = {
         status: newStatus,
         updatedAt: new Date(),
     };
 
     if (newStatus === "on_hold") {
-        updatePayload["closureDetails.holdReason"] = holdReason || notes || "";
+        updatePayload["closureDetails.holdReason"] = reason;
     }
 
     await db.collection<OnSiteRequest>("onSiteRequests").updateOne(
@@ -607,7 +613,7 @@ export async function updateOnSiteStatus(
         await cancelActivePartRequest(db, request, actor.id, "Job status changed by the office.");
     }
 
-    await notifyOnSiteStatus(request, actor, newStatus, notes);
+    await notifyOnSiteStatus(request, actor, newStatus, newStatus === "on_hold" ? reason : notes);
 
     return true;
 }

@@ -530,6 +530,7 @@ All routes wrapped by `withAuth`; exact roles per-route below. `actor` context p
 - Purpose: manual status transition (excludes closing, which has its own flow).
 - Role: `['engineer', 'firmAdmin', 'employee']`.
 - Body: `{ status: OnSiteStatus (required, NOT 'closed' — rejected), notes?, holdReason? }`. `OnSiteStatus = 'open'|'assigned'|'engineer_en_route'|'work_in_progress'|'on_hold'|'awaiting_part'|'closed'|'cancelled'` (`awaiting_part` is set by the part-request flow, not by this route). Engineers are restricted to a defined transition graph (`open→assigned` not directly settable by anyone via this route in practice since assign has its own endpoint; engineer-allowed edges: `engineer_en_route→on_hold` (legacy tickets only), `work_in_progress→on_hold`, `on_hold→work_in_progress`. Engineers can no longer start work (or "start travel") through this route: work starts with `POST /api/on-site/requests/{id}/check-in`, which needs photos); firmAdmin/employee can set any of the non-closed `OPERATOR_EDITABLE_ON_SITE_STATUSES`.
+- Putting a job `on_hold` (by anyone) **requires a reason**: send `holdReason` (or `notes`), at least 3 characters, otherwise `400 { error: "Give a reason for putting the job on hold." }`. It is stored as `closureDetails.holdReason`, logged, and included in the notification to the ticket's creator (and firm admin(s)).
 - Response: `{ success: true, message: "Status updated successfully." }`.
 
 #### `POST /api/on-site/requests/{id}/check-in`

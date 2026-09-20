@@ -92,6 +92,23 @@ async function main() {
     await os.updateOnSiteStatus(job, act(engA), "work_in_progress" as any);
     check("hold and resume still work", (await get(job)).status === "work_in_progress");
 
+    // ---- putting a job on hold always needs a reason
+    const holdJob = await mkJob("Hold");
+    await os.checkInOnSiteRequest(holdJob, act(engA), { photos: ok3 });
+    for (const [label, args] of [["no reason", [undefined, undefined]], ["blank reason", ["   ", "  "]], ["a two-letter reason", ["ok", "ok"]]] as const) {
+        check(`hold with ${label} is refused and changes nothing`, (await throwsWith(() => os.updateOnSiteStatus(holdJob, act(engA), "on_hold" as any, args[0], args[1]), /reason for putting the job on hold/)) && (await get(holdJob)).status === "work_in_progress");
+    }
+    check("the refusal is a 'fixable' error (400), not a crash", await (async () => { try { await os.updateOnSiteStatus(holdJob, act(engA), "on_hold" as any); return false; } catch (e: any) { return e?.constructor?.name === "OnSiteFlowError"; } })());
+    await os.updateOnSiteStatus(holdJob, act(engA), "on_hold" as any, undefined, "  Waiting for the customer to return  ");
+    const held = await get(holdJob);
+    check("hold with a reason works; it is trimmed, stored and logged", held.status === "on_hold" && held.closureDetails.holdReason === "Waiting for the customer to return" && held.logs.some((l: any) => l.status === "on_hold" && l.metadata?.holdReason === "Waiting for the customer to return"));
+    check("the ticket's creator is told why", (await inbox(emp)).some((t) => t === "Ticket put on hold"), JSON.stringify(await inbox(emp)));
+    check("the reason is in the notification text", (await db.collection("notifications").find({ recipientUserId: emp._id, title: "Ticket put on hold" }).toArray()).some((n) => String(n.message).includes("Waiting for the customer to return")));
+    await os.updateOnSiteStatus(holdJob, act(engA), "work_in_progress" as any);
+    await os.updateOnSiteStatus(holdJob, act(admin), "on_hold" as any, "Customer asked to reschedule");
+    check("notes work as the reason too, and the office needs one as well", (await get(holdJob)).closureDetails.holdReason === "Customer asked to reschedule" && await throwsWith(async () => { await os.updateOnSiteStatus(holdJob, act(admin), "work_in_progress" as any); await os.updateOnSiteStatus(holdJob, act(admin), "on_hold" as any); }, /reason for putting the job on hold/));
+    check("other status changes still need no reason", (await os.updateOnSiteStatus(holdJob, act(admin), "work_in_progress" as any)) === true);
+
     // ---- tickets already 'en route' from before can still be checked in
     const legacy = await mkJob("Legacy");
     await db.collection("onSiteRequests").updateOne({ _id: new ObjectId(legacy) }, { $set: { status: "engineer_en_route" } });
