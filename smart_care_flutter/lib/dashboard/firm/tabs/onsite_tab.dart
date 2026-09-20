@@ -3,11 +3,12 @@ import 'package:provider/provider.dart';
 
 import '../../../core/helpers.dart';
 import '../../../core/onsite_parts.dart';
+import '../../../core/onsite_ticket.dart';
 import '../../../theme/ph_icons.dart';
 import '../../../widgets/common.dart';
-import '../../../widgets/dynamic_form_sheet.dart';
 import '../../shared/error_retry.dart';
 import '../../shared/onsite_detail_screen.dart';
+import '../../shared/onsite_ticket_form_screen.dart';
 import '../firm_data.dart';
 
 const _kOnSiteFilters = ['all', 'open', 'assigned', 'engineer_en_route', 'work_in_progress', 'on_hold', 'awaiting_part', 'closed', 'cancelled'];
@@ -91,6 +92,7 @@ class _OnsiteTabState extends State<OnsiteTab> with AutomaticKeepAliveClientMixi
       sub: '${customer['name'] ?? r['customerName'] ?? '—'} · ${customer['phone'] ?? r['phone'] ?? ''}',
       tag: ScTag.status(status),
       icon: PhosphorIconsRegular.wrench,
+      flag: isUrgentTicket(r) ? 'Urgent' : null,
       meta: needsPricing(r) ? '${r['assignedEngineerName'] ?? 'Unassigned'} · needs pricing' : '${r['assignedEngineerName'] ?? 'Unassigned'}',
       onTap: () async {
         final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => OnsiteDetailScreen(job: r, engineers: d.engineers)));
@@ -100,21 +102,9 @@ class _OnsiteTabState extends State<OnsiteTab> with AutomaticKeepAliveClientMixi
   }
 
   Future<void> _createRequest(FirmData d) async {
-    final body = await showDynamicFormSheet(context, title: 'New on-site request', submitLabel: 'Create ticket', fields: const [
-      FieldSpec('customerName', 'Customer name', required: true),
-      FieldSpec('phone', 'Phone', required: true),
-      FieldSpec('alternatePhone', 'Alternate phone'),
-      FieldSpec('address', 'Address', required: true, multiline: true),
-      FieldSpec('pincode', 'Pincode'),
-      FieldSpec('productName', 'Product name'),
-      FieldSpec('model', 'Model'),
-      FieldSpec('serialNumber', 'Serial number'),
-      FieldSpec('problemDescription', 'Problem description', required: true, multiline: true),
-    ]);
-    if (body == null) return;
-    await d.send('POST', '/api/on-site/requests', body: {
-      'customerDetails': {'name': body['customerName'], 'phone': body['phone'], 'alternatePhone': body['alternatePhone'], 'address': body['address'], 'pincode': body['pincode']},
-      'productDetails': {'name': body['productName'], 'model': body['model'], 'serialNumber': body['serialNumber'], 'problemDescription': body['problemDescription']},
-    }, success: 'On-site request created.', reloadKeys: ['onSite']);
+    final created = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => OnsiteTicketFormScreen(engineers: d.engineers, contacts: d.contacts, products: d.products)),
+    );
+    if (created == true) d.reload(['onSite', 'engineers', 'contacts']);
   }
 }
