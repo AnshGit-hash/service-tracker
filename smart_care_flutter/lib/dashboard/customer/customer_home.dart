@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../../core/alert_rules.dart';
 import '../../core/alerts.dart';
 import '../../core/helpers.dart';
 import '../../core/whatsapp.dart';
@@ -68,7 +67,6 @@ class _CustomerHomeState extends State<CustomerHome> {
         _requests = normalizeItems(results[0].data);
         _preRequests = normalizeItems(results[1].data);
       });
-      observeCustomerRepairs(session.alerts, _requests);
     } catch (e) {
       if (!quiet) setState(() => _error = friendlyError(e));
     } finally {
@@ -83,9 +81,16 @@ class _CustomerHomeState extends State<CustomerHome> {
 
   /// Tapping an alert opens the repair it's about.
   Future<void> _openAlert(BuildContext context, AppAlert alert) async {
-    final rma = _requests.where((r) => recordId(r) == alert.ref).firstOrNull;
-    if (rma == null) return;
-    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => _CustomerRequestDetailScreen(rma: rma)));
+    Map<String, dynamic>? find() => _requests.where((r) => recordId(r) == alert.ref).firstOrNull;
+    var rma = find();
+    if (rma == null) {
+      // A repair logged a moment ago may not be in the list yet.
+      await _fetch(quiet: true);
+      rma = find();
+    }
+    if (rma == null || !context.mounted) return;
+    final opened = rma;
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => _CustomerRequestDetailScreen(rma: opened)));
   }
 
   @override
@@ -112,7 +117,7 @@ class _CustomerHomeState extends State<CustomerHome> {
     return PollingHost(
       every: const Duration(minutes: 3),
       onTick: () => _fetch(quiet: true),
-      child: NavShell(tabs: tabs, index: _tab, onTap: (i) => setState(() => _tab = i)),
+      child: NavShell(tabs: tabs, index: _tab, onTap: (i) => setState(() => _tab = i), onAlertArrival: () => _fetch(quiet: true)),
     );
   }
 }

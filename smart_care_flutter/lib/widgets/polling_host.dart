@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
+import 'package:provider/provider.dart';
+
+import '../core/alerts.dart';
 
 /// Calls [onTick] every [every] while the app is in the foreground, and once
 /// immediately each time it comes back to the foreground. This is what makes
@@ -63,4 +66,42 @@ class _PollingHostState extends State<PollingHost> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) => widget.child;
+}
+
+/// Keeps the signed-in user's notification inbox fresh (every minute while the
+/// app is open, and again on return to it) and tells the screen underneath when
+/// something new arrived, so it can reload the records the notification is about.
+class AlertsSync extends StatefulWidget {
+  const AlertsSync({super.key, this.onArrival, required this.child});
+  final VoidCallback? onArrival;
+  final Widget child;
+
+  @override
+  State<AlertsSync> createState() => _AlertsSyncState();
+}
+
+class _AlertsSyncState extends State<AlertsSync> {
+  late final AlertsStore _store = context.read<AlertsStore>();
+  late int _seen = _store.arrivals;
+
+  @override
+  void initState() {
+    super.initState();
+    _store.addListener(_check);
+  }
+
+  @override
+  void dispose() {
+    _store.removeListener(_check);
+    super.dispose();
+  }
+
+  void _check() {
+    if (_store.arrivals == _seen) return;
+    _seen = _store.arrivals;
+    widget.onArrival?.call();
+  }
+
+  @override
+  Widget build(BuildContext context) => PollingHost(every: const Duration(minutes: 1), onTick: _store.refresh, child: widget.child);
 }

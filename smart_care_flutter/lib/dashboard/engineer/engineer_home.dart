@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../../core/alert_rules.dart';
 import '../../core/alerts.dart';
 import '../../core/helpers.dart';
 import '../../core/offline_queue.dart';
@@ -69,7 +68,6 @@ class _EngineerHomeState extends State<EngineerHome> {
     try {
       final res = await session.api.request('GET', '/api/on-site/requests');
       setState(() => _jobs = normalizeItems(res.data));
-      observeEngineerJobs(session.alerts, _jobs);
     } catch (e) {
       if (!quiet) setState(() => _error = friendlyError(e));
     } finally {
@@ -78,9 +76,16 @@ class _EngineerHomeState extends State<EngineerHome> {
   }
 
   Future<void> _openAlert(BuildContext context, AppAlert alert) async {
-    final job = _jobs.where((j) => recordId(j) == alert.ref).firstOrNull;
-    if (job == null) return;
-    final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => OnsiteDetailScreen(job: job)));
+    Map<String, dynamic>? find() => _jobs.where((j) => recordId(j) == alert.ref).firstOrNull;
+    var job = find();
+    if (job == null) {
+      // A job assigned a moment ago may not be in the list yet.
+      await _load(quiet: true);
+      job = find();
+    }
+    if (job == null || !context.mounted) return;
+    final opened = job;
+    final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => OnsiteDetailScreen(job: opened)));
     if (changed == true) _load();
   }
 
@@ -105,7 +110,7 @@ class _EngineerHomeState extends State<EngineerHome> {
     return PollingHost(
       every: const Duration(minutes: 2),
       onTick: () => _load(quiet: true),
-      child: NavShell(tabs: tabs, index: _tab, onTap: (i) => setState(() => _tab = i)),
+      child: NavShell(tabs: tabs, index: _tab, onTap: (i) => setState(() => _tab = i), onAlertArrival: () => _load(quiet: true)),
     );
   }
 }

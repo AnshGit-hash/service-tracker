@@ -60,7 +60,7 @@ class _MasterAdminShellState extends State<MasterAdminShell> {
         return PollingHost(
           every: const Duration(minutes: 3),
           onTick: d.fetchAll,
-          child: NavShell(tabs: tabs, index: _index, onTap: (i) => setState(() => _index = i)),
+          child: NavShell(tabs: tabs, index: _index, onTap: (i) => setState(() => _index = i), onAlertArrival: d.fetchAll),
         );
       }),
     );

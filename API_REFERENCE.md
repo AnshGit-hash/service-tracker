@@ -112,6 +112,32 @@ Many mutations trigger outbound WhatsApp messages via `lib/whatsapp-utils.ts` `s
 
 ---
 
+## Notifications (per-user inbox)
+
+Every notification belongs to exactly one user (`recipientUserId`). These endpoints work for **every role** and only ever return what is addressed to the caller — the user id comes from the token, there is no way to ask for someone else's. (Firm admins additionally see the firm-wide notifications created before per-user delivery.)
+
+- `GET /api/notifications` — Query: `limit` (default 30, max 100), `before` (ISO date, to page back), `unread=1`. Response: `{ notifications: [{ id, title, message, kind: 'rma'|'onsite'|'challan'|'inquiry'|'system', ref, refLabel, isRead, createdAt }], unread: number (total unread, not just this page), hasMore }`. `ref` is the id of the record it is about (RMA id / on-site request id / challan id).
+- `GET /api/notifications/unread-count` — `{ unread }`.
+- `PATCH /api/notifications/{id}/read` — marks one read. 404 if it isn't the caller's (indistinguishable from not existing).
+- `POST /api/notifications/read-all` — marks all of the caller's read. `{ success, updated }`.
+
+Who gets what (the actor is never notified of their own action):
+
+| Event | Recipients |
+|---|---|
+| RMA logged | the customer whose phone is on it (matched by normalized phone) |
+| RMA item status change | the customer (unless the action was flagged `notifyCustomer: false`, e.g. challan dispatch); for ready-for-pickup / rejected / closed also the employee who logged it and the firm admin(s) |
+| Service centre accepts / updates an item | the employee who logged the RMA and the firm admin(s) |
+| Transport challan dispatched | the service-centre user whose phone matches the challan's service-centre contact |
+| On-site ticket created | firm admin(s) |
+| On-site ticket assigned | the engineer (the job) and the employee who created the ticket |
+| On-site status change | the ticket's creator; firm admin(s) too when put on hold/cancelled; the assigned engineer when the office (not the engineer) changed it |
+| On-site closed / escalated | the ticket's creator and firm admin(s) |
+| New inquiry / registration request | master admin(s) |
+| Master-admin notice to a firm | that firm's admin(s) |
+
+Delivery is best effort and never fails the action that caused it. Recipient rules live in `lib/services/notification-events.ts`; storage and inbox queries in `lib/services/notification.service.ts`. `scripts/check-notifications.ts` checks the recipient rules against a local throwaway MongoDB.
+
 ## 2. Endpoint-by-endpoint reference
 
 ### `auth`
@@ -334,8 +360,8 @@ Most routes here allow both `firmAdmin` and `employee` unless stated otherwise; 
 - `PATCH /api/firm-admin/engineers/{id}/status` — Role `['firmAdmin']`. Body: `{ status: 'active'|'inactive' (required) }`. Response: `{ success: true, message: "Engineer marked as <status>." }`.
 
 #### Notifications
-- `GET /api/firm-admin/notifications` — Role `['firmAdmin']`. Last 20 notifications for firm, newest first. `Notification[]`: `{ _id, firmId, message, type: 'payment_reminder'|'system_alert', isRead, createdAt, createdByUserId? }`.
-- `PATCH /api/firm-admin/notifications` — Role `['firmAdmin']`. Body: `{ notificationId: string (required) }`. Marks it read. Response: `{ success: true }`.
+- `GET /api/firm-admin/notifications` — Role `['firmAdmin']`. **Legacy feed**, kept for older app versions; same data as `GET /api/notifications` (the caller's own notifications plus the firm-wide ones from before per-user delivery), last 20, in the old shape: `{ _id, firmId, message, type, isRead, createdAt }[]`. Prefer `/api/notifications`.
+- `PATCH /api/firm-admin/notifications` — Role `['firmAdmin']`. Legacy. Body: `{ notificationId: string (required) }`. Marks one of the caller's own notifications read (no-op for anyone else's). Response: `{ success: true }`.
 
 #### Pre-service requests (viewing a customer's draft)
 - `GET /api/firm-admin/pre-service-requests/{code}` — Role `['firmAdmin','employee']`. `code` = preRmaCode. Returns the pre-service-request doc plus `customerDetails: { _id, name, email, phone }`. 404 if invalid/expired code.
@@ -423,7 +449,7 @@ All routes below require role `['masterAdmin']` via `withAuth` **except** `appro
 - `PATCH /api/master-admin/inquiries` — **No `withAuth` wrapper** (same quirk). Body: `{ id (required), status (required) }`. Response: `{ message: "Inquiry updated successfully" }`. 404 if not found.
 
 #### Notifications
-- `POST /api/master-admin/notifications` — Role `['masterAdmin']`. Body: `{ firmId (required), message (required), type?: 'payment_reminder'|'system_alert' (default payment_reminder) }`. Response 201: `{ success: true, message: "Notification sent successfully" }`.
+- `POST /api/master-admin/notifications` — Role `['masterAdmin']`. Body: `{ firmId (required), message (required), type?: 'payment_reminder'|'system_alert' (default payment_reminder) }`. Creates one notification for **each active admin of that firm** (nobody else sees it). Response 201: `{ success: true, message: "Notification sent successfully" }`. 404 if the firm has no active admin.
 
 #### Service centers
 - `GET /api/master-admin/service-centers` — list all `type:'service-center'` firms with admin info. Response similar shape to firms list (`status` reflects the admin user's status).

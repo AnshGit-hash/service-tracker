@@ -1,55 +1,49 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
-import { connectToDatabase } from "@/lib/mongodb";
-import { ObjectId } from "mongodb";
-import { Notification } from "@/lib/models/notification.model";
 import { DecodedToken } from "@/lib/models/user.model";
+import { listNotifications, markNotificationRead } from "@/lib/services/notification.service";
 
-// GET: Fetch notifications for the logged-in firm
-const getHandler = async (request: NextRequest, token: DecodedToken) => {
+/**
+ * Older firm-admin feed, kept so app versions that still call it keep working.
+ * It now returns the same thing as GET /api/notifications (the caller's own
+ * notifications plus the firm-wide ones from before per-user delivery), in the
+ * old shape. New code should use /api/notifications.
+ */
+const getHandler = async (_request: NextRequest, token: DecodedToken) => {
     try {
         if (!token.firmId) {
             return NextResponse.json({ error: "No firm ID associated with user" }, { status: 400 });
         }
-
-        const { db } = await connectToDatabase();
-        
-        // Fetch last 20 notifications, newest first
-        const notifications = await db.collection<Notification>('notifications')
-            .find({ firmId: new ObjectId(token.firmId) })
-            .sort({ createdAt: -1 })
-            .limit(20)
-            .toArray();
-
-        return NextResponse.json(notifications, { status: 200 });
-
-    } catch (error: any) {
+        const { notifications } = await listNotifications(token, { limit: 20 });
+        return NextResponse.json(
+            notifications.map((n) => ({
+                _id: n._id,
+                firmId: n.firmId,
+                message: n.title ? [n.title, n.message].filter(Boolean).join(" — ") : n.message,
+                type: n.type ?? "system_alert",
+                isRead: n.isRead,
+                createdAt: n.createdAt,
+            })),
+            { status: 200 }
+        );
+    } catch (error) {
         console.error("Error fetching notifications:", error);
         return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
     }
 };
 
-// PATCH: Mark a notification as read
 const patchHandler = async (request: NextRequest, token: DecodedToken) => {
     try {
         const { notificationId } = await request.json();
-
         if (!notificationId) {
             return NextResponse.json({ error: "Notification ID required" }, { status: 400 });
         }
-
-        const { db } = await connectToDatabase();
-
-        await db.collection('notifications').updateOne(
-            { _id: new ObjectId(notificationId), firmId: new ObjectId(token.firmId!) },
-            { $set: { isRead: true } }
-        );
-
+        await markNotificationRead(token, String(notificationId));
         return NextResponse.json({ success: true }, { status: 200 });
-    } catch (error: any) {
+    } catch (error) {
         return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
     }
-}
+};
 
-export const GET = withAuth(getHandler, ['firmAdmin']);
-export const PATCH = withAuth(patchHandler, ['firmAdmin']);
+export const GET = withAuth(getHandler, ["firmAdmin"]);
+export const PATCH = withAuth(patchHandler, ["firmAdmin"]);

@@ -63,12 +63,12 @@ class _FirmShellState extends State<FirmShell> {
         if (d.loading && d.serviceRequests.isEmpty) {
           return const Scaffold(body: Center(child: CircularProgressIndicator()));
         }
-        // Refresh in the background so new work shows up (and raises alerts)
-        // without pulling to refresh.
+        // Refresh in the background so new work shows up without pulling to
+        // refresh, and straight away when a notification arrives.
         return PollingHost(
           every: const Duration(minutes: 3),
-          onTick: () => d.reload(['requests', 'onSite', 'notifications']),
-          child: NavShell(tabs: tabs, index: _index, onTap: (i) => setState(() => _index = i), banner: d.errors.isEmpty ? null : _LoadErrorBanner(data: d)),
+          onTick: () => d.reload(['requests', 'onSite']),
+          child: NavShell(tabs: tabs, index: _index, onTap: (i) => setState(() => _index = i), onAlertArrival: () => d.reload(['requests', 'onSite']), banner: d.errors.isEmpty ? null : _LoadErrorBanner(data: d)),
         );
       }),
     );

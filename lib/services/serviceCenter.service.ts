@@ -1,6 +1,7 @@
 import { connectToDatabase } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
 import { ServiceRequest, StatusUpdate, ServiceStatus } from "@/lib/models/serviceRequest.model";
+import { notifyServiceCentreActivity } from "@/lib/services/notification-events";
 
 /**
  * Finds a service request item by its serial number.
@@ -79,6 +80,9 @@ export async function acceptProductForService(serviceId: string, serialNumber: s
         throw new Error("Service request or item not found.");
     }
 
+    const request = await serviceRequestCollection.findOne({ _id: new ObjectId(serviceId) }, { projection: { rmaCode: 1, firmId: 1, createdByUserId: 1, contactId: 1 } });
+    if (request) await notifyServiceCentreActivity(request as any, serviceCenterUserId, "Service centre accepted an item", serialNumber);
+
     return result.modifiedCount > 0;
 }
 
@@ -124,6 +128,12 @@ export async function updateServiceCenterItemStatus(
 
     if (result.matchedCount === 0) {
         throw new Error("Service request not found.");
+    }
+
+    const request = await serviceRequestCollection.findOne({ _id: new ObjectId(serviceId) }, { projection: { rmaCode: 1, firmId: 1, createdByUserId: 1, contactId: 1 } });
+    if (request) {
+        const label = newStatus.replace(/_/g, " ");
+        await notifyServiceCentreActivity(request as any, userId, `Service centre update: ${label}`, serialNumber);
     }
 
     return true;
