@@ -230,7 +230,7 @@ class _EditStatusUpdateFormState extends State<_EditStatusUpdateForm> {
           if (_allSerials.isEmpty) Text('No items found on this request.', style: TextStyle(fontSize: 12, color: AppColors.textMuted(0.6))),
           ..._allSerials.map((sn) => Padding(
                 padding: const EdgeInsets.only(bottom: 10),
-                child: ScField(label: 'New serial for $sn', controller: replacements[sn]!),
+                child: ScField(label: 'New serial for $sn', controller: replacements[sn]!, scan: true),
               )),
           const SizedBox(height: 4),
           _chargeFields(),
@@ -312,7 +312,7 @@ class _EditStatusUpdateFormState extends State<_EditStatusUpdateForm> {
         if (status == 'closed') ...[
           Align(
             alignment: Alignment.centerRight,
-            child: Text('Parts total: ₹${_partsTotal().toStringAsFixed(2)}', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+            child: Text('Parts total: ${formatRupees(_partsTotal().toStringAsFixed(2))}', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
           ),
           const SizedBox(height: 10),
         ],

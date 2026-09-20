@@ -7,6 +7,7 @@ import '../../../theme/ph_icons.dart';
 import '../../../widgets/common.dart';
 import '../../../widgets/dynamic_form_sheet.dart';
 import '../../../widgets/sheet_scaffold.dart';
+import '../../shared/error_retry.dart';
 import '../firm_data.dart';
 
 class ChallansTab extends StatefulWidget {
@@ -19,8 +20,10 @@ class _ChallansTabState extends State<ChallansTab> with AutomaticKeepAliveClient
   @override
   bool get wantKeepAlive => true;
   bool _loading = true;
+  String? _error;
   List<Map<String, dynamic>> _challans = [];
   final _query = TextEditingController();
+  String _status = 'all';
 
   @override
   void initState() {
@@ -28,17 +31,23 @@ class _ChallansTabState extends State<ChallansTab> with AutomaticKeepAliveClient
     _load();
   }
 
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
   Future<void> _load() async {
     setState(() => _loading = true);
     final d = context.read<FirmData>();
     try {
       final res = await d.session.api.request('GET', '/api/firm-admin/transport-challans');
-      setState(() => _challans = normalizeItems(res.data));
+      _challans = normalizeItems(res.data);
+      _error = null;
     } catch (e) {
-      d.session.showToast(e.toString(), error: true);
-    } finally {
-      if (mounted) setState(() => _loading = false);
+      _error = e.toString();
     }
+    if (mounted) setState(() => _loading = false);
   }
 
   @override
@@ -46,49 +55,56 @@ class _ChallansTabState extends State<ChallansTab> with AutomaticKeepAliveClient
     super.build(context);
     final d = context.watch<FirmData>();
     final q = _query.text.trim().toLowerCase();
-    final list = q.isEmpty ? _challans : _challans.where((c) => prettyJson(c).toLowerCase().contains(q)).toList();
+    final list = _challans.where((c) => _status == 'all' || '${c['status']}' == _status).where((c) => q.isEmpty || prettyJson(c).toLowerCase().contains(q)).toList();
+    // Filter chips for the statuses that actually occur, in a stable order.
+    const order = ['open', 'sent', 'partially_received', 'fully_received'];
+    final present = _challans.map((c) => '${c['status']}').toSet();
+    final options = ['all', ...order.where(present.contains), ...present.where((s) => !order.contains(s) && s != 'null')];
 
     return Scaffold(
-      appBar: const AppHeader(title: 'Transport challans'),
-      floatingActionButton: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          FloatingActionButton(
-            heroTag: 'receive',
-            mini: true,
-            backgroundColor: AppColors.surface,
-            foregroundColor: AppColors.accent,
-            onPressed: () => _receiveItems(d),
-            child: const Icon(PhosphorIconsRegular.trayArrowDown),
-          ),
-          const SizedBox(height: 10),
-          FloatingActionButton(
-            heroTag: 'create',
-            backgroundColor: AppColors.accent,
-            foregroundColor: Colors.white,
-            onPressed: () => _createChallan(d),
-            child: const Icon(PhosphorIconsRegular.plus),
-          ),
-        ],
+      appBar: AppHeader(
+        title: 'Transport challans',
+        subtitle: _loading && _challans.isEmpty ? null : '${_challans.length} ${_challans.length == 1 ? 'challan' : 'challans'} · outward and inward',
+        actions: [ScIconButton(icon: PhosphorIconsRegular.trayArrowDown, onTap: () => _receiveItems(d))],
+      ),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () => _createChallan(d),
+        child: const Icon(PhosphorIconsRegular.plus),
       ),
       body: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+        padding: const EdgeInsets.fromLTRB(14, 2, 14, 0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             ScSearchBar(controller: _query, hint: 'Challan no. or centre', onChanged: (_) => setState(() {})),
+            if (options.length > 2) ...[
+              const SizedBox(height: 10),
+              FilterChips(options: options, value: options.contains(_status) ? _status : 'all', onChanged: (v) => setState(() => _status = v)),
+            ],
             const SizedBox(height: 12),
             Expanded(
-              child: _loading
+              child: _loading && _challans.isEmpty
                   ? const Center(child: CircularProgressIndicator())
-                  : list.isEmpty
-                      ? const EmptyState(icon: PhosphorIconsRegular.truck, text: 'No transport challans yet.')
-                      : ListView.separated(
-                          padding: const EdgeInsets.only(bottom: 100),
-                          itemCount: list.length,
-                          separatorBuilder: (_, _) => const SizedBox(height: 9),
-                          itemBuilder: (context, i) => _row(d, list[i]),
-                        ),
+                  : RefreshIndicator(
+                      onRefresh: _load,
+                      child: list.isEmpty
+                          ? ListView(
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              children: [
+                                if (_error != null && _challans.isEmpty)
+                                  ErrorRetry(message: _error!, onRetry: _load)
+                                else
+                                  EmptyState(icon: PhosphorIconsRegular.truck, text: _challans.isEmpty ? 'No transport challans yet.' : 'No challans match.'),
+                              ],
+                            )
+                          : ListView.separated(
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              padding: const EdgeInsets.only(bottom: 100),
+                              itemCount: list.length,
+                              separatorBuilder: (_, _) => const SizedBox(height: 9),
+                              itemBuilder: (context, i) => _row(d, list[i]),
+                            ),
+                    ),
             ),
           ],
         ),
@@ -101,6 +117,7 @@ class _ChallansTabState extends State<ChallansTab> with AutomaticKeepAliveClient
     final items = (c['items'] as List? ?? []);
     return ScListRow(
       title: '${c['challanNumber'] ?? recordId(c)}',
+      monoTitle: true,
       sub: '${c['serviceCenterName'] ?? ''}',
       tag: ScTag.status(status),
       icon: PhosphorIconsRegular.truck,

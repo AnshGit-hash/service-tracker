@@ -30,14 +30,14 @@ Future<void> showCollectionsReportSheet(BuildContext context) async {
             children: [
               Row(children: [
                 Expanded(
-                  child: KpiTile(label: 'Total collected', value: '₹${data!['totalCollected'] ?? 0}', sub: '${data['paymentCount'] ?? 0} payments'),
+                  child: KpiTile(label: 'Total collected', value: formatRupees(data!['totalCollected'] ?? 0), sub: '${data['paymentCount'] ?? 0} payments'),
                 ),
               ]),
               const SizedBox(height: 16),
               const SectionLabel('By customer'),
               ...((data['byCustomer'] as List? ?? []).cast<Map>().map((c) => Padding(
                     padding: const EdgeInsets.only(bottom: 8),
-                    child: FactRow(k: '${c['customerName'] ?? ''}', v: '₹${c['total'] ?? 0}'),
+                    child: FactRow(k: '${c['customerName'] ?? ''}', v: formatRupees(c['total'] ?? 0)),
                   ))),
               if ((data['byCustomer'] as List? ?? []).isEmpty) const EmptyState(icon: PhosphorIconsRegular.wallet, text: 'No payments in range.', padding: EdgeInsets.symmetric(vertical: 12)),
             ],

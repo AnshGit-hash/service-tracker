@@ -136,7 +136,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Icon(PhosphorIconsFill.shieldCheck, size: 40, color: AppColors.accent),
+        const BrandMark(size: 44, radius: 10),
         const SizedBox(height: 14),
         Text(isCustomer ? 'Account created' : 'Request submitted', style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w500)),
         const SizedBox(height: 6),

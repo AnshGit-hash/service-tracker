@@ -4,6 +4,8 @@ import 'package:provider/provider.dart';
 import '../../core/session.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/ph_icons.dart';
+import '../../widgets/bottom_nav.dart';
+import '../../widgets/polling_host.dart';
 import 'firm_data.dart';
 import 'more_screen.dart';
 import 'tabs/challans_tab.dart';
@@ -12,14 +14,6 @@ import 'tabs/employees_tab.dart';
 import 'tabs/requests_tab.dart';
 import 'tabs/stock_tab.dart';
 import 'tabs/transactions_tab.dart';
-
-class _TabSpec {
-  const _TabSpec({required this.icon, required this.iconFilled, required this.label, required this.screen});
-  final IconData icon;
-  final IconData iconFilled;
-  final String label;
-  final Widget screen;
-}
 
 /// FirmAdmin/Employee dashboard shell — bottom-nav + `IndexedStack`,
 /// mirroring the original design's `AppShell`/`_BottomNav` (5 tabs, with
@@ -44,20 +38,20 @@ class _FirmShellState extends State<FirmShell> {
     super.dispose();
   }
 
-  List<_TabSpec> get _tabs => widget.employeeMode
+  List<NavSpec> get _tabs => widget.employeeMode
       ? [
-          _TabSpec(icon: PhosphorIconsRegular.squaresFour, iconFilled: PhosphorIconsFill.squaresFour, label: 'Today', screen: const DashboardTab(employeeMode: true)),
-          _TabSpec(icon: PhosphorIconsRegular.clipboardText, iconFilled: PhosphorIconsFill.clipboardText, label: 'RMAs', screen: const RequestsTab()),
-          _TabSpec(icon: PhosphorIconsRegular.package, iconFilled: PhosphorIconsFill.package, label: 'Stock', screen: const StockTab()),
-          _TabSpec(icon: PhosphorIconsRegular.truck, iconFilled: PhosphorIconsFill.truck, label: 'Challans', screen: const ChallansTab()),
-          _TabSpec(icon: PhosphorIconsRegular.dotsThreeCircle, iconFilled: PhosphorIconsFill.dotsThreeCircle, label: 'More', screen: const MoreScreen(employeeMode: true)),
+          NavSpec(icon: PhosphorIconsRegular.squaresFour, iconFilled: PhosphorIconsFill.squaresFour, label: 'Today', screen: DashboardTab(employeeMode: true, onSeeRequests: () => setState(() => _index = 1))),
+          NavSpec(icon: PhosphorIconsRegular.clipboardText, iconFilled: PhosphorIconsFill.clipboardText, label: 'RMAs', screen: const RequestsTab()),
+          NavSpec(icon: PhosphorIconsRegular.package, iconFilled: PhosphorIconsFill.package, label: 'Stock', screen: const StockTab()),
+          NavSpec(icon: PhosphorIconsRegular.truck, iconFilled: PhosphorIconsFill.truck, label: 'Challans', screen: const ChallansTab()),
+          NavSpec(icon: PhosphorIconsRegular.dotsThreeCircle, iconFilled: PhosphorIconsFill.dotsThreeCircle, label: 'More', screen: const MoreScreen(employeeMode: true)),
         ]
       : [
-          _TabSpec(icon: PhosphorIconsRegular.chartBar, iconFilled: PhosphorIconsFill.chartBar, label: 'Dash', screen: const DashboardTab(employeeMode: false)),
-          _TabSpec(icon: PhosphorIconsRegular.clipboardText, iconFilled: PhosphorIconsFill.clipboardText, label: 'RMAs', screen: const RequestsTab()),
-          _TabSpec(icon: PhosphorIconsRegular.usersThree, iconFilled: PhosphorIconsFill.usersThree, label: 'Team', screen: const EmployeesTab()),
-          _TabSpec(icon: PhosphorIconsRegular.receipt, iconFilled: PhosphorIconsFill.receipt, label: 'Billing', screen: const TransactionsTab()),
-          _TabSpec(icon: PhosphorIconsRegular.dotsThreeCircle, iconFilled: PhosphorIconsFill.dotsThreeCircle, label: 'More', screen: const MoreScreen(employeeMode: false)),
+          NavSpec(icon: PhosphorIconsRegular.chartBar, iconFilled: PhosphorIconsFill.chartBar, label: 'Dash', screen: const DashboardTab(employeeMode: false)),
+          NavSpec(icon: PhosphorIconsRegular.clipboardText, iconFilled: PhosphorIconsFill.clipboardText, label: 'RMAs', screen: const RequestsTab()),
+          NavSpec(icon: PhosphorIconsRegular.usersThree, iconFilled: PhosphorIconsFill.usersThree, label: 'Team', screen: const EmployeesTab()),
+          NavSpec(icon: PhosphorIconsRegular.receipt, iconFilled: PhosphorIconsFill.receipt, label: 'Billing', screen: const TransactionsTab()),
+          NavSpec(icon: PhosphorIconsRegular.dotsThreeCircle, iconFilled: PhosphorIconsFill.dotsThreeCircle, label: 'More', screen: const MoreScreen(employeeMode: false)),
         ];
 
   @override
@@ -69,57 +63,54 @@ class _FirmShellState extends State<FirmShell> {
         if (d.loading && d.serviceRequests.isEmpty) {
           return const Scaffold(body: Center(child: CircularProgressIndicator()));
         }
-        return Scaffold(
-          body: SafeArea(
-            top: false,
-            child: Column(
-              children: [
-                Expanded(child: IndexedStack(index: _index, children: tabs.map((t) => t.screen).toList())),
-                _BottomNav(tabs: tabs, index: _index, onTap: (i) => setState(() => _index = i)),
-              ],
-            ),
-          ),
+        // Refresh in the background so new work shows up (and raises alerts)
+        // without pulling to refresh.
+        return PollingHost(
+          every: const Duration(minutes: 3),
+          onTick: () => d.reload(['requests', 'onSite', 'notifications']),
+          child: NavShell(tabs: tabs, index: _index, onTap: (i) => setState(() => _index = i), banner: d.errors.isEmpty ? null : _LoadErrorBanner(data: d)),
         );
       }),
     );
   }
 }
 
-class _BottomNav extends StatelessWidget {
-  const _BottomNav({required this.tabs, required this.index, required this.onTap});
-  final List<_TabSpec> tabs;
-  final int index;
-  final ValueChanged<int> onTap;
+
+/// Shown when one or more lists failed to load, so an empty screen is never
+/// mistaken for "no data". Retries only the sections that failed.
+class _LoadErrorBanner extends StatelessWidget {
+  const _LoadErrorBanner({required this.data});
+  final FirmData data;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: const BoxDecoration(color: AppColors.bg, border: Border(top: BorderSide(color: AppColors.divider, width: 1))),
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        children: List.generate(tabs.length, (i) {
-          final t = tabs[i];
-          final active = i == index;
-          return Expanded(
-            child: Material(
-              color: Colors.transparent,
-              child: InkWell(
-                onTap: () => onTap(i),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(active ? t.iconFilled : t.icon, size: 22, color: active ? AppColors.accent : AppColors.textMuted(0.5)),
-                      const SizedBox(height: 4),
-                      Text(t.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w500, color: active ? AppColors.accent : AppColors.textMuted(0.5))),
-                    ],
-                  ),
-                ),
+    final first = data.errors.values.first;
+    return SafeArea(
+      bottom: false,
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(14, 6, 14, 4),
+        padding: const EdgeInsets.fromLTRB(12, 9, 6, 9),
+        decoration: BoxDecoration(color: AppColors.dangerGround, borderRadius: BorderRadius.circular(AppRadius.md), border: Border.all(color: AppColors.dangerLine)),
+        child: Row(
+          children: [
+            const Icon(PhosphorIconsRegular.warningCircle, size: 18, color: AppColors.dangerText),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(data.errorSummary ?? '', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: AppColors.dangerFg)),
+                  Text(first, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10.5, color: AppColors.dangerFg.withValues(alpha: 0.7))),
+                ],
               ),
             ),
-          );
-        }),
+            TextButton(
+              onPressed: data.retryFailed,
+              style: TextButton.styleFrom(foregroundColor: AppColors.dangerFg, minimumSize: const Size(0, 32), padding: const EdgeInsets.symmetric(horizontal: 10)),
+              child: const Text('Retry', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/alert_rules.dart';
 import '../../core/helpers.dart';
 import '../../core/session.dart';
 
@@ -37,8 +38,9 @@ class MasterAdminData extends ChangeNotifier {
       serviceCenters = normalizeItems(results[2].data);
       admins = normalizeItems(results[3].data);
       customers = normalizeItems(results[4].data);
+      observeInquiries(session.alerts, inquiries);
     } catch (e) {
-      error = e.toString();
+      error = friendlyError(e);
     } finally {
       loading = false;
       notifyListeners();

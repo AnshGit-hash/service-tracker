@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/helpers.dart';
+import '../../core/whatsapp.dart';
+import '../shared/whatsapp_sheet.dart';
 import '../../sheets/edit_status_update_sheet.dart';
 import '../../sheets/status_update_sheet.dart';
 import '../../theme/app_theme.dart';
@@ -81,7 +83,16 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
         subtitle: '${requester['name'] ?? ''} · ${formatDate(r['createdAt'])}',
         actions: [
           ScIconButton(icon: PhosphorIconsRegular.filePdf, onTap: () => _documents(r)),
-          ScIconButton(icon: PhosphorIconsRegular.shareNetwork, onTap: () => _resendNotification(d)),
+          ScIconButton(
+            icon: PhosphorIconsRegular.chatCircleDots,
+            onTap: () => showWhatsAppSheet(
+              context,
+              title: 'WhatsApp update',
+              message: rmaStatusMessage(r, firmName: d.session.user?.firmName),
+              phone: '${requester['phone'] ?? ''}',
+              sendViaServer: () => _resendNotification(d),
+            ),
+          ),
         ],
       ),
       body: RefreshIndicator(
@@ -90,9 +101,9 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
           padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
           children: [
             Row(children: [
-              ScTag.status(status),
+              ScTag.status(status, rma: true),
               const SizedBox(width: 10),
-              Text('${products.fold<int>(0, (a, p) => a + ((p['items'] as List?)?.length ?? 0))} items', style: TextStyle(fontSize: 12, color: AppColors.textMuted(0.5))),
+              Text('${products.fold<int>(0, (a, p) => a + ((p['items'] as List?)?.length ?? 0))} ${products.fold<int>(0, (a, p) => a + ((p['items'] as List?)?.length ?? 0)) == 1 ? 'item' : 'items'}', style: TextStyle(fontSize: 12, color: AppColors.textMuted(0.5))),
             ]),
             const SizedBox(height: 18),
             ServiceTimeline(status: status),
@@ -105,7 +116,7 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
             ...products.map((p) => _productBlock(p)),
             const SizedBox(height: 8),
             ScButton(
-              label: 'Update ${_selected.length} item${_selected.length == 1 ? '' : 's'}',
+              label: _selected.isEmpty ? 'Select items to update' : 'Update ${_selected.length} item${_selected.length == 1 ? '' : 's'}',
               icon: PhosphorIconsRegular.arrowsClockwise,
               expand: true,
               onTap: _selected.isEmpty ? null : () => _updateStatus(d),
@@ -144,7 +155,7 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
               FactRow(k: 'Address', v: '${requester['address'] ?? '—'}'),
               FactRow(k: 'Bill reference', v: '${r['billReferenceNo'] ?? '—'}'),
               FactRow(k: 'Logged by', v: '${r['createdBy'] ?? '—'}'),
-              FactRow(k: 'Service charge', v: '₹${r['overallServiceCharge'] ?? 0}'),
+              FactRow(k: 'Service charge', v: formatRupees(r['overallServiceCharge'] ?? 0)),
             ]),
             if (r['billImage'] != null) ...[
               const SizedBox(height: 12),
@@ -166,7 +177,7 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
               const SectionLabel('Payments'),
               ...payments.map((p) => Padding(
                     padding: const EdgeInsets.only(bottom: 8),
-                    child: FactRow(k: '₹${p['amount']} · ${labelize('${p['paymentMode'] ?? ''}')}', v: formatDate(p['collectedAt'])),
+                    child: FactRow(k: '${formatRupees(p['amount'])} · ${labelize('${p['paymentMode'] ?? ''}')}', v: formatDate(p['collectedAt'])),
                   )),
             ],
           ],
@@ -185,11 +196,11 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
           Row(children: [
             Text('Collect from customer', style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(0.6))),
             const Spacer(),
-            Text('₹${collectible['balanceDue'] ?? 0}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w500)),
+            Text(formatRupees(collectible['balanceDue'] ?? 0), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w500)),
           ]),
           const SizedBox(height: 8),
           Text(
-            'Service ₹${collectible['serviceCharge'] ?? 0} + Courier ₹${collectible['courierCharge'] ?? 0} = Due ₹${collectible['amountDue'] ?? 0} (Collected ₹${collectible['amountCollected'] ?? 0})',
+            'Service ${formatRupees(collectible['serviceCharge'] ?? 0)} + Courier ${formatRupees(collectible['courierCharge'] ?? 0)} = Due ${formatRupees(collectible['amountDue'] ?? 0)} (Collected ${formatRupees(collectible['amountCollected'] ?? 0)})',
             style: TextStyle(fontSize: 11, color: AppColors.textMuted(0.5)),
           ),
         ],
@@ -229,9 +240,9 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Row(children: [
-                                Text(sn, style: const TextStyle(fontSize: 12.5, fontFamily: 'monospace', fontWeight: FontWeight.w500)),
+                                Text(sn, style: const TextStyle(fontSize: 12.5, fontFamily: 'Menlo', fontFamilyFallback: ['monospace'], fontWeight: FontWeight.w500)),
                                 const SizedBox(width: 8),
-                                ScTag.status('${it['status'] ?? ''}', small: true),
+                                ScTag.status('${it['status'] ?? ''}', small: true, rma: true),
                               ]),
                               const SizedBox(height: 5),
                               Text('${it['problemDescription'] ?? ''}', style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(0.6))),

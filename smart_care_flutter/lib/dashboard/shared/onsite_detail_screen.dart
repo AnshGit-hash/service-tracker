@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/helpers.dart';
+import '../../core/offline_queue.dart';
 import '../../core/session.dart';
 import '../../sheets/otp_close_sheet.dart';
 import '../../theme/app_theme.dart';
@@ -15,6 +16,32 @@ import '../../widgets/dynamic_form_sheet.dart';
 /// single-record GET for on-site requests, so the caller passes the record
 /// it already has; after a successful mutation this screen pops with
 /// `true` so the caller knows to refetch its list.
+const _flowLabels = ['Assigned', 'En route', 'In progress', 'Closed'];
+const _flowIcons = [
+  PhosphorIconsRegular.clipboardText,
+  PhosphorIconsRegular.navigationArrow,
+  PhosphorIconsRegular.wrench,
+  PhosphorIconsRegular.checkCircle,
+];
+
+/// Where a job sits on the assigned → en route → in progress → closed track.
+/// `on_hold` is a pause inside "in progress"; unassigned, escalated and
+/// cancelled jobs aren't on the track, so they get no stepper.
+int? _flowIndex(String status) {
+  switch (status) {
+    case 'assigned':
+      return 0;
+    case 'engineer_en_route':
+      return 1;
+    case 'work_in_progress':
+    case 'on_hold':
+      return 2;
+    case 'closed':
+      return 3;
+  }
+  return null;
+}
+
 class OnsiteDetailScreen extends StatelessWidget {
   const OnsiteDetailScreen({super.key, required this.job, this.engineers = const []});
   final Map<String, dynamic> job;
@@ -24,7 +51,9 @@ class OnsiteDetailScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final session = context.watch<AppSession>();
     final r = job;
-    final status = '${r['status'] ?? 'open'}';
+    // Steps taken offline count immediately: show where the job will be once they sync.
+    final queue = context.watch<OfflineQueue>();
+    final status = queue.effectiveStatus(recordId(r), '${r['status'] ?? 'open'}');
     final customer = (r['customerDetails'] as Map?) ?? {};
     final product = (r['productDetails'] as Map?) ?? {};
     final isEngineer = session.user?.role == 'engineer';
@@ -44,6 +73,14 @@ class OnsiteDetailScreen extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
         children: [
           Wrap(spacing: 8, children: [ScTag.status(status)]),
+          if (_flowIndex(status) != null) ...[
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.fromLTRB(14, 16, 14, 14),
+              decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(10), border: Border.all(color: AppColors.neutral800)),
+              child: FlowStepper(labels: _flowLabels, icons: _flowIcons, currentIndex: _flowIndex(status)!),
+            ),
+          ],
           const SizedBox(height: 16),
           Container(
             padding: const EdgeInsets.all(13),
@@ -72,25 +109,36 @@ class OnsiteDetailScreen extends StatelessWidget {
     if (isEngineer) {
       // Engineers are restricted to a fixed transition graph server-side —
       // see API_REFERENCE.md `POST /api/on-site/requests/{id}/status`.
-      Future<void> setStatus(String next) async {
-        final ok = await session.send('POST', '/api/on-site/requests/${recordId(r)}/status', body: {'status': next}, success: 'Status updated.');
-        if (ok && context.mounted) Navigator.of(context).pop(true);
+      Future<void> setStatus(String next, String step) async {
+        final res = await session.queue.perform(
+          label: 'Ticket ${r['ticketId'] ?? ''} · $step',
+          method: 'POST',
+          path: '/api/on-site/requests/${recordId(r)}/status',
+          body: {'status': next},
+          key: recordId(r),
+        );
+        if (res.outcome == QueueOutcome.rejected) {
+          session.showToast(friendlyError(res.message ?? 'Update failed.'), error: true);
+          return;
+        }
+        session.showToast(res.outcome == QueueOutcome.queued ? "Saved offline — it will sync when you're back online." : 'Status updated.');
+        if (context.mounted) Navigator.of(context).pop(true);
       }
 
       switch (status) {
         case 'assigned':
-          actions.add(ScButton(label: 'Start travel', icon: PhosphorIconsRegular.navigationArrow, expand: true, onTap: () => setStatus('engineer_en_route')));
+          actions.add(ScButton(label: 'Start travel', icon: PhosphorIconsRegular.navigationArrow, expand: true, onTap: () => setStatus('engineer_en_route', 'Start travel')));
           actions.add(const SizedBox(height: 9));
         case 'engineer_en_route':
-          actions.add(ScButton(label: 'Start work', icon: PhosphorIconsRegular.wrench, expand: true, onTap: () => setStatus('work_in_progress')));
+          actions.add(ScButton(label: 'Start work', icon: PhosphorIconsRegular.wrench, expand: true, onTap: () => setStatus('work_in_progress', 'Start work')));
           actions.add(const SizedBox(height: 9));
         case 'work_in_progress':
-          actions.add(ScButton(label: 'Hold', icon: PhosphorIconsRegular.clockCountdown, kind: ScButtonKind.secondary, expand: true, onTap: () => setStatus('on_hold')));
+          actions.add(ScButton(label: 'Hold', icon: PhosphorIconsRegular.clockCountdown, kind: ScButtonKind.secondary, expand: true, onTap: () => setStatus('on_hold', 'Hold')));
           actions.add(const SizedBox(height: 9));
           actions.add(ScButton(label: 'Close with customer OTP', icon: PhosphorIconsRegular.password, expand: true, onTap: () => _closeJob(context, session, r)));
           actions.add(const SizedBox(height: 9));
         case 'on_hold':
-          actions.add(ScButton(label: 'Resume work', icon: PhosphorIconsRegular.arrowsClockwise, expand: true, onTap: () => setStatus('work_in_progress')));
+          actions.add(ScButton(label: 'Resume work', icon: PhosphorIconsRegular.arrowsClockwise, expand: true, onTap: () => setStatus('work_in_progress', 'Resume work')));
           actions.add(const SizedBox(height: 9));
         default:
           actions.add(ScButton(label: 'Close with customer OTP', icon: PhosphorIconsRegular.password, expand: true, onTap: () => _closeJob(context, session, r)));

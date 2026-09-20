@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
+import 'alerts.dart';
 import 'api_client.dart';
+import 'helpers.dart';
+import 'offline_queue.dart';
 
 /// A queued toast/snackbar request — lets any part of the app (including
 /// deep inside a sheet with no direct BuildContext) surface feedback via
@@ -17,6 +20,12 @@ class ToastRequest {
 /// logic is unchanged from the original `_SmartCareAppState`.
 class AppSession extends ChangeNotifier {
   final ApiClient api = ApiClient();
+
+  /// Writes that couldn't reach the server (on-site status updates, ...).
+  late final OfflineQueue queue = OfflineQueue(this);
+
+  /// The in-app alerts inbox (changes worked out on the device).
+  late final AlertsStore alerts = AlertsStore(this);
   UserSession? user;
   bool restoring = true;
 
@@ -33,6 +42,8 @@ class AppSession extends ChangeNotifier {
     if (stored.token != null && stored.token!.isNotEmpty && stored.user != null) {
       api.token = stored.token;
       user = UserSession.fromJson(stored.user!);
+      await queue.load(user!.id);
+      await alerts.load(user!.id);
     }
     restoring = false;
     notifyListeners();
@@ -42,6 +53,8 @@ class AppSession extends ChangeNotifier {
     api.token = token;
     await SessionStore.save(token: token, user: rawUser, baseUrl: api.baseUrl);
     user = UserSession.fromJson(rawUser);
+    await queue.load(user!.id);
+    await alerts.load(user!.id);
     notifyListeners();
   }
 
@@ -65,7 +78,7 @@ class AppSession extends ChangeNotifier {
       if (success != null) showToast(success);
       return true;
     } catch (e) {
-      showToast(e.toString(), error: true);
+      showToast(friendlyError(e), error: true);
       return false;
     }
   }
@@ -74,6 +87,8 @@ class AppSession extends ChangeNotifier {
     api.token = null;
     await SessionStore.clear();
     user = null;
+    queue.reset();
+    alerts.reset();
     notifyListeners();
   }
 }

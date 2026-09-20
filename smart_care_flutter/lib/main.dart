@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'auth/login_screen.dart';
+import 'core/alerts.dart';
+import 'core/offline_queue.dart';
 import 'core/session.dart';
 import 'dashboard/dashboard_shell.dart';
 import 'theme/app_theme.dart';
@@ -21,15 +23,24 @@ class SmartCareApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return ChangeNotifierProvider(
       create: (_) => AppSession()..restore(),
-      child: MaterialApp(
-        title: 'SmartCare',
-        debugShowCheckedModeBanner: false,
-        scaffoldMessengerKey: _messengerKey,
-        theme: AppTheme.dark,
-        darkTheme: AppTheme.dark,
-        themeMode: ThemeMode.dark,
-        home: const _Root(),
-      ),
+      child: Builder(builder: (context) {
+        final session = context.read<AppSession>();
+        return MultiProvider(
+          providers: [
+            ChangeNotifierProvider<OfflineQueue>.value(value: session.queue),
+            ChangeNotifierProvider<AlertsStore>.value(value: session.alerts),
+          ],
+          child: MaterialApp(
+            title: 'SmartCare',
+            debugShowCheckedModeBanner: false,
+            scaffoldMessengerKey: _messengerKey,
+            theme: AppTheme.dark,
+            darkTheme: AppTheme.dark,
+            themeMode: ThemeMode.dark,
+            home: const _Root(),
+          ),
+        );
+      }),
     );
   }
 }
@@ -40,10 +51,23 @@ class _Root extends StatefulWidget {
   State<_Root> createState() => _RootState();
 }
 
-class _RootState extends State<_Root> {
+class _RootState extends State<_Root> with WidgetsBindingObserver {
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Back from the background (often: back in signal) — flush the offline queue.
+    if (state == AppLifecycleState.resumed) context.read<AppSession>().queue.sync();
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final session = context.read<AppSession>();
       session.toast.addListener(() {

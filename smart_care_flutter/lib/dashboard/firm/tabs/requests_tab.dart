@@ -2,9 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/helpers.dart';
-import '../../../theme/app_theme.dart';
 import '../../../theme/ph_icons.dart';
 import '../../../widgets/common.dart';
+import '../../../widgets/scan_screen.dart';
+import '../../shared/error_retry.dart';
 import '../firm_data.dart';
 import '../request_detail_screen.dart';
 import '../request_wizard_screen.dart';
@@ -25,6 +26,20 @@ class _RequestsTabState extends State<RequestsTab> with AutomaticKeepAliveClient
   final _query = TextEditingController();
   String _status = 'all';
 
+  /// An RMA code opens that RMA; anything else (a serial) filters the list.
+  Future<void> _scan(FirmData d) async {
+    final code = await scanCode(context);
+    if (code == null || !mounted) return;
+    if (looksLikeRmaCode(code)) {
+      final match = d.serviceRequests.where((r) => '${r['rmaCode']}'.toUpperCase() == code.toUpperCase()).firstOrNull;
+      if (match != null) {
+        Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChangeNotifierProvider.value(value: d, child: RequestDetailScreen(id: recordId(match)))));
+        return;
+      }
+    }
+    setState(() => _query.text = code);
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -34,10 +49,8 @@ class _RequestsTabState extends State<RequestsTab> with AutomaticKeepAliveClient
     if (q.isNotEmpty) list = list.where((r) => prettyJson(r).toLowerCase().contains(q)).toList();
 
     return Scaffold(
-      appBar: const AppHeader(title: 'Service requests'),
+      appBar: AppHeader(title: 'Service requests', subtitle: '${d.serviceRequests.length} ${d.serviceRequests.length == 1 ? 'RMA' : 'RMAs'}'),
       floatingActionButton: FloatingActionButton(
-        backgroundColor: AppColors.accent,
-        foregroundColor: Colors.white,
         onPressed: () {
           final firmData = context.read<FirmData>();
           Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChangeNotifierProvider.value(value: firmData, child: const RequestWizardScreen())));
@@ -51,7 +64,7 @@ class _RequestsTabState extends State<RequestsTab> with AutomaticKeepAliveClient
           children: [
             Row(
               children: [
-                Expanded(child: ScSearchBar(controller: _query, hint: 'RMA code, customer, serial', onChanged: (_) => setState(() {}))),
+                Expanded(child: ScSearchBar(controller: _query, hint: 'RMA code, customer, serial', onScan: () => _scan(d), onChanged: (_) => setState(() {}))),
                 const SizedBox(width: 8),
                 ScIconButton(icon: PhosphorIconsRegular.chartBar, onTap: () => showCollectionsReportSheet(context)),
                 const SizedBox(width: 8),
@@ -59,11 +72,13 @@ class _RequestsTabState extends State<RequestsTab> with AutomaticKeepAliveClient
               ],
             ),
             const SizedBox(height: 10),
-            FilterChips(options: _kRequestFilters, value: _status, onChanged: (v) => setState(() => _status = v)),
+            FilterChips(options: _kRequestFilters, value: _status, labelBuilder: (o) => statusLabel(o, rma: true), onChanged: (v) => setState(() => _status = v)),
             const SizedBox(height: 12),
             Expanded(
               child: list.isEmpty
-                  ? ListView(children: const [EmptyState(icon: PhosphorIconsRegular.tray, text: 'No requests match this filter.')])
+                  ? d.errors.containsKey('requests') && d.serviceRequests.isEmpty
+                      ? Center(child: ErrorRetry(message: d.errors['requests']!, onRetry: () => d.reload(['requests'])))
+                      : ListView(children: const [EmptyState(icon: PhosphorIconsRegular.tray, text: 'No requests match this filter.')])
                   : ListView.separated(
                       padding: const EdgeInsets.only(bottom: 90),
                       itemCount: list.length,
@@ -86,11 +101,12 @@ class _RequestsTabState extends State<RequestsTab> with AutomaticKeepAliveClient
     final collectible = r['collectible'] as Map? ?? {};
     return ScListRow(
       title: '${r['rmaCode'] ?? ''}',
+      monoTitle: true,
       sub: '${requester['name'] ?? ''} · $firstProduct$more',
-      tag: ScTag.status(status),
+      tag: ScTag.status(status, rma: true),
       icon: PhosphorIconsRegular.clock,
       meta: formatDate(r['createdAt']),
-      flag: collectible['balanceDue'] != null && (collectible['balanceDue'] as num? ?? 0) > 0 ? '₹${collectible['balanceDue']} due' : null,
+      flag: collectible['balanceDue'] != null && (collectible['balanceDue'] as num? ?? 0) > 0 ? '${formatRupees(collectible['balanceDue'])} due' : null,
       onTap: () {
         final firmData = context.read<FirmData>();
         Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChangeNotifierProvider.value(value: firmData, child: RequestDetailScreen(id: recordId(r)))));

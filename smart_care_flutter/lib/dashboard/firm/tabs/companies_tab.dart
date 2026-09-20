@@ -29,10 +29,8 @@ class _CompaniesTabState extends State<CompaniesTab> with AutomaticKeepAliveClie
     final list = q.isEmpty ? d.companies : d.companies.where((c) => prettyJson(c).toLowerCase().contains(q)).toList();
 
     return Scaffold(
-      appBar: const AppHeader(title: 'Companies'),
+      appBar: AppHeader(title: 'Companies', subtitle: '${d.companies.length} brands'),
       floatingActionButton: FloatingActionButton(
-        backgroundColor: AppColors.accent,
-        foregroundColor: Colors.white,
         onPressed: () => _create(d),
         child: const Icon(PhosphorIconsRegular.plus),
       ),
@@ -45,7 +43,7 @@ class _CompaniesTabState extends State<CompaniesTab> with AutomaticKeepAliveClie
             const SizedBox(height: 12),
             Expanded(
               child: list.isEmpty
-                  ? const EmptyState(icon: PhosphorIconsRegular.buildings, text: 'No companies yet.')
+                  ? EmptyState(icon: PhosphorIconsRegular.buildings, text: d.companies.isEmpty ? 'No companies yet.' : 'No companies match.')
                   : ListView.separated(
                       padding: const EdgeInsets.only(bottom: 90),
                       itemCount: list.length,
@@ -77,7 +75,7 @@ class _CompaniesTabState extends State<CompaniesTab> with AutomaticKeepAliveClie
       FieldSpec('website', 'Website'),
       FieldSpec('address', 'Address'),
     ]);
-    if (body != null) await d.send('POST', '/api/firm-admin/companies', body: body, success: 'Company added.');
+    if (body != null) await d.send('POST', '/api/firm-admin/companies', body: body, success: 'Company added.', reloadKeys: ['companies']);
   }
 
   Future<void> _edit(FirmData d, Map<String, dynamic> c) async {
@@ -88,7 +86,7 @@ class _CompaniesTabState extends State<CompaniesTab> with AutomaticKeepAliveClie
       FieldSpec('website', 'Website'),
       FieldSpec('address', 'Address'),
     ]);
-    if (body != null) await d.send('PUT', '/api/firm-admin/companies/${recordId(c)}', body: body, success: 'Company updated.');
+    if (body != null) await d.send('PUT', '/api/firm-admin/companies/${recordId(c)}', body: body, success: 'Company updated.', reloadKeys: ['companies']);
   }
 
   /// Per-status "common values" suggestions — a small autocomplete-seed

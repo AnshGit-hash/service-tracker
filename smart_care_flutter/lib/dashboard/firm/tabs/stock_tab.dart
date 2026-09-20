@@ -5,7 +5,9 @@ import '../../../core/helpers.dart';
 import '../../../theme/app_theme.dart';
 import '../../../theme/ph_icons.dart';
 import '../../../widgets/common.dart';
+import '../../../widgets/scan_screen.dart';
 import '../../../widgets/dynamic_form_sheet.dart';
+import '../../shared/error_retry.dart';
 import '../firm_data.dart';
 
 class StockTab extends StatefulWidget {
@@ -14,15 +16,19 @@ class StockTab extends StatefulWidget {
   State<StockTab> createState() => _StockTabState();
 }
 
-class _StockTabState extends State<StockTab> with AutomaticKeepAliveClientMixin, SingleTickerProviderStateMixin {
+class _StockTabState extends State<StockTab> with AutomaticKeepAliveClientMixin {
   @override
   bool get wantKeepAlive => true;
-  late final _tabs = TabController(length: 3, vsync: this);
   bool _loading = true;
+  String? _stockError;
+  String? _replacementError;
   List<Map<String, dynamic>> _inStock = [];
   List<Map<String, dynamic>> _sentForService = [];
   List<Map<String, dynamic>> _replacement = [];
   final _query = TextEditingController();
+
+  /// 0 = in stock, 1 = sent out, 2 = replacement.
+  int _view = 0;
 
   @override
   void initState() {
@@ -30,25 +36,40 @@ class _StockTabState extends State<StockTab> with AutomaticKeepAliveClientMixin,
     _load();
   }
 
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  /// The two endpoints load and fail independently, so one failing doesn't hide
+  /// the other's list (and the failing one says so instead of looking empty).
   Future<void> _load() async {
     setState(() => _loading = true);
     final d = context.read<FirmData>();
-    try {
-      final results = await Future.wait([
-        d.session.api.request('GET', '/api/stock'),
-        d.session.api.request('GET', '/api/firm-admin/replacement-stock'),
-      ]);
-      final stock = results[0].data as Map;
-      setState(() {
-        _inStock = normalizeItems(stock['inStockItems']);
-        _sentForService = normalizeItems(stock['sentForServiceItems']);
-        _replacement = normalizeItems(results[1].data);
-      });
-    } catch (e) {
-      d.session.showToast(e.toString(), error: true);
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
+    await Future.wait([
+      () async {
+        try {
+          final res = await d.session.api.request('GET', '/api/stock');
+          final stock = res.data as Map;
+          _inStock = normalizeItems(stock['inStockItems']);
+          _sentForService = normalizeItems(stock['sentForServiceItems']);
+          _stockError = null;
+        } catch (e) {
+          _stockError = e.toString();
+        }
+      }(),
+      () async {
+        try {
+          final res = await d.session.api.request('GET', '/api/firm-admin/replacement-stock');
+          _replacement = normalizeItems(res.data);
+          _replacementError = null;
+        } catch (e) {
+          _replacementError = e.toString();
+        }
+      }(),
+    ]);
+    if (mounted) setState(() => _loading = false);
   }
 
   @override
@@ -58,31 +79,61 @@ class _StockTabState extends State<StockTab> with AutomaticKeepAliveClientMixin,
     final q = _query.text.trim().toLowerCase();
     List<Map<String, dynamic>> filter(List<Map<String, dynamic>> l) => q.isEmpty ? l : l.where((e) => prettyJson(e).toLowerCase().contains(q)).toList();
 
+    final labels = ['In stock (${_inStock.length})', 'Sent out (${_sentForService.length})', 'Replacement (${_replacement.length})'];
+    final lists = [_inStock, _sentForService, _replacement];
+    final errors = [_stockError, _stockError, _replacementError];
+    final shown = filter(lists[_view]);
+    final error = errors[_view];
+
     return Scaffold(
-      appBar: const AppHeader(title: 'Stock'),
+      appBar: AppHeader(title: 'Stock', subtitle: _loading && lists.every((l) => l.isEmpty) ? null : '${_inStock.length + _sentForService.length} units tracked', showBack: false),
+      floatingActionButton: _view == 2 ? FloatingActionButton(onPressed: () => _addReplacement(d), child: const Icon(PhosphorIconsRegular.plus)) : null,
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
-            child: ScSearchBar(controller: _query, hint: 'Search serial or model', onChanged: (_) => setState(() {})),
-          ),
-          TabBar(
-            controller: _tabs,
-            labelColor: AppColors.accent,
-            unselectedLabelColor: AppColors.textMuted(0.5),
-            indicatorColor: AppColors.accent,
-            tabs: [Tab(text: 'In stock (${_inStock.length})'), Tab(text: 'Sent out (${_sentForService.length})'), Tab(text: 'Replacement (${_replacement.length})')],
+            padding: const EdgeInsets.fromLTRB(14, 2, 14, 0),
+            child: Column(
+              children: [
+                ScSearchBar(
+                  controller: _query,
+                  hint: 'Serial number or model',
+                  onScan: () async {
+                    final v = await scanCode(context, title: 'Scan a serial number');
+                    if (v != null && mounted) setState(() => _query.text = v);
+                  },
+                  onChanged: (_) => setState(() {}),
+                ),
+                const SizedBox(height: 10),
+                FilterChips(options: labels, value: labels[_view], onChanged: (v) => setState(() => _view = labels.indexOf(v))),
+                const SizedBox(height: 12),
+              ],
+            ),
           ),
           Expanded(
-            child: _loading
+            child: _loading && lists[_view].isEmpty
                 ? const Center(child: CircularProgressIndicator())
-                : TabBarView(
-                    controller: _tabs,
-                    children: [
-                      _stockList(filter(_inStock)),
-                      _stockList(filter(_sentForService)),
-                      _replacementList(d, filter(_replacement)),
-                    ],
+                : RefreshIndicator(
+                    onRefresh: _load,
+                    child: shown.isEmpty
+                        ? ListView(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            children: [
+                              if (error != null && lists[_view].isEmpty)
+                                ErrorRetry(message: error, onRetry: _load)
+                              else
+                                EmptyState(
+                                  icon: _view == 2 ? PhosphorIconsRegular.swap : PhosphorIconsRegular.package,
+                                  text: q.isNotEmpty ? 'No units match' : (_view == 2 ? 'No replacement stock yet.' : 'Nothing here.'),
+                                ),
+                            ],
+                          )
+                        : ListView.separated(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            padding: const EdgeInsets.fromLTRB(14, 0, 14, 90),
+                            itemCount: shown.length,
+                            separatorBuilder: (_, _) => const SizedBox(height: 9),
+                            itemBuilder: (context, i) => _view == 2 ? _replacementRow(d, shown[i]) : _stockRow(shown[i]),
+                          ),
                   ),
           ),
         ],
@@ -90,58 +141,33 @@ class _StockTabState extends State<StockTab> with AutomaticKeepAliveClientMixin,
     );
   }
 
-  Widget _stockList(List<Map<String, dynamic>> items) {
-    if (items.isEmpty) return const EmptyState(icon: PhosphorIconsRegular.package, text: 'Nothing here.');
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 90),
-      itemCount: items.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 9),
-      itemBuilder: (context, i) {
-        final item = items[i];
-        return ScListRow(
-          title: '${item['serialNumber'] ?? ''}',
-          sub: '${item['productName'] ?? ''} · ${item['model'] ?? ''}',
-          tag: ScTag.status('${item['status'] ?? ''}'),
-          icon: PhosphorIconsRegular.clipboardText,
-          meta: '${item['requesterName'] ?? ''} · ${item['rmaCode'] ?? ''}',
-        );
-      },
+  Widget _stockRow(Map<String, dynamic> item) {
+    return ScListRow(
+      title: '${item['serialNumber'] ?? ''}',
+      monoTitle: true,
+      sub: '${item['productName'] ?? ''} · ${item['model'] ?? ''}',
+      tag: ScTag.status('${item['status'] ?? ''}', rma: true),
+      icon: PhosphorIconsRegular.user,
+      meta: '${item['requesterName'] ?? ''}',
+      flag: '${item['rmaCode'] ?? ''}'.isEmpty ? null : '${item['rmaCode']}',
     );
   }
 
-  Widget _replacementList(FirmData d, List<Map<String, dynamic>> items) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: FloatingActionButton(
-        backgroundColor: AppColors.accent,
-        foregroundColor: Colors.white,
-        onPressed: () => _addReplacement(d),
-        child: const Icon(PhosphorIconsRegular.plus),
-      ),
-      body: items.isEmpty
-          ? const EmptyState(icon: PhosphorIconsRegular.swap, text: 'No replacement stock yet.')
-          : ListView.separated(
-              padding: const EdgeInsets.fromLTRB(14, 10, 14, 90),
-              itemCount: items.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 9),
-              itemBuilder: (context, i) {
-                final item = items[i];
-                final available = item['status'] == 'available';
-                final used = item['status'] == 'used' && item['directStockBillId'] != null;
-                return ScListRow(
-                  title: '${item['serialNumber'] ?? ''}',
-                  sub: '${item['productName'] ?? ''}',
-                  tag: ScTag.status('${item['status'] ?? ''}'),
-                  icon: PhosphorIconsRegular.swap,
-                  meta: used ? 'Bill: ${item['usedInDirectBill'] ?? '—'} · ${formatDate(item['usedAt'])}' : formatDate(item['addedAt']),
-                  onTap: available
-                      ? () => _replacementMenu(d, item)
-                      : used
-                          ? () => _usedBillMenu(d, item)
-                          : null,
-                );
-              },
-            ),
+  Widget _replacementRow(FirmData d, Map<String, dynamic> item) {
+    final available = item['status'] == 'available';
+    final used = item['status'] == 'used' && item['directStockBillId'] != null;
+    return ScListRow(
+      title: '${item['serialNumber'] ?? ''}',
+      monoTitle: true,
+      sub: '${item['productName'] ?? ''}',
+      tag: ScTag.status('${item['status'] ?? ''}'),
+      icon: PhosphorIconsRegular.swap,
+      meta: used ? 'Bill: ${item['usedInDirectBill'] ?? '—'} · ${formatDate(item['usedAt'])}' : formatDate(item['addedAt']),
+      onTap: available
+          ? () => _replacementMenu(d, item)
+          : used
+              ? () => _usedBillMenu(d, item)
+              : null,
     );
   }
 

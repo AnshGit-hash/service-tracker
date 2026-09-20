@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:smart_care_flutter/theme/ph_icons.dart';
 import '../core/helpers.dart';
 import '../theme/app_theme.dart';
+import 'scan_screen.dart';
 
 /// The backend has several independent status vocabularies (RMA-level,
 /// on-site, service-center item-level, transport-challan) — see
@@ -10,13 +11,69 @@ import '../theme/app_theme.dart';
 /// string's shape: a small set of "this is bad/terminal-negative" and
 /// "this is a not-yet-started" keyword groups, everything else reads as
 /// the brand-accent "in progress / positive" pill.
-({Color bg, Color fg}) statusPalette(String status) {
+/// The design's RMA status vocabulary: a friendly label and a tonal pill per
+/// status. Hue can't separate states (everything is red), so lightness does —
+/// waiting states stay grey, active work takes the mid reds, and only the
+/// rejected state is the hot alarm red.
+const Map<String, String> kRmaStatusLabels = {
+  'in_for_service': 'In for service',
+  'gone_for_service': 'At service centre',
+  'in_house_repair': 'Under repair',
+  'back_from_service': 'Ready for pickup',
+  'same_day_replacement': 'Replaced',
+  'rejected_for_service': 'Rejected',
+};
+
+const Map<String, ({Color bg, Color fg})> _kRmaStatusPalette = {
+  'in_for_service': (bg: AppColors.neutral900, fg: AppColors.neutral300),
+  'gone_for_service': (bg: AppColors.neutral800, fg: AppColors.neutral100),
+  'in_house_repair': (bg: AppColors.accent900, fg: AppColors.accent200),
+  'back_from_service': (bg: AppColors.accent800, fg: AppColors.accent100),
+  'same_day_replacement': (bg: Color(0xFF3B1E1B), fg: Color(0xFFF3D3CE)),
+  'rejected_for_service': (bg: AppColors.dangerBg, fg: AppColors.dangerFg),
+};
+
+/// `closed` is also an on-site and challan status, so "Delivered" (a repair
+/// handed back to its owner) only applies where the caller says it's an RMA.
+const _kRmaClosedPalette = (bg: Colors.transparent, fg: AppColors.neutral500);
+
+/// Friendly label for an RMA status key; falls back to a title-cased key for
+/// the other backend vocabularies (on-site, service-centre, challan).
+String statusLabel(String raw, {bool rma = false}) => (rma && raw == 'closed') ? 'Delivered' : (kRmaStatusLabels[raw] ?? labelize(raw));
+
+({Color bg, Color fg}) statusPalette(String status, {bool rma = false}) {
+  if (rma && status == 'closed') return _kRmaClosedPalette;
+  final exact = _kRmaStatusPalette[status];
+  if (exact != null) return exact;
   final s = status.toLowerCase();
   const negative = ['reject', 'cancel', 'inactive', 'unrepairable', 'fail', 'overdue', 'escalat', 'grace', 'expired'];
-  const neutral = ['open', 'pending', 'unassigned', 'draft', 'available'];
+  const waiting = ['open', 'unassigned', 'draft', 'available', 'contacted'];
+  // Finished / settled states go quiet (neutral), like the design's Paid,
+  // Converted and Active chips; only work that needs attention stays red.
+  const done = ['resolved', 'closed', 'paid', 'complete', 'deliver', 'converted', 'approved', 'received', 'active'];
   if (negative.any(s.contains)) return (bg: AppColors.dangerGround, fg: AppColors.dangerText);
-  if (neutral.any(s.contains)) return (bg: AppColors.neutral900, fg: AppColors.textMuted(0.55));
+  // "Partially received" is still open work, not a settled state.
+  if (s.contains('partial')) return (bg: AppColors.accent800, fg: AppColors.accent100);
+  if (done.any(s.contains)) return (bg: AppColors.neutral800, fg: AppColors.neutral100);
+  if (waiting.any(s.contains)) return (bg: AppColors.neutral900, fg: AppColors.textMuted(0.55));
   return (bg: AppColors.accent800, fg: AppColors.accent100);
+}
+
+/// The SmartCare "SC" mark. The image has a pure-black ground; blending it with
+/// [BlendMode.lighten] against the app's ground makes that black fall away, the
+/// design system's `.lighten` treatment for imagery.
+class BrandMark extends StatelessWidget {
+  const BrandMark({super.key, this.size = 56, this.radius = 12});
+  final double size;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: Image.asset('assets/images/sc_mark.png', width: size, height: size, color: AppColors.bg, colorBlendMode: BlendMode.lighten),
+    );
+  }
 }
 
 /// A small uppercase, tracked-out section label — e.g. "Units on this challan".
@@ -31,7 +88,7 @@ class SectionLabel extends StatelessWidget {
       padding: padding ?? const EdgeInsets.only(bottom: 10),
       child: Text(
         text.toUpperCase(),
-        style: TextStyle(fontSize: 10, letterSpacing: 1.2, color: AppColors.textMuted(0.45), fontWeight: FontWeight.w600),
+        style: TextStyle(fontSize: 10, letterSpacing: 1.2, color: AppColors.textMuted(0.45)),
       ),
     );
   }
@@ -48,9 +105,12 @@ class ScTag extends StatelessWidget {
   /// Builds a pill from a raw backend status string (e.g. `in_house_repair`,
   /// `engineer_en_route`) — labelizes it for display and derives color via
   /// [statusPalette].
-  factory ScTag.status(String rawStatus, {bool small = false}) {
-    final palette = statusPalette(rawStatus);
-    return ScTag(labelize(rawStatus), bg: palette.bg, fg: palette.fg, small: small);
+  ///
+  /// Pass [rma] for repair statuses so `closed` reads "Delivered"; on-site jobs
+  /// and challans that are `closed` just say "Closed".
+  factory ScTag.status(String rawStatus, {bool small = false, bool rma = false}) {
+    final palette = statusPalette(rawStatus, rma: rma);
+    return ScTag(statusLabel(rawStatus, rma: rma), bg: palette.bg, fg: palette.fg, small: small);
   }
 
   @override
@@ -112,6 +172,8 @@ class ScButton extends StatelessWidget {
         fg = AppColors.dangerText;
         border = AppColors.dangerLine;
     }
+    // A disabled outline should read as inactive, not as a dimmer live button.
+    if (disabled) border = border.withValues(alpha: 0.35);
     final child = Row(
       mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
       mainAxisAlignment: MainAxisAlignment.center,
@@ -142,8 +204,10 @@ class ScButton extends StatelessWidget {
               border: Border.all(color: border),
               borderRadius: BorderRadius.circular(AppRadius.md),
             ),
-            alignment: Alignment.center,
-            child: child,
+            // `alignment:` on the Container would make it fill any bounded width
+            // (e.g. inside a Wrap), so centre with a Center that only shrinks
+            // horizontally when the button isn't `expand`.
+            child: Center(widthFactor: expand ? null : 1, child: child),
           ),
         ),
       ),
@@ -252,19 +316,38 @@ class FactRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 9),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(width: width, child: Text(k, style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(0.45)))),
+              const SizedBox(width: 12),
+              Expanded(child: Text(v, textAlign: TextAlign.right, style: const TextStyle(fontSize: 12.5))),
+            ],
+          ),
+        ),
+        const FadeRule(),
+      ],
+    );
+  }
+}
+
+/// The design's hairline: fades to transparent over ~24px at each end rather
+/// than stopping cleanly.
+class FadeRule extends StatelessWidget {
+  const FadeRule({super.key, this.alpha = 0.09});
+  final double alpha;
+
+  @override
+  Widget build(BuildContext context) {
+    final rule = AppColors.text.withValues(alpha: alpha);
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 9),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: AppColors.divider, width: 1)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(width: width, child: Text(k, style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(0.45)))),
-          const SizedBox(width: 12),
-          Expanded(child: Text(v, textAlign: TextAlign.right, style: const TextStyle(fontSize: 12.5))),
-        ],
-      ),
+      height: 1,
+      decoration: BoxDecoration(gradient: LinearGradient(colors: [Colors.transparent, rule, rule, Colors.transparent], stops: const [0, 0.07, 0.93, 1])),
     );
   }
 }
@@ -277,7 +360,9 @@ class EmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
+    return SizedBox(
+      width: double.infinity,
+      child: Padding(
       padding: padding ?? const EdgeInsets.symmetric(vertical: 56),
       child: Column(
         children: [
@@ -285,6 +370,7 @@ class EmptyState extends StatelessWidget {
           const SizedBox(height: 12),
           Text(text, textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, color: AppColors.textMuted(0.4))),
         ],
+      ),
       ),
     );
   }
@@ -302,6 +388,7 @@ class ScListRow extends StatelessWidget {
     this.flag,
     this.onTap,
     this.leading,
+    this.monoTitle = false,
   });
 
   final String title;
@@ -312,6 +399,9 @@ class ScListRow extends StatelessWidget {
   final String? flag;
   final VoidCallback? onTap;
   final Widget? leading;
+
+  /// Set the title in monospace (RMA codes, serial numbers, ticket ids).
+  final bool monoTitle;
 
   @override
   Widget build(BuildContext context) {
@@ -338,7 +428,7 @@ class ScListRow extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500, letterSpacing: -0.1)),
+                        Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: monoTitle ? 14.5 : 15, fontWeight: FontWeight.w500, letterSpacing: monoTitle ? 0.2 : -0.1, fontFamily: monoTitle ? 'Menlo' : null, fontFamilyFallback: monoTitle ? ['monospace'] : null)),
                         const SizedBox(height: 4),
                         Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: AppColors.textMuted(0.55))),
                       ],
@@ -424,10 +514,17 @@ class ScSearchBar extends StatelessWidget {
 }
 
 class FilterChips extends StatelessWidget {
-  const FilterChips({super.key, required this.options, required this.value, required this.onChanged});
+  const FilterChips({super.key, required this.options, required this.value, required this.onChanged, this.labelBuilder});
   final List<String> options;
   final String value;
   final ValueChanged<String> onChanged;
+
+  /// Override how an option is shown (e.g. RMA filters that say "Delivered").
+  final String Function(String option)? labelBuilder;
+
+  /// Options are often raw backend keys (`in_for_service`, `all`); show those as
+  /// readable labels while leaving already-formatted ones ("Firm admins") alone.
+  static String _display(String o) => kRmaStatusLabels[o] ?? ((o.contains('_') || (o == o.toLowerCase() && !o.contains(' '))) ? labelize(o) : o);
 
   @override
   Widget build(BuildContext context) {
@@ -452,7 +549,7 @@ class FilterChips extends StatelessWidget {
                   borderRadius: BorderRadius.circular(20),
                 ),
                 alignment: Alignment.center,
-                child: Text(o, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: selected ? AppColors.accent : AppColors.text)),
+                child: Text(labelBuilder?.call(o) ?? _display(o), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: selected ? AppColors.accent : AppColors.text)),
               ),
             ),
           );
@@ -464,9 +561,12 @@ class FilterChips extends StatelessWidget {
 
 /// Text-input field styled like the design's `.input`.
 class ScField extends StatelessWidget {
-  const ScField({super.key, required this.label, this.controller, this.hint, this.obscure = false, this.monospace = false, this.maxLines = 1, this.textCapitalization = TextCapitalization.none, this.onChanged});
+  const ScField({super.key, required this.label, this.controller, this.hint, this.obscure = false, this.monospace = false, this.maxLines = 1, this.textCapitalization = TextCapitalization.none, this.onChanged, this.scan = false});
   final String label;
   final TextEditingController? controller;
+
+  /// Adds a camera button that fills the field from a scanned barcode / QR code.
+  final bool scan;
   final String? hint;
   final bool obscure;
   final bool monospace;
@@ -487,9 +587,21 @@ class ScField extends StatelessWidget {
           maxLines: maxLines,
           textCapitalization: textCapitalization,
           onChanged: onChanged,
-          style: TextStyle(fontSize: 14.5, color: AppColors.text, fontFamily: monospace ? 'monospace' : null),
+          style: TextStyle(fontSize: 14.5, color: AppColors.text, fontFamily: monospace ? 'Menlo' : null, fontFamilyFallback: monospace ? ['monospace'] : null),
           decoration: InputDecoration(
             isDense: true,
+            suffixIcon: scan && controller != null
+                ? IconButton(
+                    tooltip: 'Scan',
+                    icon: Icon(PhosphorIconsRegular.scan, size: 19, color: AppColors.textMuted(0.65)),
+                    onPressed: () async {
+                      final v = await scanCode(context, title: 'Scan $label');
+                      if (v == null) return;
+                      controller!.text = v;
+                      onChanged?.call(v);
+                    },
+                  )
+                : null,
             filled: true,
             fillColor: AppColors.surface,
             hintText: hint,
@@ -507,9 +619,13 @@ class ScField extends StatelessWidget {
 
 /// Offline queue banner shown just under the header on tab roots.
 class OfflineBar extends StatelessWidget {
-  const OfflineBar({super.key, required this.count, required this.onTap});
+  const OfflineBar({super.key, required this.count, required this.onTap, this.failed = 0, this.syncing = false});
   final int count;
   final VoidCallback onTap;
+
+  /// Actions the server rejected on replay (need the user's attention).
+  final int failed;
+  final bool syncing;
 
   @override
   Widget build(BuildContext context) {
@@ -526,7 +642,7 @@ class OfflineBar extends StatelessWidget {
             decoration: BoxDecoration(borderRadius: BorderRadius.circular(AppRadius.md), border: Border.all(color: AppColors.neutral800)),
             child: Row(
               children: [
-                Icon(PhosphorIconsRegular.cloudSlash, size: 16, color: AppColors.accent400),
+                Icon(syncing ? PhosphorIconsRegular.cloudArrowUp : PhosphorIconsRegular.cloudSlash, size: 16, color: AppColors.accent400),
                 const SizedBox(width: 9),
                 Expanded(
                   child: RichText(
@@ -534,8 +650,11 @@ class OfflineBar extends StatelessWidget {
                     text: TextSpan(
                       style: const TextStyle(fontSize: 11.5, height: 1.35, color: AppColors.text),
                       children: [
-                        const TextSpan(text: 'Offline — '),
-                        TextSpan(text: '$count waiting to sync', style: TextStyle(color: AppColors.textMuted(0.55))),
+                        TextSpan(text: syncing ? 'Syncing — ' : (failed > 0 && failed == count ? 'Needs attention — ' : 'Waiting for signal — ')),
+                        TextSpan(
+                          text: failed > 0 ? '$failed failed${count > failed ? ', ${count - failed} waiting' : ''}' : '$count ${count == 1 ? 'update' : 'updates'} waiting to sync',
+                          style: TextStyle(color: AppColors.textMuted(0.55)),
+                        ),
                       ],
                     ),
                   ),
@@ -550,7 +669,8 @@ class OfflineBar extends StatelessWidget {
   }
 }
 
-/// The 5-step RMA / 4-step job progress stepper.
+/// The 5-step RMA / 4-step job progress stepper. Reached steps are an accent
+/// ring + glyph; only the current step carries a tinted fill.
 class FlowStepper extends StatelessWidget {
   const FlowStepper({super.key, required this.labels, required this.icons, required this.currentIndex});
   final List<String> labels;
@@ -559,49 +679,59 @@ class FlowStepper extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final idle = AppColors.textMuted(0.3);
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: List.generate(labels.length, (i) {
         final done = i <= currentIndex;
-        final isLast = i == labels.length - 1;
+        final current = i == currentIndex;
+        final fg = done ? AppColors.accent : idle;
         return Expanded(
-          child: Row(
+          child: Stack(
+            alignment: Alignment.topCenter,
             children: [
-              Expanded(
-                flex: 0,
-                child: Column(
-                  children: [
-                    Container(
-                      width: 28,
-                      height: 28,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: done ? AppColors.accent : AppColors.surface,
-                        border: Border.all(color: done ? AppColors.accent : AppColors.neutral800),
-                      ),
-                      alignment: Alignment.center,
-                      child: Icon(icons[i], size: 14, color: done ? AppColors.bg : AppColors.textMuted(0.5)),
-                    ),
-                    const SizedBox(height: 6),
-                    SizedBox(
-                      width: 54,
-                      child: Text(
-                        labels[i],
-                        textAlign: TextAlign.center,
-                        maxLines: 2,
-                        style: TextStyle(fontSize: 9, height: 1.2, color: done ? AppColors.text : AppColors.textMuted(0.4)),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (!isLast)
-                Expanded(
-                  child: Container(
-                    height: 1.5,
-                    margin: const EdgeInsets.only(bottom: 22),
-                    color: i < currentIndex ? AppColors.accent : AppColors.neutral800,
+              if (i < labels.length - 1)
+                Positioned(
+                  top: 14.5,
+                  left: 0,
+                  right: 0,
+                  child: FractionallySizedBox(
+                    alignment: Alignment.centerRight,
+                    widthFactor: 0.5,
+                    child: Container(height: 2, color: i < currentIndex ? AppColors.accent : AppColors.neutral800),
                   ),
                 ),
+              if (i > 0)
+                Positioned(
+                  top: 14.5,
+                  left: 0,
+                  right: 0,
+                  child: FractionallySizedBox(
+                    alignment: Alignment.centerLeft,
+                    widthFactor: 0.5,
+                    child: Container(height: 2, color: i - 1 < currentIndex ? AppColors.accent : AppColors.neutral800),
+                  ),
+                ),
+              Column(
+                children: [
+                  Container(
+                    width: 31,
+                    height: 31,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: current ? AppColors.accent.withValues(alpha: 0.18) : AppColors.bg,
+                      border: Border.all(color: done ? AppColors.accent : AppColors.neutral800, width: 1.5),
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(icons[i], size: 15, color: fg),
+                  ),
+                  const SizedBox(height: 7),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 1),
+                    child: Text(labels[i], textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 8.5, height: 1.25, color: fg)),
+                  ),
+                ],
+              ),
             ],
           ),
         );
@@ -644,7 +774,7 @@ class SelectableUnitRow extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(sn, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, fontFamily: 'monospace', letterSpacing: 0.3, fontWeight: FontWeight.w500)),
+                    Text(sn, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, fontFamily: 'Menlo', fontFamilyFallback: ['monospace'], letterSpacing: 0.3, fontWeight: FontWeight.w500)),
                     const SizedBox(height: 3),
                     Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: AppColors.textMuted(0.45))),
                   ],
@@ -762,32 +892,29 @@ class MenuRow extends StatelessWidget {
 }
 
 class QuickAction extends StatelessWidget {
-  const QuickAction({super.key, required this.icon, required this.label, this.onTap});
+  const QuickAction({super.key, required this.icon, required this.label, this.onTap, this.filled = false});
   final IconData icon;
   final String label;
   final VoidCallback? onTap;
+  final bool filled;
 
   @override
   Widget build(BuildContext context) {
     return Expanded(
       child: Material(
-        color: Colors.transparent,
+        color: filled ? AppColors.surface : Colors.transparent,
+        borderRadius: BorderRadius.circular(10),
         child: InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(AppRadius.md),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+          borderRadius: BorderRadius.circular(10),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(4, 12, 4, 10),
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(10), border: Border.all(color: AppColors.neutral800)),
             child: Column(
               children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(AppRadius.md), border: Border.all(color: AppColors.neutral800)),
-                  alignment: Alignment.center,
-                  child: Icon(icon, size: 20, color: AppColors.accent),
-                ),
+                Icon(icon, size: 20, color: AppColors.accent),
                 const SizedBox(height: 7),
-                Text(label, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 10.5, height: 1.2)),
+                Text(label, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 9.5, height: 1.2, color: AppColors.textMuted(0.7))),
               ],
             ),
           ),
@@ -807,15 +934,15 @@ class KpiTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.all(13),
-      decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(AppRadius.md), border: Border.all(color: AppColors.neutral800)),
+      decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(10), border: Border.all(color: AppColors.neutral800)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: AppColors.textMuted(0.5))),
+          Text(label.toUpperCase(), maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10, letterSpacing: 0.8, height: 1.3, color: AppColors.textMuted(0.5))),
           const SizedBox(height: 8),
-          Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w500, letterSpacing: -0.3)),
-          const SizedBox(height: 4),
-          Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10.5, color: AppColors.textMuted(0.45))),
+          Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w500, letterSpacing: -0.5, height: 1.1)),
+          const SizedBox(height: 3),
+          Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: AppColors.accent)),
         ],
       ),
     );

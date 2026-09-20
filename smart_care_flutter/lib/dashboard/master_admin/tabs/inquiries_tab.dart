@@ -6,6 +6,7 @@ import '../../../theme/app_theme.dart';
 import '../../../theme/ph_icons.dart';
 import '../../../widgets/common.dart';
 import '../approve_registration_sheet.dart';
+import '../../shared/alerts_screen.dart';
 import '../master_admin_data.dart';
 
 class InquiriesTab extends StatefulWidget {
@@ -18,18 +19,52 @@ class _InquiriesTabState extends State<InquiriesTab> with AutomaticKeepAliveClie
   @override
   bool get wantKeepAlive => true;
 
+  static const _filters = ['All', 'Pending', 'Contacted', 'Resolved'];
+  final _query = TextEditingController();
+  String _filter = 'All';
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
     final d = context.watch<MasterAdminData>();
-    if (d.inquiries.isEmpty) {
-      return const EmptyState(icon: PhosphorIconsRegular.tray, text: 'No inquiries.');
-    }
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 24),
-      itemCount: d.inquiries.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 9),
-      itemBuilder: (context, i) => _card(context, d, d.inquiries[i]),
+    final q = _query.text.trim().toLowerCase();
+    final rows = d.inquiries.where((i) {
+      if (_filter != 'All' && '${i['status'] ?? 'pending'}'.toLowerCase() != _filter.toLowerCase()) return false;
+      if (q.isEmpty) return true;
+      return ['adminName', 'name', 'firmName', 'adminPhone', 'phone', 'message', 'adminEmail', 'email'].any((k) => '${i[k] ?? ''}'.toLowerCase().contains(q));
+    }).toList();
+    final pending = d.inquiries.where((i) => i['status'] == 'pending').length;
+
+    return Scaffold(
+      appBar: AppHeader(
+        title: 'Inquiries',
+        subtitle: pending > 0 ? '$pending pending review' : 'Inbox clear · ${d.inquiries.length} total',
+        showBack: false,
+        actions: const [AlertsBell()],
+      ),
+      body: RefreshIndicator(
+        onRefresh: d.fetchAll,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(14, 2, 14, 24),
+          children: [
+            ScSearchBar(controller: _query, hint: 'Firm, person, phone', onChanged: (_) => setState(() {})),
+            const SizedBox(height: 10),
+            FilterChips(options: _filters, value: _filter, onChanged: (v) => setState(() => _filter = v)),
+            const SizedBox(height: 12),
+            if (rows.isEmpty)
+              EmptyState(icon: PhosphorIconsRegular.tray, text: d.inquiries.isEmpty ? 'No inquiries.' : 'No inquiries match')
+            else
+              for (final inq in rows) ...[_card(context, d, inq), const SizedBox(height: 9)],
+          ],
+        ),
+      ),
     );
   }
 
