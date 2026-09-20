@@ -112,6 +112,18 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
         elevation: 0,
       ),
+      // The mock's FAB is a surface tile with a 1px accent outline and an accent
+      // glyph, never a solid red fill.
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        backgroundColor: AppColors.surface,
+        foregroundColor: AppColors.accent,
+        elevation: 6,
+        focusElevation: 6,
+        hoverElevation: 6,
+        highlightElevation: 3,
+        sizeConstraints: const BoxConstraints.tightFor(width: 54, height: 54),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: const BorderSide(color: AppColors.accent)),
+      ),
       bottomSheetTheme: const BottomSheetThemeData(
         backgroundColor: AppColors.surface,
         surfaceTintColor: Colors.transparent,

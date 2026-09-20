@@ -200,7 +200,7 @@ class _NewPreRmaScreenState extends State<NewPreRmaScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(children: [
-            Expanded(child: ScField(label: 'Serial number', controller: it.sn, hint: 'C1148829371', monospace: true)),
+            Expanded(child: ScField(label: 'Serial number', controller: it.sn, hint: 'C1148829371', monospace: true, scan: true)),
             if (p.items.length > 1)
               IconButton(
                 visualDensity: VisualDensity.compact,

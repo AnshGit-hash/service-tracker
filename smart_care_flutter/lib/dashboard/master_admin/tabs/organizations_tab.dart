@@ -23,24 +23,61 @@ class _OrganizationsTabState extends State<OrganizationsTab> with AutomaticKeepA
   @override
   bool get wantKeepAlive => true;
 
+  final _query = TextEditingController();
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
     final d = context.watch<MasterAdminData>();
-    final list = widget.isServiceCenter ? d.serviceCenters : d.firms;
-    if (list.isEmpty) {
-      return EmptyState(icon: widget.isServiceCenter ? PhosphorIconsRegular.handshake : PhosphorIconsRegular.buildings, text: widget.isServiceCenter ? 'No service centres yet.' : 'No firms yet.');
-    }
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 90),
-      itemCount: list.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 9),
-      itemBuilder: (context, i) => _card(context, d, list[i]),
+    final sc = widget.isServiceCenter;
+    final all = sc ? d.serviceCenters : d.firms;
+    final q = _query.text.trim().toLowerCase();
+    final list = q.isEmpty
+        ? all
+        : all.where((f) => ['name', 'adminName', 'city', 'address', 'email', 'phone'].any((k) => '${f[k] ?? ''}'.toLowerCase().contains(q))).toList();
+
+    return Scaffold(
+      appBar: AppHeader(title: sc ? 'Service centres' : 'Firms', subtitle: sc ? '${all.length} partners' : '${all.length} subscribers', showBack: false),
+      floatingActionButton: FloatingActionButton(onPressed: () => _create(d), child: const Icon(PhosphorIconsRegular.plus)),
+      body: RefreshIndicator(
+        onRefresh: d.fetchAll,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(14, 2, 14, 90),
+          children: [
+            if (all.isNotEmpty) ...[
+              ScSearchBar(controller: _query, hint: sc ? 'Centre or city' : 'Firm or city', onChanged: (_) => setState(() {})),
+              const SizedBox(height: 12),
+            ],
+            if (list.isEmpty)
+              EmptyState(
+                icon: sc ? PhosphorIconsRegular.handshake : PhosphorIconsRegular.buildings,
+                text: all.isEmpty ? (sc ? 'No service centres yet.' : 'No firms yet.') : 'Nothing matches “${_query.text.trim()}”',
+              )
+            else
+              for (final f in list) ...[_card(context, d, f), const SizedBox(height: 9)],
+          ],
+        ),
+      ),
     );
   }
 
   Widget _card(BuildContext context, MasterAdminData d, Map<String, dynamic> f) {
     final status = '${f['subscriptionStatus'] ?? f['status'] ?? 'active'}';
+    final where = '${f['city'] ?? f['address'] ?? ''}'.trim();
+    final who = '${f['adminName'] ?? ''}'.trim();
+    final actions = <Widget>[
+      ScButton(label: 'Subscription', dense: true, expand: true, onTap: () => showSubscriptionSheet(context, d, f)),
+      ScButton(label: 'History', kind: ScButtonKind.secondary, dense: true, expand: true, onTap: () => showTransactionHistorySheet(context, d, f)),
+      if (!widget.isServiceCenter) ScButton(label: 'Edit', kind: ScButtonKind.secondary, dense: true, expand: true, onTap: () => _edit(d, f)),
+      ScButton(label: 'Remind', kind: ScButtonKind.secondary, dense: true, expand: true, onTap: () => _remind(d, f)),
+    ];
     return Container(
       padding: const EdgeInsets.all(13),
       decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(AppRadius.md), border: Border.all(color: AppColors.neutral800)),
@@ -48,27 +85,49 @@ class _OrganizationsTabState extends State<OrganizationsTab> with AutomaticKeepA
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(children: [
-            Expanded(child: Text('${f['name'] ?? ''}', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500))),
+            Expanded(child: Text('${f['name'] ?? ''}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500, letterSpacing: -0.1))),
+            const SizedBox(width: 8),
             ScTag.status(status, small: true),
           ]),
-          const SizedBox(height: 4),
-          Text('${f['adminName'] ?? ''} · ${f['city'] ?? f['address'] ?? ''}', style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(0.55))),
-          const SizedBox(height: 3),
-          Text('${f['employeeCount'] ?? 0} employees · ${f['monthlyRequestCount'] ?? 0} requests', style: TextStyle(fontSize: 10.5, color: AppColors.textMuted(0.4))),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              ScButton(label: 'Subscription', dense: true, onTap: () => showSubscriptionSheet(context, d, f)),
-              if (!widget.isServiceCenter) ScButton(label: 'Edit', kind: ScButtonKind.secondary, dense: true, onTap: () => _edit(d, f)),
-              ScButton(label: 'History', kind: ScButtonKind.secondary, dense: true, onTap: () => showTransactionHistorySheet(context, d, f)),
-              ScButton(label: 'Remind', kind: ScButtonKind.secondary, dense: true, onTap: () => _remind(d, f)),
-            ],
-          ),
+          if (who.isNotEmpty || where.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text([who, where].where((e) => e.isNotEmpty).join(' · '), maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: AppColors.textMuted(0.55))),
+          ],
+          const SizedBox(height: 9),
+          Row(children: [
+            Icon(PhosphorIconsRegular.usersThree, size: 13, color: AppColors.textMuted(0.45)),
+            const SizedBox(width: 6),
+            Expanded(child: Text('${f['employeeCount'] ?? 0} employees · ${f['monthlyRequestCount'] ?? 0} requests', style: TextStyle(fontSize: 11, color: AppColors.textMuted(0.45)))),
+          ]),
+          const SizedBox(height: 12),
+          for (var i = 0; i < actions.length; i += 2) ...[
+            if (i > 0) const SizedBox(height: 8),
+            Row(children: [
+              Expanded(child: actions[i]),
+              const SizedBox(width: 8),
+              Expanded(child: i + 1 < actions.length ? actions[i + 1] : const SizedBox()),
+            ]),
+          ],
         ],
       ),
     );
+  }
+
+  Future<void> _create(MasterAdminData d) async {
+    final role = widget.isServiceCenter ? 'service-center' : 'firmAdmin';
+    final body = await showDynamicFormSheet(context, title: widget.isServiceCenter ? 'Add service centre' : 'Add firm', submitLabel: 'Create', fields: [
+      const FieldSpec('firmName', 'Firm name', required: true),
+      const FieldSpec('firmEmail', 'Firm email', required: true),
+      const FieldSpec('firmPhone', 'Firm phone', required: true),
+      const FieldSpec('address', 'Address'),
+      const FieldSpec('website', 'Website'),
+      const FieldSpec('adminName', 'Admin name', required: true),
+      const FieldSpec('adminEmail', 'Admin email', required: true),
+      const FieldSpec('adminPhone', 'Admin phone', required: true),
+      const FieldSpec('password', 'Password', required: true, obscure: true),
+    ]);
+    if (body == null) return;
+    await d.send('POST', '/api/auth/register', body: {...body, 'role': role}, success: 'Account created.');
   }
 
   Future<void> _edit(MasterAdminData d, Map<String, dynamic> f) async {

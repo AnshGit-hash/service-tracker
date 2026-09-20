@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api_client.dart';
@@ -172,4 +175,23 @@ Future<void> copyAndOpenUrl(BuildContext context, String? url) async {
   await Clipboard.setData(ClipboardData(text: trimmed));
   if (!context.mounted) return;
   await openExternalUrl(context, trimmed);
+}
+
+/// Rupees with Indian digit grouping, e.g. `24715` -> `₹24,715`,
+/// `1234567.5` -> `₹12,34,567.50`. Accepts numbers or numeric strings.
+String formatRupees(dynamic value) {
+  final n = value is num ? value : (num.tryParse('$value') ?? 0);
+  final f = NumberFormat.decimalPattern('en_IN')
+    ..minimumFractionDigits = n % 1 == 0 ? 0 : 2
+    ..maximumFractionDigits = 2;
+  return '₹${f.format(n)}';
+}
+
+/// What to tell the user for a failed request: the server's own message when it
+/// answered, or plain language when there's simply no connection.
+String friendlyError(Object e) {
+  if (e is ApiException) return e.message;
+  final text = e.toString();
+  final offline = e is SocketException || e is TimeoutException || e is HandshakeException || text.contains('SocketException') || text.contains('ClientException') || text.contains('Failed host lookup');
+  return offline ? "No connection — check your internet and try again." : text;
 }

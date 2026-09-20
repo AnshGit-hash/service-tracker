@@ -105,13 +105,7 @@ class _LoginScreenState extends State<LoginScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 56,
-                height: 56,
-                decoration: BoxDecoration(color: AppColors.accent, borderRadius: BorderRadius.circular(12)),
-                alignment: Alignment.center,
-                child: const Icon(PhosphorIconsFill.shieldCheck, color: Colors.white, size: 28),
-              ),
+              const BrandMark(),
               const SizedBox(height: 18),
               const Text('SmartCare', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w500, letterSpacing: -0.4)),
               const SizedBox(height: 7),
@@ -152,7 +146,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 ],
               ),
               const SizedBox(height: 22),
-              Container(height: 1, color: AppColors.divider),
+              const FadeRule(alpha: 0.16),
               const SizedBox(height: 16),
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,

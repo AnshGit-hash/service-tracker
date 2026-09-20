@@ -27,10 +27,8 @@ class _ProductsTabState extends State<ProductsTab> with AutomaticKeepAliveClient
     final list = q.isEmpty ? d.products : d.products.where((p) => prettyJson(p).toLowerCase().contains(q)).toList();
 
     return Scaffold(
-      appBar: const AppHeader(title: 'Products'),
+      appBar: AppHeader(title: 'Products', subtitle: '${d.products.length} models'),
       floatingActionButton: FloatingActionButton(
-        backgroundColor: AppColors.accent,
-        foregroundColor: Colors.white,
         onPressed: () => _create(d),
         child: const Icon(PhosphorIconsRegular.plus),
       ),
@@ -43,7 +41,7 @@ class _ProductsTabState extends State<ProductsTab> with AutomaticKeepAliveClient
             const SizedBox(height: 12),
             Expanded(
               child: list.isEmpty
-                  ? const EmptyState(icon: PhosphorIconsRegular.package, text: 'No products yet.')
+                  ? EmptyState(icon: PhosphorIconsRegular.package, text: d.products.isEmpty ? 'No products yet.' : 'No products match.')
                   : ListView.separated(
                       padding: const EdgeInsets.only(bottom: 90),
                       itemCount: list.length,
@@ -53,7 +51,7 @@ class _ProductsTabState extends State<ProductsTab> with AutomaticKeepAliveClient
                         return ScListRow(
                           title: '${p['name'] ?? ''}',
                           sub: '${p['modelNo'] ?? ''} · ${p['companyName'] ?? ''}',
-                          tag: ScTag('₹${p['serviceCharge'] ?? 0}', small: true),
+                          tag: ScTag(formatRupees(p['serviceCharge'] ?? 0), small: true),
                           icon: PhosphorIconsRegular.tag,
                           meta: '${p['category'] ?? ''}',
                           onTap: () => _edit(d, p),
@@ -92,7 +90,7 @@ class _ProductsTabState extends State<ProductsTab> with AutomaticKeepAliveClient
       FieldSpec('serviceCharge', 'Default service charge (₹)'),
     ]);
     if (body == null) return;
-    await d.send('POST', '/api/firm-admin/products', body: {...body, 'companyId': companyId, 'warranty': num.tryParse(body['warranty'] ?? '') ?? 0, 'serviceCharge': num.tryParse(body['serviceCharge'] ?? '') ?? 0}, success: 'Product added.');
+    await d.send('POST', '/api/firm-admin/products', body: {...body, 'companyId': companyId, 'warranty': num.tryParse(body['warranty'] ?? '') ?? 0, 'serviceCharge': num.tryParse(body['serviceCharge'] ?? '') ?? 0}, success: 'Product added.', reloadKeys: ['products']);
   }
 
   Future<void> _createWithNewCompany(FirmData d) async {
@@ -127,7 +125,7 @@ class _ProductsTabState extends State<ProductsTab> with AutomaticKeepAliveClient
         'address': body['companyAddress'],
         'website': body['companyWebsite'],
       },
-    }, success: 'Product and company created.');
+    }, success: 'Product and company created.', reloadKeys: ['products', 'companies']);
   }
 
   Future<void> _edit(FirmData d, Map<String, dynamic> p) async {
@@ -140,6 +138,6 @@ class _ProductsTabState extends State<ProductsTab> with AutomaticKeepAliveClient
       FieldSpec('serviceCharge', 'Default service charge (₹)'),
     ]);
     if (body == null) return;
-    await d.send('PUT', '/api/firm-admin/products/${recordId(p)}', body: {...body, 'warranty': num.tryParse(body['warranty'] ?? '') ?? 0, 'serviceCharge': num.tryParse(body['serviceCharge'] ?? '') ?? 0}, success: 'Product updated.');
+    await d.send('PUT', '/api/firm-admin/products/${recordId(p)}', body: {...body, 'warranty': num.tryParse(body['warranty'] ?? '') ?? 0, 'serviceCharge': num.tryParse(body['serviceCharge'] ?? '') ?? 0}, success: 'Product updated.', reloadKeys: ['products']);
   }
 }

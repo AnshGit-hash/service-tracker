@@ -239,7 +239,7 @@ Future<void> showTransactionHistorySheet(BuildContext context, MasterAdminData d
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text('₹${t['amount'] ?? 0}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
+                                    Text(formatRupees(t['amount'] ?? 0), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
                                     const SizedBox(height: 3),
                                     Text('${labelize('${t['paymentMode'] ?? ''}')} · ${formatDate(t['createdAt'])}', style: TextStyle(fontSize: 11, color: AppColors.textMuted(0.5))),
                                   ],

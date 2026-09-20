@@ -210,7 +210,7 @@ class _StatusUpdateFormState extends State<_StatusUpdateForm> {
                           }).toList(),
                         )
             else
-              ScField(label: 'New serial number', controller: newSerial),
+              ScField(label: 'New serial number', controller: newSerial, scan: true),
             const SizedBox(height: 12),
           ],
           ScField(label: 'Charge incurred / payable (₹)', controller: repairCost),

@@ -5,6 +5,7 @@ import '../../../core/helpers.dart';
 import '../../../theme/app_theme.dart';
 import '../../../theme/ph_icons.dart';
 import '../../../widgets/common.dart';
+import '../../../widgets/scan_screen.dart';
 import '../firm_data.dart';
 
 /// Search-only Tally-imported billing/voucher lookup — see
@@ -56,7 +57,17 @@ class _TallyTabState extends State<TallyTab> with AutomaticKeepAliveClientMixin 
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            ScSearchBar(controller: _query, hint: 'Serial, party, voucher no.', onScan: null, onChanged: (v) {}),
+            ScSearchBar(
+              controller: _query,
+              hint: 'Serial, party, voucher no.',
+              onScan: () async {
+                final v = await scanCode(context, title: 'Scan a serial number');
+                if (v == null || !mounted) return;
+                _query.text = v;
+                _search();
+              },
+              onChanged: (v) {},
+            ),
             const SizedBox(height: 10),
             ScButton(label: _loading ? 'Searching…' : 'Search', expand: true, onTap: _loading ? null : _search),
             const SizedBox(height: 12),
@@ -73,6 +84,7 @@ class _TallyTabState extends State<TallyTab> with AutomaticKeepAliveClientMixin 
                             final r = _results[i];
                             return ScListRow(
                               title: '${r['voucher_number'] ?? ''}',
+                              monoTitle: true,
                               sub: '${r['party_name'] ?? ''}',
                               tag: const SizedBox.shrink(),
                               icon: PhosphorIconsRegular.receipt,

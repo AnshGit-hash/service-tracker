@@ -6,6 +6,8 @@ import '../../../sheets/status_update_sheet.dart' show kServiceStatuses;
 import '../../../theme/app_theme.dart';
 import '../../../theme/ph_icons.dart';
 import '../../../widgets/common.dart';
+import '../../shared/alerts_screen.dart';
+import '../firm_alerts.dart';
 import '../firm_data.dart';
 import '../request_detail_screen.dart';
 import '../request_wizard_screen.dart';
@@ -20,8 +22,13 @@ import 'stock_tab.dart';
 /// client-side), the quota KPI shows the persisted `monthlyRequestCount`
 /// and plan tier rather than a fabricated "of X allowed".
 class DashboardTab extends StatelessWidget {
-  const DashboardTab({super.key, required this.employeeMode});
+  const DashboardTab({super.key, required this.employeeMode, this.onSeeRequests});
   final bool employeeMode;
+
+  /// Employee Today: jumps to the RMAs tab ("View all").
+  final VoidCallback? onSeeRequests;
+
+  static const _attentionRows = 5;
 
   @override
   Widget build(BuildContext context) {
@@ -41,25 +48,16 @@ class DashboardTab extends StatelessWidget {
     final needsAttention = [
       ...readyToHandOver,
       ...requests.where((r) => r['status'] == 'in_for_service'),
-    ].take(8).toList();
+    ];
 
     return Scaffold(
       appBar: AppHeader(
         title: employeeMode ? 'Today' : (d.session.user?.firmName ?? 'SmartCare'),
-        subtitle: employeeMode ? (d.session.user?.name ?? '') : 'Firm admin · ${d.firm?['subscriptionTier'] ?? 'active'}',
+        subtitle: employeeMode ? [d.session.user?.name ?? '', if ((d.session.user?.firmName ?? '').isNotEmpty) '${d.session.user!.firmName} front desk'].where((e) => e.isNotEmpty).join(' · ') : (d.firm?['subscriptionTier'] == null ? 'Firm admin' : 'Firm admin · ${labelize('${d.firm?['subscriptionTier']}')} plan'),
         showBack: false,
-        actions: employeeMode
-            ? null
-            : [
-                Builder(builder: (context) {
-                  final unread = d.notifications.where((n) => n['isRead'] != true).length;
-                  return ScIconButton(icon: PhosphorIconsRegular.bell, badge: unread > 0 ? '$unread' : null, onTap: () => _showNotifications(context, d));
-                }),
-              ],
+        actions: [Builder(builder: (context) => AlertsBell(onOpen: (ctx, alert) => openFirmAlert(ctx, d, alert)))],
       ),
       floatingActionButton: FloatingActionButton(
-        backgroundColor: AppColors.accent,
-        foregroundColor: Colors.white,
         onPressed: () => _push(context, d, const RequestWizardScreen()),
         child: const Icon(PhosphorIconsRegular.plus),
       ),
@@ -68,32 +66,28 @@ class DashboardTab extends StatelessWidget {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(18, 4, 18, 90),
           children: [
-            GridView.count(
-              crossAxisCount: 2,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              mainAxisSpacing: 9,
-              crossAxisSpacing: 9,
-              childAspectRatio: 1.55,
-              children: employeeMode
-                  ? [
-                      KpiTile(label: 'Logged today', value: '$loggedToday', sub: '${requests.length} total'),
-                      KpiTile(label: 'Under repair', value: '$underRepair', sub: 'bench + centre'),
-                      KpiTile(label: 'Ready to hand over', value: '${readyToHandOver.length}', sub: 'call customer'),
-                      KpiTile(label: 'Open on-site', value: '$openOnSite', sub: '${onSite.length} total'),
-                    ]
-                  : [
-                      KpiTile(label: 'RMAs this month', value: '${d.firm?['monthlyRequestCount'] ?? requests.length}', sub: '${d.firm?['subscriptionTier'] ?? ''} plan'),
-                      KpiTile(label: 'Open RMAs', value: '${requests.length - closed}', sub: '$closed closed'),
-                      KpiTile(label: 'Open on-site', value: '$openOnSite', sub: '${onSite.length} total'),
-                      KpiTile(label: 'Collectible due', value: '₹${collectibleDue.toStringAsFixed(0)}', sub: 'across all RMAs'),
-                    ],
-            ),
-            const SizedBox(height: 20),
-            const SectionLabel('Pipeline'),
-            ..._pipeline(requests),
-            const SizedBox(height: 18),
+            _kpiGrid(employeeMode
+                ? [
+                    KpiTile(label: 'Logged today', value: '$loggedToday', sub: '${requests.length} total'),
+                    KpiTile(label: 'Under repair', value: '$underRepair', sub: 'bench + centre'),
+                    KpiTile(label: 'Ready to hand over', value: '${readyToHandOver.length}', sub: 'call customer'),
+                    KpiTile(label: 'Open on-site', value: '$openOnSite', sub: '${onSite.length} total'),
+                  ]
+                : [
+                    KpiTile(label: 'RMAs this month', value: '${d.firm?['monthlyRequestCount'] ?? requests.length}', sub: d.firm?['subscriptionTier'] == null ? 'this month' : '${labelize('${d.firm?['subscriptionTier']}')} plan'),
+                    KpiTile(label: 'Open RMAs', value: '${requests.length - closed}', sub: '$closed closed'),
+                    KpiTile(label: 'Open on-site', value: '$openOnSite', sub: '${onSite.length} total'),
+                    KpiTile(label: 'Collectible due', value: formatRupees(collectibleDue), sub: 'across all RMAs'),
+                  ]),
+            // The pipeline is the firm admin's overview; the employee's Today is
+            // KPIs, shortcuts and what needs doing.
+            if (!employeeMode) ...[
+              const SizedBox(height: 14),
+              _pipeline(requests),
+            ],
+            const SizedBox(height: 14),
             Row(
+              spacing: 8,
               children: [
                 QuickAction(icon: PhosphorIconsRegular.plus, label: 'New RMA', onTap: () => _push(context, d, const RequestWizardScreen())),
                 QuickAction(icon: PhosphorIconsRegular.houseLine, label: 'On-site', onTap: () => _push(context, d, const OnsiteTab())),
@@ -109,14 +103,19 @@ class DashboardTab extends StatelessWidget {
               else
                 ..._workload(d),
             ] else ...[
-              const SectionLabel('Needs your attention'),
+              SectionLabel(needsAttention.length > _attentionRows ? 'Needs your attention · ${needsAttention.length}' : 'Needs your attention'),
               if (needsAttention.isEmpty)
                 const EmptyState(icon: PhosphorIconsRegular.checkCircle, text: 'Nothing needs attention right now.')
-              else
-                ...needsAttention.map((r) => Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: _requestRow(context, d, r),
-                    )),
+              else ...[
+                for (final r in needsAttention.take(_attentionRows)) ...[
+                  _requestRow(context, d, r, hint: r['status'] == 'back_from_service' ? 'call for pickup' : 'needs a challan'),
+                  const SizedBox(height: 8),
+                ],
+                if (needsAttention.length > _attentionRows && onSeeRequests != null) ...[
+                  const SizedBox(height: 4),
+                  ScButton(label: 'View all ${requests.length} RMAs', kind: ScButtonKind.secondary, expand: true, onTap: onSeeRequests),
+                ],
+              ],
             ],
           ],
         ),
@@ -124,37 +123,85 @@ class DashboardTab extends StatelessWidget {
     );
   }
 
-  List<Widget> _pipeline(List<Map<String, dynamic>> requests) {
+  /// Two-column KPI rows whose height follows their content.
+  Widget _kpiGrid(List<Widget> tiles) {
+    return Column(
+      spacing: 9,
+      children: [
+        for (var i = 0; i < tiles.length; i += 2)
+          IntrinsicHeight(
+            child: Row(
+              spacing: 9,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [Expanded(child: tiles[i]), Expanded(child: i + 1 < tiles.length ? tiles[i + 1] : const SizedBox())],
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// Bar colour by state: waiting stays grey, active work is red, the
+  /// alarm state is the hot red and delivered work goes quiet.
+  Color _barColor(String s) {
+    switch (s) {
+      case 'in_for_service':
+      case 'gone_for_service':
+        return AppColors.neutral500;
+      case 'rejected_for_service':
+        return AppColors.dangerLine;
+      case 'closed':
+        return AppColors.neutral700;
+      default:
+        return AppColors.accent;
+    }
+  }
+
+  Widget _pipeline(List<Map<String, dynamic>> requests) {
     final counts = {for (final s in kServiceStatuses) s: requests.where((r) => r['status'] == s).length};
-    final maxCount = counts.values.fold<int>(1, (a, b) => a > b ? a : b);
-    return kServiceStatuses.map((s) {
-      final c = counts[s] ?? 0;
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 9),
-        child: Row(
-          children: [
-            SizedBox(
-              width: 96,
-              child: Text(labelize(s), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10.5, color: AppColors.textMuted(0.6))),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(4),
-                child: LinearProgressIndicator(
-                  value: c / maxCount,
-                  minHeight: 10,
-                  backgroundColor: AppColors.neutral900,
-                  color: s == 'rejected_for_service' ? AppColors.dangerLine : AppColors.accent,
-                ),
+    // Scale against open work only: delivered RMAs pile up (hundreds) and would
+    // otherwise flatten every live status to a sliver.
+    final maxOpen = counts.entries.where((e) => e.key != 'closed').fold<int>(1, (a, e) => e.value > a ? e.value : a);
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(10), border: Border.all(color: AppColors.neutral800)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            Text('PIPELINE', style: TextStyle(fontSize: 10, letterSpacing: 1, color: AppColors.textMuted(0.5))),
+            const Spacer(),
+            Text('by status', style: TextStyle(fontSize: 11, color: AppColors.textMuted(0.45))),
+          ]),
+          const SizedBox(height: 13),
+          ...kServiceStatuses.map((s) {
+            final c = counts[s] ?? 0;
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 9),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 108,
+                    child: Text(statusLabel(s, rma: true), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: AppColors.textMuted(0.65))),
+                  ),
+                  Expanded(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(5),
+                      child: LinearProgressIndicator(
+                        value: (c / maxOpen).clamp(0, 1).toDouble(),
+                        minHeight: 8,
+                        backgroundColor: AppColors.text.withValues(alpha: 0.08),
+                        color: _barColor(s),
+                      ),
+                    ),
+                  ),
+                  SizedBox(width: 40, child: Text('$c', maxLines: 1, textAlign: TextAlign.right, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500))),
+                ],
               ),
-            ),
-            const SizedBox(width: 10),
-            SizedBox(width: 20, child: Text('$c', textAlign: TextAlign.right, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500))),
-          ],
-        ),
-      );
-    }).toList();
+            );
+          }),
+        ],
+      ),
+    );
   }
 
   List<Widget> _workload(FirmData d) {
@@ -162,33 +209,38 @@ class DashboardTab extends StatelessWidget {
       final id = recordId(e);
       final open = d.onSiteRequests.where((j) => '${j['assignedEngineerId'] ?? ''}' == id && !['closed', 'cancelled'].contains('${j['status']}')).length;
       return Padding(
-        padding: const EdgeInsets.only(bottom: 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(children: [
-              Expanded(child: Text('${e['name'] ?? ''}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500))),
-              Text('$open open', style: TextStyle(fontSize: 11, color: AppColors.textMuted(0.5))),
-            ]),
-            const SizedBox(height: 6),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(3),
-              child: LinearProgressIndicator(value: (open / 8).clamp(0, 1).toDouble(), minHeight: 5, backgroundColor: AppColors.neutral900, color: AppColors.accent),
-            ),
-          ],
+        padding: const EdgeInsets.only(bottom: 9),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(13, 12, 13, 12),
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(AppRadius.md), border: Border.all(color: AppColors.neutral800)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(children: [
+                Expanded(child: Text('${e['name'] ?? ''}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500))),
+                Text(open == 0 ? 'idle' : '$open open', style: TextStyle(fontSize: 11, color: open == 0 ? AppColors.textMuted(0.45) : AppColors.accent)),
+              ]),
+              const SizedBox(height: 9),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(2),
+                child: LinearProgressIndicator(value: (open / 8).clamp(0, 1).toDouble(), minHeight: 3, backgroundColor: AppColors.text.withValues(alpha: 0.10), color: AppColors.accent600),
+              ),
+            ],
+          ),
         ),
       );
     }).toList();
   }
 
-  Widget _requestRow(BuildContext context, FirmData d, Map<String, dynamic> r) {
+  Widget _requestRow(BuildContext context, FirmData d, Map<String, dynamic> r, {String? hint}) {
     final requester = r['requesterInfo'] as Map? ?? {};
     final products = (r['servicedProducts'] as List? ?? []).cast<Map>();
     final firstProduct = products.isNotEmpty ? '${products.first['productName'] ?? ''}' : '';
     return ScListRow(
       title: '${r['rmaCode'] ?? ''}',
-      sub: '${requester['name'] ?? ''} · $firstProduct',
-      tag: ScTag.status('${r['status'] ?? ''}'),
+      monoTitle: true,
+      sub: hint != null ? '${requester['name'] ?? ''} · $hint' : '${requester['name'] ?? ''} · $firstProduct',
+      tag: ScTag.status('${r['status'] ?? ''}', rma: true),
       icon: PhosphorIconsRegular.clock,
       meta: formatDate(r['createdAt']),
       onTap: () => _push(context, d, RequestDetailScreen(id: recordId(r))),
@@ -199,57 +251,4 @@ class DashboardTab extends StatelessWidget {
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChangeNotifierProvider.value(value: d, child: screen)));
   }
 
-  void _showNotifications(BuildContext context, FirmData d) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: AppColors.surface,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.lg))),
-      builder: (context) => SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Notifications', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w500)),
-              const SizedBox(height: 12),
-              if (d.notifications.isEmpty) const EmptyState(icon: PhosphorIconsRegular.bell, text: 'No notifications.'),
-              ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.5),
-                child: ListView.separated(
-                  shrinkWrap: true,
-                  itemCount: d.notifications.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (context, i) {
-                    final n = d.notifications[i];
-                    final read = n['isRead'] == true;
-                    return Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(color: AppColors.bg, borderRadius: BorderRadius.circular(AppRadius.md), border: Border.all(color: AppColors.neutral800)),
-                      child: Row(
-                        children: [
-                          Expanded(child: Text('${n['message'] ?? ''}', style: TextStyle(fontSize: 12.5, color: read ? AppColors.textMuted(0.6) : AppColors.text))),
-                          if (!read)
-                            TextButton(
-                              onPressed: () async {
-                                await d.send('PATCH', '/api/firm-admin/notifications', body: {'notificationId': n['_id'] ?? n['id']}, refresh: false);
-                                await d.fetchAll();
-                                if (context.mounted) Navigator.of(context).pop();
-                              },
-                              child: const Text('Mark read', style: TextStyle(fontSize: 11, color: AppColors.accent)),
-                            ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }

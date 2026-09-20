@@ -757,7 +757,7 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(children: [
-            Expanded(child: ScField(label: 'Serial number', controller: it.snCtl, monospace: true)),
+            Expanded(child: ScField(label: 'Serial number', controller: it.snCtl, monospace: true, scan: true)),
             if (items.length > 1) IconButton(visualDensity: VisualDensity.compact, icon: const Icon(PhosphorIconsRegular.trash, size: 15, color: AppColors.dangerText), onPressed: () => setState(() => items.removeAt(j))),
           ]),
           const SizedBox(height: 8),

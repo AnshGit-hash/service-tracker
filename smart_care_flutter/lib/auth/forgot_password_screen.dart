@@ -191,7 +191,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Icon(PhosphorIconsFill.shieldCheck, size: 40, color: AppColors.accent),
+            const BrandMark(size: 44, radius: 10),
             const SizedBox(height: 14),
             const Text('Password updated', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w500)),
             const SizedBox(height: 6),
