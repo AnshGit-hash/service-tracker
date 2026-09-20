@@ -50,6 +50,22 @@ export interface OnSiteEscalationDetails {
     escalatedByUserId: ObjectId;
 }
 
+export type OnSitePhotoKind = 'serial' | 'product' | 'issue' | 'other';
+
+export interface OnSitePhoto {
+    kind: OnSitePhotoKind;
+    url: string;
+    uploadedAt: Date;
+}
+
+/** What the engineer recorded on arrival, before starting work. */
+export interface OnSiteVisit {
+    checkedInAt: Date;
+    checkedInByUserId: ObjectId;
+    photos: OnSitePhoto[];
+    notes?: string;
+}
+
 export interface OnSiteRequest {
     _id: ObjectId;
     firmId: ObjectId;
@@ -93,6 +109,9 @@ export interface OnSiteRequest {
     } | null;
 
     logs: OnSiteLog[];
+
+    /** Set when the engineer checks in at the customer's site. */
+    visit?: OnSiteVisit | null;
     
     fsrUrl?: string | null;
     escalatedToRma?: string | null;

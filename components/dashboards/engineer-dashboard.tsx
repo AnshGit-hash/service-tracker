@@ -9,6 +9,7 @@ import { useAuth } from "@/components/auth-provider"
 import { useToast } from "@/hooks/use-toast"
 import { LogOut, MapPin, Phone, Clock, Play, Pause, CheckCircle, RefreshCw, Box, Wrench, Search, ArrowUpRight, AlertTriangle, Plus, Upload, Users } from "lucide-react"
 import { EngineerStatusModal } from "@/components/modals/engineer-status-modal"
+import { OnSiteCheckInModal } from "@/components/modals/on-site-check-in-modal"
 import { CloseOnSiteRequestModal } from "../modals/close-on-site-request-modal"
 import { EscalateOnSiteModal } from "../modals/escalate-on-site-modal"
 import { CreateOnSiteRequestModal } from "@/components/modals/create-on-site-request-modal"
@@ -27,6 +28,7 @@ export function EngineerDashboard() {
 
     // Modal States
     const [statusModal, setStatusModal] = useState<{ req: any, status: string } | null>(null);
+    const [checkInModal, setCheckInModal] = useState<any | null>(null);
     const [closureModal, setClosureModal] = useState<any | null>(null);
     const [escalateModal, setEscalateModal] = useState<any | null>(null);
     const [showCreateModal, setShowCreateModal] = useState(false);
@@ -279,13 +281,8 @@ export function EngineerDashboard() {
 
                                 {req.status !== 'closed' && !req.escalatedToRma && (
                                     <div className="grid grid-cols-2 gap-2 pt-1">
-                                        {req.status === 'assigned' && (
-                                            <Button className="w-full rounded-xl bg-yellow-500 text-black hover:bg-yellow-400 font-medium" onClick={() => setStatusModal({ req, status: 'engineer_en_route' })}>
-                                                <Play className="mr-2 h-4 w-4"/> Start Travel
-                                            </Button>
-                                        )}
-                                        {req.status === 'engineer_en_route' && (
-                                            <Button className="w-full rounded-xl bg-cyan-500 text-black hover:bg-cyan-400 font-medium" onClick={() => setStatusModal({ req, status: 'work_in_progress' })}>
+                                        {(req.status === 'assigned' || req.status === 'engineer_en_route') && (
+                                            <Button className="col-span-2 w-full rounded-xl bg-cyan-500 text-black hover:bg-cyan-400 font-medium" onClick={() => setCheckInModal(req)}>
                                                 <Wrench className="mr-2 h-4 w-4"/> Start Work
                                             </Button>
                                         )}
@@ -400,6 +397,14 @@ export function EngineerDashboard() {
                     newStatus={statusModal.status} 
                     onClose={() => setStatusModal(null)} 
                     onSubmit={() => { setStatusModal(null); fetchRequests(); }} 
+                />
+            )}
+
+            {checkInModal && (
+                <OnSiteCheckInModal
+                    request={checkInModal}
+                    onClose={() => setCheckInModal(null)}
+                    onSubmit={() => { setCheckInModal(null); fetchRequests(); }}
                 />
             )}
 

@@ -3,12 +3,15 @@ import 'package:provider/provider.dart';
 
 import '../../core/helpers.dart';
 import '../../core/offline_queue.dart';
+import '../../core/onsite_photos.dart';
 import '../../core/session.dart';
 import '../../sheets/otp_close_sheet.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/ph_icons.dart';
 import '../../widgets/common.dart';
 import '../../widgets/dynamic_form_sheet.dart';
+import '../../widgets/photo_strip.dart';
+import 'onsite_check_in_screen.dart';
 
 /// On-site job detail — self-contained (talks to `AppSession` directly,
 /// not the firm-wide `FirmData` cache) so it's reusable from both the
@@ -16,28 +19,28 @@ import '../../widgets/dynamic_form_sheet.dart';
 /// single-record GET for on-site requests, so the caller passes the record
 /// it already has; after a successful mutation this screen pops with
 /// `true` so the caller knows to refetch its list.
-const _flowLabels = ['Assigned', 'En route', 'In progress', 'Closed'];
+const _flowLabels = ['Assigned', 'In progress', 'Closed'];
 const _flowIcons = [
   PhosphorIconsRegular.clipboardText,
-  PhosphorIconsRegular.navigationArrow,
   PhosphorIconsRegular.wrench,
   PhosphorIconsRegular.checkCircle,
 ];
 
-/// Where a job sits on the assigned → en route → in progress → closed track.
-/// `on_hold` is a pause inside "in progress"; unassigned, escalated and
-/// cancelled jobs aren't on the track, so they get no stepper.
+/// Where a job sits on the assigned → in progress → closed track. Work starts
+/// with the engineer's check-in photos. `on_hold` is a pause inside "in
+/// progress"; tickets marked "en route" before that step was removed still sit
+/// at "assigned". Unassigned, escalated and cancelled jobs aren't on the
+/// track, so they get no stepper.
 int? _flowIndex(String status) {
   switch (status) {
     case 'assigned':
-      return 0;
     case 'engineer_en_route':
-      return 1;
+      return 0;
     case 'work_in_progress':
     case 'on_hold':
-      return 2;
+      return 1;
     case 'closed':
-      return 3;
+      return 2;
   }
   return null;
 }
@@ -89,6 +92,7 @@ class OnsiteDetailScreen extends StatelessWidget {
           ),
           const SizedBox(height: 20),
           if (status != 'cancelled' && status != 'closed') ..._actions(context, session, r, status, isEngineer),
+          ..._visitPhotos(r),
           const SizedBox(height: 24),
           const SectionLabel('Ticket details'),
           FactCard(rows: [
@@ -127,10 +131,19 @@ class OnsiteDetailScreen extends StatelessWidget {
 
       switch (status) {
         case 'assigned':
-          actions.add(ScButton(label: 'Start travel', icon: PhosphorIconsRegular.navigationArrow, expand: true, onTap: () => setStatus('engineer_en_route', 'Start travel')));
-          actions.add(const SizedBox(height: 9));
         case 'engineer_en_route':
-          actions.add(ScButton(label: 'Start work', icon: PhosphorIconsRegular.wrench, expand: true, onTap: () => setStatus('work_in_progress', 'Start work')));
+          // Starting work means checking in with photos, which needs a connection.
+          actions.add(
+            ScButton(
+              label: 'Start work',
+              icon: PhosphorIconsRegular.wrench,
+              expand: true,
+              onTap: () async {
+                final started = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => OnsiteCheckInScreen(job: r)));
+                if (started == true && context.mounted) Navigator.of(context).pop(true);
+              },
+            ),
+          );
           actions.add(const SizedBox(height: 9));
         case 'work_in_progress':
           actions.add(ScButton(label: 'Hold', icon: PhosphorIconsRegular.clockCountdown, kind: ScButtonKind.secondary, expand: true, onTap: () => setStatus('on_hold', 'Hold')));
@@ -152,6 +165,27 @@ class OnsiteDetailScreen extends StatelessWidget {
     }
     actions.add(ScButton(label: 'Escalate to the firm', icon: PhosphorIconsRegular.warningOctagon, kind: ScButtonKind.danger, expand: true, onTap: () => _escalate(context, session, r)));
     return actions;
+  }
+
+  /// What the engineer photographed on arrival, for the office and the engineer.
+  List<Widget> _visitPhotos(Map<String, dynamic> r) {
+    final visit = r['visit'];
+    final raw = visit is Map ? (visit['photos'] as List? ?? const []) : const [];
+    final photos = <({String url, String label})>[
+      for (final p in raw.whereType<Map>())
+        if ('${p['url'] ?? ''}'.isNotEmpty) (url: '${p['url']}', label: kVisitPhotoLabels[VisitPhotoKind.values.where((k) => k.name == p['kind']).firstOrNull] ?? 'Photo'),
+    ];
+    if (photos.isEmpty) return const [];
+    final note = visit is Map ? '${visit['notes'] ?? ''}'.trim() : '';
+    return [
+      const SizedBox(height: 24),
+      const SectionLabel('Visit photos'),
+      PhotoStrip(photos: photos),
+      if (note.isNotEmpty) ...[
+        const SizedBox(height: 10),
+        Text(note, style: TextStyle(fontSize: 12.5, height: 1.4, color: AppColors.textMuted(0.6))),
+      ],
+    ];
   }
 
   Future<void> _resendNotification(BuildContext context, AppSession session, Map<String, dynamic> r) async {
