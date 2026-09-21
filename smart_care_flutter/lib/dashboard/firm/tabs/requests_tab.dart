@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/helpers.dart';
+import '../../../core/rma_row.dart';
 import '../../../theme/ph_icons.dart';
 import '../../../widgets/common.dart';
 import '../../../widgets/scan_screen.dart';
@@ -99,10 +100,11 @@ class _RequestsTabState extends State<RequestsTab> with AutomaticKeepAliveClient
     final more = products.length > 1 ? ' + ${products.length - 1} more' : '';
     final requester = r['requesterInfo'] as Map? ?? {};
     final collectible = r['collectible'] as Map? ?? {};
+    final lines = rmaRowLines(code: r['rmaCode'], customer: requester['name'], detail: '$firstProduct$more');
     return ScListRow(
-      title: '${r['rmaCode'] ?? ''}',
-      monoTitle: true,
-      sub: '${requester['name'] ?? ''} · $firstProduct$more',
+      title: lines.title,
+      monoTitle: lines.titleIsCode,
+      sub: lines.sub,
       tag: ScTag.status(status, rma: true),
       icon: PhosphorIconsRegular.clock,
       meta: formatDate(r['createdAt']),

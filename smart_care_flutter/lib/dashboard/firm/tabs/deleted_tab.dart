@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/helpers.dart';
+import '../../../core/rma_row.dart';
 import '../../../theme/ph_icons.dart';
 import '../../../widgets/common.dart';
 import '../../shared/error_retry.dart';
@@ -25,10 +26,11 @@ class DeletedTab extends StatelessWidget {
               separatorBuilder: (_, _) => const SizedBox(height: 9),
               itemBuilder: (context, i) {
                 final log = d.deletionLogs[i];
+                final lines = rmaRowLines(code: log['rmaCode'], customer: log['requesterName']);
                 return ScListRow(
-                  title: '${log['rmaCode'] ?? ''}',
-                  monoTitle: true,
-                  sub: '${log['requesterName'] ?? ''}',
+                  title: lines.title,
+                  monoTitle: lines.titleIsCode,
+                  sub: lines.sub,
                   tag: const SizedBox.shrink(),
                   icon: PhosphorIconsRegular.trash,
                   meta: 'Deleted by ${log['deletedBy'] ?? '—'} · ${formatDate(log['deletedAt'])}',

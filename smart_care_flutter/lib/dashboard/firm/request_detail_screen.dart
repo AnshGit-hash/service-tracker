@@ -14,6 +14,7 @@ import '../shared/error_retry.dart';
 import '../shared/service_timeline.dart';
 import 'firm_data.dart';
 import 'request_wizard_screen.dart';
+import '../../widgets/pdf_viewer_screen.dart';
 
 /// Full RMA detail — mirrors `ServiceRequestDetailsDialog` from the
 /// original app (collectible/payment breakdown, items with per-item
@@ -107,6 +108,8 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
             ]),
             const SizedBox(height: 18),
             ServiceTimeline(status: status),
+            const SizedBox(height: 18),
+            _documentButtons(r),
             const SizedBox(height: 22),
             _collectibleCard(collectible),
             const SizedBox(height: 9),
@@ -141,11 +144,18 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
             ]),
             const SizedBox(height: 9),
             ScButton(
-              label: 'Refresh PDFs for this contact',
+              label: 'Update this contact\'s other RMA PDFs',
               icon: PhosphorIconsRegular.arrowsClockwise,
               kind: ScButtonKind.secondary,
               expand: true,
               onTap: r['contactId'] == null ? null : () => _bulkUpdatePdfs(d, r),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 7, 4, 0),
+              child: Text(
+                'After correcting a contact\'s phone or address, this rebuilds the RMA slips of their other requests so the old PDFs show the new details. This request\'s own PDF is not changed.',
+                style: TextStyle(fontSize: 11, height: 1.45, color: AppColors.textMuted(0.45)),
+              ),
             ),
             const SizedBox(height: 26),
             const SectionLabel('Request details'),
@@ -299,8 +309,29 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
   /// Regenerates RMA-slip/delivery-challan PDFs for every other request
   /// belonging to the same contact — used after a contact's details
   /// change (e.g. a corrected phone number should appear on old slips too).
+  /// The server's own answer says how many requests were done.
   Future<void> _bulkUpdatePdfs(FirmData d, Map<String, dynamic> r) async {
-    await d.send('POST', '/api/employee/service-requests/bulk-update-pdfs', body: {'contactId': r['contactId'], 'currentServiceId': widget.id}, success: 'PDFs refreshed for this contact.', refresh: false);
+    final name = '${(r['requesterInfo'] as Map?)?['name'] ?? 'this contact'}';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: const Text('Update their other PDFs?'),
+        content: Text('The RMA slips (and delivery challans) of $name\'s other requests will be rebuilt with their current details. This request is left as it is.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Update')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      final res = await d.session.api.request('POST', '/api/employee/service-requests/bulk-update-pdfs', body: {'contactId': r['contactId'], 'currentServiceId': widget.id});
+      final message = res.data is Map ? (res.data as Map)['message'] : null;
+      d.session.showToast('${message ?? 'PDFs refreshed for this contact.'}');
+    } catch (e) {
+      d.session.showToast(friendlyError(e), error: true);
+    }
   }
 
   /// Corrects the status-specific `details` on a past status-update log
@@ -330,15 +361,47 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
     if (success && mounted) Navigator.of(context).pop();
   }
 
+  /// The PDFs this request has: the RMA slip and, once something has been closed, the delivery challan.
+  List<({String label, String title, String url})> _documentLinks(Map<String, dynamic> r) => [
+        (label: 'View RMA slip', title: 'RMA slip', url: '${r['rmaSlipUrl'] ?? ''}'),
+        (label: 'View delivery challan', title: 'Delivery challan', url: '${r['finalChallanUrl'] ?? ''}'),
+      ].where((l) => l.url.isNotEmpty && l.url != 'null').toList();
+
+  /// PDF buttons in the page itself (the header icon is easy to miss).
+  Widget _documentButtons(Map<String, dynamic> r) {
+    final links = _documentLinks(r);
+    if (links.isEmpty) return const SizedBox.shrink();
+    return Row(
+      children: [
+        for (var i = 0; i < links.length; i++) ...[
+          if (i > 0) const SizedBox(width: 9),
+          Expanded(child: ScButton(label: links[i].label, icon: PhosphorIconsRegular.filePdf, kind: ScButtonKind.secondary, expand: true, onTap: () => openDocument(context, links[i].url, title: links[i].title))),
+        ],
+      ],
+    );
+  }
+
   void _documents(Map<String, dynamic> r) {
+    final links = _documentLinks(r);
     showScSheet(
       context,
       title: 'Documents',
       child: Column(
         children: [
-          ScButton(label: 'RMA slip', icon: PhosphorIconsRegular.filePdf, expand: true, onTap: () => openExternalUrl(context, '${r['rmaSlipUrl'] ?? ''}')),
-          const SizedBox(height: 9),
-          ScButton(label: 'Delivery / final challan', icon: PhosphorIconsRegular.filePdf, kind: ScButtonKind.secondary, expand: true, onTap: () => openExternalUrl(context, '${r['finalChallanUrl'] ?? ''}')),
+          if (links.isEmpty) const InfoBanner(icon: PhosphorIconsRegular.filePdf, text: 'No PDF has been made for this request yet.'),
+          for (final l in links) ...[
+            ScButton(
+              label: l.label,
+              icon: PhosphorIconsRegular.filePdf,
+              kind: l == links.first ? ScButtonKind.primary : ScButtonKind.secondary,
+              expand: true,
+              onTap: () {
+                Navigator.of(context).pop();
+                openDocument(context, l.url, title: l.title);
+              },
+            ),
+            const SizedBox(height: 9),
+          ],
         ],
       ),
     );

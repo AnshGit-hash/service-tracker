@@ -9,6 +9,7 @@ import '../../../widgets/scan_screen.dart';
 import '../../../widgets/dynamic_form_sheet.dart';
 import '../../shared/error_retry.dart';
 import '../firm_data.dart';
+import '../../../widgets/pdf_viewer_screen.dart';
 
 class StockTab extends StatefulWidget {
   const StockTab({super.key});
@@ -86,7 +87,7 @@ class _StockTabState extends State<StockTab> with AutomaticKeepAliveClientMixin 
     final error = errors[_view];
 
     return Scaffold(
-      appBar: AppHeader(title: 'Stock', subtitle: _loading && lists.every((l) => l.isEmpty) ? null : '${_inStock.length + _sentForService.length} units tracked', showBack: false),
+      appBar: AppHeader(title: 'Stock', subtitle: _loading && lists.every((l) => l.isEmpty) ? null : '${_inStock.length + _sentForService.length} units tracked'),
       floatingActionButton: _view == 2 ? FloatingActionButton(onPressed: () => _addReplacement(d), child: const Icon(PhosphorIconsRegular.plus)) : null,
       body: Column(
         children: [
@@ -267,7 +268,7 @@ class _StockTabState extends State<StockTab> with AutomaticKeepAliveClientMixin 
       ),
     );
     if (!mounted) return;
-    if (action == 'invoice' && invoiceUrl != null) await openExternalUrl(context, invoiceUrl);
+    if (action == 'invoice' && invoiceUrl != null) await openDocument(context, invoiceUrl, title: 'Invoice');
     if (action == 'edit') await _editDirectBill(d, billId);
     if (action == 'delete') {
       if (!mounted) return;

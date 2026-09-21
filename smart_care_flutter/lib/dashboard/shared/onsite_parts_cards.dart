@@ -12,6 +12,7 @@ import '../../widgets/common.dart';
 import '../../widgets/dynamic_form_sheet.dart';
 import '../../widgets/photo_strip.dart';
 import '../../widgets/sheet_scaffold.dart';
+import '../../widgets/pdf_viewer_screen.dart';
 
 final _dateFmt = DateFormat('d MMM yyyy');
 
@@ -343,7 +344,7 @@ class OnsiteBillingCard extends StatelessWidget {
         ],
         if (fsr.isNotEmpty) ...[
           const SizedBox(height: 16),
-          ScButton(label: 'View service report', icon: PhosphorIconsRegular.filePdf, kind: ScButtonKind.secondary, expand: true, onTap: () => openExternalUrl(context, fsr)),
+          ScButton(label: 'View service report', icon: PhosphorIconsRegular.filePdf, kind: ScButtonKind.secondary, expand: true, onTap: () => openDocument(context, fsr, title: 'Service report')),
         ],
       ],
     );

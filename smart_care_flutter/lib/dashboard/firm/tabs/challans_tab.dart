@@ -6,8 +6,10 @@ import '../../../theme/app_theme.dart';
 import '../../../theme/ph_icons.dart';
 import '../../../widgets/common.dart';
 import '../../../widgets/dynamic_form_sheet.dart';
+import '../../../widgets/pdf_viewer_screen.dart';
 import '../../../widgets/sheet_scaffold.dart';
 import '../../shared/error_retry.dart';
+import '../challan_details.dart';
 import '../firm_data.dart';
 
 class ChallansTab extends StatefulWidget {
@@ -121,7 +123,7 @@ class _ChallansTabState extends State<ChallansTab> with AutomaticKeepAliveClient
       sub: '${c['serviceCenterName'] ?? ''}',
       tag: ScTag.status(status),
       icon: PhosphorIconsRegular.truck,
-      meta: '${items.length} items · ${formatDate(c['createdAt'])}',
+      meta: '${items.length} ${items.length == 1 ? 'item' : 'items'} · ${formatDate(c['createdAt'])}',
       onTap: () => _detail(d, c),
     );
   }
@@ -137,13 +139,7 @@ class _ChallansTabState extends State<ChallansTab> with AutomaticKeepAliveClient
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          FactCard(rows: [
-            FactRow(k: 'Status', v: labelize(status)),
-            FactRow(k: 'Items', v: '${items.length}'),
-            FactRow(k: 'Notes', v: '${c['notes'] ?? '—'}'),
-          ]),
-          const SizedBox(height: 14),
-          ...items.map((it) => Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('${it['productName'] ?? ''} · ${it['serialNumber'] ?? ''}', style: const TextStyle(fontSize: 12.5)))),
+          ChallanDetails(challan: c),
           const SizedBox(height: 16),
           if (status == 'open')
             ScButton(
@@ -167,7 +163,7 @@ class _ChallansTabState extends State<ChallansTab> with AutomaticKeepAliveClient
           ],
           const SizedBox(height: 9),
           if (c['pdfUrl'] != null)
-            ScButton(label: 'Open PDF', icon: PhosphorIconsRegular.filePdf, kind: ScButtonKind.secondary, expand: true, onTap: () => openExternalUrl(context, '${c['pdfUrl']}'))
+            ScButton(label: 'View challan PDF', icon: PhosphorIconsRegular.filePdf, kind: ScButtonKind.secondary, expand: true, onTap: () => openDocument(context, '${c['pdfUrl']}', title: '${c['challanNumber'] ?? 'Challan'}'))
           else
             ScButton(
               label: 'Regenerate PDF',

@@ -6,6 +6,7 @@ import '../../../theme/app_theme.dart';
 import '../../../theme/ph_icons.dart';
 import '../../../widgets/common.dart';
 import '../firm_data.dart';
+import '../../../widgets/pdf_viewer_screen.dart';
 
 /// Billing (firmAdmin only): the current plan, then the read-only
 /// subscription-payment history.
@@ -79,7 +80,7 @@ class TransactionsTab extends StatelessWidget {
                     const ScTag('Paid', bg: AppColors.neutral800, fg: AppColors.neutral100, small: true),
                     if (t['receiptUrl'] != null) ...[
                       const SizedBox(width: 8),
-                      ScIconButton(icon: PhosphorIconsRegular.filePdf, onTap: () => openExternalUrl(context, '${t['receiptUrl']}')),
+                      ScIconButton(icon: PhosphorIconsRegular.filePdf, onTap: () => openDocument(context, '${t['receiptUrl']}', title: 'Receipt')),
                     ],
                   ],
                 ),

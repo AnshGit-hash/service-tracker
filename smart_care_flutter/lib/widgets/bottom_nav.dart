@@ -129,11 +129,24 @@ class NavShell extends StatelessWidget {
                 ),
               // The banner already consumed the status-bar inset; without this each
               // tab's header would add it a second time.
+              //
+              // The keyboard is the same: this Scaffold has already made room for it, and each tab
+              // is a Scaffold of its own that would take the keyboard's height off again, leaving the
+              // tab with no room at all (a "bottom overflowed" stripe and a black page while typing
+              // in a search bar). So the tabs are told the keyboard is not their concern.
               Expanded(
                 child: MediaQuery.removePadding(
                   context: context,
                   removeTop: onTop,
-                  child: IndexedStack(index: index, children: tabs.map((t) => t.screen).toList()),
+                  // Inside removePadding, not around it: that one builds its MediaQuery from this
+                  // widget's own context, which would put the keyboard back.
+                  child: Builder(
+                    builder: (context) => MediaQuery.removeViewInsets(
+                      context: context,
+                      removeBottom: true,
+                      child: IndexedStack(index: index, children: tabs.map((t) => t.screen).toList()),
+                    ),
+                  ),
                 ),
               ),
               ScBottomNav(tabs: tabs, index: index, onTap: onTap),
