@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/helpers.dart';
+import '../../../core/rma_row.dart';
 import '../../../sheets/status_update_sheet.dart' show kServiceStatuses;
 import '../../../theme/app_theme.dart';
 import '../../../theme/ph_icons.dart';
@@ -236,10 +237,11 @@ class DashboardTab extends StatelessWidget {
     final requester = r['requesterInfo'] as Map? ?? {};
     final products = (r['servicedProducts'] as List? ?? []).cast<Map>();
     final firstProduct = products.isNotEmpty ? '${products.first['productName'] ?? ''}' : '';
+    final lines = rmaRowLines(code: r['rmaCode'], customer: requester['name'], detail: hint ?? firstProduct);
     return ScListRow(
-      title: '${r['rmaCode'] ?? ''}',
-      monoTitle: true,
-      sub: hint != null ? '${requester['name'] ?? ''} · $hint' : '${requester['name'] ?? ''} · $firstProduct',
+      title: lines.title,
+      monoTitle: lines.titleIsCode,
+      sub: lines.sub,
       tag: ScTag.status('${r['status'] ?? ''}', rma: true),
       icon: PhosphorIconsRegular.clock,
       meta: formatDate(r['createdAt']),
