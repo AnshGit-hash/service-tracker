@@ -840,15 +840,21 @@ export async function generateAndSendOtp(
     return true;
 }
 
-export async function bulkUpdatePdfsForContact(contactId: string, firmId: string, currentServiceId: string): Promise<number> {
+/**
+ * Rebuilds the RMA slip (and, for RMAs with closed/rejected/replaced units, the delivery challan) of every
+ * OTHER request that belongs to [contactId], so a corrected phone number or address shows on the old ones too.
+ * Named fields, not positions: the ids are all plain strings and are easy to swap.
+ */
+export async function bulkUpdatePdfsForContact({ contactId, firmId, currentServiceId }: { contactId: string; firmId: string; currentServiceId: string }): Promise<number> {
     const { db } = await connectToDatabase();
     const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
 
     const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
-    const contactDetails = await db.collection('contacts').findOne({ _id: new ObjectId(contactId) });
+    const contactDetails = await db.collection('contacts').findOne({ _id: new ObjectId(contactId), firmId: new ObjectId(firmId) });
     if (!firmDetails || !contactDetails) throw new Error("Could not find firm or contact details.");
 
     const otherRequests = await serviceRequestCollection.find({
+        firmId: new ObjectId(firmId),
         contactId: new ObjectId(contactId),
         _id: { $ne: new ObjectId(currentServiceId) }
     }).toArray();
