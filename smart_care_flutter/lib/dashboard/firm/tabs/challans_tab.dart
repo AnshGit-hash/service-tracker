@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../../core/challan_view.dart';
 import '../../../core/helpers.dart';
 import '../../../theme/app_theme.dart';
 import '../../../theme/ph_icons.dart';
@@ -11,6 +12,7 @@ import '../../../widgets/sheet_scaffold.dart';
 import '../../shared/error_retry.dart';
 import '../challan_details.dart';
 import '../create_challan_screen.dart';
+import '../receive_challan_screen.dart';
 import '../firm_data.dart';
 
 class ChallansTab extends StatefulWidget {
@@ -397,112 +399,13 @@ class _ChallansTabState extends State<ChallansTab> with AutomaticKeepAliveClient
     if (created == true) _load();
   }
 
+  /// The full-screen "Receive items" (search by challan number or serial number, tick, say what was done).
   Future<void> _receiveItems(FirmData d) async {
-    List<Map<String, dynamic>> receivable = [];
-    for (final c in _challans.where((c) => ['sent', 'partially_received'].contains(c['status']))) {
-      final items = c['items'];
-      if (items is List) {
-        for (final item in items) {
-          if (item is Map && item['received'] != true) {
-            receivable.add({...Map<String, dynamic>.from(item), 'originChallanId': recordId(c), 'challanNumber': c['challanNumber'], 'serviceCenterName': c['serviceCenterName']});
-          }
-        }
-      }
-    }
-    if (receivable.isEmpty) {
+    if (receivableUnits(_challans).isEmpty) {
       d.session.showToast('No pending sent items to receive.');
       return;
     }
-    final selected = <String>{};
-    final actions = <String, String>{for (final it in receivable) '${it['serialNumber']}': 'repaired'};
-    final repairCosts = <String, String>{};
-    final newSerials = <String, String>{};
-    final remarks = <String, String>{};
-
-    await showScSheet<void>(
-      context,
-      title: 'Receive items',
-      child: StatefulBuilder(builder: (context, setState) {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ...receivable.map((item) {
-              final sn = '${item['serialNumber']}';
-              final sel = selected.contains(sn);
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SelectableUnitRow(sn: sn, name: '${item['productName']} · ${item['challanNumber']}', selected: sel, onTap: () => setState(() => sel ? selected.remove(sn) : selected.add(sn))),
-                    if (sel)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8, left: 4, right: 4),
-                        child: Column(
-                          children: [
-                            Wrap(spacing: 8, children: [
-                              for (final a in ['repaired', 'replaced', 'returned_unrepaired'])
-                                Material(
-                                  color: Colors.transparent,
-                                  child: InkWell(
-                                    onTap: () => setState(() => actions[sn] = a),
-                                    borderRadius: BorderRadius.circular(20),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-                                      decoration: BoxDecoration(border: Border.all(color: actions[sn] == a ? AppColors.accent : AppColors.divider), borderRadius: BorderRadius.circular(20)),
-                                      child: Text(labelize(a), style: TextStyle(fontSize: 11, color: actions[sn] == a ? AppColors.accent : AppColors.text)),
-                                    ),
-                                  ),
-                                ),
-                            ]),
-                            const SizedBox(height: 8),
-                            ScField(label: 'Repair cost (₹)', hint: '0', onChanged: (v) => repairCosts[sn] = v),
-                            if (actions[sn] == 'replaced') ...[
-                              const SizedBox(height: 8),
-                              ScField(label: 'New serial number', onChanged: (v) => newSerials[sn] = v),
-                            ],
-                            const SizedBox(height: 8),
-                            ScField(label: 'Remarks (optional)', onChanged: (v) => remarks[sn] = v),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              );
-            }),
-            const SizedBox(height: 12),
-            ScButton(
-              label: 'Receive ${selected.length}',
-              expand: true,
-              onTap: selected.isEmpty
-                  ? null
-                  : () async {
-                      for (final sn in selected) {
-                        if (actions[sn] == 'replaced' && (newSerials[sn] ?? '').trim().isEmpty) {
-                          d.session.showToast('New serial number required for replaced items.', error: true);
-                          return;
-                        }
-                      }
-                      final items = receivable.where((it) => selected.contains('${it['serialNumber']}')).toList();
-                      Navigator.of(context).pop();
-                      await d.send('POST', '/api/firm-admin/transport-challans/receive', body: {
-                        'items': items
-                            .map((it) => {
-                                  'originChallanId': it['originChallanId'],
-                                  'serialNumber': it['serialNumber'],
-                                  'action': actions['${it['serialNumber']}'],
-                                  'repairCost': num.tryParse(repairCosts['${it['serialNumber']}'] ?? '0') ?? 0,
-                                  'newSerialNumber': newSerials['${it['serialNumber']}'] ?? '',
-                                  'remarks': remarks['${it['serialNumber']}'] ?? '',
-                                })
-                            .toList(),
-                      }, success: 'Items received.');
-                      _load();
-                    },
-            ),
-          ],
-        );
-      }),
-    );
+    final received = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => ChangeNotifierProvider.value(value: d, child: ReceiveChallanScreen(challans: _challans))));
+    if (received == true) _load();
   }
 }
