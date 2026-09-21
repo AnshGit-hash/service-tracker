@@ -12,6 +12,7 @@ import '../core/text_reader.dart';
 import '../theme/app_theme.dart';
 import '../theme/ph_icons.dart';
 import 'common.dart';
+import 'gallery_scan.dart';
 
 /// Opens the camera and resolves to the serial number / code it reads, or to whatever the user types
 /// instead. Null if they back out.
@@ -63,9 +64,12 @@ String _formatName(BarcodeFormat f) => switch (f) {
 enum _Mode { code, text }
 
 class ScanScreen extends StatefulWidget {
-  const ScanScreen({super.key, required this.title, required this.hint});
+  const ScanScreen({super.key, required this.title, required this.hint, this.gallery = const GalleryTools()});
   final String title;
   final String hint;
+
+  /// What picking a picture from the gallery uses. A test swaps it.
+  final GalleryTools gallery;
   @override
   State<ScanScreen> createState() => _ScanScreenState();
 }
@@ -104,6 +108,19 @@ class _ScanScreenState extends State<ScanScreen> {
     if (mounted) setState(() => _mode = mode);
   }
 
+  bool _reading = false;
+
+  void _say(String message) => ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(message)));
+
+  /// A picture of the sticker from the gallery: its barcodes first, and its text when they are unclear.
+  Future<void> _fromGallery() async {
+    if (_reading) return;
+    final value = await scanFromGallery(context, tools: widget.gallery, say: _say, busy: (b) {
+      if (mounted) setState(() => _reading = b);
+    });
+    if (value != null) _finish(value);
+  }
+
   Future<void> _typeInstead() async {
     final text = TextEditingController();
     final value = await showDialog<String>(
@@ -134,7 +151,8 @@ class _ScanScreenState extends State<ScanScreen> {
     final mode = _mode;
     return Scaffold(
       backgroundColor: AppColors.bg,
-      body: SafeArea(
+      body: Stack(children: [
+        Positioned.fill(child: SafeArea(
         child: Column(
           children: [
             Padding(
@@ -164,13 +182,31 @@ class _ScanScreenState extends State<ScanScreen> {
                   const SizedBox(height: 14),
                   _ModeToggle(mode: mode ?? _Mode.code, onChanged: _switchTo),
                   const SizedBox(height: 10),
-                  ScButton(label: 'Type it instead', icon: PhosphorIconsRegular.keyboard, kind: ScButtonKind.secondary, expand: true, onTap: _typeInstead),
+                  Row(children: [
+                    Expanded(child: ScButton(label: 'From gallery', icon: PhosphorIconsRegular.image, kind: ScButtonKind.secondary, expand: true, onTap: _fromGallery)),
+                    const SizedBox(width: 10),
+                    Expanded(child: ScButton(label: 'Type it', icon: PhosphorIconsRegular.keyboard, kind: ScButtonKind.secondary, expand: true, onTap: _typeInstead)),
+                  ]),
                 ],
               ),
             ),
           ],
         ),
-      ),
+      )),
+        if (_reading)
+          Positioned.fill(
+            child: ColoredBox(
+              color: AppColors.bg.withValues(alpha: 0.85),
+              child: const Center(
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.accent)),
+                  SizedBox(height: 14),
+                  Text('Reading the picture…', style: TextStyle(fontSize: 13)),
+                ]),
+              ),
+            ),
+          ),
+      ]),
     );
   }
 }

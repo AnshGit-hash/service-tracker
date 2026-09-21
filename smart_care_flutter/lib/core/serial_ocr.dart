@@ -169,3 +169,14 @@ int serialLikelihood(String value) {
   if (RegExp(r'^\d{12,13}$').hasMatch(t)) s -= 12;
   return s;
 }
+
+/// The words of one recognised line, for tapping: split where a label ends (`S/N:ZL04...`), with the
+/// punctuation OCR leaves at the edges trimmed and pipes read as the capital I they are.
+List<String> selectableTokens(String line) => [
+      for (final t in _fixPipes(line).trim().split(_separators))
+        if (_clean(t).isNotEmpty) _clean(t),
+    ];
+
+/// The text made by choosing [tokens] in the order given: run together and upper-cased, since a serial
+/// number that OCR split at a space is still one serial number.
+String joinedSelection(Iterable<String> tokens) => tokens.join().toUpperCase();

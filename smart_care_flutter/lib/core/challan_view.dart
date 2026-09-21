@@ -94,3 +94,37 @@ String? returnLogistics(Map receive) {
 }
 
 String orDash(dynamic value, [String dash = '—']) => '${value ?? ''}'.trim().isEmpty ? dash : '$value'.trim();
+
+/// Every unit still out at a service centre, across [challans] (only those already sent), each with the
+/// challan it is on: `originChallanId`, `challanNumber` and `serviceCenterName`. Challan order is kept.
+List<Map<String, dynamic>> receivableUnits(Iterable<Map> challans) {
+  final units = <Map<String, dynamic>>[];
+  for (final c in challans) {
+    if (!const ['sent', 'partially_received'].contains('${c['status']}')) continue;
+    final items = c['items'];
+    if (items is! List) continue;
+    for (final item in items) {
+      if (item is Map && item['received'] != true) {
+        units.add({
+          ...Map<String, dynamic>.from(item),
+          'originChallanId': '${c['id'] ?? c['_id'] ?? ''}',
+          'challanNumber': c['challanNumber'],
+          'serviceCenterName': c['serviceCenterName'],
+        });
+      }
+    }
+  }
+  return units;
+}
+
+/// A unit's identity across challans: the same serial can be on more than one challan over its life.
+String receivableKey(Map unit) => '${unit['originChallanId']}::${unit['serialNumber']}';
+
+/// Whether [unit] answers a search: every word typed must be found (any case) in its challan number,
+/// serial number, product, model, RMA code, customer or service centre. An empty search matches all.
+bool unitMatchesSearch(Map unit, String query) {
+  final words = query.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty);
+  if (words.isEmpty) return true;
+  final haystack = [for (final k in const ['challanNumber', 'serialNumber', 'productName', 'modelNo', 'rmaCode', 'customerName', 'serviceCenterName']) '${unit[k] ?? ''}'].join(' ').toLowerCase();
+  return words.every(haystack.contains);
+}
