@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/challan_logistics.dart';
 import '../../core/challan_view.dart';
 import '../../core/helpers.dart';
 import '../../theme/app_theme.dart';
@@ -8,6 +9,7 @@ import '../../theme/ph_icons.dart';
 import '../../widgets/common.dart';
 import '../../widgets/scan_screen.dart';
 import 'firm_data.dart';
+import 'logistics_panel.dart';
 
 /// Receiving units back from the service centre: search by challan number, serial number, product or
 /// customer instead of scrolling every pending unit, tick what has come back, say what was done to each.
@@ -50,6 +52,7 @@ class _ReceiveChallanScreenState extends State<ReceiveChallanScreen> {
   late final _query = TextEditingController(text: widget.initialQuery);
   final _selected = <String>{};
   final _entries = <String, _Entry>{};
+  final _logistics = LogisticsController();
   bool _sending = false;
 
   _Entry _entry(String key) => _entries.putIfAbsent(key, _Entry.new);
@@ -57,6 +60,7 @@ class _ReceiveChallanScreenState extends State<ReceiveChallanScreen> {
   @override
   void dispose() {
     _query.dispose();
+    _logistics.dispose();
     for (final e in _entries.values) {
       e.dispose();
     }
@@ -111,6 +115,13 @@ class _ReceiveChallanScreenState extends State<ReceiveChallanScreen> {
         return;
       }
     }
+    final trip = _logistics.read();
+    final tripError = logisticsError(trip, hand: handCarryNeedsName(forReturn: true));
+    if (tripError != null) {
+      d.session.showToast(tripError, error: true);
+      return;
+    }
+    final logistics = logisticsBody(trip);
     setState(() => _sending = true);
     final ok = await d.send(
       'POST',
@@ -130,6 +141,7 @@ class _ReceiveChallanScreenState extends State<ReceiveChallanScreen> {
               };
             }(),
         ],
+        'logistics': ?logistics,
       },
       success: 'Items received.',
     );
@@ -174,6 +186,8 @@ class _ReceiveChallanScreenState extends State<ReceiveChallanScreen> {
             )
           else
             ..._rows(shown),
+          const SizedBox(height: 18),
+          LogisticsPanel(controller: _logistics, units: _selected.length, forReturn: true),
           const SizedBox(height: 18),
           ScButton(
             label: _sending ? 'Receiving…' : (_selected.isEmpty ? 'Tick the units that came back' : 'Receive ${_selected.length} unit${_selected.length == 1 ? '' : 's'}'),

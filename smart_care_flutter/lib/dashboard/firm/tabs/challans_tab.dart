@@ -12,6 +12,7 @@ import '../../../widgets/sheet_scaffold.dart';
 import '../../shared/error_retry.dart';
 import '../challan_details.dart';
 import '../create_challan_screen.dart';
+import '../mark_sent_sheet.dart';
 import '../receive_challan_screen.dart';
 import '../firm_data.dart';
 
@@ -211,31 +212,10 @@ class _ChallansTabState extends State<ChallansTab> with AutomaticKeepAliveClient
   /// challan's items and added to each customer's balance server-side. See
   /// `PUT /api/firm-admin/transport-challans/{id}/status` `logistics` body.
   Future<void> _markSent(FirmData d, Map<String, dynamic> c) async {
-    final body = await showDynamicFormSheet(context, title: 'Mark sent', subtitle: 'Courier / hand-carry details (optional)', submitLabel: 'Confirm mark sent', fields: const [
-      FieldSpec('mode', 'Dispatch mode', options: ['courier', 'hand_carry']),
-      FieldSpec('courierName', 'Courier name'),
-      FieldSpec('docketNumber', 'Docket / tracking no.'),
-      FieldSpec('personName', 'Person name (required for hand-carry)'),
-      FieldSpec('totalCourierCharge', 'Total charge (Rs.), split across items', number: true),
-    ]);
-    if (body == null) return;
-    final mode = body['mode'] == 'hand_carry' ? 'hand_carry' : 'courier';
-    final hasDetails = ['courierName', 'docketNumber', 'personName', 'totalCourierCharge'].any((k) => (body[k] ?? '').trim().isNotEmpty);
-    if (mode == 'hand_carry' && hasDetails && (body['personName'] ?? '').trim().isEmpty) {
-      d.session.showToast('Person name is required for hand-carry dispatch.', error: true);
-      return;
-    }
-    final reqBody = <String, dynamic>{'status': 'sent'};
-    if (hasDetails) {
-      reqBody['logistics'] = {
-        'mode': mode,
-        'courierName': body['courierName'],
-        'docketNumber': body['docketNumber'],
-        'personName': body['personName'],
-        'totalCourierCharge': double.tryParse(body['totalCourierCharge'] ?? '') ?? 0,
-      };
-    }
-    await d.send('PUT', '/api/firm-admin/transport-challans/${recordId(c)}/status', body: reqBody, success: 'Challan marked sent.');
+    final result = await showMarkSentSheet(context, challan: c, onError: (m) => d.session.showToast(m, error: true));
+    if (result == null) return;
+    final logistics = result['logistics'];
+    await d.send('PUT', '/api/firm-admin/transport-challans/${recordId(c)}/status', body: {'status': 'sent', 'logistics': ?logistics}, success: 'Challan marked sent.');
     _load();
   }
 
