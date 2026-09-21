@@ -194,7 +194,7 @@ void main() {
     await tester.enterText(searchBox('Search an existing customer'), 'arun');
     await tester.pump();
     expect(find.text('Arun Traders'), findsNothing, reason: 'a dealer is not a customer');
-    expect(find.textContaining('No matching customer'), findsOneWidget);
+    expect(find.textContaining('add "arun" as a new customer'), findsOneWidget);
 
     await tester.enterText(searchBox('Search an existing customer'), 'meer');
     await tester.pump();
@@ -209,6 +209,19 @@ void main() {
     await tester.tap(find.text('Change'));
     await tester.pumpAndSettle();
     expect(searchBox('Search an existing customer'), findsOneWidget, reason: 'and can be reopened');
+  }));
+
+  testWidgets('no matching customer: one tap makes what was typed the new customer\'s name and phone', (tester) => withApi(() async {
+    await openForm(tester);
+    await tester.enterText(searchBox('Search an existing customer'), 'Priya Nair 9876543210');
+    await tester.pump();
+    await tester.tap(find.textContaining('as a new customer'));
+    await tester.pumpAndSettle();
+    expect(textOf(tester, 'Customer name *'), 'Priya Nair');
+    expect(textOf(tester, 'Phone *'), '9876543210');
+    expect(textOf(tester, 'On-site contact person'), 'Priya Nair', reason: 'the contact follows the customer');
+    expect(searchBox('Search an existing customer'), findsOneWidget);
+    expect(tester.widget<TextField>(searchBox('Search an existing customer')).controller!.text, isEmpty);
   }));
 
   testWidgets('a customer can be found by a piece of their phone number, in any spelling', (tester) => withApi(() async {

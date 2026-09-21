@@ -39,6 +39,11 @@ android {
     }
 }
 
+dependencies {
+    // On-device text recognition (Latin model bundled) for reading a serial number off a label.
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+}
+
 flutter {
     source = "../.."
 }

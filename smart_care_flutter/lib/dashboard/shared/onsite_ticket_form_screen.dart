@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/contact_text.dart';
 import '../../core/helpers.dart';
 import '../../core/onsite_ticket.dart';
 import '../../core/session.dart';
@@ -216,6 +217,18 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
       _name.text = '${c['name'] ?? _name.text}';
       _phone.text = '${c['phone'] ?? _phone.text}';
       if ('${c['address'] ?? ''}'.isNotEmpty) _address.text = '${c['address']}';
+    });
+    _followCustomer();
+  }
+
+  /// Nobody matched what was typed: it becomes the new customer's name and/or phone in the fields below.
+  void _useTypedAsNewCustomer() {
+    final read = newContactFromText(_customerQuery.text);
+    setState(() {
+      _contactId = null;
+      _customerQuery.clear();
+      if (read.name.isNotEmpty) _name.text = read.name;
+      if (read.phone.isNotEmpty) _phone.text = read.phone;
     });
     _followCustomer();
   }
@@ -529,14 +542,8 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
         onTap: () => setState(() => _customerSearchOpen = true),
       );
     }
-    final q = _customerQuery.text.trim().toLowerCase();
-    final digits = q.replaceAll(RegExp(r'\D'), '');
-    final matches = q.isEmpty
-        ? const <Map<String, dynamic>>[]
-        : widget.contacts
-            .where((c) => c['type'] != 'dealer' && ('${c['name'] ?? ''}'.toLowerCase().contains(q) || (digits.isNotEmpty && localPhoneDigits('${c['phone']}').contains(digits))))
-            .take(20)
-            .toList();
+    final q = _customerQuery.text.trim();
+    final matches = q.isEmpty ? const <Map<String, dynamic>>[] : widget.contacts.where((c) => c['type'] != 'dealer' && contactMatches(c, q)).take(20).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -544,7 +551,14 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
         if (q.isNotEmpty) ...[
           const SizedBox(height: 8),
           if (matches.isEmpty)
-            Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: Text('No matching customer: fill in the details below.', style: TextStyle(fontSize: 12, color: AppColors.textMuted(0.5))))
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: _useTypedAsNewCustomer,
+                icon: const Icon(PhosphorIconsRegular.userPlus, size: 16, color: AppColors.accent),
+                label: Text('No match: add "$q" as a new customer', style: const TextStyle(fontSize: 12.5, color: AppColors.accent)),
+              ),
+            )
           else
             ...matches.map((c) => Padding(
                   padding: const EdgeInsets.only(bottom: 7),

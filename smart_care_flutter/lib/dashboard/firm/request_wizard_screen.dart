@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/contact_text.dart';
 import '../../core/helpers.dart';
+import '../../core/onsite_ticket.dart' show isValidPhone10, localPhoneDigits;
 import '../../theme/app_theme.dart';
 import '../../theme/ph_icons.dart';
 import '../../widgets/common.dart';
@@ -69,6 +71,14 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
   String? _contactId;
   bool _contactSearchOpen = false;
   final _contactQuery = TextEditingController();
+  // "New contact" form: opens when the search finds nobody, filled from what was typed.
+  final _nctName = TextEditingController();
+  final _nctPhone = TextEditingController();
+  final _nctEmail = TextEditingController();
+  final _nctAddress = TextEditingController();
+  String _nctType = 'customer';
+  bool _nctTouched = false;
+  bool _nctSaving = false;
   final _billRef = TextEditingController();
   final _billImageUrl = TextEditingController();
   final _overallCharge = TextEditingController(text: '0');
@@ -133,6 +143,14 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
     _ncAddress.clear();
     _ncWebsite.clear();
     _pickItems = [_DraftItem()];
+  }
+
+  @override
+  void dispose() {
+    for (final c in [_nctName, _nctPhone, _nctEmail, _nctAddress]) {
+      c.dispose();
+    }
+    super.dispose();
   }
 
   Future<void> _addProductToRequest(FirmData d) async {
@@ -383,10 +401,7 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
             const SizedBox(height: 18),
           ],
           const SectionLabel('Contact'),
-          if (d.contacts.isEmpty)
-            const EmptyState(icon: PhosphorIconsRegular.addressBook, text: 'No contacts yet — add one from the Contacts tab first.', padding: EdgeInsets.symmetric(vertical: 12))
-          else
-            _contactPicker(d),
+          _contactPicker(d),
           const SizedBox(height: 18),
           const SectionLabel('Products'),
           ...List.generate(_products.length, (i) => _addedProductCard(d, i)),
@@ -429,21 +444,27 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
     }
 
     final query = _contactQuery.text.trim().toLowerCase();
-    final matches = query.isEmpty
-        ? const <Map<String, dynamic>>[]
-        : d.contacts.where((c) => '${c['name'] ?? ''}'.toLowerCase().contains(query) || '${c['phone'] ?? ''}'.contains(query)).take(20).toList();
+    final matches = query.isEmpty ? const <Map<String, dynamic>>[] : d.contacts.where((c) => contactMatches(c, query)).take(20).toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        ScSearchBar(controller: _contactQuery, hint: 'Search contact name or phone', onChanged: (_) => setState(() {})),
+        ScSearchBar(
+          controller: _contactQuery,
+          hint: 'Search contact name or phone',
+          onChanged: (_) => setState(() {
+            // Until the form is edited by hand it follows what is being typed.
+            if (!_nctTouched) {
+              final read = newContactFromText(_contactQuery.text);
+              _nctName.text = read.name;
+              _nctPhone.text = read.phone;
+            }
+          }),
+        ),
         if (query.isNotEmpty) ...[
           const SizedBox(height: 8),
           if (matches.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Text('No matching contacts.', style: TextStyle(fontSize: 12, color: AppColors.textMuted(0.5))),
-            )
+            _newContactForm(d)
           else
             ...matches.map((c) => Padding(
                   padding: const EdgeInsets.only(bottom: 7),
@@ -453,16 +474,105 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
                     tag: Icon(PhosphorIconsRegular.checkCircle, size: 17, color: AppColors.textMuted(0.37)),
                     icon: PhosphorIconsRegular.addressBook,
                     meta: '',
-                    onTap: () => setState(() {
-                      _contactId = recordId(c);
-                      _contactSearchOpen = false;
-                      _contactQuery.clear();
-                    }),
+                    onTap: () => setState(() => _chooseContact(c)),
                   ),
                 )),
         ],
       ],
     );
+  }
+
+  /// Nobody matched what was typed: the form for a new contact opens right there, filled in from the
+  /// search text. Saving adds the contact to the firm's contacts and selects it for this request.
+  Widget _newContactForm(FirmData d) {
+    void touched(String _) => _nctTouched = true;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(AppRadius.md), border: Border.all(color: AppColors.neutral800)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            const Icon(PhosphorIconsRegular.userPlus, size: 18, color: AppColors.accent),
+            const SizedBox(width: 9),
+            const Expanded(child: Text('No matching contact: add a new one', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500))),
+          ]),
+          const SizedBox(height: 12),
+          ScField(label: 'Name *', controller: _nctName, onChanged: touched),
+          const SizedBox(height: 10),
+          ScField(label: 'Phone *', controller: _nctPhone, keyboardType: TextInputType.phone, onChanged: touched),
+          const SizedBox(height: 10),
+          ScField(label: 'Email', controller: _nctEmail, keyboardType: TextInputType.emailAddress, onChanged: touched),
+          const SizedBox(height: 10),
+          ScField(label: 'Address', controller: _nctAddress, maxLines: 2, onChanged: touched),
+          // Employees can only add customers; a firm admin can add a dealer too.
+          if (!d.employeeMode) ...[
+            const SizedBox(height: 12),
+            Text('Type', style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(0.65))),
+            const SizedBox(height: 7),
+            Wrap(spacing: 8, children: [
+              for (final t in const ['customer', 'dealer'])
+                ChoiceChip(
+                  label: Text(t == 'customer' ? 'Customer' : 'Dealer'),
+                  selected: _nctType == t,
+                  onSelected: (_) => setState(() => _nctType = t),
+                ),
+            ]),
+          ],
+          const SizedBox(height: 14),
+          ScButton(label: _nctSaving ? 'Saving…' : 'Save contact', icon: PhosphorIconsRegular.check, expand: true, onTap: _nctSaving ? null : () => _saveNewContact(d)),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _saveNewContact(FirmData d) async {
+    final name = _nctName.text.trim();
+    final phone = _nctPhone.text.trim();
+    void say(String message, {bool error = false}) => d.session.showToast(message, error: error);
+    if (name.isEmpty) return say('Enter the contact\'s name.', error: true);
+    if (!isValidPhone10(phone)) return say('Enter a valid 10-digit phone number.', error: true);
+
+    // The same number is never saved twice: use the contact that already has it.
+    final existing = d.contacts.where((c) => localPhoneDigits('${c['phone'] ?? ''}') == localPhoneDigits(phone)).firstOrNull;
+    if (existing != null) {
+      setState(() => _chooseContact(existing));
+      return say('That number is already saved as ${existing['name']}. Selected.');
+    }
+
+    setState(() => _nctSaving = true);
+    try {
+      final res = await d.session.api.request('POST', '/api/firm-admin/contacts', body: {
+        'name': name,
+        'phone': phone,
+        'email': _nctEmail.text.trim(),
+        'address': _nctAddress.text.trim(),
+        'type': d.employeeMode ? 'customer' : _nctType,
+      });
+      final created = res.data is Map ? Map<String, dynamic>.from(res.data as Map) : <String, dynamic>{};
+      if (recordId(created).isEmpty) throw StateError('The contact was saved but the server did not say which one.');
+      d.contacts.insert(0, created);
+      if (mounted) setState(() => _chooseContact(created));
+      say('Contact saved.');
+      d.reload(['contacts']); // pick up anything the server added
+    } catch (e) {
+      say(friendlyError(e), error: true);
+    } finally {
+      if (mounted) setState(() => _nctSaving = false);
+    }
+  }
+
+  /// Selects [contact] for this request and resets the search and the new-contact form.
+  void _chooseContact(Map<String, dynamic> contact) {
+    _contactId = recordId(contact);
+    _contactSearchOpen = false;
+    _contactQuery.clear();
+    _nctName.clear();
+    _nctPhone.clear();
+    _nctEmail.clear();
+    _nctAddress.clear();
+    _nctType = 'customer';
+    _nctTouched = false;
   }
 
   /// A product already added to this request — collapsed summary by
