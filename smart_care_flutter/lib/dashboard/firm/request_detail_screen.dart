@@ -14,6 +14,7 @@ import '../shared/error_retry.dart';
 import '../shared/service_timeline.dart';
 import 'firm_data.dart';
 import 'request_wizard_screen.dart';
+import '../../widgets/pdf_viewer_screen.dart';
 
 /// Full RMA detail — mirrors `ServiceRequestDetailsDialog` from the
 /// original app (collectible/payment breakdown, items with per-item
@@ -336,9 +337,9 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
       title: 'Documents',
       child: Column(
         children: [
-          ScButton(label: 'RMA slip', icon: PhosphorIconsRegular.filePdf, expand: true, onTap: () => openExternalUrl(context, '${r['rmaSlipUrl'] ?? ''}')),
+          ScButton(label: 'RMA slip', icon: PhosphorIconsRegular.filePdf, expand: true, onTap: () => openDocument(context, '${r['rmaSlipUrl'] ?? ''}', title: 'RMA slip')),
           const SizedBox(height: 9),
-          ScButton(label: 'Delivery / final challan', icon: PhosphorIconsRegular.filePdf, kind: ScButtonKind.secondary, expand: true, onTap: () => openExternalUrl(context, '${r['finalChallanUrl'] ?? ''}')),
+          ScButton(label: 'Delivery / final challan', icon: PhosphorIconsRegular.filePdf, kind: ScButtonKind.secondary, expand: true, onTap: () => openDocument(context, '${r['finalChallanUrl'] ?? ''}', title: 'Delivery challan')),
         ],
       ),
     );

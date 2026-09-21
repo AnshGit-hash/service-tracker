@@ -19,6 +19,7 @@ import 'onsite_part_request_screen.dart';
 import 'onsite_parts_cards.dart';
 import 'onsite_ticket_form_screen.dart';
 import 'onsite_warranty_screen.dart';
+import '../../widgets/pdf_viewer_screen.dart';
 
 /// On-site job detail — self-contained (talks to `AppSession` directly,
 /// not the firm-wide `FirmData` cache) so it's reusable from both the
@@ -167,7 +168,7 @@ class OnsiteDetailScreen extends StatelessWidget {
           children: [
             if (mapLink.isNotEmpty) ScButton(label: 'Open map', icon: PhosphorIconsRegular.mapPin, kind: ScButtonKind.secondary, onTap: () => openExternalUrl(context, mapLink)),
             if (contactPhone.isNotEmpty) ScButton(label: 'Call contact', icon: PhosphorIconsRegular.phone, kind: ScButtonKind.secondary, onTap: () => callNumber(context, contactPhone)),
-            if (invoice.isNotEmpty) ScButton(label: 'View invoice', icon: PhosphorIconsRegular.receipt, kind: ScButtonKind.secondary, onTap: () => openExternalUrl(context, invoice)),
+            if (invoice.isNotEmpty) ScButton(label: 'View invoice', icon: PhosphorIconsRegular.receipt, kind: ScButtonKind.secondary, onTap: () => openDocument(context, invoice, title: 'Invoice')),
           ],
         ),
       ],
