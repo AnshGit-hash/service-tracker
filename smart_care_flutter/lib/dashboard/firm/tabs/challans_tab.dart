@@ -10,6 +10,7 @@ import '../../../widgets/pdf_viewer_screen.dart';
 import '../../../widgets/sheet_scaffold.dart';
 import '../../shared/error_retry.dart';
 import '../challan_details.dart';
+import '../create_challan_screen.dart';
 import '../firm_data.dart';
 
 class ChallansTab extends StatefulWidget {
@@ -389,84 +390,11 @@ class _ChallansTabState extends State<ChallansTab> with AutomaticKeepAliveClient
     );
   }
 
+  /// The full-screen "New transport challan" (searchable service centre with inline add, units found by
+  /// serial number or RMA code).
   Future<void> _createChallan(FirmData d) async {
-    List<Map<String, dynamic>> contacts = [];
-    List<Map<String, dynamic>> stock = [];
-    try {
-      final results = await Future.wait([
-        d.session.api.request('GET', '/api/firm-admin/service-contacts'),
-        d.session.api.request('GET', '/api/firm-admin/transport-challans/stock'),
-      ]);
-      contacts = normalizeItems(results[0].data);
-      stock = normalizeItems(results[1].data);
-    } catch (e) {
-      d.session.showToast(e.toString(), error: true);
-      return;
-    }
-    if (!mounted) return;
-
-    String? centerId;
-    final selected = <String>{};
-    final notes = TextEditingController();
-    await showScSheet<void>(
-      context,
-      title: 'Create transport challan',
-      child: StatefulBuilder(builder: (context, setState) {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const SectionLabel('Service centre'),
-            if (contacts.isEmpty) Text('No service centres yet.', style: TextStyle(fontSize: 12, color: AppColors.textMuted(0.5))),
-            ...contacts.map((c) {
-              final id = recordId(c);
-              return Padding(padding: const EdgeInsets.only(bottom: 7), child: RadioRow(label: '${c['name']}', selected: centerId == id, onTap: () => setState(() => centerId = id)));
-            }),
-            const SizedBox(height: 16),
-            const SectionLabel('Units to send'),
-            if (stock.isEmpty) Text('Nothing eligible to dispatch right now.', style: TextStyle(fontSize: 12, color: AppColors.textMuted(0.5))),
-            ...stock.map((item) {
-              final sn = '${item['serialNumber']}';
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 7),
-                child: SelectableUnitRow(sn: sn, name: '${item['productName'] ?? ''}', selected: selected.contains(sn), onTap: () => setState(() => selected.contains(sn) ? selected.remove(sn) : selected.add(sn))),
-              );
-            }),
-            const SizedBox(height: 16),
-            ScField(label: 'Notes (optional)', controller: notes, maxLines: 2),
-            const SizedBox(height: 16),
-            ScButton(
-              label: selected.isEmpty ? 'Tick the units to send' : 'Create challan for ${selected.length} unit${selected.length == 1 ? '' : 's'}',
-              expand: true,
-              onTap: centerId == null || selected.isEmpty
-                  ? null
-                  : () async {
-                      final items = stock.where((s) => selected.contains('${s['serialNumber']}')).toList();
-                      final centerName = contacts.firstWhere((c) => recordId(c) == centerId)['name'];
-                      Navigator.of(context).pop();
-                      await d.send('POST', '/api/firm-admin/transport-challans', body: {
-                        'serviceCenterId': centerId,
-                        'serviceCenterName': centerName,
-                        'notes': notes.text.trim(),
-                        'items': items
-                            .map((item) => {
-                                  'serviceRequestId': item['serviceRequestId'],
-                                  'rmaCode': item['rmaCode'],
-                                  'customerName': item['customerName'],
-                                  'serialNumber': item['serialNumber'],
-                                  'productName': item['productName'],
-                                  'modelNo': item['modelNo'],
-                                  'problemDescription': item['problemDescription'],
-                                  'status': item['status'],
-                                })
-                            .toList(),
-                      }, success: 'Transport challan created.');
-                      _load();
-                    },
-            ),
-          ],
-        );
-      }),
-    );
+    final created = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => ChangeNotifierProvider.value(value: d, child: const CreateChallanScreen())));
+    if (created == true) _load();
   }
 
   Future<void> _receiveItems(FirmData d) async {
