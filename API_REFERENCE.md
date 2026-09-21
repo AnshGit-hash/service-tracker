@@ -316,6 +316,7 @@ Delivery is best effort and never fails the action that caused it. Recipient rul
 - Role: `['firmAdmin', 'employee']`.
 - Body: `{ contactId: string (required), currentServiceId: string (required) }`.
 - Response 200: `{ message: "Successfully updated PDFs for N other service requests." }`.
+- Only this firm's contact and requests are touched; `500 { error: "Could not find firm or contact details." }` if the contact isn't this firm's. The request in `currentServiceId` is left alone. (Before this was fixed, the route swapped the firm id and request id and always answered that error.)
 
 ---
 

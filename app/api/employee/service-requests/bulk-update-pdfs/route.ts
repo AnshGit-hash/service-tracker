@@ -13,7 +13,7 @@ const postHandler = async (request: NextRequest, token: DecodedToken) => {
             return NextResponse.json({ error: "Contact ID and current Service ID are required." }, { status: 400 });
         }
 
-        const updatedCount = await bulkUpdatePdfsForContact(contactId, currentServiceId, token.firmId);
+        const updatedCount = await bulkUpdatePdfsForContact({ contactId, firmId: token.firmId, currentServiceId });
 
         return NextResponse.json({ message: `Successfully updated PDFs for ${updatedCount} other service requests.` });
     } catch (err) {
