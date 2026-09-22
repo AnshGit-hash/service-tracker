@@ -189,15 +189,23 @@ class OnsiteDetailScreen extends StatelessWidget {
       Future<void> setStatus(String next, String step) async {
         // A job can't be put on hold without saying why.
         String? holdReason;
+        String? notes;
         if (next == 'on_hold') {
           holdReason = await _askHoldReason(context);
           if (holdReason == null) return;
+        } else {
+          // Same as the website's status modal, which always offers an optional
+          // remark regardless of the target status — was only ever asked for here
+          // when putting a job on hold, never on resuming it.
+          final result = await showDynamicFormSheet(context, title: step, submitLabel: step, fields: const [FieldSpec('notes', 'Notes (optional)', multiline: true)]);
+          if (result == null) return;
+          notes = result['notes']?.trim();
         }
         final res = await session.queue.perform(
           label: 'Ticket ${r['ticketId'] ?? ''} · $step',
           method: 'POST',
           path: '/api/on-site/requests/${recordId(r)}/status',
-          body: {'status': next, 'holdReason': ?holdReason},
+          body: {'status': next, 'holdReason': ?holdReason, 'notes': ?notes},
           key: recordId(r),
         );
         if (res.outcome == QueueOutcome.rejected) {
