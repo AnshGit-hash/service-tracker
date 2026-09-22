@@ -83,7 +83,11 @@ Future<void> showEditProfileSheet(BuildContext context, AppSession session) asyn
                         'name': name.text.trim(),
                         'email': email.text.trim(),
                         'phone': phone.text.trim(),
-                        'address': address.text.trim(),
+                        // The server never sends the stored address back on login, so this
+                        // field always starts blank — only include it when the user actually
+                        // typed something this session, or an untouched save (e.g. just a
+                        // password change) would silently blank out their real address.
+                        if (address.text.trim().isNotEmpty) 'address': address.text.trim(),
                         if (password.text.isNotEmpty) 'password': password.text,
                         if (isFirmAdmin) ...{
                           'firmName': firmName.text.trim(),
