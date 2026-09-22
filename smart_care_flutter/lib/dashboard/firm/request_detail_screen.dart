@@ -306,28 +306,55 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
   }
 
   Future<void> _updateStatus(FirmData d) async {
-    final result = await showStatusUpdateSheet(context, serialNumbers: _selected.toList(), api: d.session.api);
-    if (result == null) return;
-    if (_selected.length == 1) {
+    final selected = _selected.toList();
+    if (selected.isEmpty) return;
+    if (selected.length == 1) {
+      final result = await showStatusUpdateSheet(context, serialNumbers: selected, api: d.session.api);
+      if (result == null) return;
       await d.send(
         'PATCH',
-        '/api/employee/service-requests/${widget.id}/items/${_selected.first}/status',
+        '/api/employee/service-requests/${widget.id}/items/${selected.first}/status',
         body: {'status': result.status, 'otp': result.otp, 'details': result.details},
         success: 'Status updated.',
         refresh: false,
       );
-    } else {
-      await d.send(
-        'PUT',
-        '/api/employee/service-requests/${widget.id}/batch-status-update',
-        body: {
-          'updates': _selected.map((sn) => {'serialNumber': sn, 'newStatus': result.status, 'details': result.details}).toList(),
-          'otp': result.otp,
-        },
-        success: 'Status updated.',
-        refresh: false,
-      );
+      setState(() => _selected.clear());
+      _load();
+      return;
     }
+
+    // Each item gets its own sheet — same as the website's per-item modal
+    // building up its `pendingChanges` list — so a batch can set different
+    // statuses (and, e.g., different replacement stock) across items instead
+    // of forcing every selected item to the same status. A single OTP still
+    // covers the whole batch: the backend keys it to the request, not the
+    // item, and only actually checks it against whichever items end up
+    // terminal (batchUpdateServiceRequestItemStatus).
+    final updates = <Map<String, dynamic>>[];
+    var otp = '';
+    for (var i = 0; i < selected.length; i++) {
+      final sn = selected[i];
+      if (!mounted) return;
+      final result = await showStatusUpdateSheet(
+        context,
+        serialNumbers: [sn],
+        api: d.session.api,
+        subtitle: 'Item ${i + 1} of ${selected.length} · $sn',
+      );
+      if (result == null) {
+        d.session.showToast('Batch update cancelled — no changes were saved.');
+        return;
+      }
+      if (result.otp.isNotEmpty) otp = result.otp;
+      updates.add({'serialNumber': sn, 'newStatus': result.status, 'details': result.details});
+    }
+    await d.send(
+      'PUT',
+      '/api/employee/service-requests/${widget.id}/batch-status-update',
+      body: {'updates': updates, 'otp': otp},
+      success: 'Status updated.',
+      refresh: false,
+    );
     setState(() => _selected.clear());
     _load();
   }

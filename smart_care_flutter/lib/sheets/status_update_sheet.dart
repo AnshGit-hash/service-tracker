@@ -42,11 +42,12 @@ Future<StatusUpdateResult?> showStatusUpdateSheet(
   required List<String> serialNumbers,
   required ApiClient api,
   String initialStatus = 'in_house_repair',
+  String? subtitle,
 }) {
   return showScSheet<StatusUpdateResult>(
     context,
     title: 'Update status',
-    subtitle: '${serialNumbers.length} item${serialNumbers.length == 1 ? '' : 's'} selected',
+    subtitle: subtitle ?? '${serialNumbers.length} item${serialNumbers.length == 1 ? '' : 's'} selected',
     child: _StatusUpdateForm(serialNumbers: serialNumbers, api: api, initialStatus: initialStatus),
   );
 }
