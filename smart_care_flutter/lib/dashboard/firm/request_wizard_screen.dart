@@ -342,16 +342,27 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
     }
     final servicedProducts = <Map<String, dynamic>>[];
     for (final p in _products) {
-      final items = p.items
-          .where((it) => it.snCtl.text.trim().isNotEmpty || it.probCtl.text.trim().isNotEmpty)
-          .map((it) => {
-                'serialNumber': it.snCtl.text.trim(),
-                'problemDescription': it.probCtl.text.trim(),
-                'purchaseDate': it.dateCtl.text.trim(),
-                'inWarranty': it.inWarranty,
-                'serviceCharge': num.tryParse(it.chargeCtl.text.trim()) ?? 0,
-              })
-          .toList();
+      final items = <Map<String, dynamic>>[];
+      for (final it in p.items) {
+        final serial = it.snCtl.text.trim();
+        final problem = it.probCtl.text.trim();
+        final purchaseDate = it.dateCtl.text.trim();
+        // A unit slot nobody touched (e.g. "Add unit" tapped then left alone) is
+        // dropped silently. One that's partially filled must be completed —
+        // matches the website, where serial/problem/date are required on every item.
+        if (serial.isEmpty && problem.isEmpty && purchaseDate.isEmpty) continue;
+        if (serial.isEmpty || problem.isEmpty || purchaseDate.isEmpty) {
+          d.session.showToast('Fill in serial number, fault description, and purchase date for every unit.', error: true);
+          return;
+        }
+        items.add({
+          'serialNumber': serial,
+          'problemDescription': problem,
+          'purchaseDate': purchaseDate,
+          'inWarranty': it.inWarranty,
+          'serviceCharge': num.tryParse(it.chargeCtl.text.trim()) ?? 0,
+        });
+      }
       if (p.nameCtl.text.trim().isEmpty && items.isEmpty) continue;
       servicedProducts.add({
         if (p.productId != null) 'productId': p.productId,
@@ -660,7 +671,12 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
               ),
             const SizedBox(height: 12),
             const SectionLabel('Items', padding: EdgeInsets.only(bottom: 6)),
-            ...List.generate(p.items.length, (j) => _itemRow(p.items, j)),
+            ...(() {
+              final product = p.productId == null ? null : d.products.firstWhere((x) => recordId(x) == p.productId, orElse: () => const {});
+              final warrantyMonths = product?['warranty'] as num?;
+              final baseCharge = (product?['serviceCharge'] as num?) ?? 0;
+              return List.generate(p.items.length, (j) => _itemRow(p.items, j, warrantyMonths: warrantyMonths, baseServiceCharge: baseCharge));
+            })(),
             TextButton.icon(
               onPressed: () => setState(() => p.items.add(_DraftItem())),
               icon: const Icon(PhosphorIconsRegular.plusCircle, size: 15, color: AppColors.accent),
@@ -769,7 +785,11 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
       ],
       const SizedBox(height: 14),
       const SectionLabel('Items', padding: EdgeInsets.only(bottom: 6)),
-      ...List.generate(_pickItems.length, (j) => _itemRow(_pickItems, j)),
+      ...(() {
+        final warrantyMonths = selected != null ? selected['warranty'] as num? : num.tryParse(_npWarranty.text.trim());
+        final baseCharge = selected != null ? ((selected['serviceCharge'] as num?) ?? 0) : (num.tryParse(_npServiceCharge.text.trim()) ?? 0);
+        return List.generate(_pickItems.length, (j) => _itemRow(_pickItems, j, warrantyMonths: warrantyMonths, baseServiceCharge: baseCharge));
+      })(),
       TextButton.icon(
         onPressed: () => setState(() => _pickItems.add(_DraftItem())),
         icon: const Icon(PhosphorIconsRegular.plusCircle, size: 15, color: AppColors.accent),
@@ -859,8 +879,18 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
     ];
   }
 
-  Widget _itemRow(List<_DraftItem> items, int j) {
+  /// [warrantyMonths] and [baseServiceCharge] describe the product this item belongs to —
+  /// used to suggest in/out-of-warranty from the purchase date, and to derive the charge,
+  /// the same way the website's `ProductForm` / `ServicedProductCard` do. Staff can still
+  /// type over the suggested charge afterward; it just won't go stale silently anymore.
+  Widget _itemRow(List<_DraftItem> items, int j, {num? warrantyMonths, num baseServiceCharge = 0}) {
     final it = items[j];
+    void applyWarranty(bool inWarranty) {
+      setState(() {
+        it.inWarranty = inWarranty;
+        it.chargeCtl.text = inWarranty ? '0' : '$baseServiceCharge';
+      });
+    }
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Column(
@@ -874,15 +904,22 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
           ScField(label: 'Fault description', controller: it.probCtl, maxLines: 2),
           const SizedBox(height: 8),
           Row(children: [
-            Expanded(child: ScField(label: 'Purchase date', controller: it.dateCtl, hint: 'YYYY-MM-DD')),
+            Expanded(
+              child: ScField(
+                label: 'Purchase date',
+                controller: it.dateCtl,
+                hint: 'YYYY-MM-DD',
+                onChanged: (v) => applyWarranty(computeInWarranty(v.trim(), warrantyMonths)),
+              ),
+            ),
             const SizedBox(width: 9),
             Expanded(child: ScField(label: 'Charge (₹)', controller: it.chargeCtl)),
           ]),
           const SizedBox(height: 8),
           Row(children: [
-            _warrChip('In warranty', it.inWarranty, () => setState(() => it.inWarranty = true)),
+            _warrChip('In warranty', it.inWarranty, () => applyWarranty(true)),
             const SizedBox(width: 8),
-            _warrChip('Out of warranty', !it.inWarranty, () => setState(() => it.inWarranty = false)),
+            _warrChip('Out of warranty', !it.inWarranty, () => applyWarranty(false)),
           ]),
         ],
       ),
