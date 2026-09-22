@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/helpers.dart';
+import '../../core/rma_export.dart';
 import '../../core/whatsapp.dart';
 import '../shared/whatsapp_sheet.dart';
 import '../../sheets/edit_status_update_sheet.dart';
@@ -84,6 +85,7 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
         subtitle: '${requester['name'] ?? ''} · ${formatDate(r['createdAt'])}',
         actions: [
           ScIconButton(icon: PhosphorIconsRegular.filePdf, onTap: () => _documents(r)),
+          ScIconButton(icon: PhosphorIconsRegular.fileXls, onTap: () => _export(d, r)),
           // Long-press to resend for a past status instead of the latest one —
           // matches the website's "Resend Notification" dropdown, which offers
           // every status this RMA has actually reached, not just the current one.
@@ -386,6 +388,14 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
     );
     if (choice == null || !mounted) return;
     await _resendNotification(d, targetStatus: choice.isEmpty ? null : choice);
+  }
+
+  Future<void> _export(FirmData d, Map<String, dynamic> r) async {
+    try {
+      await exportRmaToCsv(r);
+    } catch (e) {
+      d.session.showToast(friendlyError(e), error: true);
+    }
   }
 
   /// Regenerates RMA-slip/delivery-challan PDFs for every other request
