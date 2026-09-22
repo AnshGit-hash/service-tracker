@@ -38,12 +38,25 @@ class _FirmShellState extends State<FirmShell> {
     super.dispose();
   }
 
+  // Same module keys the website gates its per-tab TabsTrigger on
+  // (lib/permissions.ts EMPLOYEE_MODULE_PERMISSIONS) — a restricted employee's
+  // permissions list, set from either client, now actually hides tabs here too.
+  bool _canSee(String key) => data.session.user?.hasModuleAccess(key) ?? true;
+
   List<NavSpec> get _tabs => widget.employeeMode
       ? [
-          NavSpec(icon: PhosphorIconsRegular.squaresFour, iconFilled: PhosphorIconsFill.squaresFour, label: 'Today', screen: DashboardTab(employeeMode: true, onSeeRequests: () => setState(() => _index = 1))),
-          NavSpec(icon: PhosphorIconsRegular.clipboardText, iconFilled: PhosphorIconsFill.clipboardText, label: 'RMAs', screen: const RequestsTab()),
-          NavSpec(icon: PhosphorIconsRegular.package, iconFilled: PhosphorIconsFill.package, label: 'Stock', screen: const StockTab()),
-          NavSpec(icon: PhosphorIconsRegular.truck, iconFilled: PhosphorIconsFill.truck, label: 'Challans', screen: const ChallansTab()),
+          NavSpec(
+            icon: PhosphorIconsRegular.squaresFour,
+            iconFilled: PhosphorIconsFill.squaresFour,
+            label: 'Today',
+            // Index 1 is only actually "RMAs" when that tab exists (right after
+            // this one) — omit the shortcut entirely otherwise rather than jump
+            // to whatever tab happens to land there instead.
+            screen: DashboardTab(employeeMode: true, onSeeRequests: _canSee('service-requests') ? () => setState(() => _index = 1) : null),
+          ),
+          if (_canSee('service-requests')) NavSpec(icon: PhosphorIconsRegular.clipboardText, iconFilled: PhosphorIconsFill.clipboardText, label: 'RMAs', screen: const RequestsTab()),
+          if (_canSee('stock')) NavSpec(icon: PhosphorIconsRegular.package, iconFilled: PhosphorIconsFill.package, label: 'Stock', screen: const StockTab()),
+          if (_canSee('transport-challans')) NavSpec(icon: PhosphorIconsRegular.truck, iconFilled: PhosphorIconsFill.truck, label: 'Challans', screen: const ChallansTab()),
           NavSpec(icon: PhosphorIconsRegular.dotsThreeCircle, iconFilled: PhosphorIconsFill.dotsThreeCircle, label: 'More', screen: const MoreScreen(employeeMode: true)),
         ]
       : [
