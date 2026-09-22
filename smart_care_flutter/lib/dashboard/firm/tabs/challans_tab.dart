@@ -14,6 +14,7 @@ import '../challan_details.dart';
 import '../create_challan_screen.dart';
 import '../mark_sent_sheet.dart';
 import '../receive_challan_screen.dart';
+import '../received_history_screen.dart';
 import '../firm_data.dart';
 
 class ChallansTab extends StatefulWidget {
@@ -71,7 +72,10 @@ class _ChallansTabState extends State<ChallansTab> with AutomaticKeepAliveClient
       appBar: AppHeader(
         title: 'Transport challans',
         subtitle: _loading && _challans.isEmpty ? null : '${_challans.length} ${_challans.length == 1 ? 'challan' : 'challans'} · outward and inward',
-        actions: [ScIconButton(icon: PhosphorIconsRegular.trayArrowDown, onTap: () => _receiveItems(d))],
+        actions: [
+          ScIconButton(icon: PhosphorIconsRegular.clockCounterClockwise, onTap: () => _openHistory(d)),
+          ScIconButton(icon: PhosphorIconsRegular.trayArrowDown, onTap: () => _receiveItems(d)),
+        ],
       ),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _createChallan(d),
@@ -387,5 +391,13 @@ class _ChallansTabState extends State<ChallansTab> with AutomaticKeepAliveClient
     }
     final received = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => ChangeNotifierProvider.value(value: d, child: ReceiveChallanScreen(challans: _challans))));
     if (received == true) _load();
+  }
+
+  /// Every received unit across every challan, searchable/date-filterable/
+  /// exportable, with inline reversal — mirrors the website's "Received
+  /// History" tab (see received_history_screen.dart).
+  Future<void> _openHistory(FirmData d) async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChangeNotifierProvider.value(value: d, child: ReceivedHistoryScreen(challans: _challans))));
+    _load();
   }
 }
