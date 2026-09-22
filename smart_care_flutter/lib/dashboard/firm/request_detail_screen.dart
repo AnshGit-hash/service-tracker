@@ -84,14 +84,20 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
         subtitle: '${requester['name'] ?? ''} · ${formatDate(r['createdAt'])}',
         actions: [
           ScIconButton(icon: PhosphorIconsRegular.filePdf, onTap: () => _documents(r)),
-          ScIconButton(
-            icon: PhosphorIconsRegular.chatCircleDots,
-            onTap: () => showWhatsAppSheet(
-              context,
-              title: 'WhatsApp update',
-              message: rmaStatusMessage(r, firmName: d.session.user?.firmName),
-              phone: '${requester['phone'] ?? ''}',
-              sendViaServer: () => _resendNotification(d),
+          // Long-press to resend for a past status instead of the latest one —
+          // matches the website's "Resend Notification" dropdown, which offers
+          // every status this RMA has actually reached, not just the current one.
+          GestureDetector(
+            onLongPress: () => _resendForPastStatus(d, statusUpdates),
+            child: ScIconButton(
+              icon: PhosphorIconsRegular.chatCircleDots,
+              onTap: () => showWhatsAppSheet(
+                context,
+                title: 'WhatsApp update',
+                message: rmaStatusMessage(r, firmName: d.session.user?.firmName),
+                phone: '${requester['phone'] ?? ''}',
+                sendViaServer: () => _resendNotification(d),
+              ),
             ),
           ),
         ],
@@ -330,8 +336,29 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
     await d.send('POST', '/api/employee/service-requests/${widget.id}/send-otp', body: {'serialNumbers': _selected.toList()}, success: 'OTP sent.', refresh: false);
   }
 
-  Future<void> _resendNotification(FirmData d) async {
-    await d.send('POST', '/api/employee/service-requests/${widget.id}/resend-notification', body: {}, success: 'Notification resent.', refresh: false);
+  Future<void> _resendNotification(FirmData d, {String? targetStatus}) async {
+    await d.send('POST', '/api/employee/service-requests/${widget.id}/resend-notification', body: {'targetStatus': ?targetStatus}, success: 'Notification resent.', refresh: false);
+  }
+
+  /// Offers every status this RMA has actually reached — same
+  /// reachedStatuses gate the website uses in its resend dropdown.
+  Future<void> _resendForPastStatus(FirmData d, List<Map> statusUpdates) async {
+    final reached = <String>{for (final u in statusUpdates) '${u['status'] ?? ''}'}..remove('');
+    final ordered = kServiceStatuses.where(reached.contains).toList();
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        backgroundColor: AppColors.surface,
+        title: const Text('Resend notification for'),
+        children: [
+          SimpleDialogOption(onPressed: () => Navigator.of(context).pop(''), child: const Text('Latest status update')),
+          if (ordered.isNotEmpty) const Padding(padding: EdgeInsets.symmetric(horizontal: 16, vertical: 4), child: Divider(height: 1)),
+          for (final s in ordered) SimpleDialogOption(onPressed: () => Navigator.of(context).pop(s), child: Text(labelize(s))),
+        ],
+      ),
+    );
+    if (choice == null || !mounted) return;
+    await _resendNotification(d, targetStatus: choice.isEmpty ? null : choice);
   }
 
   /// Regenerates RMA-slip/delivery-challan PDFs for every other request
