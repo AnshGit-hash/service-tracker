@@ -15,6 +15,7 @@ import 'tabs/challans_tab.dart';
 import 'tabs/companies_tab.dart';
 import 'tabs/contacts_tab.dart';
 import 'tabs/deleted_tab.dart';
+import 'installations_tab.dart';
 import 'tabs/onsite_tab.dart';
 import 'tabs/products_tab.dart';
 import 'tabs/tally_tab.dart';
@@ -51,6 +52,11 @@ class MoreScreen extends StatelessWidget {
           const SizedBox(height: 9),
           if (canSee('on-site')) ...[
             MenuRow(icon: PhosphorIconsRegular.houseLine, label: 'On-site service', sub: '${d.onSiteRequests.where((j) => !['closed', 'cancelled'].contains('${j['status']}')).length} open tickets', onTap: () => push(const OnsiteTab())),
+            const SizedBox(height: 9),
+          ],
+          if (canSee('installation')) ...[
+            // Uses AppSession directly (not FirmData), so no provider re-wrap needed here.
+            MenuRow(icon: PhosphorIconsRegular.wrench, label: 'Installation', sub: 'Schedule, assign, bill, complete', onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const InstallationsTab()))),
             const SizedBox(height: 9),
           ],
           if (canSee('contacts')) ...[
