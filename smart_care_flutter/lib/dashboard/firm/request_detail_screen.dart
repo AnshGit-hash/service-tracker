@@ -173,14 +173,14 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
             ],
             const SizedBox(height: 26),
             const SectionLabel('Status history'),
-            _Timeline(
+            RmaTimeline(
               entries: statusUpdates.map((u) => (label: labelize('${u['status'] ?? ''}'), at: formatDate(u['updatedAt']), note: '${(u['details'] as Map?)?['notes'] ?? ''}', by: '${u['updatedBy'] ?? ''}')).toList(),
               onTapEntry: (i) => _editStatusUpdate(d, Map<String, dynamic>.from(statusUpdates[i])),
             ),
             if (scUpdates.isNotEmpty) ...[
               const SizedBox(height: 22),
               const SectionLabel('Service centre updates'),
-              _Timeline(entries: scUpdates.map((u) => (label: labelize('${u['status'] ?? ''}'), at: formatDate(u['updatedAt']), note: '${(u['details'] as Map?)?['notes'] ?? ''}', by: '${u['updatedBy'] ?? ''}')).toList()),
+              RmaTimeline(entries: scUpdates.map((u) => (label: labelize('${u['status'] ?? ''}'), at: formatDate(u['updatedAt']), note: '${(u['details'] as Map?)?['notes'] ?? ''}', by: '${u['updatedBy'] ?? ''}')).toList()),
             ],
             if (payments.isNotEmpty) ...[
               const SizedBox(height: 22),
@@ -213,9 +213,37 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
             'Service ${formatRupees(collectible['serviceCharge'] ?? 0)} + Courier ${formatRupees(collectible['courierCharge'] ?? 0)} = Due ${formatRupees(collectible['amountDue'] ?? 0)} (Collected ${formatRupees(collectible['amountCollected'] ?? 0)})',
             style: TextStyle(fontSize: 11, color: AppColors.textMuted(0.5)),
           ),
+          ..._collectibleBreakdown(collectible),
         ],
       ),
     );
+  }
+
+  /// Per-serial courier/docket breakdown behind the courier-charge total above —
+  /// same fields the website shows alongside the collectible card.
+  List<Widget> _collectibleBreakdown(Map collectible) {
+    final outbound = (collectible['docketOutbound'] as List? ?? []).cast<Map>().where((d) => '${d['docketNumber'] ?? ''}'.isNotEmpty || '${d['courierName'] ?? ''}'.isNotEmpty).toList();
+    final returns = (collectible['returnDetails'] as List? ?? []).cast<Map>();
+    if (outbound.isEmpty && returns.isEmpty) return const [];
+    String serialTag(Map d) => '${d['serial'] ?? ''}'.isEmpty ? '' : ' (${d['serial']})';
+    final lines = <String>[
+      for (final d in outbound) 'Outbound${serialTag(d)}: ${d['courierName'] ?? '-'} / Docket ${d['docketNumber'] ?? '-'}',
+      for (final d in returns)
+        'Return${serialTag(d)}: courier ${formatRupees(d['inboundCourierCharge'] ?? 0)}'
+            '${(d['serviceChargeOnReturn'] ?? 0) != 0 ? ' + service ${formatRupees(d['serviceChargeOnReturn'])}' : ''}'
+            '${'${d['inboundDocketNumber'] ?? ''}'.isEmpty ? '' : ' / Docket ${d['inboundDocketNumber']}'}',
+    ];
+    return [
+      const SizedBox(height: 8),
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(color: AppColors.bg, borderRadius: BorderRadius.circular(AppRadius.sm)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [for (final line in lines) Padding(padding: const EdgeInsets.only(bottom: 3), child: Text(line, style: TextStyle(fontSize: 10.5, color: AppColors.textMuted(0.55))))],
+        ),
+      ),
+    ];
   }
 
   Widget _productBlock(Map p) {
@@ -463,58 +491,3 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
   }
 }
 
-class _Timeline extends StatelessWidget {
-  const _Timeline({required this.entries, this.onTapEntry});
-  final List<({String label, String at, String note, String by})> entries;
-
-  /// Called with the entry's index into [entries] (not the reversed
-  /// display order) when a row is tapped — lets the caller edit the
-  /// underlying record (e.g. `statusUpdates[i]`).
-  final void Function(int index)? onTapEntry;
-
-  @override
-  Widget build(BuildContext context) {
-    if (entries.isEmpty) return Text('No entries yet.', style: TextStyle(fontSize: 12, color: AppColors.textMuted(0.5)));
-    return Column(
-      children: List.generate(entries.length, (i) {
-        final originalIndex = entries.length - 1 - i;
-        final e = entries[originalIndex];
-        final isLast = i == entries.length - 1;
-        final row = IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Column(children: [
-                Container(width: 22, height: 22, decoration: BoxDecoration(shape: BoxShape.circle, color: AppColors.surface, border: Border.all(color: AppColors.neutral800)), alignment: Alignment.center, child: const Icon(PhosphorIconsRegular.arrowsClockwise, size: 11, color: AppColors.accent)),
-                if (!isLast) Expanded(child: Container(width: 1.5, color: AppColors.neutral800)),
-              ]),
-              const SizedBox(width: 11),
-              Expanded(
-                child: Padding(
-                  padding: EdgeInsets.only(bottom: isLast ? 0 : 16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(children: [
-                        Expanded(child: Text(e.label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500))),
-                        Text(e.at, style: TextStyle(fontSize: 10.5, color: AppColors.textMuted(0.4))),
-                        if (onTapEntry != null) ...[
-                          const SizedBox(width: 6),
-                          Icon(PhosphorIconsRegular.notePencil, size: 13, color: AppColors.textMuted(0.4)),
-                        ],
-                      ]),
-                      if (e.note.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 3), child: Text(e.note, style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(0.6)))),
-                      if (e.by.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 3), child: Text('by ${e.by}', style: TextStyle(fontSize: 10.5, color: AppColors.textMuted(0.4)))),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
-        if (onTapEntry == null) return row;
-        return InkWell(onTap: () => onTapEntry!(originalIndex), child: row);
-      }),
-    );
-  }
-}
