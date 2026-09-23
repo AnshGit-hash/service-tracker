@@ -88,6 +88,17 @@ String dateInput(dynamic value) {
   return '${parsed.year.toString().padLeft(4, '0')}-${parsed.month.toString().padLeft(2, '0')}-${parsed.day.toString().padLeft(2, '0')}';
 }
 
+/// Suggests in/out of warranty from a purchase date + the product's warranty period.
+/// Mirrors the website's `computeInWarranty` (lib/utils.ts) so both clients default an
+/// item's warranty status the same way; staff can still override it by hand afterward.
+bool computeInWarranty(String? purchaseDate, num? warrantyMonths) {
+  if (purchaseDate == null || purchaseDate.isEmpty || warrantyMonths == null || warrantyMonths <= 0) return true;
+  final purchased = DateTime.tryParse(purchaseDate);
+  if (purchased == null) return true;
+  final expiry = DateTime(purchased.year, purchased.month + warrantyMonths.toInt(), purchased.day);
+  return !DateTime.now().isAfter(expiry);
+}
+
 Map<String, dynamic>? firstRecordWhere(
   List<Map<String, dynamic>> records,
   bool Function(Map<String, dynamic> record) test,
