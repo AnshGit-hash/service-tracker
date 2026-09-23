@@ -34,6 +34,10 @@ class DashboardTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final d = context.watch<FirmData>();
+    // Same module keys firm_shell.dart/more_screen.dart gate the bottom nav
+    // and More menu on — the quick actions and FAB below reach the same
+    // screens, so they need the same check.
+    bool canSee(String key) => d.session.user?.hasModuleAccess(key) ?? true;
     final requests = d.serviceRequests;
     final onSite = d.onSiteRequests;
     final today = DateTime.now();
@@ -58,10 +62,12 @@ class DashboardTab extends StatelessWidget {
         showBack: false,
         actions: [Builder(builder: (context) => AlertsBell(onOpen: (ctx, alert) => openFirmAlert(ctx, d, alert)))],
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () => _push(context, d, const RequestWizardScreen()),
-        child: const Icon(PhosphorIconsRegular.plus),
-      ),
+      floatingActionButton: canSee('service-requests')
+          ? FloatingActionButton(
+              onPressed: () => _push(context, d, const RequestWizardScreen()),
+              child: const Icon(PhosphorIconsRegular.plus),
+            )
+          : null,
       body: RefreshIndicator(
         onRefresh: d.fetchAll,
         child: ListView(
@@ -90,10 +96,10 @@ class DashboardTab extends StatelessWidget {
             Row(
               spacing: 8,
               children: [
-                QuickAction(icon: PhosphorIconsRegular.plus, label: 'New RMA', onTap: () => _push(context, d, const RequestWizardScreen())),
-                QuickAction(icon: PhosphorIconsRegular.houseLine, label: 'On-site', onTap: () => _push(context, d, const OnsiteTab())),
-                QuickAction(icon: PhosphorIconsRegular.package, label: 'Stock', onTap: () => _push(context, d, const StockTab())),
-                QuickAction(icon: PhosphorIconsRegular.truck, label: 'Challans', onTap: () => _push(context, d, const ChallansTab())),
+                if (canSee('service-requests')) QuickAction(icon: PhosphorIconsRegular.plus, label: 'New RMA', onTap: () => _push(context, d, const RequestWizardScreen())),
+                if (canSee('on-site')) QuickAction(icon: PhosphorIconsRegular.houseLine, label: 'On-site', onTap: () => _push(context, d, const OnsiteTab())),
+                if (canSee('stock')) QuickAction(icon: PhosphorIconsRegular.package, label: 'Stock', onTap: () => _push(context, d, const StockTab())),
+                if (canSee('transport-challans')) QuickAction(icon: PhosphorIconsRegular.truck, label: 'Challans', onTap: () => _push(context, d, const ChallansTab())),
               ],
             ),
             const SizedBox(height: 22),
