@@ -5,6 +5,7 @@ import { ReplacementStockItem } from "@/lib/models/replacementStock.model";
 import { Firm } from "@/lib/models/firm.model";
 import { generateDirectStockBillInvoice } from "@/lib/pdf-utils";
 import { notifyDirectStockBill } from "@/lib/whatsapp-utils";
+import { notifyDirectStockBillCreated } from "@/lib/services/notification-events";
 import { deleteFile } from "@/lib/services/upload.service";
 
 export interface CreateDirectStockBillInput {
@@ -222,6 +223,12 @@ export async function createDirectStockBill(
         { $set: { invoiceUrl } }
     );
     createdBill.invoiceUrl = invoiceUrl;
+
+    await notifyDirectStockBillCreated(
+        { _id: insertResult.insertedId, firmId: new ObjectId(firmId), billNumber },
+        userId,
+        customerPhone
+    );
 
     if (firm.enableWhatsApp) {
         const sent = await notifyDirectStockBill(customerPhone, customerName, billNumber, invoiceUrl, firm.name);

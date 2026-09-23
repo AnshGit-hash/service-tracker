@@ -116,6 +116,24 @@ export async function notifyRmaStatusChange(
     }
 }
 
+/** The RMA's details were revised and a new slip issued: tells the customer. */
+export async function notifyRmaInfoUpdated(rma: { _id: ObjectId; rmaCode: string; firmId: ObjectId }, actorId: string, customerPhone: string) {
+    try {
+        await notifyUsers({
+            recipients: await userIdsByPhone(customerPhone, "customer"),
+            actorId,
+            firmId: rma.firmId,
+            kind: "rma",
+            title: "Your RMA details were updated",
+            message: rma.rmaCode,
+            ref: rma._id.toString(),
+            refLabel: rma.rmaCode,
+        });
+    } catch (err) {
+        console.error("notifyRmaInfoUpdated failed:", err);
+    }
+}
+
 /** A service centre accepted an item, or posted an update on one. Tells the firm. */
 export async function notifyServiceCentreActivity(rma: RmaRef, actorId: string, title: string, detail?: string) {
     try {
@@ -175,9 +193,14 @@ type OnSiteRef = {
     ticketId: string;
     createdByUserId?: ObjectId | null;
     assignedEngineerId?: ObjectId | null;
-    customerDetails?: { name?: string };
+    customerDetails?: { name?: string; phone?: string };
     priority?: string;
 };
+
+/** The customer on this ticket, as a user — same phone-match used for RMAs. */
+function onsiteCustomer(t: OnSiteRef) {
+    return userIdsByPhone(t.customerDetails?.phone, "customer");
+}
 
 async function ticketCreator(t: OnSiteRef) {
     return activeFirmUserIds(t.firmId, [t.createdByUserId]);
@@ -187,7 +210,7 @@ function onsiteBase(t: OnSiteRef, actorId: string) {
     return { actorId, firmId: t.firmId, kind: "onsite" as const, ref: t._id.toString(), refLabel: t.ticketId };
 }
 
-/** A new ticket: the firm admin(s) see it (unless one of them made it). */
+/** A new ticket: the firm admin(s) see it (unless one of them made it), and the customer gets confirmation. */
 export async function notifyOnSiteCreated(t: OnSiteRef, actorId: string) {
     try {
         await notifyUsers({
@@ -197,12 +220,19 @@ export async function notifyOnSiteCreated(t: OnSiteRef, actorId: string) {
             message: join(t.ticketId, t.customerDetails?.name),
             dedupeKey: `onsite:${t._id}:created`,
         });
+        await notifyUsers({
+            ...onsiteBase(t, actorId),
+            recipients: await onsiteCustomer(t),
+            title: "Your on-site service request was logged",
+            message: t.ticketId,
+            dedupeKey: `onsite:${t._id}:created:customer`,
+        });
     } catch (err) {
         console.error("notifyOnSiteCreated failed:", err);
     }
 }
 
-/** An engineer was assigned: they get the job, whoever logged it hears who took it. */
+/** An engineer was assigned: they get the job, whoever logged it hears who took it, and the customer hears who's coming. */
 export async function notifyOnSiteAssigned(t: OnSiteRef, actorId: string, engineerId: ObjectId, engineerName: string) {
     try {
         await notifyUsers({
@@ -216,6 +246,12 @@ export async function notifyOnSiteAssigned(t: OnSiteRef, actorId: string, engine
             recipients: await ticketCreator(t),
             title: `Ticket assigned to ${engineerName}`,
             message: join(t.ticketId, t.customerDetails?.name),
+        });
+        await notifyUsers({
+            ...onsiteBase(t, actorId),
+            recipients: await onsiteCustomer(t),
+            title: "An engineer has been assigned to your visit",
+            message: join(t.ticketId, engineerName),
         });
     } catch (err) {
         console.error("notifyOnSiteAssigned failed:", err);
@@ -253,7 +289,7 @@ export async function notifyOnSiteStatus(t: OnSiteRef, actor: { id: string; role
     }
 }
 
-/** A ticket was closed on site: whoever logged it and the firm admin(s), with what was collected. */
+/** A ticket was closed on site: whoever logged it and the firm admin(s), with what was collected — and the customer, that the visit is complete. */
 export async function notifyOnSiteClosed(t: OnSiteRef, actorId: string, closedBy: string, paymentSummary?: string) {
     try {
         await notifyUsers({
@@ -263,12 +299,19 @@ export async function notifyOnSiteClosed(t: OnSiteRef, actorId: string, closedBy
             message: join(t.ticketId, t.customerDetails?.name, paymentSummary),
             dedupeKey: `onsite:${t._id}:closed`,
         });
+        await notifyUsers({
+            ...onsiteBase(t, actorId),
+            recipients: await onsiteCustomer(t),
+            title: "Your on-site service visit is complete",
+            message: join(t.ticketId, paymentSummary),
+            dedupeKey: `onsite:${t._id}:closed:customer`,
+        });
     } catch (err) {
         console.error("notifyOnSiteClosed failed:", err);
     }
 }
 
-/** A ticket was escalated to an RMA: whoever logged it and the firm admin(s). */
+/** A ticket was escalated to an RMA: whoever logged it and the firm admin(s), and the customer that their item needs an RMA. */
 export async function notifyOnSiteEscalated(t: OnSiteRef, actorId: string, escalationCode: string) {
     try {
         await notifyUsers({
@@ -277,6 +320,13 @@ export async function notifyOnSiteEscalated(t: OnSiteRef, actorId: string, escal
             title: "Ticket escalated to an RMA",
             message: join(t.ticketId, escalationCode, t.customerDetails?.name),
             dedupeKey: `onsite:${t._id}:escalated:${escalationCode}`,
+        });
+        await notifyUsers({
+            ...onsiteBase(t, actorId),
+            recipients: await onsiteCustomer(t),
+            title: "Your item needs a repair RMA",
+            message: join(t.ticketId, escalationCode),
+            dedupeKey: `onsite:${t._id}:escalated:${escalationCode}:customer`,
         });
     } catch (err) {
         console.error("notifyOnSiteEscalated failed:", err);
@@ -369,6 +419,32 @@ export async function notifyWarrantyOverridden(t: OnSiteRef, actorId: string, in
         });
     } catch (err) {
         console.error("notifyWarrantyOverridden failed:", err);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Direct stock bills                                                  */
+/* ------------------------------------------------------------------ */
+
+/** A direct stock sale was billed: tells the customer their invoice is ready. */
+export async function notifyDirectStockBillCreated(
+    bill: { _id: ObjectId; firmId: ObjectId; billNumber: string },
+    actorId: string,
+    customerPhone: string
+) {
+    try {
+        await notifyUsers({
+            recipients: await userIdsByPhone(customerPhone, "customer"),
+            actorId,
+            firmId: bill.firmId,
+            kind: "directStockBill",
+            title: "Your invoice is ready",
+            message: bill.billNumber,
+            ref: bill._id.toString(),
+            refLabel: bill.billNumber,
+        });
+    } catch (err) {
+        console.error("notifyDirectStockBillCreated failed:", err);
     }
 }
 
