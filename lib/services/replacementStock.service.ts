@@ -1,6 +1,6 @@
 // lib/services/replacementStock.service.ts
 import { connectToDatabase } from "@/lib/mongodb";
-import { ObjectId } from "mongodb";
+import { ClientSession, ObjectId } from "mongodb";
 import { ReplacementStockItem, ReplacementStockItemDisplay, ReplacementStockStatus } from "@/lib/models/replacementStock.model";
 import { Product } from "@/lib/models/product.model";
 import { User } from "@/lib/models/user.model";
@@ -71,6 +71,24 @@ export async function addReplacementStockItems(
     return result.insertedCount;
 }
 
+/**
+ * Moves a unit returned from a service center into replacement stock — called
+ * whenever an RMA item that's already terminal (same_day_replacement/closed)
+ * comes back on a transport challan.
+ *
+ * Identity is (firmId, serviceRequestId, originalSerialNumber) — the RMA
+ * item's stable key — NOT the physical serial number, because a `replaced`
+ * outcome can hand back a *different* serial each time the same RMA line
+ * cycles through the service center. Keying on serial number caused this
+ * function to throw "already exists in replacement stock" on the second
+ * cycle even though it's the same RMA item legitimately coming back again;
+ * upserting on the RMA identity fixes that and keeps one stock doc per RMA
+ * line, with `serialNumber` reflecting whatever unit is currently on hand.
+ *
+ * `action` decides the resulting status: an unrepaired return must never be
+ * mistaken for usable spare stock, so it gets its own `'unrepaired'` status,
+ * excluded from getAvailableReplacementStock/markReplacementStockAsUsed.
+ */
 export async function addReturnedItemToReplacementStock(params: {
     firmId: string;
     userId: string;
@@ -79,8 +97,10 @@ export async function addReturnedItemToReplacementStock(params: {
     modelNo: string;
     companyName: string;
     serialNumber: string;
-    serviceRequestId?: string;
-    originalSerialNumber?: string;
+    action: 'repaired' | 'replaced' | 'returned_unrepaired';
+    serviceRequestId: string;
+    originalSerialNumber: string;
+    session?: ClientSession;
 }): Promise<ReplacementStockItem> {
     const {
         firmId,
@@ -90,8 +110,10 @@ export async function addReturnedItemToReplacementStock(params: {
         modelNo,
         companyName,
         serialNumber,
+        action,
         serviceRequestId,
-        originalSerialNumber
+        originalSerialNumber,
+        session,
     } = params;
 
     const cleanedSerial = serialNumber.trim();
@@ -102,31 +124,155 @@ export async function addReturnedItemToReplacementStock(params: {
     const { db } = await connectToDatabase();
     const stockCollection = db.collection<ReplacementStockItem>('replacementStock');
 
-    const existingItem = await stockCollection.findOne({
+    const identity = {
         firmId: new ObjectId(firmId),
-        serialNumber: cleanedSerial
-    });
-
-    if (existingItem) {
-        throw new Error(`Serial number ${cleanedSerial} already exists in replacement stock.`);
-    }
-
-    const stockItem: Omit<ReplacementStockItem, '_id'> = {
-        firmId: new ObjectId(firmId),
-        productId: new ObjectId(productId),
-        productName,
-        modelNo,
-        companyName,
-        serialNumber: cleanedSerial,
-        status: 'available',
-        addedAt: new Date(),
-        addedByUserId: new ObjectId(userId),
-        serviceRequestId: serviceRequestId ? new ObjectId(serviceRequestId) : null,
-        originalSerialNumber: originalSerialNumber || null,
+        serviceRequestId: new ObjectId(serviceRequestId),
+        originalSerialNumber,
     };
 
-    const result = await stockCollection.insertOne(stockItem as any);
-    return { ...stockItem, _id: result.insertedId };
+    // Guard against a genuine physical-serial collision with a *different* RMA
+    // line's stock doc (the identity above already dedupes repeat cycles of
+    // the SAME line).
+    const collision = await stockCollection.findOne(
+        {
+            firmId: identity.firmId,
+            serialNumber: cleanedSerial,
+            $or: [
+                { serviceRequestId: { $ne: identity.serviceRequestId } },
+                { originalSerialNumber: { $ne: originalSerialNumber } },
+            ],
+        },
+        { session }
+    );
+    if (collision) {
+        throw new Error(`Serial number ${cleanedSerial} already exists in replacement stock under a different item.`);
+    }
+
+    const status: ReplacementStockItem['status'] = action === 'returned_unrepaired' ? 'unrepaired' : 'available';
+    const now = new Date();
+
+    const result = await stockCollection.findOneAndUpdate(
+        identity,
+        {
+            $set: {
+                productId: new ObjectId(productId),
+                productName,
+                modelNo,
+                companyName,
+                serialNumber: cleanedSerial,
+                status,
+                currentChallanId: null,
+            },
+            $setOnInsert: {
+                addedAt: now,
+                addedByUserId: new ObjectId(userId),
+            },
+            $inc: { repairCycleCount: 1 },
+        },
+        { upsert: true, returnDocument: 'after', session }
+    );
+
+    return result as ReplacementStockItem;
+}
+
+/** Reverts a stock doc to its pre-receive snapshot (used when a receive is reversed). */
+export async function restoreReplacementStockSnapshot(
+    firmId: string,
+    stockItemId: ObjectId,
+    snapshot: { status: string; serialNumber: string },
+    inTransitChallanId: ObjectId,
+    session?: ClientSession
+): Promise<void> {
+    const { db } = await connectToDatabase();
+    await db.collection<ReplacementStockItem>('replacementStock').updateOne(
+        { _id: stockItemId, firmId: new ObjectId(firmId) },
+        {
+            $set: {
+                status: snapshot.status as ReplacementStockItem['status'],
+                serialNumber: snapshot.serialNumber,
+                currentChallanId: inTransitChallanId,
+            },
+            $inc: { repairCycleCount: -1 },
+        },
+        { session }
+    );
+}
+
+/** Marks a replacement-stock doc as currently out at a service center (or clears it). */
+export async function setStockItemChallan(
+    firmId: string,
+    stockItemId: ObjectId,
+    challanId: ObjectId | null,
+    session?: ClientSession
+): Promise<void> {
+    const { db } = await connectToDatabase();
+    await db.collection<ReplacementStockItem>('replacementStock').updateOne(
+        { _id: stockItemId, firmId: new ObjectId(firmId) },
+        { $set: { currentChallanId: challanId } },
+        { session }
+    );
+}
+
+/** Applies a receive outcome to a standalone replacement-stock item being re-sent for repair (Track 2). */
+export async function applyReceiveToStockItem(params: {
+    firmId: string;
+    stockItemId: ObjectId;
+    action: 'repaired' | 'replaced' | 'returned_unrepaired';
+    newSerialNumber?: string;
+    session?: ClientSession;
+}): Promise<{ status: string; serialNumber: string }> {
+    const { firmId, stockItemId, action, newSerialNumber, session } = params;
+    const { db } = await connectToDatabase();
+    const stockCollection = db.collection<ReplacementStockItem>('replacementStock');
+
+    const status: ReplacementStockItem['status'] = action === 'returned_unrepaired' ? 'unrepaired' : 'available';
+    const update: Record<string, any> = {
+        status,
+        currentChallanId: null,
+    };
+    if (action === 'replaced') {
+        const cleaned = (newSerialNumber || '').trim();
+        if (!cleaned) throw new Error('A new serial number is required for a replaced stock item.');
+        update.serialNumber = cleaned;
+    }
+
+    const result = await stockCollection.findOneAndUpdate(
+        { _id: stockItemId, firmId: new ObjectId(firmId) },
+        { $set: update, $inc: { repairCycleCount: 1 } },
+        { returnDocument: 'after', session }
+    );
+    if (!result) throw new Error('Replacement stock item not found.');
+    return { status: result.status, serialNumber: result.serialNumber };
+}
+
+/** Fetches a replacement-stock doc for validation when adding it to a new challan. */
+export async function getReplacementStockItemForFirm(
+    stockItemId: string,
+    firmId: string
+): Promise<ReplacementStockItem | null> {
+    const { db } = await connectToDatabase();
+    return db.collection<ReplacementStockItem>('replacementStock').findOne({
+        _id: new ObjectId(stockItemId),
+        firmId: new ObjectId(firmId),
+    });
+}
+
+/** Stock items eligible to be picked into a new transport challan (not used, not already out). */
+export async function getReshippableReplacementStock(
+    firmId: string,
+    search: string = ""
+): Promise<ReplacementStockItem[]> {
+    const { db } = await connectToDatabase();
+    const match: any = {
+        firmId: new ObjectId(firmId),
+        status: { $in: ['available', 'unrepaired'] },
+        currentChallanId: null,
+    };
+    if (search.trim()) {
+        const regex = new RegExp(search.trim(), 'i');
+        match.$or = [{ serialNumber: regex }, { productName: regex }, { companyName: regex }, { modelNo: regex }];
+    }
+    return db.collection<ReplacementStockItem>('replacementStock').find(match).sort({ addedAt: -1 }).toArray();
 }
 
 /**
@@ -144,7 +290,8 @@ export async function getAvailableReplacementStock(
 
     const matchStage: any = {
         firmId: new ObjectId(firmId),
-        status: 'available'
+        status: 'available',
+        currentChallanId: null, // exclude anything currently out being re-repaired
     };
     if (productId) {
         matchStage.productId = new ObjectId(productId);
@@ -202,7 +349,8 @@ export async function markReplacementStockAsUsed(
     const filter = {
         _id: new ObjectId(stockItemId),
         firmId: new ObjectId(firmId),
-        status: 'available' as ReplacementStockStatus // <-- Type assertion added here
+        status: 'available' as ReplacementStockStatus, // <-- Type assertion added here
+        currentChallanId: null, // never hand out a unit that's currently away being re-repaired
     };
     // --- END CORRECTION ---
 
@@ -248,7 +396,10 @@ export async function deleteReplacementStockItem(stockItemId: string, firmId: st
     }
 
     if (itemToDelete.status !== 'available') {
-        throw new Error("Cannot delete a stock item that has already been used.");
+        throw new Error("Cannot delete a stock item that has already been used or is marked unrepaired.");
+    }
+    if (itemToDelete.currentChallanId) {
+        throw new Error("Cannot delete a stock item that is currently out at a service center.");
     }
 
     const result = await stockCollection.deleteOne({ _id: new ObjectId(stockItemId) });
@@ -329,7 +480,9 @@ export async function getAllReplacementStockForFirm(firmId: string): Promise<Rep
                 },
                 directBillInvoiceUrl: { $ifNull: ['$directBillInfo.invoiceUrl', null] },
                 usedByCustomerName: 1,
-                 originalSerialNumber: 1 // Include the original SN it replaced
+                 originalSerialNumber: 1, // Include the original SN it replaced
+                repairCycleCount: { $ifNull: ['$repairCycleCount', 0] },
+                outForRepair: { $toBool: { $ifNull: ['$currentChallanId', false] } },
             }
         }
     ];

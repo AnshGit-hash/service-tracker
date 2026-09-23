@@ -34,7 +34,9 @@ interface StockItem {
     model: string; // Use 'model' consistently, or map 'modelNo'
     modelNo?: string; // Original field from replacement stock
     serialNumber: string;
-    status: ServiceStatus | 'available' | 'used'; // Union of statuses
+    status: ServiceStatus | 'available' | 'used' | 'unrepaired'; // Union of statuses
+    repairCycleCount?: number; // Replacement stock: how many repair round trips this unit has had
+    outForRepair?: boolean; // Replacement stock: currently away at a service center
     requesterName?: string; // May not exist for replacement stock
     lastStatusUpdateDate?: string | null; // Date for regular stock
     addedAt?: string | null; // Date for replacement stock
@@ -176,7 +178,7 @@ export function StockView() {
         }
         items.sort((a, b) => {
             const dateA = a[dateField] ? parseISO(a[dateField] as string).getTime() : 0;
-            const dateB = b[dateField] ? parseISO(b[dateField]!).getTime() : 0;
+            const dateB = b[dateField] ? parseISO(b[dateField] as string).getTime() : 0;
             return dateB - dateA;
         });
         return items;
@@ -300,9 +302,29 @@ export function StockView() {
                             <TableCell className="font-mono text-gray-300 text-xs">{item.serialNumber}</TableCell>
                             <TableCell>
                                 {isReplacementTab ? (
-                                    <Badge className={`${item.status === 'available' ? 'bg-green-600' : 'bg-gray-500'} text-white capitalize`}>
-                                        {item.status}
-                                    </Badge>
+                                    <div className="flex flex-col gap-1">
+                                        <Badge
+                                            className={`${
+                                                item.status === 'available'
+                                                    ? 'bg-green-600'
+                                                    : item.status === 'unrepaired'
+                                                    ? 'bg-amber-600'
+                                                    : 'bg-gray-500'
+                                            } text-white capitalize w-fit`}
+                                        >
+                                            {item.status}
+                                        </Badge>
+                                        {item.outForRepair && (
+                                            <Badge variant="outline" className="border-purple-500 text-purple-300 w-fit text-[10px]">
+                                                Out for repair
+                                            </Badge>
+                                        )}
+                                        {!!item.repairCycleCount && item.repairCycleCount > 0 && (
+                                            <span className="text-[10px] text-gray-500">
+                                                {item.repairCycleCount} repair trip{item.repairCycleCount === 1 ? "" : "s"}
+                                            </span>
+                                        )}
+                                    </div>
                                 ) : (
                                     <Badge className={`${statusColors[item.status as ServiceStatus] || 'bg-gray-500'} text-white`}>
                                         {statusLabels[item.status as ServiceStatus] || item.status}

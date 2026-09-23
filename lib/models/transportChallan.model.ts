@@ -38,17 +38,29 @@ export interface TransportChallanItemReceiveReversal {
 }
 
 export interface TransportChallanItem {
-    serviceRequestId: ObjectId;
-    rmaCode: string;
+    // Exactly one of (serviceRequestId) or (replacementStockId) identifies what
+    // this line item is. RMA-linked items carry serviceRequestId/rmaCode;
+    // standalone replacement-stock items being re-sent for repair carry
+    // replacementStockId instead — see lib/models/repairCycle.model.ts.
+    serviceRequestId?: ObjectId;
+    rmaCode?: string;
+    replacementStockId?: ObjectId;
+
     serialNumber: string;
     productName: string;
     modelNo: string;
     problemDescription: string;
     quantity: number;
     customerName?: string;
+    companyName?: string;
 
     // --- NEW FIELD ADDED HERE ---
     startingStatus?: ServiceStatus;
+
+    // Which repair cycle (see lib/services/repairCycle.service.ts) this line
+    // item corresponds to for its subject (serviceRequestId+serialNumber, or
+    // replacementStockId). Assigned when the item is added to the challan.
+    cycleNumber?: number;
 
     // Allocated share of challan outbound courier charge (if any)
     allocatedOutboundCourierCharge?: number;

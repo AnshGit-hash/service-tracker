@@ -42,9 +42,15 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
 
     // Helper to generate Unique Key
     const getItemKey = (item: any) => {
+        if (item.replacementStockId) {
+            const stockId = typeof item.replacementStockId === 'object'
+                ? item.replacementStockId.$oid || item.replacementStockId.toString()
+                : item.replacementStockId;
+            return `stock-${stockId}`;
+        }
         // Handle case where serviceRequestId might be an object or string
-        const sId = typeof item.serviceRequestId === 'object' 
-            ? item.serviceRequestId.$oid || item.serviceRequestId.toString() 
+        const sId = typeof item.serviceRequestId === 'object'
+            ? item.serviceRequestId.$oid || item.serviceRequestId.toString()
             : item.serviceRequestId;
         return `${sId}-${item.serialNumber}`;
     };
@@ -155,18 +161,28 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
                 // --- CRITICAL UPDATE ---
                 // We must format the items exactly how the DB/Backend expects them.
                 // specifically mapping 'status' (from UI/Stock) -> 'startingStatus' (for DB Logic)
-                const finalItems = rawItems.map(item => ({
-                    serviceRequestId: item.serviceRequestId,
-                    rmaCode: item.rmaCode,
-                    customerName: item.customerName,
-                    serialNumber: item.serialNumber,
-                    productName: item.productName,
-                    modelNo: item.modelNo,
-                    problemDescription: item.problemDescription,
-                    
-                    // MAPPING: Ensure we save the correct status for logic (notifications)
-                    startingStatus: item.status || item.startingStatus
-                }));
+                const finalItems = rawItems.map(item =>
+                    item.replacementStockId
+                        ? {
+                              replacementStockId: item.replacementStockId,
+                              serialNumber: item.serialNumber,
+                              productName: item.productName,
+                              modelNo: item.modelNo,
+                              problemDescription: item.problemDescription,
+                          }
+                        : {
+                              serviceRequestId: item.serviceRequestId,
+                              rmaCode: item.rmaCode,
+                              customerName: item.customerName,
+                              serialNumber: item.serialNumber,
+                              productName: item.productName,
+                              modelNo: item.modelNo,
+                              problemDescription: item.problemDescription,
+
+                              // MAPPING: Ensure we save the correct status for logic (notifications)
+                              startingStatus: item.status || item.startingStatus,
+                          }
+                );
 
                 payload.items = finalItems;
             }
@@ -272,7 +288,11 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
                                                 <TableCell className="text-white">
                                                     {item.productName}
                                                     <div className="text-xs text-gray-400">{item.modelNo}</div>
-                                                    <div className="text-xs text-blue-400">({item.customerName || 'Unknown Customer'})</div>
+                                                    {item.replacementStockId ? (
+                                                        <div className="text-xs text-purple-400">Replacement stock</div>
+                                                    ) : (
+                                                        <div className="text-xs text-blue-400">({item.customerName || 'Unknown Customer'})</div>
+                                                    )}
                                                 </TableCell>
                                                 <TableCell className="text-gray-300">{item.serialNumber}</TableCell>
                                                 <TableCell>
@@ -324,7 +344,13 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
                                                         <TableCell className="font-medium text-white">
                                                             {item.productName}
                                                             <div className="text-xs text-gray-400">{item.modelNo}</div>
-                                                            <div className="text-xs text-blue-400 font-semibold">({item.customerName || 'Unknown Customer'})</div>
+                                                            {item.replacementStockId ? (
+                                                                <div className="text-xs text-purple-400 font-semibold">
+                                                                    Replacement stock{item.status === "unrepaired" ? " · unrepaired" : ""}
+                                                                </div>
+                                                            ) : (
+                                                                <div className="text-xs text-blue-400 font-semibold">({item.customerName || 'Unknown Customer'})</div>
+                                                            )}
                                                             {item.received ? (
                                                                 <div className="text-xs text-emerald-400 mt-1">Received — reverse first to remove</div>
                                                             ) : null}
@@ -337,7 +363,7 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
                                                                 </div>
                                                             ) : null}
                                                         </TableCell>
-                                                        <TableCell className="text-blue-400">{item.rmaCode}</TableCell>
+                                                        <TableCell className="text-blue-400">{item.rmaCode || "—"}</TableCell>
                                                     </TableRow>
                                                 );
                                             })

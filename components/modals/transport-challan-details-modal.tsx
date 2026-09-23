@@ -171,8 +171,14 @@ export function TransportChallanDetailsModal({ challan, onClose }: TransportChal
                                         <div className="space-y-2">
                                             <div className="text-white font-medium">{item.productName}</div>
                                             <div className="text-sm text-gray-400">{item.modelNo}</div>
-                                            <div className="text-xs text-gray-500">Customer: {item.customerName || "N/A"}</div>
-                                            <div className="text-xs text-gray-500">RMA: {item.rmaCode || "N/A"}</div>
+                                            {item.replacementStockId ? (
+                                                <div className="text-xs text-purple-400">Replacement stock (no RMA)</div>
+                                            ) : (
+                                                <>
+                                                    <div className="text-xs text-gray-500">Customer: {item.customerName || "N/A"}</div>
+                                                    <div className="text-xs text-gray-500">RMA: {item.rmaCode || "N/A"}</div>
+                                                </>
+                                            )}
                                             <div className="text-xs text-gray-500">Serial: {item.serialNumber}</div>
                                         </div>
 

@@ -136,7 +136,8 @@ export async function createDirectStockBill(
     const stockItem = await stockCollection.findOne({
         _id: new ObjectId(input.stockItemId),
         firmId: new ObjectId(firmId),
-        status: "available"
+        status: "available",
+        currentChallanId: null, // never sell a unit that's currently out at a service center
     });
 
     if (!stockItem) {

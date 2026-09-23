@@ -71,7 +71,7 @@ class _CreateChallanScreenState extends State<CreateChallanScreen> {
   final _notes = TextEditingController();
   bool _creating = false;
 
-  String _key(Map item) => '${item['serviceRequestId']}-${item['serialNumber']}';
+  String _key(Map item) => item['source'] == 'replacement_stock' ? 'stock-${item['replacementStockId']}' : '${item['serviceRequestId']}-${item['serialNumber']}';
 
   @override
   void initState() {
@@ -254,16 +254,25 @@ class _CreateChallanScreenState extends State<CreateChallanScreen> {
         'notes': _notes.text.trim(),
         'items': [
           for (final item in items)
-            {
-              'serviceRequestId': item['serviceRequestId'],
-              'rmaCode': item['rmaCode'],
-              'customerName': item['customerName'],
-              'serialNumber': item['serialNumber'],
-              'productName': item['productName'],
-              'modelNo': item['modelNo'],
-              'problemDescription': item['problemDescription'],
-              'status': item['status'],
-            },
+            if (item['source'] == 'replacement_stock')
+              {
+                'replacementStockId': item['replacementStockId'],
+                'serialNumber': item['serialNumber'],
+                'productName': item['productName'],
+                'modelNo': item['modelNo'],
+                'problemDescription': item['problemDescription'],
+              }
+            else
+              {
+                'serviceRequestId': item['serviceRequestId'],
+                'rmaCode': item['rmaCode'],
+                'customerName': item['customerName'],
+                'serialNumber': item['serialNumber'],
+                'productName': item['productName'],
+                'modelNo': item['modelNo'],
+                'problemDescription': item['problemDescription'],
+                'status': item['status'],
+              },
         ],
       },
       success: 'Transport challan created.',

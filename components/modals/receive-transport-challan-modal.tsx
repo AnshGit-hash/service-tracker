@@ -329,7 +329,11 @@ export function ReceiveTransportChallanModal({ sentChallans, onClose, onSubmit }
                                                     <Badge variant="outline" className="font-mono text-xs border-gray-600 text-gray-300">
                                                         {item.serialNumber}
                                                     </Badge>
-                                                    {item.startingStatus === 'same_day_replacement' && (
+                                                    {item.replacementStockId ? (
+                                                        <div className="mt-2 text-xs text-purple-400">
+                                                            Replacement stock item — no RMA is billed for this trip.
+                                                        </div>
+                                                    ) : item.startingStatus === 'same_day_replacement' && (
                                                         <div className="mt-2 text-xs text-emerald-400">
                                                             Returned unit will go directly into replacement stock.
                                                         </div>

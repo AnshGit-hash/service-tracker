@@ -10,7 +10,9 @@
     "clear-transport-challan-pdfs": "node scripts/clear-transport-challan-pdf-urls.js",
     "clear-transport-challan-pdfs:execute": "node scripts/clear-transport-challan-pdf-urls.js --execute",
     "fix-duplicate-transport-challans": "node scripts/fix-duplicate-transport-challans.js",
-    "fix-duplicate-transport-challans:execute": "node scripts/fix-duplicate-transport-challans.js --execute"
+    "fix-duplicate-transport-challans:execute": "node scripts/fix-duplicate-transport-challans.js --execute",
+    "backfill-repair-cycles": "node scripts/backfill-repair-cycles.js",
+    "backfill-repair-cycles:execute": "node scripts/backfill-repair-cycles.js --execute"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.9.1",
