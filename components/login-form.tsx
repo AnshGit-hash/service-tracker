@@ -20,13 +20,14 @@ type UserChoice = {
 };
 
 type ForgotStep = "identifier" | "select" | "otp" | "success";
+type OtpLoginStep = "identifier" | "select" | "otp";
 
 export function LoginForm() {
   const [identifier, setIdentifier] = useState("")
   const [password, setPassword] = useState("")
   const [loading, setLoading] = useState(false)
   const [choices, setChoices] = useState<UserChoice[] | null>(null);
-  const { login } = useAuth()
+  const { login, applySession } = useAuth()
   const { toast } = useToast()
 
   // Forgot password state
@@ -50,6 +51,94 @@ export function LoginForm() {
     setNewPassword("")
     setConfirmPassword("")
     setMaskedPhone("")
+  }
+
+  // OTP login state — same WhatsApp OTP template used for password reset and
+  // service closure, just authenticating with it instead of resetting anything.
+  const [otpLoginMode, setOtpLoginMode] = useState(false)
+  const [otpLoginStep, setOtpLoginStep] = useState<OtpLoginStep>("identifier")
+  const [otpLoginIdentifier, setOtpLoginIdentifier] = useState("")
+  const [otpLoginChoices, setOtpLoginChoices] = useState<UserChoice[] | null>(null)
+  const [otpLoginUser, setOtpLoginUser] = useState<UserChoice | null>(null)
+  const [otpLoginCode, setOtpLoginCode] = useState("")
+  const [otpLoginMaskedPhone, setOtpLoginMaskedPhone] = useState("")
+
+  const resetOtpLoginState = () => {
+    setOtpLoginMode(false)
+    setOtpLoginStep("identifier")
+    setOtpLoginIdentifier("")
+    setOtpLoginChoices(null)
+    setOtpLoginUser(null)
+    setOtpLoginCode("")
+    setOtpLoginMaskedPhone("")
+  }
+
+  const sendLoginOtp = async (user?: UserChoice) => {
+    setLoading(true)
+    try {
+      const res = await fetch("/api/auth/login-otp/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          identifier: otpLoginIdentifier.trim() || user?.phone,
+          selectedUserId: user?.id,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || "Failed to send OTP")
+
+      if (data.action === "select_user") {
+        setOtpLoginChoices(data.choices)
+        setOtpLoginStep("select")
+        return
+      }
+
+      setOtpLoginUser({
+        id: data.userId,
+        name: user?.name || "",
+        email: user?.email || "",
+        firmName: user?.firmName || "",
+        phone: data.phone || user?.phone,
+      })
+      setOtpLoginMaskedPhone(data.maskedPhone || "****")
+      setOtpLoginStep("otp")
+      toast({ title: "OTP sent", description: "Check WhatsApp for your login code." })
+    } catch (error: any) {
+      toast({ title: "Error", description: error.message, variant: "destructive" })
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleOtpLoginLookup = async (e: React.FormEvent) => {
+    e.preventDefault()
+    await sendLoginOtp()
+  }
+
+  const handleVerifyLoginOtp = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!otpLoginUser) return
+    setLoading(true)
+    try {
+      const res = await fetch("/api/auth/login-otp/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          selectedUserId: otpLoginUser.id,
+          phone: otpLoginUser.phone,
+          otp: otpLoginCode.trim(),
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || "Verification failed")
+
+      applySession(data.token, data.user)
+      toast({ title: "Login successful", description: "Welcome back to SmartCare Service Tracker." })
+    } catch (error: any) {
+      toast({ title: "Error", description: error.message, variant: "destructive" })
+    } finally {
+      setLoading(false)
+    }
   }
 
   const handleInitialSubmit = async (e: React.FormEvent) => {
@@ -379,6 +468,144 @@ export function LoginForm() {
     )
   }
 
+  // --- OTP login screens ---
+  if (otpLoginMode) {
+    if (otpLoginStep === "select" && otpLoginChoices) {
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-gray-900 p-4">
+          <Card className="w-full max-w-md bg-gray-800 border-gray-700">
+            <CardHeader>
+              <CardTitle className="text-white text-center flex items-center justify-center gap-2">
+                <Users className="h-6 w-6" /> Select Account
+              </CardTitle>
+              <CardDescription className="text-center text-gray-400">
+                Multiple accounts found. Choose which one to sign in to.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {otpLoginChoices.map((choice) => (
+                <button
+                  key={choice.id}
+                  onClick={() => sendLoginOtp(choice)}
+                  disabled={loading}
+                  className="w-full text-left p-4 rounded-lg bg-gray-700 hover:bg-gray-600 border border-gray-600 focus:outline-none focus:ring-2 focus:ring-red-500 transition-colors disabled:opacity-50"
+                >
+                  <p className="font-semibold text-white">{choice.name}</p>
+                  <p className="text-sm text-gray-300">{choice.email}</p>
+                  <p className="text-xs text-gray-400 mt-1">
+                    Firm: {choice.firmName}{choice.role ? ` · ${choice.role}` : ""}
+                  </p>
+                </button>
+              ))}
+              <Button
+                variant="outline"
+                onClick={() => { setOtpLoginStep("identifier"); setOtpLoginChoices(null) }}
+                className="w-full border-gray-600 text-white hover:bg-gray-700 bg-transparent mt-4"
+                disabled={loading}
+              >
+                Back
+              </Button>
+            </CardContent>
+          </Card>
+        </div>
+      )
+    }
+
+    if (otpLoginStep === "otp" && otpLoginUser) {
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-gray-900 py-12 px-4">
+          <Card className="w-full max-w-md bg-gray-800 border-gray-700">
+            <CardHeader>
+              <CardTitle className="text-2xl font-bold text-center text-white">Enter OTP</CardTitle>
+              <CardDescription className="text-center text-gray-300">
+                Enter the code sent to WhatsApp ({otpLoginMaskedPhone}){otpLoginUser.name ? ` for ${otpLoginUser.name}` : ""}
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={handleVerifyLoginOtp} className="space-y-4">
+                <div className="space-y-2">
+                  <Label htmlFor="otpLoginCode" className="text-white">OTP</Label>
+                  <Input
+                    id="otpLoginCode"
+                    value={otpLoginCode}
+                    onChange={(e) => setOtpLoginCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                    className="bg-gray-700 border-gray-600 text-white text-center tracking-[0.4em] font-mono text-lg"
+                    placeholder="------"
+                    maxLength={6}
+                    required
+                  />
+                </div>
+                <Button type="submit" className="w-full bg-red-600 hover:bg-red-700 text-white" disabled={loading || otpLoginCode.length !== 6}>
+                  {loading ? "Verifying..." : "Sign In"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-full border-gray-600 text-white hover:bg-gray-700 bg-transparent"
+                  disabled={loading}
+                  onClick={() => sendLoginOtp(otpLoginUser)}
+                >
+                  Resend OTP
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="w-full text-gray-300 hover:bg-gray-700"
+                  onClick={resetOtpLoginState}
+                  disabled={loading}
+                >
+                  <ArrowLeft className="h-4 w-4 mr-2" /> Back to Login
+                </Button>
+              </form>
+            </CardContent>
+          </Card>
+        </div>
+      )
+    }
+
+    // identifier step
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-900 py-12 px-4">
+        <Card className="w-full max-w-md bg-gray-800 border-gray-700">
+          <CardHeader>
+            <CardTitle className="text-2xl font-bold text-center text-white">Sign In with OTP</CardTitle>
+            <CardDescription className="text-center text-gray-300">
+              Enter your phone number or email. We&apos;ll send a code on WhatsApp.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form onSubmit={handleOtpLoginLookup} className="space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor="otpLoginIdentifier" className="text-white">Phone or Email</Label>
+                <Input
+                  id="otpLoginIdentifier"
+                  type="text"
+                  placeholder="9876543210 or you@example.com"
+                  value={otpLoginIdentifier}
+                  onChange={(e) => setOtpLoginIdentifier(e.target.value)}
+                  className="bg-gray-700 border-gray-600 text-white placeholder:text-gray-400"
+                  required
+                />
+              </div>
+              <Button type="submit" className="w-full bg-red-600 hover:bg-red-700 text-white" disabled={loading}>
+                {loading ? "Sending..." : "Send OTP"}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                className="w-full text-gray-300 hover:bg-gray-700"
+                onClick={resetOtpLoginState}
+                disabled={loading}
+              >
+                <ArrowLeft className="h-4 w-4 mr-2" /> Back to Login
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+      </div>
+    )
+  }
+
   // Login account selection
   if (choices) {
     return (
@@ -477,6 +704,19 @@ export function LoginForm() {
             </div>
             <Button type="submit" className="w-full bg-red-600 hover:bg-red-700 text-white" disabled={loading}>
               {loading ? "Signing in..." : "Sign In"}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full border-gray-600 text-white hover:bg-gray-700 bg-transparent"
+              disabled={loading}
+              onClick={() => {
+                setOtpLoginMode(true)
+                setOtpLoginIdentifier(identifier)
+                setOtpLoginStep("identifier")
+              }}
+            >
+              Sign in with OTP instead
             </Button>
           </form>
         </CardContent>

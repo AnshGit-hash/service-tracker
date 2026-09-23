@@ -10,6 +10,7 @@ import '../theme/ph_icons.dart';
 import '../widgets/common.dart';
 import '../widgets/sheet_scaffold.dart';
 import 'forgot_password_screen.dart';
+import 'otp_login_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -129,6 +130,13 @@ class _LoginScreenState extends State<LoginScreen> {
               ],
               const SizedBox(height: 14),
               ScButton(label: _submitting ? 'Signing in…' : 'Sign in', expand: true, onTap: _submitting ? null : () => _submit()),
+              const SizedBox(height: 9),
+              ScButton(
+                label: 'Sign in with OTP instead',
+                kind: ScButtonKind.secondary,
+                expand: true,
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const OtpLoginScreen())),
+              ),
               const SizedBox(height: 10),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,

@@ -40,6 +40,8 @@ interface LoginResult {
 interface AuthContextType {
   user: User | null;
   login: (payload: { identifier: string; password: string; selectedUserId?: string }) => Promise<LoginResult>;
+  /** Applies a session already established elsewhere (e.g. OTP login, which posts to its own routes then hands the resulting token/user here) — same effect as a successful password login. */
+  applySession: (token: string, user: User) => void;
   logout: () => void;
   loading: boolean;
 }
@@ -91,6 +93,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  const applySession = (token: string, user: User) => {
+    setUser(user);
+    localStorage.setItem("auth_token", token);
+    localStorage.setItem("user_data", JSON.stringify(user));
+
+    const decoded: { exp: number } = jwtDecode(token);
+    const timeout = decoded.exp * 1000 - Date.now();
+    setTimeout(() => {
+      logout();
+      console.warn("Your session has expired. Please log in again.");
+    }, timeout);
+  };
+
   const login = async (payload: { identifier: string; password: string; selectedUserId?: string }): Promise<LoginResult> => {
     try {
       const response = await fetch("/api/auth/login", {
@@ -109,17 +124,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         // Case 2: Successful login, API returns token
         if (data.token) {
-          setUser(data.user);
-          localStorage.setItem("auth_token", data.token);
-          localStorage.setItem("user_data", JSON.stringify(data.user));
-
-          const decoded: { exp: number } = jwtDecode(data.token);
-          const timeout = decoded.exp * 1000 - Date.now();
-          setTimeout(() => {
-            logout();
-            console.warn("Your session has expired. Please log in again.");
-          }, timeout);
-
+          applySession(data.token, data.user);
           return { success: true };
         }
       }
@@ -138,7 +143,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, login, logout, loading }}>
+    <AuthContext.Provider value={{ user, login, applySession, logout, loading }}>
       {children}
     </AuthContext.Provider>
   );
