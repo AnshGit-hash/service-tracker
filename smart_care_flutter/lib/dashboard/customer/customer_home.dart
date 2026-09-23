@@ -18,6 +18,7 @@ import '../shared/error_retry.dart';
 import '../shared/service_timeline.dart';
 import 'customer_profile_tab.dart';
 import 'new_prerma_screen.dart';
+import '../../widgets/pdf_viewer_screen.dart';
 
 /// Customer's app shell: fetches both lists once (mirrors the original
 /// single `fetchData()` parallel-fetch) and hands them down to 4 bottom
@@ -44,14 +45,6 @@ class _CustomerHomeState extends State<CustomerHome> {
   /// [quiet] is a background refresh: no spinner, and a failure isn't shown.
   Future<void> _fetch({bool quiet = false}) async {
     final session = context.read<AppSession>();
-    final phone = session.user?.phone;
-    if (phone == null || phone.isEmpty) {
-      setState(() {
-        _loading = false;
-        _error = 'No phone number on file for this account.';
-      });
-      return;
-    }
     if (!quiet) {
       setState(() {
         _loading = true;
@@ -59,8 +52,11 @@ class _CustomerHomeState extends State<CustomerHome> {
       });
     }
     try {
+      // The signed-in customer's own session, not a public phone lookup —
+      // also the only source for rmaSlipUrl/finalChallanUrl, which the
+      // public endpoint deliberately omits.
       final results = await Future.wait([
-        session.api.request('GET', '/api/public/service-requests', query: {'phone': phone}),
+        session.api.request('GET', '/api/customer/service-requests'),
         session.api.request('GET', '/api/customer/pre-service-requests'),
       ]);
       setState(() {
@@ -460,6 +456,25 @@ class _CustomerRequestDetailScreen extends StatelessWidget {
   const _CustomerRequestDetailScreen({required this.rma});
   final Map<String, dynamic> rma;
 
+  /// The PDFs this request has: the RMA slip and, once something has been closed, the delivery challan.
+  List<({String label, String title, String url})> _documentLinks(Map<String, dynamic> r) => [
+        (label: 'RMA slip', title: 'RMA slip', url: '${r['rmaSlipUrl'] ?? ''}'),
+        (label: 'Delivery challan', title: 'Delivery challan', url: '${r['finalChallanUrl'] ?? ''}'),
+      ].where((l) => l.url.isNotEmpty && l.url != 'null').toList();
+
+  Widget _documentButtons(BuildContext context, Map<String, dynamic> r) {
+    final links = _documentLinks(r);
+    if (links.isEmpty) return const SizedBox.shrink();
+    return Row(
+      children: [
+        for (var i = 0; i < links.length; i++) ...[
+          if (i > 0) const SizedBox(width: 9),
+          Expanded(child: ScButton(label: links[i].label, icon: PhosphorIconsRegular.filePdf, kind: ScButtonKind.secondary, expand: true, onTap: () => openDocument(context, links[i].url, title: links[i].title))),
+        ],
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final status = '${rma['status'] ?? 'in_for_service'}';
@@ -491,6 +506,8 @@ class _CustomerRequestDetailScreen extends StatelessWidget {
             decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(10), border: Border.all(color: AppColors.neutral800)),
             child: ServiceTimeline(status: status),
           ),
+          const SizedBox(height: 14),
+          _documentButtons(context, rma),
           const SizedBox(height: 22),
           const SectionLabel('Items'),
           ...products.map((p) {

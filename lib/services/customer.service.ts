@@ -1,6 +1,7 @@
 import { connectToDatabase } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
 import bcrypt from "bcrypt";
+import { phoneMatchFilter } from "@/lib/utils/phone";
 
 export async function getAllCustomers() {
     const { db } = await connectToDatabase();
@@ -40,4 +41,51 @@ export async function updateCustomerStatus(customerId: string, status: 'active' 
     );
     if (result.matchedCount === 0) throw new Error("Customer not found.");
     return true;
+}
+
+/**
+ * A signed-in customer's own RMAs, scoped by their own phone (looked up fresh
+ * from their user record, not trusted from the token) rather than a query
+ * param — unlike /api/public/service-requests, which matches any phone
+ * anyone types in with no session check at all. Includes rmaSlipUrl and
+ * finalChallanUrl, which the public lookup deliberately omits.
+ */
+export async function getMyServiceRequests(userId: string) {
+    const { db } = await connectToDatabase();
+    const user = await db.collection("users").findOne({ _id: new ObjectId(userId) }, { projection: { phone: 1 } });
+    if (!user?.phone) return [];
+
+    const contacts = await db.collection("contacts").find(phoneMatchFilter(user.phone)).toArray();
+    if (contacts.length === 0) return [];
+    const contactIds = contacts.map((c) => c._id);
+
+    return db.collection("serviceRequests").aggregate([
+        { $match: { contactId: { $in: contactIds } } },
+        { $sort: { createdAt: -1 } },
+        { $lookup: { from: "contacts", localField: "contactId", foreignField: "_id", as: "requesterInfo" } },
+        { $unwind: { path: "$requesterInfo", preserveNullAndEmptyArrays: true } },
+        { $lookup: { from: "firms", localField: "firmId", foreignField: "_id", as: "firmInfo" } },
+        { $unwind: { path: "$firmInfo", preserveNullAndEmptyArrays: true } },
+        {
+            $project: {
+                id: { $toString: "$_id" },
+                _id: 0,
+                rmaCode: 1,
+                status: 1,
+                createdAt: 1,
+                updatedAt: 1,
+                rmaSlipUrl: 1,
+                finalChallanUrl: 1,
+                servicedProducts: {
+                    $map: {
+                        input: "$servicedProducts",
+                        as: "p",
+                        in: { productName: "$$p.productName", model: "$$p.model", items: "$$p.items" },
+                    },
+                },
+                requesterInfo: { name: "$requesterInfo.name", phone: "$requesterInfo.phone" },
+                firmInfo: { name: "$firmInfo.name", address: "$firmInfo.address", phone: "$firmInfo.phone" },
+            },
+        },
+    ]).toArray();
 }
