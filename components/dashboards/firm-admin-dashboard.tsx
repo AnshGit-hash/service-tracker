@@ -76,7 +76,10 @@ type OnSiteStatusKey = "open" | "assigned" | "engineer_en_route" | "work_in_prog
 
 interface UINotification {
   _id: string;
+  title: string;
   message: string;
+  kind: string;
+  ref: string | null;
   isRead: boolean;
   createdAt: string;
 }
@@ -161,6 +164,7 @@ export function FirmAdminDashboard() {
   const [deletionLogs, setDeletionLogs] = useState<DeletionLog[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [notifications, setNotifications] = useState<UINotification[]>([]);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
 
   const [requestSearchTerm, setRequestSearchTerm] = useState("");
@@ -361,27 +365,49 @@ export function FirmAdminDashboard() {
 
   const fetchEmployees = async () => { try { const res = await fetch(`/api/firm-admin/employees`); if (res.ok) setEmployees(await res.json()) } catch (e) { console.error(e) } };
   const fetchEngineers = async () => { try { const res = await fetch(`/api/firm-admin/engineers`); if (res.ok) setEngineers(await res.json()) } catch (e) { console.error(e) } };
-  const fetchOnSiteRequests = async () => { try { const res = await fetch(`/api/on-site/requests`); if (res.ok) setOnSiteRequests(await res.json()) } catch (e) { console.error(e) } };
+  const fetchOnSiteRequests = async () => { try { const res = await fetch(`/api/on-site/requests`); if (res.ok) { const data = await res.json(); setOnSiteRequests(data); return data; } } catch (e) { console.error(e) } };
   const fetchInstallations = async () => { try { const res = await fetch(`/api/installation/requests`); if (res.ok) setInstallations(await res.json()) } catch (e) { console.error(e) } };
   const fetchProducts = async () => { try { const res = await fetch(`/api/firm-admin/products`); if (res.ok) setProducts(await res.json()) } catch (e) { console.error(e) } };
   const fetchCompanies = async () => { try { const res = await fetch(`/api/firm-admin/companies`); if (res.ok) setCompanies(await res.json()) } catch (e) { console.error(e) } };
   const fetchContacts = async () => { try { const res = await fetch(`/api/firm-admin/contacts`); if (res.ok) setContacts(await res.json()) } catch (e) { console.error(e) } };
-  const fetchServiceRequests = async () => { try { const res = await fetch(`/api/employee/service-requests`); if (res.ok) { const data: ServiceRequest[] = await res.json(); setServiceRequests(data.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())); } } catch (e) { console.error(e) } };
+  const fetchServiceRequests = async () => { try { const res = await fetch(`/api/employee/service-requests`); if (res.ok) { const data: ServiceRequest[] = await res.json(); const sorted = data.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()); setServiceRequests(sorted); return sorted; } } catch (e) { console.error(e) } };
   const fetchFirmDetails = async () => { if (!user?.firmId) return; try { const res = await fetch(`/api/firms/${user.firmId}`); if (res.ok) setFirmDetails(await res.json()); } catch (e) { console.error(e) } };
   const fetchDeletionLogs = async () => { try { const res = await fetch('/api/firm-admin/deleted-logs'); if (res.ok) setDeletionLogs(await res.json()); } catch (e) { console.error(e) } };
   const fetchTransactions = async () => { try { const res = await fetch("/api/firm-admin/transactions"); if (res.ok) setTransactions(await res.json()); } catch (e) { console.error(e) } };
-  const fetchNotifications = async () => { try { const res = await fetch("/api/firm-admin/notifications"); if (res.ok) setNotifications(await res.json()); } catch (e) { console.error(e) } };
+  // Unified inbox (same one the mobile app's Alerts tab reads) — carries
+  // `kind`/`ref` so a click can jump to the record, unlike the old
+  // /api/firm-admin/notifications feed which flattened those away.
+  const fetchNotifications = async () => { try { const res = await fetch("/api/notifications"); if (res.ok) { const data = await res.json(); setNotifications(data.notifications || []); } } catch (e) { console.error(e) } };
 
   const markNotificationRead = async (id: string) => {
     try {
-      await fetch("/api/firm-admin/notifications", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ notificationId: id })
-      });
+      await fetch(`/api/notifications/${id}/read`, { method: "PATCH" });
       setNotifications(prev => prev.map(n => n._id === id ? { ...n, isRead: true } : n));
     } catch (e) {
       console.error(e);
+    }
+  }
+
+  // Mirrors openFirmAlert in the mobile app (firm_alerts.dart): rma -> the
+  // RMA's details modal, onsite -> the ticket's details modal. Other kinds
+  // (challan, inquiry, directStockBill, system) just mark read, same as mobile.
+  const handleNotificationClick = async (notif: UINotification) => {
+    await markNotificationRead(notif._id);
+    const ref = notif.ref;
+    if (!ref) return;
+    setNotificationsOpen(false);
+
+    if (notif.kind === "rma") {
+      let req = serviceRequests.find(r => r.id === ref);
+      if (!req) { const fresh = await fetchServiceRequests(); req = fresh?.find(r => r.id === ref); }
+      if (req) setViewingService(req);
+    } else if (notif.kind === "onsite") {
+      // `ref` is the request id, or (for notifications from before per-user
+      // delivery) a ticket number.
+      const matches = (r: any) => r._id === ref || `${r.ticketId}`.toUpperCase() === ref.toUpperCase();
+      let req = onSiteRequests.find(matches);
+      if (!req) { const fresh = await fetchOnSiteRequests(); req = fresh?.find(matches); }
+      if (req) setViewingOnSiteRequest(req);
     }
   }
 
@@ -506,7 +532,7 @@ export function FirmAdminDashboard() {
                 Refresh Data
               </Button>
 
-              <Popover>
+              <Popover open={notificationsOpen} onOpenChange={setNotificationsOpen}>
                 <PopoverTrigger asChild>
                   <Button variant="ghost" size="icon" className="relative text-gray-300 hover:text-white hover:bg-gray-700">
                     <Bell className="h-5 w-5" />
@@ -528,9 +554,10 @@ export function FirmAdminDashboard() {
                         <div
                           key={notif._id}
                           className={`p-3 border-b border-gray-700 last:border-0 cursor-pointer hover:bg-gray-700/50 transition-colors ${!notif.isRead ? 'bg-gray-700/20' : ''}`}
-                          onClick={() => markNotificationRead(notif._id)}
+                          onClick={() => handleNotificationClick(notif)}
                         >
-                          <p className={`text-sm ${!notif.isRead ? 'text-white font-medium' : 'text-gray-400'}`}>{notif.message}</p>
+                          <p className={`text-sm ${!notif.isRead ? 'text-white font-medium' : 'text-gray-400'}`}>{notif.title}</p>
+                          {notif.message && <p className="text-xs text-gray-400 mt-0.5">{notif.message}</p>}
                           <p className="text-xs text-gray-500 mt-1">{new Date(notif.createdAt).toLocaleDateString()}</p>
                         </div>
                       ))
