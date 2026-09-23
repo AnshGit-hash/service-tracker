@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/challan_view.dart';
 import '../../core/contact_text.dart';
 import '../../core/helpers.dart';
 import '../../core/onsite_ticket.dart' show localPhoneDigits;
@@ -488,7 +489,7 @@ class _CreateChallanScreenState extends State<CreateChallanScreen> {
                 padding: const EdgeInsets.only(bottom: 7),
                 child: SelectableUnitRow(
                   sn: '${item['serialNumber']}',
-                  name: _unitLine(item),
+                  name: unitLine(item),
                   selected: _selected.contains(_key(item)),
                   onTap: () => _toggle(item),
                 ),
@@ -502,16 +503,6 @@ class _CreateChallanScreenState extends State<CreateChallanScreen> {
         ],
       ],
     );
-  }
-
-  String _unitLine(Map item) {
-    final parts = [
-      '${item['productName'] ?? ''}',
-      '${item['customerName'] ?? ''}',
-      '${item['rmaCode'] ?? ''}',
-      if ('${item['customerNewSerial'] ?? ''}'.isNotEmpty) 'customer\'s new unit ${item['customerNewSerial']}',
-    ];
-    return parts.where((p) => p.trim().isNotEmpty).join(' · ');
   }
 
   /// What is ticked, wherever the search has moved on to: each can be taken off with its x.

@@ -27,6 +27,22 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
 
   static const _filters = ['All', 'Employees', 'Engineers', 'Inactive'];
   static const _onSiteCreate = 'on-site-create';
+
+  // Must match lib/permissions.ts EMPLOYEE_MODULE_PERMISSIONS exactly — one per
+  // employee-dashboard tab. `undefined`/absent permissions on the server means
+  // legacy full access, which the website's forms also show as "everything checked".
+  static const _kModulePermissions = [
+    ('service-requests', 'Service Requests'),
+    ('on-site', 'On-Site Service'),
+    ('installation', 'Installation'),
+    ('contacts', 'Contacts'),
+    ('products', 'Products'),
+    ('companies', 'Companies'),
+    ('stock', 'Stock'),
+    ('tally-billing', 'Tally Billing'),
+    ('transport-challans', 'Transport Challans'),
+  ];
+  static const _kAllModulePermissionKeys = ['service-requests', 'on-site', 'installation', 'contacts', 'products', 'companies', 'stock', 'tally-billing', 'transport-challans'];
   final _query = TextEditingController();
   String _filter = 'All';
 
@@ -150,7 +166,11 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
       FieldSpec('password', 'Password', required: true, obscure: true),
       FieldSpec('phone', 'Phone'),
     ]);
-    if (body != null) await d.send('POST', '/api/firm-admin/employees', body: body, success: 'Employee added.', reloadKeys: ['employees']);
+    if (body == null || !mounted) return;
+    // All modules checked by default, same as the website's create form.
+    final permissions = await _pickPermissions(initial: _kAllModulePermissionKeys);
+    if (permissions == null) return;
+    await d.send('POST', '/api/firm-admin/employees', body: {...body, 'permissions': permissions}, success: 'Employee added.', reloadKeys: ['employees']);
   }
 
   Future<void> _createEngineer(FirmData d) async {
@@ -174,13 +194,58 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
       FieldSpec('password', 'New password (optional)', obscure: true),
       FieldSpec('status', 'Status', options: ['active', 'inactive']),
     ]);
-    if (body == null) return;
+    if (body == null || !mounted) return;
+    // Absent permissions on a legacy account means full access — shown as
+    // "everything checked" here too, same as the website's edit form.
+    final existing = (e['permissions'] as List?)?.map((p) => '$p').toList();
+    final permissions = await _pickPermissions(initial: existing ?? _kAllModulePermissionKeys);
+    if (permissions == null) return;
     final id = e['id'] ?? e['_id'];
-    await d.send('PUT', '/api/firm-admin/employees/$id', body: {'name': body['name'], 'email': body['email'], 'phone': body['phone']}, success: null, refresh: false);
+    await d.send('PUT', '/api/firm-admin/employees/$id', body: {'name': body['name'], 'email': body['email'], 'phone': body['phone'], 'permissions': permissions}, success: null, refresh: false);
     if ((body['password'] ?? '').isNotEmpty) {
       await d.send('PUT', '/api/firm-admin/employees/$id/password', body: {'password': body['password']}, success: null, refresh: false);
     }
     await d.send('PUT', '/api/firm-admin/employees/$id/status', body: {'status': body['status']}, success: 'Employee updated.', reloadKeys: ['employees']);
+  }
+
+  /// Module-access checklist, chip-toggle style like every other multi-select
+  /// in this app. Returns null if the sheet was dismissed without saving.
+  Future<List<String>?> _pickPermissions({required List<String> initial}) {
+    final selected = {...initial};
+    return showScSheet<List<String>>(
+      context,
+      title: 'Module access',
+      subtitle: 'Which tabs this employee can use. Uncheck any they shouldn\'t see.',
+      child: StatefulBuilder(builder: (context, setState) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: _kModulePermissions.map((perm) {
+                final (key, label) = perm;
+                final sel = selected.contains(key);
+                return Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    onTap: () => setState(() => sel ? selected.remove(key) : selected.add(key)),
+                    borderRadius: BorderRadius.circular(20),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                      decoration: BoxDecoration(border: Border.all(color: sel ? AppColors.accent : AppColors.divider), borderRadius: BorderRadius.circular(20)),
+                      child: Text(label, style: TextStyle(fontSize: 12, color: sel ? AppColors.accent : AppColors.text)),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 18),
+            ScButton(label: 'Save', expand: true, onTap: () => Navigator.of(context).pop(selected.toList())),
+          ],
+        );
+      }),
+    );
   }
 
   /// Engineers have more than edit (deactivate, delete), so tapping one asks.

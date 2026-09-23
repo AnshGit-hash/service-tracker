@@ -128,3 +128,17 @@ bool unitMatchesSearch(Map unit, String query) {
   final haystack = [for (final k in const ['challanNumber', 'serialNumber', 'productName', 'modelNo', 'rmaCode', 'customerName', 'serviceCenterName']) '${unit[k] ?? ''}'].join(' ').toLowerCase();
   return words.every(haystack.contains);
 }
+
+/// A unit row's identifying line: product, customer, RMA code, and — if this same-day
+/// replacement already has one — the customer's new unit. Shared by every screen that
+/// lists challan stock, so two units with the same product/serial across different RMAs
+/// are never shown identically.
+String unitLine(Map item) {
+  final parts = [
+    '${item['productName'] ?? ''}',
+    '${item['customerName'] ?? ''}',
+    '${item['rmaCode'] ?? ''}',
+    if ('${item['customerNewSerial'] ?? ''}'.isNotEmpty) 'customer\'s new unit ${item['customerNewSerial']}',
+  ];
+  return parts.where((p) => p.trim().isNotEmpty).join(' · ');
+}

@@ -42,11 +42,12 @@ Future<StatusUpdateResult?> showStatusUpdateSheet(
   required List<String> serialNumbers,
   required ApiClient api,
   String initialStatus = 'in_house_repair',
+  String? subtitle,
 }) {
   return showScSheet<StatusUpdateResult>(
     context,
     title: 'Update status',
-    subtitle: '${serialNumbers.length} item${serialNumbers.length == 1 ? '' : 's'} selected',
+    subtitle: subtitle ?? '${serialNumbers.length} item${serialNumbers.length == 1 ? '' : 's'} selected',
     child: _StatusUpdateForm(serialNumbers: serialNumbers, api: api, initialStatus: initialStatus),
   );
 }
@@ -66,6 +67,16 @@ class _StatusUpdateFormState extends State<_StatusUpdateForm> {
   final otp = TextEditingController();
   final notes = TextEditingController();
   final serviceCenter = TextEditingController();
+  // Same registered/manual choice as the website's status-update dialog and this
+  // app's own edit-status-details sheet — was missing here, so every gone_for_service
+  // / in_house_repair update had to be typed by hand even when the centre was already
+  // on file.
+  String serviceCenterMode = 'manual';
+  bool _loadingServiceCenters = false;
+  List<Map<String, dynamic>> _serviceCenters = [];
+  String? _selectedServiceCenterId;
+  final manualScPhone = TextEditingController();
+  final manualScAddress = TextEditingController();
   final tracking = TextEditingController();
   final courierName = TextEditingController();
   final courierCharge = TextEditingController();
@@ -98,10 +109,26 @@ class _StatusUpdateFormState extends State<_StatusUpdateForm> {
     }
   }
 
+  Future<void> _loadServiceCenters() async {
+    if (_serviceCenters.isNotEmpty || _loadingServiceCenters) return;
+    setState(() => _loadingServiceCenters = true);
+    try {
+      final res = await widget.api.request('GET', '/api/firm-admin/service-contacts');
+      if (mounted) setState(() => _serviceCenters = normalizeItems(res.data));
+    } catch (_) {
+      // Degrade to manual entry, same as the replacement-stock lookup above.
+    } finally {
+      if (mounted) setState(() => _loadingServiceCenters = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (isSingle && isReplacement && _stock.isEmpty && !_loadingStock) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _loadStock());
+    }
+    if ((status == 'gone_for_service' || status == 'in_house_repair') && _serviceCenters.isEmpty && !_loadingServiceCenters) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _loadServiceCenters());
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -132,7 +159,44 @@ class _StatusUpdateFormState extends State<_StatusUpdateForm> {
           const SizedBox(height: 12),
         ],
         if (status == 'gone_for_service' || status == 'in_house_repair') ...[
-          ScField(label: 'Service centre / vendor', controller: serviceCenter),
+          Row(children: [
+            _chip('Choose registered', serviceCenterMode == 'registered', _serviceCenters.isEmpty ? null : () => setState(() => serviceCenterMode = 'registered')),
+            const SizedBox(width: 8),
+            _chip('Manual entry', serviceCenterMode == 'manual', () => setState(() => serviceCenterMode = 'manual')),
+          ]),
+          const SizedBox(height: 10),
+          if (serviceCenterMode == 'registered')
+            _loadingServiceCenters
+                ? const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: LinearProgressIndicator())
+                : _serviceCenters.isEmpty
+                    ? Text('No registered service centres.', style: TextStyle(fontSize: 12, color: AppColors.textMuted(0.6)))
+                    : Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: _serviceCenters.map((sc) {
+                          final id = recordId(sc);
+                          final sel = id == _selectedServiceCenterId;
+                          return Material(
+                            color: Colors.transparent,
+                            child: InkWell(
+                              onTap: () => setState(() => _selectedServiceCenterId = id),
+                              borderRadius: BorderRadius.circular(20),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                                decoration: BoxDecoration(border: Border.all(color: sel ? AppColors.accent : AppColors.divider), borderRadius: BorderRadius.circular(20)),
+                                child: Text('${sc['name']}${sc['phone'] != null ? ' (${sc['phone']})' : ''}', style: TextStyle(fontSize: 12, color: sel ? AppColors.accent : AppColors.text)),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      )
+          else ...[
+            ScField(label: 'Service centre / vendor', controller: serviceCenter),
+            const SizedBox(height: 10),
+            ScField(label: 'Phone (optional)', controller: manualScPhone),
+            const SizedBox(height: 10),
+            ScField(label: 'Address (optional)', controller: manualScAddress),
+          ],
           const SizedBox(height: 12),
           ScField(label: 'Docket / tracking no.', controller: tracking),
           const SizedBox(height: 12),
@@ -256,7 +320,7 @@ class _StatusUpdateFormState extends State<_StatusUpdateForm> {
     );
   }
 
-  Widget _chip(String label, bool sel, VoidCallback onTap) {
+  Widget _chip(String label, bool sel, VoidCallback? onTap) {
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -265,7 +329,7 @@ class _StatusUpdateFormState extends State<_StatusUpdateForm> {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
           decoration: BoxDecoration(border: Border.all(color: sel ? AppColors.accent : AppColors.divider), borderRadius: BorderRadius.circular(20)),
-          child: Text(label, style: TextStyle(fontSize: 12, color: sel ? AppColors.accent : AppColors.text)),
+          child: Text(label, style: TextStyle(fontSize: 12, color: onTap == null ? AppColors.textMuted(0.35) : (sel ? AppColors.accent : AppColors.text))),
         ),
       ),
     );
@@ -274,8 +338,31 @@ class _StatusUpdateFormState extends State<_StatusUpdateForm> {
   void _submit() {
     final details = <String, dynamic>{'notes': notes.text.trim(), 'remarks': notes.text.trim()};
     if (status == 'gone_for_service' || status == 'in_house_repair') {
+      // Same structured shape the edit-status-details sheet reads back
+      // (serviceCenterSource/Id/Name/Phone/Address, engineerName) — so an update
+      // made here shows the registered centre correctly if it's edited later.
+      if (serviceCenterMode == 'registered' && _selectedServiceCenterId != null) {
+        final sc = _serviceCenters.firstWhere((s) => recordId(s) == _selectedServiceCenterId, orElse: () => {});
+        details.addAll({
+          'serviceCenterSource': 'registered',
+          'serviceCenterId': recordId(sc),
+          'serviceCenterName': sc['name'],
+          'serviceCenterPhone': sc['phone'] ?? '',
+          'serviceCenterAddress': sc['address'] ?? '',
+          'address': sc['address'] ?? '',
+          'engineerName': sc['name'],
+        });
+      } else {
+        details.addAll({
+          'serviceCenterSource': 'manual',
+          'serviceCenterName': serviceCenter.text.trim(),
+          'serviceCenterPhone': manualScPhone.text.trim(),
+          'serviceCenterAddress': manualScAddress.text.trim(),
+          'address': manualScAddress.text.trim(),
+          'engineerName': serviceCenter.text.trim(),
+        });
+      }
       details.addAll({
-        'serviceCenterName': serviceCenter.text.trim(),
         'docketNumber': tracking.text.trim(),
         'trackingNumber': tracking.text.trim(),
         'courierName': courierName.text.trim(),

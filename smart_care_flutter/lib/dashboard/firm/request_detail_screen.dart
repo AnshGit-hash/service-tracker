@@ -84,14 +84,20 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
         subtitle: '${requester['name'] ?? ''} · ${formatDate(r['createdAt'])}',
         actions: [
           ScIconButton(icon: PhosphorIconsRegular.filePdf, onTap: () => _documents(r)),
-          ScIconButton(
-            icon: PhosphorIconsRegular.chatCircleDots,
-            onTap: () => showWhatsAppSheet(
-              context,
-              title: 'WhatsApp update',
-              message: rmaStatusMessage(r, firmName: d.session.user?.firmName),
-              phone: '${requester['phone'] ?? ''}',
-              sendViaServer: () => _resendNotification(d),
+          // Long-press to resend for a past status instead of the latest one —
+          // matches the website's "Resend Notification" dropdown, which offers
+          // every status this RMA has actually reached, not just the current one.
+          GestureDetector(
+            onLongPress: () => _resendForPastStatus(d, statusUpdates),
+            child: ScIconButton(
+              icon: PhosphorIconsRegular.chatCircleDots,
+              onTap: () => showWhatsAppSheet(
+                context,
+                title: 'WhatsApp update',
+                message: rmaStatusMessage(r, firmName: d.session.user?.firmName),
+                phone: '${requester['phone'] ?? ''}',
+                sendViaServer: () => _resendNotification(d),
+              ),
             ),
           ),
         ],
@@ -173,14 +179,14 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
             ],
             const SizedBox(height: 26),
             const SectionLabel('Status history'),
-            _Timeline(
+            RmaTimeline(
               entries: statusUpdates.map((u) => (label: labelize('${u['status'] ?? ''}'), at: formatDate(u['updatedAt']), note: '${(u['details'] as Map?)?['notes'] ?? ''}', by: '${u['updatedBy'] ?? ''}')).toList(),
               onTapEntry: (i) => _editStatusUpdate(d, Map<String, dynamic>.from(statusUpdates[i])),
             ),
             if (scUpdates.isNotEmpty) ...[
               const SizedBox(height: 22),
               const SectionLabel('Service centre updates'),
-              _Timeline(entries: scUpdates.map((u) => (label: labelize('${u['status'] ?? ''}'), at: formatDate(u['updatedAt']), note: '${(u['details'] as Map?)?['notes'] ?? ''}', by: '${u['updatedBy'] ?? ''}')).toList()),
+              RmaTimeline(entries: scUpdates.map((u) => (label: labelize('${u['status'] ?? ''}'), at: formatDate(u['updatedAt']), note: '${(u['details'] as Map?)?['notes'] ?? ''}', by: '${u['updatedBy'] ?? ''}')).toList()),
             ],
             if (payments.isNotEmpty) ...[
               const SizedBox(height: 22),
@@ -213,9 +219,37 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
             'Service ${formatRupees(collectible['serviceCharge'] ?? 0)} + Courier ${formatRupees(collectible['courierCharge'] ?? 0)} = Due ${formatRupees(collectible['amountDue'] ?? 0)} (Collected ${formatRupees(collectible['amountCollected'] ?? 0)})',
             style: TextStyle(fontSize: 11, color: AppColors.textMuted(0.5)),
           ),
+          ..._collectibleBreakdown(collectible),
         ],
       ),
     );
+  }
+
+  /// Per-serial courier/docket breakdown behind the courier-charge total above —
+  /// same fields the website shows alongside the collectible card.
+  List<Widget> _collectibleBreakdown(Map collectible) {
+    final outbound = (collectible['docketOutbound'] as List? ?? []).cast<Map>().where((d) => '${d['docketNumber'] ?? ''}'.isNotEmpty || '${d['courierName'] ?? ''}'.isNotEmpty).toList();
+    final returns = (collectible['returnDetails'] as List? ?? []).cast<Map>();
+    if (outbound.isEmpty && returns.isEmpty) return const [];
+    String serialTag(Map d) => '${d['serial'] ?? ''}'.isEmpty ? '' : ' (${d['serial']})';
+    final lines = <String>[
+      for (final d in outbound) 'Outbound${serialTag(d)}: ${d['courierName'] ?? '-'} / Docket ${d['docketNumber'] ?? '-'}',
+      for (final d in returns)
+        'Return${serialTag(d)}: courier ${formatRupees(d['inboundCourierCharge'] ?? 0)}'
+            '${(d['serviceChargeOnReturn'] ?? 0) != 0 ? ' + service ${formatRupees(d['serviceChargeOnReturn'])}' : ''}'
+            '${'${d['inboundDocketNumber'] ?? ''}'.isEmpty ? '' : ' / Docket ${d['inboundDocketNumber']}'}',
+    ];
+    return [
+      const SizedBox(height: 8),
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(color: AppColors.bg, borderRadius: BorderRadius.circular(AppRadius.sm)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [for (final line in lines) Padding(padding: const EdgeInsets.only(bottom: 3), child: Text(line, style: TextStyle(fontSize: 10.5, color: AppColors.textMuted(0.55))))],
+        ),
+      ),
+    ];
   }
 
   Widget _productBlock(Map p) {
@@ -272,28 +306,55 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
   }
 
   Future<void> _updateStatus(FirmData d) async {
-    final result = await showStatusUpdateSheet(context, serialNumbers: _selected.toList(), api: d.session.api);
-    if (result == null) return;
-    if (_selected.length == 1) {
+    final selected = _selected.toList();
+    if (selected.isEmpty) return;
+    if (selected.length == 1) {
+      final result = await showStatusUpdateSheet(context, serialNumbers: selected, api: d.session.api);
+      if (result == null) return;
       await d.send(
         'PATCH',
-        '/api/employee/service-requests/${widget.id}/items/${_selected.first}/status',
+        '/api/employee/service-requests/${widget.id}/items/${selected.first}/status',
         body: {'status': result.status, 'otp': result.otp, 'details': result.details},
         success: 'Status updated.',
         refresh: false,
       );
-    } else {
-      await d.send(
-        'PUT',
-        '/api/employee/service-requests/${widget.id}/batch-status-update',
-        body: {
-          'updates': _selected.map((sn) => {'serialNumber': sn, 'newStatus': result.status, 'details': result.details}).toList(),
-          'otp': result.otp,
-        },
-        success: 'Status updated.',
-        refresh: false,
-      );
+      setState(() => _selected.clear());
+      _load();
+      return;
     }
+
+    // Each item gets its own sheet — same as the website's per-item modal
+    // building up its `pendingChanges` list — so a batch can set different
+    // statuses (and, e.g., different replacement stock) across items instead
+    // of forcing every selected item to the same status. A single OTP still
+    // covers the whole batch: the backend keys it to the request, not the
+    // item, and only actually checks it against whichever items end up
+    // terminal (batchUpdateServiceRequestItemStatus).
+    final updates = <Map<String, dynamic>>[];
+    var otp = '';
+    for (var i = 0; i < selected.length; i++) {
+      final sn = selected[i];
+      if (!mounted) return;
+      final result = await showStatusUpdateSheet(
+        context,
+        serialNumbers: [sn],
+        api: d.session.api,
+        subtitle: 'Item ${i + 1} of ${selected.length} · $sn',
+      );
+      if (result == null) {
+        d.session.showToast('Batch update cancelled — no changes were saved.');
+        return;
+      }
+      if (result.otp.isNotEmpty) otp = result.otp;
+      updates.add({'serialNumber': sn, 'newStatus': result.status, 'details': result.details});
+    }
+    await d.send(
+      'PUT',
+      '/api/employee/service-requests/${widget.id}/batch-status-update',
+      body: {'updates': updates, 'otp': otp},
+      success: 'Status updated.',
+      refresh: false,
+    );
     setState(() => _selected.clear());
     _load();
   }
@@ -302,8 +363,29 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
     await d.send('POST', '/api/employee/service-requests/${widget.id}/send-otp', body: {'serialNumbers': _selected.toList()}, success: 'OTP sent.', refresh: false);
   }
 
-  Future<void> _resendNotification(FirmData d) async {
-    await d.send('POST', '/api/employee/service-requests/${widget.id}/resend-notification', body: {}, success: 'Notification resent.', refresh: false);
+  Future<void> _resendNotification(FirmData d, {String? targetStatus}) async {
+    await d.send('POST', '/api/employee/service-requests/${widget.id}/resend-notification', body: {'targetStatus': ?targetStatus}, success: 'Notification resent.', refresh: false);
+  }
+
+  /// Offers every status this RMA has actually reached — same
+  /// reachedStatuses gate the website uses in its resend dropdown.
+  Future<void> _resendForPastStatus(FirmData d, List<Map> statusUpdates) async {
+    final reached = <String>{for (final u in statusUpdates) '${u['status'] ?? ''}'}..remove('');
+    final ordered = kServiceStatuses.where(reached.contains).toList();
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        backgroundColor: AppColors.surface,
+        title: const Text('Resend notification for'),
+        children: [
+          SimpleDialogOption(onPressed: () => Navigator.of(context).pop(''), child: const Text('Latest status update')),
+          if (ordered.isNotEmpty) const Padding(padding: EdgeInsets.symmetric(horizontal: 16, vertical: 4), child: Divider(height: 1)),
+          for (final s in ordered) SimpleDialogOption(onPressed: () => Navigator.of(context).pop(s), child: Text(labelize(s))),
+        ],
+      ),
+    );
+    if (choice == null || !mounted) return;
+    await _resendNotification(d, targetStatus: choice.isEmpty ? null : choice);
   }
 
   /// Regenerates RMA-slip/delivery-challan PDFs for every other request
@@ -463,58 +545,3 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
   }
 }
 
-class _Timeline extends StatelessWidget {
-  const _Timeline({required this.entries, this.onTapEntry});
-  final List<({String label, String at, String note, String by})> entries;
-
-  /// Called with the entry's index into [entries] (not the reversed
-  /// display order) when a row is tapped — lets the caller edit the
-  /// underlying record (e.g. `statusUpdates[i]`).
-  final void Function(int index)? onTapEntry;
-
-  @override
-  Widget build(BuildContext context) {
-    if (entries.isEmpty) return Text('No entries yet.', style: TextStyle(fontSize: 12, color: AppColors.textMuted(0.5)));
-    return Column(
-      children: List.generate(entries.length, (i) {
-        final originalIndex = entries.length - 1 - i;
-        final e = entries[originalIndex];
-        final isLast = i == entries.length - 1;
-        final row = IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Column(children: [
-                Container(width: 22, height: 22, decoration: BoxDecoration(shape: BoxShape.circle, color: AppColors.surface, border: Border.all(color: AppColors.neutral800)), alignment: Alignment.center, child: const Icon(PhosphorIconsRegular.arrowsClockwise, size: 11, color: AppColors.accent)),
-                if (!isLast) Expanded(child: Container(width: 1.5, color: AppColors.neutral800)),
-              ]),
-              const SizedBox(width: 11),
-              Expanded(
-                child: Padding(
-                  padding: EdgeInsets.only(bottom: isLast ? 0 : 16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(children: [
-                        Expanded(child: Text(e.label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500))),
-                        Text(e.at, style: TextStyle(fontSize: 10.5, color: AppColors.textMuted(0.4))),
-                        if (onTapEntry != null) ...[
-                          const SizedBox(width: 6),
-                          Icon(PhosphorIconsRegular.notePencil, size: 13, color: AppColors.textMuted(0.4)),
-                        ],
-                      ]),
-                      if (e.note.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 3), child: Text(e.note, style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(0.6)))),
-                      if (e.by.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 3), child: Text('by ${e.by}', style: TextStyle(fontSize: 10.5, color: AppColors.textMuted(0.4)))),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
-        if (onTapEntry == null) return row;
-        return InkWell(onTap: () => onTapEntry!(originalIndex), child: row);
-      }),
-    );
-  }
-}

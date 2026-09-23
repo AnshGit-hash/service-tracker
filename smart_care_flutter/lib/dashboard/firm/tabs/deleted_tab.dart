@@ -6,6 +6,7 @@ import '../../../core/rma_row.dart';
 import '../../../theme/ph_icons.dart';
 import '../../../widgets/common.dart';
 import '../../shared/error_retry.dart';
+import '../deleted_request_detail_screen.dart';
 import '../firm_data.dart';
 
 /// Read-only audit log of deleted service requests (firmAdmin only).
@@ -34,6 +35,7 @@ class DeletedTab extends StatelessWidget {
                   tag: const SizedBox.shrink(),
                   icon: PhosphorIconsRegular.trash,
                   meta: 'Deleted by ${log['deletedBy'] ?? '—'} · ${formatDate(log['deletedAt'])}',
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => DeletedRequestDetailScreen(id: recordId(log)))),
                 );
               },
             ),

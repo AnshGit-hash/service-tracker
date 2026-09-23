@@ -305,7 +305,7 @@ class _ChallansTabState extends State<ChallansTab> with AutomaticKeepAliveClient
             if (!canEditItems)
               ...currentItems.map((it) => Padding(
                     padding: const EdgeInsets.only(bottom: 7),
-                    child: SelectableUnitRow(sn: '${it['serialNumber']}', name: '${it['productName'] ?? ''} · ${it['received'] == true ? 'Received' : 'Pending'}', selected: true, onTap: null),
+                    child: SelectableUnitRow(sn: '${it['serialNumber']}', name: '${unitLine(it)} · ${it['received'] == true ? 'Received' : 'Pending'}', selected: true, onTap: null),
                   ))
             else if (loadingStock)
               const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Center(child: CircularProgressIndicator()))
@@ -320,7 +320,7 @@ class _ChallansTabState extends State<ChallansTab> with AutomaticKeepAliveClient
                   padding: const EdgeInsets.only(bottom: 7),
                   child: SelectableUnitRow(
                     sn: '${item['serialNumber']}',
-                    name: '${item['productName'] ?? ''}${received ? ' · Received (locked)' : ''}',
+                    name: '${unitLine(item)}${received ? ' · Received (locked)' : ''}',
                     selected: sel,
                     onTap: received
                         ? () => d.session.showToast('Reverse this receive first to remove it from the challan.', error: true)

@@ -129,15 +129,38 @@ class _ProductsTabState extends State<ProductsTab> with AutomaticKeepAliveClient
   }
 
   Future<void> _edit(FirmData d, Map<String, dynamic> p) async {
+    // A picker, not a free-text ObjectId field — matches _create, and the backend
+    // requires companyId to resolve to a real company (updateProduct throws
+    // "The selected company does not exist." otherwise).
+    final currentCompanyId = '${p['companyId'] ?? ''}';
+    final companyId = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        backgroundColor: AppColors.surface,
+        title: const Text('Company'),
+        children: [
+          for (final c in d.companies)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(context).pop(recordId(c)),
+              child: Row(children: [
+                Expanded(child: Text('${c['name']}')),
+                if (recordId(c) == currentCompanyId) const Icon(PhosphorIconsRegular.checkCircle, size: 16, color: AppColors.accent),
+              ]),
+            ),
+        ],
+      ),
+    );
+    if (companyId == null || !mounted) return;
     final body = await showDynamicFormSheet(context, title: 'Edit product', submitLabel: 'Save', initial: p.map((k, v) => MapEntry(k, '$v')), fields: const [
       FieldSpec('name', 'Product name', required: true),
       FieldSpec('modelNo', 'Model no.', required: true),
-      FieldSpec('companyId', 'Company ID', required: true),
-      FieldSpec('category', 'Category'),
+      // category is required server-side too (updateProduct throws otherwise) —
+      // was missing here, unlike every other product form in this app.
+      FieldSpec('category', 'Category', required: true),
       FieldSpec('warranty', 'Warranty months'),
       FieldSpec('serviceCharge', 'Default service charge (₹)'),
     ]);
     if (body == null) return;
-    await d.send('PUT', '/api/firm-admin/products/${recordId(p)}', body: {...body, 'warranty': num.tryParse(body['warranty'] ?? '') ?? 0, 'serviceCharge': num.tryParse(body['serviceCharge'] ?? '') ?? 0}, success: 'Product updated.', reloadKeys: ['products']);
+    await d.send('PUT', '/api/firm-admin/products/${recordId(p)}', body: {...body, 'companyId': companyId, 'warranty': num.tryParse(body['warranty'] ?? '') ?? 0, 'serviceCharge': num.tryParse(body['serviceCharge'] ?? '') ?? 0}, success: 'Product updated.', reloadKeys: ['products']);
   }
 }
