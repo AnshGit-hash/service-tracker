@@ -22,4 +22,7 @@ export const GET = withAuth(async (request: NextRequest, token) => {
             { status: 500 }
         );
     }
-}, ["firmAdmin", "employee"]);
+// No employee-facing UI surfaces this report (only firm-admin-dashboard.tsx does),
+// and it exposes firm-wide revenue — restrict to firmAdmin rather than adding a new
+// employee module-permission key for a feature employees were never meant to see.
+}, ["firmAdmin"]);

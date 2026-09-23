@@ -9,12 +9,23 @@ import { ServiceRequest } from "@/lib/models/serviceRequest.model";
 import { Transaction } from "@/lib/models/transaction.model";
 import { DirectStockBill } from "@/lib/models/directStockBill.model";
 
+const MINIO_ACCESS_KEY = process.env.MINIO_ACCESS_KEY;
+const MINIO_SECRET_KEY = process.env.MINIO_SECRET_KEY;
+
+if (!MINIO_ACCESS_KEY) {
+    throw new Error('Please define the MINIO_ACCESS_KEY environment variable inside .env.local');
+}
+
+if (!MINIO_SECRET_KEY) {
+    throw new Error('Please define the MINIO_SECRET_KEY environment variable inside .env.local');
+}
+
 const minioClient = new Minio.Client({
     endPoint: process.env.MINIO_ENDPOINT || '127.0.0.1',
     port: parseInt(process.env.MINIO_PORT || '9000', 10),
     useSSL: process.env.MINIO_USE_SSL === 'false',
-    accessKey: process.env.MINIO_ACCESS_KEY || 'smartcare',
-    secretKey: process.env.MINIO_SECRET_KEY || 'Dksgkp@#135@#'
+    accessKey: MINIO_ACCESS_KEY,
+    secretKey: MINIO_SECRET_KEY
 });
 
 const BUCKET_NAME = 'smart-care';

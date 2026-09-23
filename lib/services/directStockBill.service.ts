@@ -198,7 +198,8 @@ export async function createDirectStockBill(
         {
             _id: stockItem._id,
             firmId: new ObjectId(firmId),
-            status: "available"
+            status: "available",
+            currentChallanId: null, // re-check: a challan could have picked this item up between the read above and this write
         },
         {
             $set: {

@@ -58,23 +58,23 @@ export async function updateCompany(companyId: string, firmId: string, updateDat
     return result.modifiedCount > 0;
 }
 
-export async function getCompanyCommonDetails(companyId: string) {
+export async function getCompanyCommonDetails(companyId: string, firmId: string) {
     const { db } = await connectToDatabase();
     const company = await db.collection("companies").findOne(
-        { _id: new ObjectId(companyId) },
+        { _id: new ObjectId(companyId), firmId: new ObjectId(firmId) },
         { projection: { commonStatusDetails: 1 } }
     );
-    if (!company) throw new Error("Company not found.");
+    if (!company) throw new Error("Company not found or access denied.");
     return company.commonStatusDetails || {};
 }
 
-export async function updateCompanyCommonDetails(companyId: string, status: string, newDetails: Record<string, any>) {
+export async function updateCompanyCommonDetails(companyId: string, firmId: string, status: string, newDetails: Record<string, any>) {
     const { db } = await connectToDatabase();
     const company = await db.collection("companies").findOne(
-        { _id: new ObjectId(companyId) },
+        { _id: new ObjectId(companyId), firmId: new ObjectId(firmId) },
         { projection: { commonStatusDetails: 1 } }
     );
-    if (!company) throw new Error("Company not found.");
+    if (!company) throw new Error("Company not found or access denied.");
 
     const commonDetails = company.commonStatusDetails || {};
     if (!commonDetails[status]) {
@@ -94,7 +94,7 @@ export async function updateCompanyCommonDetails(companyId: string, status: stri
     }
 
     await db.collection("companies").updateOne(
-        { _id: new ObjectId(companyId) },
+        { _id: new ObjectId(companyId), firmId: new ObjectId(firmId) },
         { $set: { commonStatusDetails: commonDetails } }
     );
     return true;
