@@ -285,7 +285,8 @@ export async function getServiceStock(firmId: string, search: string = "") {
     // Keep this item-scoped: statusUpdates is document-level, so a naive match on
     // replacements would return every item on the same RMA.
     if (search.trim()) {
-        const term = search.trim();
+        // Typed or scanned text is matched as written: "SN+1" or "(" must not be read as a pattern.
+        const term = search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         const regex = new RegExp(term, 'i');
         pipeline.push({
             $match: {

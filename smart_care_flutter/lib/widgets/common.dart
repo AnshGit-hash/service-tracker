@@ -470,6 +470,65 @@ class FactCard extends StatelessWidget {
   }
 }
 
+/// A vertical status-update history — newest first, each entry showing its label,
+/// timestamp, an optional note and who made it. Shared by the request-detail screen
+/// (editable, via [onTapEntry]) and the read-only deleted-request view.
+class RmaTimeline extends StatelessWidget {
+  const RmaTimeline({super.key, required this.entries, this.onTapEntry});
+  final List<({String label, String at, String note, String by})> entries;
+
+  /// Called with the entry's index into [entries] (not the reversed
+  /// display order) when a row is tapped — lets the caller edit the
+  /// underlying record (e.g. `statusUpdates[i]`).
+  final void Function(int index)? onTapEntry;
+
+  @override
+  Widget build(BuildContext context) {
+    if (entries.isEmpty) return Text('No entries yet.', style: TextStyle(fontSize: 12, color: AppColors.textMuted(0.5)));
+    return Column(
+      children: List.generate(entries.length, (i) {
+        final originalIndex = entries.length - 1 - i;
+        final e = entries[originalIndex];
+        final isLast = i == entries.length - 1;
+        final row = IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Column(children: [
+                Container(width: 22, height: 22, decoration: BoxDecoration(shape: BoxShape.circle, color: AppColors.surface, border: Border.all(color: AppColors.neutral800)), alignment: Alignment.center, child: const Icon(PhosphorIconsRegular.arrowsClockwise, size: 11, color: AppColors.accent)),
+                if (!isLast) Expanded(child: Container(width: 1.5, color: AppColors.neutral800)),
+              ]),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(bottom: isLast ? 0 : 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(children: [
+                        Expanded(child: Text(e.label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500))),
+                        Text(e.at, style: TextStyle(fontSize: 10.5, color: AppColors.textMuted(0.4))),
+                        if (onTapEntry != null) ...[
+                          const SizedBox(width: 6),
+                          Icon(PhosphorIconsRegular.notePencil, size: 13, color: AppColors.textMuted(0.4)),
+                        ],
+                      ]),
+                      if (e.note.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 3), child: Text(e.note, style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(0.6)))),
+                      if (e.by.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 3), child: Text('by ${e.by}', style: TextStyle(fontSize: 10.5, color: AppColors.textMuted(0.4)))),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+        if (onTapEntry == null) return row;
+        return InkWell(onTap: () => onTapEntry!(originalIndex), child: row);
+      }),
+    );
+  }
+}
+
 class ScSearchBar extends StatelessWidget {
   const ScSearchBar({super.key, required this.controller, required this.hint, this.onScan, this.onChanged});
   final TextEditingController controller;

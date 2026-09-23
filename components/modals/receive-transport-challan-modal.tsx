@@ -74,14 +74,18 @@ export function ReceiveTransportChallanModal({ sentChallans, onClose, onSubmit }
         );
     }, [sentChallans]);
 
+    // Matches the mobile app's unitMatchesSearch (challan_view.dart): every typed word
+    // must appear somewhere across all these fields, not just serial/product/challan#.
     const filteredItems = useMemo(() => {
-        if (!searchTerm) return allReceivableItems;
-        const lowerTerm = searchTerm.toLowerCase();
-        return allReceivableItems.filter(item =>
-            item.serialNumber.toLowerCase().includes(lowerTerm) ||
-            item.productName.toLowerCase().includes(lowerTerm) ||
-            item.challanNumber.toLowerCase().includes(lowerTerm)
-        );
+        const words = searchTerm.toLowerCase().split(/\s+/).filter(Boolean);
+        if (words.length === 0) return allReceivableItems;
+        return allReceivableItems.filter(item => {
+            const haystack = ["challanNumber", "serialNumber", "productName", "modelNo", "rmaCode", "customerName", "serviceCenterName"]
+                .map(k => String((item as any)[k] ?? ""))
+                .join(" ")
+                .toLowerCase();
+            return words.every(w => haystack.includes(w));
+        });
     }, [allReceivableItems, searchTerm]);
 
     const toggleSelection = (itemKey: string) => {
@@ -190,7 +194,7 @@ export function ReceiveTransportChallanModal({ sentChallans, onClose, onSubmit }
                     <div className="relative">
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
                         <Input
-                            placeholder="Scan Serial Number, Model, or Challan No..."
+                            placeholder="Serial, model, RMA, challan no., customer, or service center..."
                             value={searchTerm}
                             onChange={(e) => setSearchTerm(e.target.value)}
                             className="pl-9 bg-gray-800 border-gray-700 text-white"

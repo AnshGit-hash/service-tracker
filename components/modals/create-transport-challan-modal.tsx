@@ -363,7 +363,7 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
                             <div className="relative w-64">
                                 <Search className="absolute left-2 top-2.5 h-4 w-4 text-gray-400" />
                                 <Input
-                                    placeholder="Search Serial, RMA, or Customer..."
+                                    placeholder="Search by serial number or RMA code..."
                                     value={searchTerm}
                                     onChange={e => setSearchTerm(e.target.value)}
                                     className="pl-8 bg-gray-800 border-gray-700 h-9"

@@ -128,3 +128,28 @@ bool unitMatchesSearch(Map unit, String query) {
   final haystack = [for (final k in const ['challanNumber', 'serialNumber', 'productName', 'modelNo', 'rmaCode', 'customerName', 'serviceCenterName']) '${unit[k] ?? ''}'].join(' ').toLowerCase();
   return words.every(haystack.contains);
 }
+
+/// A unit row's identifying line: product, customer, RMA code, and — if this same-day
+/// replacement already has one — the customer's new unit. Shared by every screen that
+/// lists challan stock, so two units with the same product/serial across different RMAs
+/// are never shown identically.
+///
+/// A standalone replacement-stock item being re-sent for repair (`source ==
+/// 'replacement_stock'` from a stock search, or a challan's own item carrying
+/// `replacementStockId`) has no RMA at all, so it gets its own line instead.
+String unitLine(Map item) {
+  if (item['source'] == 'replacement_stock' || item['replacementStockId'] != null) {
+    final parts = [
+      '${item['productName'] ?? ''}',
+      item['status'] == 'unrepaired' ? 'Replacement stock · unrepaired' : 'Replacement stock',
+    ];
+    return parts.where((p) => p.trim().isNotEmpty).join(' · ');
+  }
+  final parts = [
+    '${item['productName'] ?? ''}',
+    '${item['customerName'] ?? ''}',
+    '${item['rmaCode'] ?? ''}',
+    if ('${item['customerNewSerial'] ?? ''}'.isNotEmpty) 'customer\'s new unit ${item['customerNewSerial']}',
+  ];
+  return parts.where((p) => p.trim().isNotEmpty).join(' · ');
+}

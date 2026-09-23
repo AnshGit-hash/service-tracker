@@ -79,6 +79,10 @@ export function TransportChallanDetailsModal({ challan, onClose }: TransportChal
                                 <div>{formatDate(challan.createdAt)}</div>
                             </div>
                             <div>
+                                <div className="text-gray-400">Created By</div>
+                                <div>{challan.createdByName || "N/A"}</div>
+                            </div>
+                            <div>
                                 <div className="text-gray-400">Last Updated</div>
                                 <div>{formatDate(challan.updatedAt)}</div>
                             </div>
@@ -97,6 +101,7 @@ export function TransportChallanDetailsModal({ challan, onClose }: TransportChal
                             {challan.dispatchDetails && (
                                 <div className="md:col-span-2 rounded-md border border-gray-700 bg-gray-900/50 p-3 space-y-1">
                                     <div className="text-gray-400">Dispatch Details</div>
+                                    <div>Sent On: {formatDate(challan.dispatchDetails.sentAt)}</div>
                                     <div>
                                         Mode:{" "}
                                         {challan.dispatchDetails.mode === "hand_carry"

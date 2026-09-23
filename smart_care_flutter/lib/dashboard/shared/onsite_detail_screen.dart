@@ -189,15 +189,23 @@ class OnsiteDetailScreen extends StatelessWidget {
       Future<void> setStatus(String next, String step) async {
         // A job can't be put on hold without saying why.
         String? holdReason;
+        String? notes;
         if (next == 'on_hold') {
           holdReason = await _askHoldReason(context);
           if (holdReason == null) return;
+        } else {
+          // Same as the website's status modal, which always offers an optional
+          // remark regardless of the target status — was only ever asked for here
+          // when putting a job on hold, never on resuming it.
+          final result = await showDynamicFormSheet(context, title: step, submitLabel: step, fields: const [FieldSpec('notes', 'Notes (optional)', multiline: true)]);
+          if (result == null) return;
+          notes = result['notes']?.trim();
         }
         final res = await session.queue.perform(
           label: 'Ticket ${r['ticketId'] ?? ''} · $step',
           method: 'POST',
           path: '/api/on-site/requests/${recordId(r)}/status',
-          body: {'status': next, 'holdReason': ?holdReason},
+          body: {'status': next, 'holdReason': ?holdReason, 'notes': ?notes},
           key: recordId(r),
         );
         if (res.outcome == QueueOutcome.rejected) {
@@ -247,6 +255,12 @@ class OnsiteDetailScreen extends StatelessWidget {
       actions.add(const SizedBox(height: 9));
       actions.add(ScButton(label: 'Update status', icon: PhosphorIconsRegular.arrowsClockwise, kind: ScButtonKind.secondary, expand: true, onTap: () => _updateStatus(context, session, r)));
       actions.add(const SizedBox(height: 9));
+      // Office staff can close a job too, same as the website (firm admins can also
+      // bypass the customer OTP there — see OnsiteCloseScreen).
+      if (status != 'awaiting_part') {
+        actions.add(ScButton(label: 'Close job', icon: PhosphorIconsRegular.password, kind: ScButtonKind.secondary, expand: true, onTap: () => _closeJob(context, session, r)));
+        actions.add(const SizedBox(height: 9));
+      }
     }
     actions.add(ScButton(label: 'Escalate to the firm', icon: PhosphorIconsRegular.warningOctagon, kind: ScButtonKind.danger, expand: true, onTap: () => _escalate(context, session, r)));
     return actions;
@@ -319,7 +333,7 @@ class OnsiteDetailScreen extends StatelessWidget {
       session.showToast('No engineers available.', error: true);
       return;
     }
-    final result = await showDialog<String>(
+    final engineerId = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
         backgroundColor: AppColors.surface,
@@ -327,8 +341,32 @@ class OnsiteDetailScreen extends StatelessWidget {
         children: engineers.map((e) => SimpleDialogOption(onPressed: () => Navigator.of(context).pop(recordId(e)), child: Text('${e['name']} · ${e['phone']}'))).toList(),
       ),
     );
-    if (result == null) return;
-    final ok = await session.send('POST', '/api/on-site/requests/${recordId(r)}/assign', body: {'engineerId': result}, success: 'Engineer assigned.');
+    if (engineerId == null) return;
+    if (!context.mounted) return;
+    // Matches the website's Assign Engineer dialog — expectedVisitAt goes into the
+    // engineer's WhatsApp message and assignmentNotes is stored on the ticket, so
+    // neither can just be skipped here the way "pick an engineer" alone would.
+    final details = await showDynamicFormSheet(
+      context,
+      title: 'Visit details',
+      subtitle: 'Both are optional.',
+      submitLabel: 'Assign',
+      fields: const [
+        FieldSpec('expectedVisitAt', 'Expected visit time', hint: 'YYYY-MM-DD HH:MM'),
+        FieldSpec('assignmentNotes', 'Assignment notes', multiline: true, hint: 'Scheduling or access notes'),
+      ],
+    );
+    if (details == null) return;
+    final visitAtText = details['expectedVisitAt']?.trim() ?? '';
+    if (visitAtText.isNotEmpty && DateTime.tryParse(visitAtText) == null) {
+      session.showToast('Expected visit time is not a valid date.', error: true);
+      return;
+    }
+    final ok = await session.send('POST', '/api/on-site/requests/${recordId(r)}/assign', body: {
+      'engineerId': engineerId,
+      if (visitAtText.isNotEmpty) 'expectedVisitAt': DateTime.parse(visitAtText).toUtc().toIso8601String(),
+      'assignmentNotes': details['assignmentNotes']?.trim() ?? '',
+    }, success: 'Engineer assigned.');
     if (ok && context.mounted) Navigator.of(context).pop(true);
   }
 

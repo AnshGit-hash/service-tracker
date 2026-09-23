@@ -172,6 +172,7 @@ class UserSession {
     this.impersonatedByName,
     this.isGracePeriod = false,
     this.gracePeriodEndDate,
+    this.permissions,
   });
 
   final String id;
@@ -186,8 +187,14 @@ class UserSession {
   final bool isGracePeriod;
   final String? gracePeriodEndDate;
 
+  /// An employee's module access, from `lib/permissions.ts` EMPLOYEE_MODULE_PERMISSIONS
+  /// on the server. Null means unrestricted (legacy account, or any role other than
+  /// 'employee' — firmAdmin/engineer/etc. aren't gated by this list at all).
+  final List<String>? permissions;
+
   factory UserSession.fromJson(Map<String, dynamic> json) {
     final impersonatedBy = json['impersonatedBy'];
+    final permissions = json['permissions'];
     return UserSession(
       id: '${json['id'] ?? json['_id'] ?? ''}',
       name: '${json['name'] ?? 'SmartCare User'}',
@@ -202,6 +209,7 @@ class UserSession {
           : null,
       isGracePeriod: json['isGracePeriod'] == true,
       gracePeriodEndDate: json['gracePeriodEndDate']?.toString(),
+      permissions: permissions is List ? permissions.map((p) => '$p').toList() : null,
     );
   }
 
@@ -217,5 +225,11 @@ class UserSession {
     if (impersonatedByName != null) 'impersonatedBy': {'name': impersonatedByName},
     'isGracePeriod': isGracePeriod,
     'gracePeriodEndDate': gracePeriodEndDate,
+    if (permissions != null) 'permissions': permissions,
   };
+
+  /// True when this user can see/use module [key] — mirrors the website's
+  /// `hasModuleAccess` (lib/permissions.ts): no restriction list at all means
+  /// full (legacy) access.
+  bool hasModuleAccess(String key) => permissions == null || permissions!.contains(key);
 }

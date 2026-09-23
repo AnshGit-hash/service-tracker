@@ -12,6 +12,7 @@ import '../../widgets/polling_host.dart';
 import '../shared/alerts_screen.dart';
 import '../../widgets/common.dart';
 import '../shared/error_retry.dart';
+import '../firm/installation_detail_screen.dart';
 import '../shared/onsite_detail_screen.dart';
 import '../shared/profile_screen.dart';
 
@@ -32,6 +33,7 @@ class _EngineerHomeState extends State<EngineerHome> {
   bool _loading = true;
   String? _error;
   List<Map<String, dynamic>> _jobs = [];
+  List<Map<String, dynamic>> _installations = [];
   int _tab = 0;
   late final OfflineQueue _queue = context.read<OfflineQueue>();
   late int _syncedTick = _queue.syncedTick;
@@ -74,6 +76,12 @@ class _EngineerHomeState extends State<EngineerHome> {
     } finally {
       if (mounted && !quiet) setState(() => _loading = false);
     }
+    // A failure fetching installations shouldn't block the on-site jobs list
+    // above, which is core to every engineer.
+    try {
+      final res = await session.api.request('GET', '/api/installation/requests');
+      if (mounted) setState(() => _installations = normalizeItems(res.data));
+    } catch (_) {}
   }
 
   Future<void> _openAlert(BuildContext context, AppAlert alert) async {
@@ -97,7 +105,7 @@ class _EngineerHomeState extends State<EngineerHome> {
         icon: PhosphorIconsRegular.wrench,
         iconFilled: PhosphorIconsFill.wrench,
         label: 'Jobs',
-        screen: _JobsTab(loading: _loading, error: _error, jobs: _jobs, onRefresh: _load),
+        screen: _JobsTab(loading: _loading, error: _error, jobs: _jobs, installations: _installations, onRefresh: _load),
       ),
       NavSpec(
         icon: PhosphorIconsRegular.bell,
@@ -117,10 +125,11 @@ class _EngineerHomeState extends State<EngineerHome> {
 }
 
 class _JobsTab extends StatefulWidget {
-  const _JobsTab({required this.loading, required this.error, required this.jobs, required this.onRefresh});
+  const _JobsTab({required this.loading, required this.error, required this.jobs, required this.installations, required this.onRefresh});
   final bool loading;
   final String? error;
   final List<Map<String, dynamic>> jobs;
+  final List<Map<String, dynamic>> installations;
   final Future<void> Function() onRefresh;
 
   @override
@@ -194,9 +203,32 @@ class _JobsTabState extends State<_JobsTab> {
                         const EmptyState(icon: PhosphorIconsRegular.houseLine, text: 'No jobs match this filter.')
                       else
                         ...filtered.map((j) => Padding(padding: const EdgeInsets.only(bottom: 9), child: _row(context, j))),
+                      if (widget.installations.isNotEmpty) ...[
+                        const SizedBox(height: 22),
+                        const SectionLabel('My installations'),
+                        ...widget.installations.map((i) => Padding(padding: const EdgeInsets.only(bottom: 9), child: _installationRow(context, i))),
+                      ],
                     ],
                   ),
       ),
+    );
+  }
+
+  Widget _installationRow(BuildContext context, Map<String, dynamic> inst) {
+    final status = '${inst['status'] ?? 'scheduled'}';
+    final customer = (inst['customerDetails'] as Map?) ?? const {};
+    return ScListRow(
+      title: '${customer['name'] ?? ''}',
+      sub: '${inst['installationCode'] ?? ''} · ${customer['phone'] ?? ''}',
+      tag: ScTag.status(status),
+      icon: PhosphorIconsRegular.wrench,
+      meta: '${customer['address'] ?? ''}',
+      // InstallationDetailScreen refreshes itself after every action but never
+      // pops with a result, so just refetch unconditionally on return.
+      onTap: () async {
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => InstallationDetailScreen(installation: inst)));
+        widget.onRefresh();
+      },
     );
   }
 

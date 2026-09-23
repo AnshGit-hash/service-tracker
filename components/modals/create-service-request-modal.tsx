@@ -217,6 +217,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
     setFileName(file.name);
     const formData = new FormData();
     formData.append("file", file);
+    formData.append("type", "bills");
     try {
       const response = await fetch("/api/upload", { method: "POST", body: formData });
       const result = await response.json();
@@ -336,7 +337,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
                 />
                 {(selectedContact || isCreatingNewContact) && (
                   <div className="space-y-4 pt-4">
-                    {firmDetails?.type === 'firmAdmin' && isCreatingNewContact && (
+                    {user?.role === 'firmAdmin' && isCreatingNewContact && (
                       <RadioGroup
                         value={requesterType}
                         onValueChange={(v) => setRequesterType(v as 'customer' | 'dealer')}

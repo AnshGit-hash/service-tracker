@@ -15,6 +15,7 @@ import 'tabs/challans_tab.dart';
 import 'tabs/companies_tab.dart';
 import 'tabs/contacts_tab.dart';
 import 'tabs/deleted_tab.dart';
+import 'installations_tab.dart';
 import 'tabs/onsite_tab.dart';
 import 'tabs/products_tab.dart';
 import 'tabs/tally_tab.dart';
@@ -32,6 +33,10 @@ class MoreScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final d = context.watch<FirmData>();
     void push(Widget screen) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChangeNotifierProvider.value(value: d, child: screen)));
+    // Same module keys the website gates its per-tab TabsTrigger on
+    // (lib/permissions.ts EMPLOYEE_MODULE_PERMISSIONS) — firmAdmin is never
+    // restricted, so this only ever hides rows for an employee.
+    bool canSee(String key) => d.session.user?.hasModuleAccess(key) ?? true;
 
     return Scaffold(
       appBar: AppHeader(title: 'More', subtitle: d.session.user?.name ?? '', showBack: false),
@@ -45,25 +50,40 @@ class MoreScreen extends StatelessWidget {
             onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => AlertsScreen(onOpen: (ctx, alert) => openFirmAlert(ctx, d, alert)))),
           ),
           const SizedBox(height: 9),
-          MenuRow(icon: PhosphorIconsRegular.houseLine, label: 'On-site service', sub: '${d.onSiteRequests.where((j) => !['closed', 'cancelled'].contains('${j['status']}')).length} open tickets', onTap: () => push(const OnsiteTab())),
-          const SizedBox(height: 9),
-          MenuRow(icon: PhosphorIconsRegular.addressBook, label: 'Contacts', sub: '${d.contacts.length} customers and dealers', onTap: () => push(const ContactsTab())),
-          const SizedBox(height: 9),
-          MenuRow(icon: PhosphorIconsRegular.storefront, label: 'Products', sub: '${d.products.length} models', onTap: () => push(const ProductsTab())),
-          const SizedBox(height: 9),
-          MenuRow(icon: PhosphorIconsRegular.buildings, label: 'Companies', sub: '${d.companies.length} brands', onTap: () => push(const CompaniesTab())),
-          const SizedBox(height: 9),
+          if (canSee('on-site')) ...[
+            MenuRow(icon: PhosphorIconsRegular.houseLine, label: 'On-site service', sub: '${d.onSiteRequests.where((j) => !['closed', 'cancelled'].contains('${j['status']}')).length} open tickets', onTap: () => push(const OnsiteTab())),
+            const SizedBox(height: 9),
+          ],
+          if (canSee('installation')) ...[
+            // Uses AppSession directly (not FirmData), so no provider re-wrap needed here.
+            MenuRow(icon: PhosphorIconsRegular.wrench, label: 'Installation', sub: 'Schedule, assign, bill, complete', onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const InstallationsTab()))),
+            const SizedBox(height: 9),
+          ],
+          if (canSee('contacts')) ...[
+            MenuRow(icon: PhosphorIconsRegular.addressBook, label: 'Contacts', sub: '${d.contacts.length} customers and dealers', onTap: () => push(const ContactsTab())),
+            const SizedBox(height: 9),
+          ],
+          if (canSee('products')) ...[
+            MenuRow(icon: PhosphorIconsRegular.storefront, label: 'Products', sub: '${d.products.length} models', onTap: () => push(const ProductsTab())),
+            const SizedBox(height: 9),
+          ],
+          if (canSee('companies')) ...[
+            MenuRow(icon: PhosphorIconsRegular.buildings, label: 'Companies', sub: '${d.companies.length} brands', onTap: () => push(const CompaniesTab())),
+            const SizedBox(height: 9),
+          ],
           // Challans is already a tab for the employee, so only the admin needs the shortcut.
           if (!employeeMode) ...[
             MenuRow(icon: PhosphorIconsRegular.truck, label: 'Transport challans', sub: 'Dispatch & receive stock', onTap: () => push(const ChallansTab())),
             const SizedBox(height: 9),
           ],
-          MenuRow(icon: PhosphorIconsRegular.fileXls, label: 'Tally billing search', sub: 'Search invoices by contact', onTap: () => push(const TallyTab())),
-          if (!employeeMode) ...[
+          if (canSee('tally-billing')) ...[
+            MenuRow(icon: PhosphorIconsRegular.fileXls, label: 'Tally billing search', sub: 'Search invoices by contact', onTap: () => push(const TallyTab())),
             const SizedBox(height: 9),
-            MenuRow(icon: PhosphorIconsRegular.clockCounterClockwise, label: 'Deletion log', sub: '${d.deletionLogs.length} records deleted', onTap: () => push(const DeletedTab())),
           ],
-          const SizedBox(height: 9),
+          if (!employeeMode) ...[
+            MenuRow(icon: PhosphorIconsRegular.clockCounterClockwise, label: 'Deletion log', sub: '${d.deletionLogs.length} records deleted', onTap: () => push(const DeletedTab())),
+            const SizedBox(height: 9),
+          ],
           MenuRow(
             icon: PhosphorIconsRegular.cloudArrowUp,
             label: 'Offline queue',
