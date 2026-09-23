@@ -195,6 +195,7 @@ export function ServiceCenterDashboard() {
                                 Refresh
                             </Button>
 
+                            <Button onClick={() => setIsProfileModalOpen(true)} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent"><Settings className="h-4 w-4 mr-2" />Settings</Button>
                             <Button onClick={logout} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent"><LogOut className="h-4 w-4 mr-2" />Logout</Button>
                         </div>
                     </div>

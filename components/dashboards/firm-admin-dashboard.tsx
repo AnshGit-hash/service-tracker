@@ -20,6 +20,7 @@ import { EditProductModal } from "@/components/modals/edit-product-modal"
 import { EditCompanyModal } from "@/components/modals/edit-company-modal"
 import { EditServiceRequestModal } from "@/components/modals/edit-service-request-modal"
 import { ServiceDetailsModal } from "@/components/modals/service-details-modal"
+import { DailyReportModal } from "@/components/modals/daily-report-modal"
 import { Badge } from "@/components/ui/badge"
 import { useToast } from "@/hooks/use-toast"
 import { exportServiceRequestsToXlsx } from "@/lib/export-service-requests"
@@ -165,6 +166,7 @@ export function FirmAdminDashboard() {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [notifications, setNotifications] = useState<UINotification[]>([]);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [showDailyReport, setShowDailyReport] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
 
   const [requestSearchTerm, setRequestSearchTerm] = useState("");
@@ -530,6 +532,16 @@ export function FirmAdminDashboard() {
               >
                 <RefreshCw className={`h-4 w-4 mr-2 ${isRefreshing ? 'animate-spin' : ''}`} />
                 Refresh Data
+              </Button>
+
+              <Button
+                variant="ghost"
+                size="icon"
+                title="Today's report"
+                onClick={() => setShowDailyReport(true)}
+                className="text-gray-300 hover:text-white hover:bg-gray-700"
+              >
+                <CalendarClock className="h-5 w-5" />
               </Button>
 
               <Popover open={notificationsOpen} onOpenChange={setNotificationsOpen}>
@@ -1179,6 +1191,8 @@ export function FirmAdminDashboard() {
           }}
         />
       )}
+
+      {showDailyReport && <DailyReportModal onClose={() => setShowDailyReport(false)} />}
 
       {showCreateEngineer && <CreateEngineerModal onClose={() => setShowCreateEngineer(false)} onSubmit={() => { setShowCreateEngineer(false); fetchEngineers(); }} />}
       {editingEngineer && <EditEngineerModal engineer={editingEngineer} onClose={() => setEditingEngineer(null)} onSubmit={() => { setEditingEngineer(null); fetchEngineers(); }} />}
