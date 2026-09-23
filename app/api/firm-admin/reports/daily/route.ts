@@ -155,4 +155,7 @@ const getHandler = async (request: NextRequest, token: DecodedToken) => {
     }
 };
 
-export const GET = withAuth(getHandler, ['firmAdmin', 'employee']);
+// No employee-facing UI surfaces this report (only firm-admin-dashboard.tsx does),
+// and it exposes firm-wide revenue — restrict to firmAdmin rather than adding a new
+// employee module-permission key for a feature employees were never meant to see.
+export const GET = withAuth(getHandler, ['firmAdmin']);

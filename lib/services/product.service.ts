@@ -52,11 +52,11 @@ export async function createProduct(productData: any, firmId: string) {
         throw new Error("Name, model, category, and company are required.");
     }
 
-    const company = await db.collection('companies').findOne({ _id: new ObjectId(companyId) });
+    const company = await db.collection('companies').findOne({ _id: new ObjectId(companyId), firmId: new ObjectId(firmId) });
     if (!company) {
         throw new Error("The selected company does not exist.");
     }
-    
+
     const newProduct = {
       name,
       modelNo,
@@ -87,11 +87,11 @@ export async function updateProduct(productId: string, firmId: string, updateDat
         throw new Error("Product name, model, category, and company are required.");
     }
 
-    const company = await db.collection('companies').findOne({ _id: new ObjectId(companyId) });
+    const company = await db.collection('companies').findOne({ _id: new ObjectId(companyId), firmId: new ObjectId(firmId) });
     if (!company) {
         throw new Error("The selected company does not exist.");
     }
-        
+
     const productUpdatePayload = {
         name,
         modelNo,

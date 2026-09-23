@@ -193,7 +193,7 @@ export async function createServiceRequest(
 
     const userDetails = await db.collection('users').findOne({ _id: new ObjectId(userId) });
     const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
-    const contactDetails = await db.collection('contacts').findOne({ _id: new ObjectId(contactId) });
+    const contactDetails = await db.collection('contacts').findOne({ _id: new ObjectId(contactId), firmId: new ObjectId(firmId) });
 
     if (!firmDetails || !contactDetails || !userDetails) {
         throw new Error("Could not find firm, contact, or user details to process the request.");
@@ -1132,7 +1132,7 @@ export async function updateServiceRequestInfo(
     };
 
     const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
-    const contactDetails = await db.collection('contacts').findOne({ _id: new ObjectId(contactId) });
+    const contactDetails = await db.collection('contacts').findOne({ _id: new ObjectId(contactId), firmId: new ObjectId(firmId) });
     const userDetails = await db.collection('users').findOne({ _id: existingRequest.createdByUserId });
 
     if (!firmDetails || !contactDetails || !userDetails) {

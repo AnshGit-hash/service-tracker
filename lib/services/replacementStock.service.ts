@@ -269,7 +269,9 @@ export async function getReshippableReplacementStock(
         currentChallanId: null,
     };
     if (search.trim()) {
-        const regex = new RegExp(search.trim(), 'i');
+        // Typed text is matched as written: "SN+1" or "(" must not be read as a pattern.
+        const term = search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const regex = new RegExp(term, 'i');
         match.$or = [{ serialNumber: regex }, { productName: regex }, { companyName: regex }, { modelNo: regex }];
     }
     return db.collection<ReplacementStockItem>('replacementStock').find(match).sort({ addedAt: -1 }).toArray();
