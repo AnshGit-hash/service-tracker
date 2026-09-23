@@ -1,4 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
+import { ObjectId } from "mongodb";
+import { connectToDatabase } from "@/lib/mongodb";
 import { verifyJwtToken } from "@/lib/services/auth.service";
 import { type DecodedToken } from "@/lib/models/user.model";
 
@@ -53,6 +55,31 @@ export function withAuth(handler: AuthenticatedApiHandler, allowedRoles: Role[],
     if (!decodedToken) {
         return NextResponse.json({ error: "Invalid or expired token." }, { status: 401 });
     }
+
+    // 4b. Re-derive role/status/permissions/firmId from the database instead of
+    // trusting the JWT's embedded claims for up to its full 24h lifetime. Without
+    // this, deactivating an account or narrowing an employee's module permissions
+    // has no effect until their existing token happens to expire. Session-grant
+    // fields that have no DB representation (masterOverride, impersonatedBy,
+    // isGracePeriod) are intentionally left as minted at login — they describe
+    // the login event itself, not the account's current state.
+    if (!ObjectId.isValid(decodedToken.id)) {
+        return NextResponse.json({ error: "Invalid token." }, { status: 401 });
+    }
+    const { db } = await connectToDatabase();
+    const dbUser = await db.collection("users").findOne(
+        { _id: new ObjectId(decodedToken.id) },
+        { projection: { role: 1, status: 1, permissions: 1, firmId: 1 } }
+    );
+    if (!dbUser) {
+        return NextResponse.json({ error: "Account no longer exists." }, { status: 401 });
+    }
+    if (dbUser.status !== "active") {
+        return NextResponse.json({ error: "Your account is inactive. Please contact an administrator." }, { status: 403 });
+    }
+    decodedToken.role = dbUser.role;
+    decodedToken.firmId = dbUser.firmId ? dbUser.firmId.toString() : null;
+    decodedToken.permissions = Array.isArray(dbUser.permissions) ? dbUser.permissions : undefined;
 
     // 5. Check if the user's role is allowed
     if (!allowedRoles.includes(decodedToken.role)) {

@@ -6,6 +6,11 @@ import { sendWhatsAppMessage } from "@/lib/whatsapp-utils";
 const isEmail = (identifier: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identifier);
 const OTP_TTL_SECONDS = 600;
 const MIN_PASSWORD_LENGTH = 6;
+// A 6-digit OTP is a 1-in-1,000,000 space; without a cap on wrong guesses,
+// it's brute-forceable well within its 10-minute TTL. Capping guesses per
+// OTP forces an attacker back to requesting (and needing to intercept) a
+// fresh WhatsApp message for every batch of attempts.
+const MAX_OTP_ATTEMPTS = 5;
 
 export type PasswordResetUserChoice = {
     id: string;
@@ -120,6 +125,7 @@ export async function sendPasswordResetOtp(identifier: string, selectedUserId?: 
                 phone,
                 otp,
                 createdAt: new Date(),
+                attempts: 0,
             },
         },
         { upsert: true }
@@ -208,6 +214,15 @@ export async function resetPasswordWithOtp(params: {
         throw new Error("OTP expired or not found. Please request a new one.");
     }
     if (String(otpRecord.otp) !== String(otp).trim()) {
+        const attempts = (otpRecord.attempts || 0) + 1;
+        if (attempts >= MAX_OTP_ATTEMPTS) {
+            // Invalidate the OTP outright rather than soft-locking with a timer —
+            // the attacker gets nothing left to guess against, and a legitimate
+            // user just requests a fresh one.
+            await db.collection("passwordResetOtps").deleteOne({ userId });
+            throw new Error("Too many incorrect attempts. Please request a new OTP.");
+        }
+        await db.collection("passwordResetOtps").updateOne({ userId }, { $set: { attempts } });
         throw new Error("Invalid OTP.");
     }
 
