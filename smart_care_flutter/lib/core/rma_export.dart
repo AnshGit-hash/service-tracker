@@ -151,6 +151,89 @@ Future<void> exportRmaToXlsx(Map<String, dynamic> request) async {
   ));
 }
 
+/// Exports a whole (already filtered/searched) list of service requests as
+/// one row per item — mirrors the website's `exportServiceRequestsToXlsx`
+/// (lib/export-service-requests.ts), minus its cell colouring, which isn't
+/// worth the extra weight here. [statusFilterLabel] and [dateRangeLabel] are
+/// only for the subtitle row, describing whatever filters the caller already
+/// applied to [requests] — this function doesn't filter anything itself.
+Future<void> exportServiceRequestsToXlsx(
+  List<Map<String, dynamic>> requests, {
+  String statusFilterLabel = 'All Statuses',
+  String dateRangeLabel = 'All dates',
+}) async {
+  const headers = [
+    'RMA Code', 'Item Status', 'Overall Status', 'Requester Name', 'Requester Phone', 'Requester Type',
+    'Product Name', 'Model', 'Company', 'Serial Number', 'Purchase Date', 'In Warranty',
+    'Problem Description', 'Item Service Charge', 'Created Date', 'Last Updated', 'Closed At',
+  ];
+
+  final dataRows = <List<Object?>>[];
+  for (final req in requests) {
+    final requester = (req['requesterInfo'] as Map?) ?? const {};
+    final products = (req['servicedProducts'] as List? ?? []).cast<Map>();
+    for (final p in products) {
+      final items = (p['items'] as List? ?? []).cast<Map>();
+      for (final it in items) {
+        dataRows.add([
+          req['rmaCode'] ?? '—',
+          labelize('${it['status'] ?? ''}'),
+          labelize('${req['status'] ?? ''}'),
+          requester['name'] ?? '—',
+          requester['phone'] ?? '—',
+          requester['type'] == 'dealer' ? 'Dealer' : 'Customer',
+          p['productName'] ?? '—',
+          p['modelNo'] ?? p['model'] ?? '—',
+          p['companyName'] ?? '—',
+          it['serialNumber'] ?? '—',
+          formatDate(it['purchaseDate']),
+          it['inWarranty'] == true ? 'Yes' : 'No',
+          it['problemDescription'] ?? '—',
+          it['serviceCharge'] ?? 0,
+          formatDateTime(req['createdAt']),
+          formatDateTime(req['updatedAt']),
+          formatDateTime(it['closedAt']),
+        ]);
+      }
+    }
+  }
+
+  final excel = Excel.createExcel();
+  final sheetName = excel.getDefaultSheet()!;
+  final sheet = excel[sheetName];
+  var rowIndex = 0;
+  void row(List<Object?> cells, {bool bold = false}) {
+    sheet.appendRow(cells.map(_cell).toList());
+    if (bold) {
+      for (var col = 0; col < cells.length; col++) {
+        sheet.cell(CellIndex.indexByColumnRow(columnIndex: col, rowIndex: rowIndex)).cellStyle = CellStyle(bold: true);
+      }
+    }
+    rowIndex++;
+  }
+
+  row(['Service Requests Export'], bold: true);
+  row(['Status: $statusFilterLabel  ·  Dates: $dateRangeLabel  ·  Exported: ${formatDateTime(DateTime.now())}  ·  Items: ${dataRows.length}']);
+  sheet.appendRow(const []);
+  rowIndex++;
+  row(headers, bold: true);
+  for (final r in dataRows) {
+    row(r);
+  }
+
+  final bytes = excel.encode();
+  if (bytes == null) throw Exception('Could not build the export file.');
+
+  final fileName = 'service_requests_${DateTime.now().toIso8601String().split('T').first}.xlsx';
+  final dir = await getTemporaryDirectory();
+  final file = File('${dir.path}/$fileName');
+  await file.writeAsBytes(bytes, flush: true);
+  await SharePlus.instance.share(ShareParams(
+    files: [XFile(file.path, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')],
+    subject: 'Service requests export',
+  ));
+}
+
 CellValue? _cell(Object? value) {
   if (value == null) return null;
   if (value is int) return IntCellValue(value);
