@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -10,6 +11,7 @@ import '../../core/onsite_ticket.dart' show isValidPhone10, localPhoneDigits;
 import '../../theme/app_theme.dart';
 import '../../theme/ph_icons.dart';
 import '../../widgets/common.dart';
+import '../../widgets/sheet_scaffold.dart';
 import 'firm_data.dart';
 
 class _DraftItem {
@@ -19,6 +21,16 @@ class _DraftItem {
   final dateCtl = TextEditingController();
   final chargeCtl = TextEditingController();
   bool inWarranty = true;
+
+  // Replacement/installation lineage for the current serial number — mirrors
+  // ServicedProductCard.tsx's onBlur lookups. Re-checked whenever the serial
+  // changes; `_lineageCheckedSerial` avoids re-querying the same value.
+  Map<String, dynamic>? replacementLineage;
+  Map<String, dynamic>? installationLineage;
+  bool lineageLoading = false;
+  String? lineageCheckedSerial;
+  Timer? lineageDebounce;
+
   factory _DraftItem.from(Map it) {
     final d = _DraftItem();
     d.snCtl.text = '${it['serialNumber'] ?? ''}';
@@ -151,6 +163,95 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
       c.dispose();
     }
     super.dispose();
+  }
+
+  /// Debounced so the lineage endpoints aren't hit on every keystroke — fires
+  /// ~600ms after the last edit, closest mobile equivalent of the website's
+  /// onBlur trigger (ScField has no focus-loss hook to attach to).
+  void _scheduleLineageCheck(_DraftItem it) {
+    it.lineageDebounce?.cancel();
+    it.lineageDebounce = Timer(const Duration(milliseconds: 600), () => _checkLineage(it));
+  }
+
+  Future<Map<String, dynamic>?> _fetchLineage(FirmData d, String path, Map<String, String> query) async {
+    try {
+      final res = await d.session.api.request('GET', path, query: query);
+      return Map<String, dynamic>.from(res.data as Map);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Checks whether this serial was previously issued as a same-day
+  /// replacement (replacement-lineage) or installed by this firm
+  /// (installation-lineage) — mirrors ServicedProductCard.tsx's
+  /// checkReplacementLineage/checkInstallationLineage exactly.
+  Future<void> _checkLineage(_DraftItem it) async {
+    final serial = it.snCtl.text.trim();
+    if (serial.isEmpty) {
+      setState(() {
+        it.replacementLineage = null;
+        it.installationLineage = null;
+        it.lineageCheckedSerial = null;
+      });
+      return;
+    }
+    if (serial == it.lineageCheckedSerial) return;
+    if (!mounted) return;
+    setState(() => it.lineageLoading = true);
+    final d = context.read<FirmData>();
+    final replacementQuery = {'serialNumber': serial, if (_contactId != null) 'contactId': _contactId}.cast<String, String>();
+    final replacement = await _fetchLineage(d, '/api/firm-admin/service-requests/replacement-lineage', replacementQuery);
+    final installation = await _fetchLineage(d, '/api/firm-admin/service-requests/installation-lineage', {'serialNumber': serial});
+    if (!mounted) return;
+    setState(() {
+      it.replacementLineage = replacement;
+      it.installationLineage = installation;
+      it.lineageCheckedSerial = serial;
+      it.lineageLoading = false;
+    });
+  }
+
+  void _showReplacementHistory(_DraftItem it) {
+    final hops = (it.replacementLineage?['history'] as List? ?? []).cast<Map>();
+    showScSheet(
+      context,
+      title: 'Replacement history',
+      subtitle: it.snCtl.text.trim(),
+      child: hops.isEmpty
+          ? Text('No history found for this serial number.', style: TextStyle(fontSize: 12.5, color: AppColors.textMuted(0.6)))
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final hop in hops) ...[
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.all(11),
+                    decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(AppRadius.md), border: Border.all(color: AppColors.neutral800)),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(children: [
+                          Expanded(
+                            child: Text(
+                              '${hop['fromSerial'] ?? 'unknown'} → ${hop['toSerial'] ?? ''}',
+                              style: const TextStyle(fontSize: 12.5, fontFamily: 'Menlo', fontFamilyFallback: ['monospace']),
+                            ),
+                          ),
+                          Text(formatDate(hop['eventDate']), style: TextStyle(fontSize: 10.5, color: AppColors.textMuted(0.5))),
+                        ]),
+                        const SizedBox(height: 4),
+                        Text('Customer: ${hop['contactName'] ?? '—'}', style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(0.6))),
+                        Text('RMA: ${hop['rmaCode'] ?? '—'}', style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(0.6))),
+                        if ('${hop['fromPurchaseDate'] ?? ''}'.isNotEmpty)
+                          Text('Recorded purchase date: ${formatDate(hop['fromPurchaseDate'])}', style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(0.6))),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+    );
   }
 
   Future<void> _addProductToRequest(FirmData d) async {
@@ -891,15 +992,96 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
         it.chargeCtl.text = inWarranty ? '0' : '$baseServiceCharge';
       });
     }
+    // Replacement-lineage's inherited date still goes through this product's
+    // own warranty period; installation-lineage instead carries its own
+    // exclusive warranty clock, so it sets inWarranty directly — same split
+    // as ServicedProductCard.tsx's applyInheritedPurchaseDate vs applyInstallationDate.
+    void applyInheritedPurchaseDate() {
+      final orig = it.replacementLineage?['sameCustomer']?['originalPurchaseDate'];
+      if (orig == null) return;
+      setState(() => it.dateCtl.text = dateInput(orig));
+      applyWarranty(computeInWarranty(it.dateCtl.text, warrantyMonths));
+    }
+    void applyInstallationDate() {
+      final l = it.installationLineage;
+      if (l?['installationDate'] == null) return;
+      setState(() {
+        it.dateCtl.text = dateInput(l!['installationDate']);
+        it.inWarranty = l['inWarranty'] == true;
+        it.chargeCtl.text = it.inWarranty ? '0' : '$baseServiceCharge';
+      });
+    }
+    final replacement = it.replacementLineage;
+    final installation = it.installationLineage;
+    final sameCustomer = replacement?['sameCustomer'] as Map?;
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(children: [
-            Expanded(child: ScField(label: 'Serial number', controller: it.snCtl, monospace: true, scan: true)),
+            Expanded(child: ScField(label: 'Serial number', controller: it.snCtl, monospace: true, scan: true, onChanged: (_) => _scheduleLineageCheck(it))),
             if (items.length > 1) IconButton(visualDensity: VisualDensity.compact, icon: const Icon(PhosphorIconsRegular.trash, size: 15, color: AppColors.dangerText), onPressed: () => setState(() => items.removeAt(j))),
           ]),
+          if (it.lineageLoading) ...[
+            const SizedBox(height: 6),
+            Text('Checking replacement history…', style: TextStyle(fontSize: 11, color: AppColors.textMuted(0.5))),
+          ],
+          if (replacement?['hasHistory'] == true) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(9),
+              decoration: BoxDecoration(color: AppColors.warning.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(AppRadius.md), border: Border.all(color: AppColors.warning.withValues(alpha: 0.5))),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    sameCustomer != null
+                        ? 'Issued as a replacement on ${formatDate(sameCustomer['issuedAt'])} under RMA ${sameCustomer['rmaCode'] ?? ''}.'
+                        : 'This serial has prior service history under a different account.',
+                    style: const TextStyle(fontSize: 11.5, height: 1.35),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(children: [
+                    if (sameCustomer?['originalPurchaseDate'] != null)
+                      TextButton(
+                        onPressed: applyInheritedPurchaseDate,
+                        style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                        child: const Text('Use this purchase date', style: TextStyle(fontSize: 11.5)),
+                      ),
+                    const SizedBox(width: 14),
+                    TextButton(
+                      onPressed: () => _showReplacementHistory(it),
+                      style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                      child: const Text('View history', style: TextStyle(fontSize: 11.5)),
+                    ),
+                  ]),
+                ],
+              ),
+            ),
+          ],
+          if (installation?['installed'] == true) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(9),
+              decoration: BoxDecoration(color: AppColors.success.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(AppRadius.md), border: Border.all(color: AppColors.success.withValues(alpha: 0.5))),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'We installed this unit on ${formatDate(installation!['installationDate'])} (installation ${installation['installationCode'] ?? ''}) — exclusive ${installation['warrantyMonths'] ?? ''}-month warranty, currently ${installation['inWarranty'] == true ? 'in warranty' : 'out of warranty'}.',
+                    style: const TextStyle(fontSize: 11.5, height: 1.35),
+                  ),
+                  const SizedBox(height: 6),
+                  TextButton(
+                    onPressed: applyInstallationDate,
+                    style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                    child: const Text('Use installation date', style: TextStyle(fontSize: 11.5)),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 8),
           ScField(label: 'Fault description', controller: it.probCtl, maxLines: 2),
           const SizedBox(height: 8),
