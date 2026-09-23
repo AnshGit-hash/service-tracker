@@ -27,6 +27,17 @@
  *   node scripts/backfill-repair-cycles.js              # dry-run
  *   node scripts/backfill-repair-cycles.js --execute    # apply
  *   node scripts/backfill-repair-cycles.js --execute --firmId=<oid>
+ *
+ * CAUTION — do not re-run --execute against data it has already run
+ * against, once the app has been live in between. Cycle numbers are
+ * derived purely from transportChallans history each time; they don't
+ * account for rows the live app already inserted via
+ * repairCycle.service.ts (which numbers from repairCycles' own prior
+ * state instead). A challan created/received in the gap between deploy
+ * and the first --execute run can make a re-run collide with, or
+ * misnumber relative to, that live-inserted row. Use
+ * scripts/verify-repair-cycles.js (read-only) to check for gaps instead
+ * of re-running this blindly.
  */
 
 const path = require("path");
@@ -184,14 +195,38 @@ async function main() {
     }
 
     if (toInsert.length > 0) {
+      // This script computes every cycleNumber from full transportChallans
+      // history, with no awareness of rows the live app may have already
+      // inserted (via repairCycle.service.ts, which numbers purely from
+      // repairCycles' own prior state). If any challan was created/received
+      // between deploy and this run, a batch can hit a genuine duplicate-key
+      // error (11000) on the (subject, cycleNumber) unique index — not a
+      // bug to swallow, but also not a reason to abort every later batch
+      // silently. Report per-batch failures and keep going so the console
+      // output (and scripts/verify-repair-cycles.js afterwards) shows
+      // exactly what didn't get inserted instead of losing that information
+      // to an uncaught exception.
       const BATCH = 500;
       let inserted = 0;
+      let failedBatches = 0;
       for (let i = 0; i < toInsert.length; i += BATCH) {
         const batch = toInsert.slice(i, i + BATCH);
-        const result = await cycles.insertMany(batch, { ordered: false });
-        inserted += result.insertedCount;
+        try {
+          const result = await cycles.insertMany(batch, { ordered: false });
+          inserted += result.insertedCount;
+        } catch (err) {
+          failedBatches++;
+          const insertedInBatch = err?.result?.insertedCount ?? 0;
+          inserted += insertedInBatch;
+          console.warn(
+            `Batch ${i}-${i + batch.length}: ${insertedInBatch}/${batch.length} inserted, rest failed (${err?.code === 11000 ? "duplicate key — likely already covered by a live-inserted row with a different cycleNumber; run scripts/verify-repair-cycles.js" : err.message}).`
+          );
+        }
       }
-      console.log(`Inserted ${inserted} repairCycles row(s).`);
+      console.log(`Inserted ${inserted}/${toInsert.length} repairCycles row(s)${failedBatches > 0 ? ` — ${failedBatches} batch(es) had failures, see warnings above` : ""}.`);
+      if (failedBatches > 0) {
+        console.log("Run scripts/verify-repair-cycles.js now to see exactly which items are still missing a cycle before relying on this data.");
+      }
     }
 
     console.log("\nCreating indexes (max wait 30s each)...");
