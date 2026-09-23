@@ -4,7 +4,7 @@ import 'api_client.dart';
 import 'session.dart';
 
 /// What an alert is about (drives its icon and where tapping it goes).
-enum AlertKind { rma, onsite, challan, inquiry, system }
+enum AlertKind { rma, onsite, challan, inquiry, system, directStockBill }
 
 class AppAlert {
   AppAlert({required this.id, required this.kind, required this.title, required this.at, this.sub = '', this.ref, this.read = false});

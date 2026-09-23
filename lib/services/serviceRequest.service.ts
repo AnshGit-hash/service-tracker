@@ -8,7 +8,7 @@ import { markReplacementStockAsUsed } from "./replacementStock.service";
 import { deletePreServiceRequest } from "./preServiceRequest.service";
 import { getCollectibleBreakdown, type PaymentMode } from "@/lib/utils/service-charges";
 import { normalizeSerial } from "@/lib/utils";
-import { notifyRmaCreated, notifyRmaStatusChange } from "./notification-events";
+import { notifyRmaCreated, notifyRmaStatusChange, notifyRmaInfoUpdated } from "./notification-events";
 
 const OTP_TERMINAL_STATUSES: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
 
@@ -1165,6 +1165,14 @@ export async function updateServiceRequestInfo(
     };
 
     await serviceRequestCollection.updateOne({ _id: new ObjectId(serviceId) }, updateOperation);
+
+    if (contactDetails.phone) {
+        await notifyRmaInfoUpdated(
+            { _id: existingRequest._id, rmaCode: existingRequest.rmaCode, firmId: existingRequest.firmId },
+            userId,
+            contactDetails.phone
+        );
+    }
 
     if (firmDetails?.enableWhatsApp && contactDetails.phone && newRmaSlipUrl) {
         try {

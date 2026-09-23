@@ -29,6 +29,8 @@ IconData _iconFor(AlertKind k) {
       return PhosphorIconsRegular.tray;
     case AlertKind.system:
       return PhosphorIconsRegular.receipt;
+    case AlertKind.directStockBill:
+      return PhosphorIconsRegular.fileText;
   }
 }
 

@@ -1,7 +1,7 @@
 import { ObjectId } from "mongodb";
 
 /** What a notification is about; drives the icon in the apps and where a tap goes. */
-export type NotificationKind = "rma" | "onsite" | "challan" | "inquiry" | "system";
+export type NotificationKind = "rma" | "onsite" | "challan" | "inquiry" | "system" | "directStockBill";
 
 export interface Notification {
     _id?: ObjectId;
