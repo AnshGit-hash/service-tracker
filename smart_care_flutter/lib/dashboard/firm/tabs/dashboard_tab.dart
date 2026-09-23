@@ -73,6 +73,19 @@ class DashboardTab extends StatelessWidget {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(18, 4, 18, 90),
           children: [
+            // The website shows this as a persistent top-of-page banner
+            // (firm-admin-dashboard.tsx); mobile previously only toasted it
+            // once at login, so it was easy to miss on a later session.
+            if (!employeeMode && d.session.user?.isGracePeriod == true) ...[
+              InfoBanner(
+                icon: PhosphorIconsRegular.warning,
+                color: AppColors.dangerText,
+                text: 'Payment overdue: your subscription has expired. Your account will be locked on '
+                    '${d.session.user?.gracePeriodEndDate != null ? formatDate(d.session.user!.gracePeriodEndDate) : 'soon'}. '
+                    'Please renew immediately.',
+              ),
+              const SizedBox(height: 14),
+            ],
             _kpiGrid(employeeMode
                 ? [
                     KpiTile(label: 'Logged today', value: '$loggedToday', sub: '${requests.length} total'),
