@@ -33,6 +33,23 @@ class AppSession extends ChangeNotifier {
 
   bool get signedIn => user != null;
 
+  AppSession() {
+    api.onUnauthorized = _handleUnauthorized;
+  }
+
+  // Guards against every in-flight request that was riding the same dead
+  // token calling this at once (each just throws its own ApiException
+  // afterward, same as before — this only makes sure logout/the toast fire
+  // once instead of once per request).
+  bool _expiredHandled = false;
+
+  void _handleUnauthorized() {
+    if (_expiredHandled) return;
+    _expiredHandled = true;
+    showToast('Your session has expired. Please sign in again.', error: true);
+    logout();
+  }
+
   final ValueNotifier<ToastRequest?> toast = ValueNotifier(null);
   void showToast(String message, {bool error = false}) {
     toast.value = ToastRequest(message, error: error);
@@ -44,6 +61,7 @@ class AppSession extends ChangeNotifier {
     if (stored.token != null && stored.token!.isNotEmpty && stored.user != null) {
       api.token = stored.token;
       user = UserSession.fromJson(stored.user!);
+      _expiredHandled = false;
       await queue.load(user!.id);
       unawaited(alerts.load(user!.id)); // fills in when the network answers; never blocks start-up
     }
@@ -55,6 +73,7 @@ class AppSession extends ChangeNotifier {
     api.token = token;
     await SessionStore.save(token: token, user: rawUser, baseUrl: api.baseUrl);
     user = UserSession.fromJson(rawUser);
+    _expiredHandled = false;
     await queue.load(user!.id);
     unawaited(alerts.load(user!.id));
     notifyListeners();

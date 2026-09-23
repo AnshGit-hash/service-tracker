@@ -55,6 +55,19 @@ class ApiClient {
   String baseUrl = defaultBaseUrl();
   String? token;
 
+  /// Fired when an authenticated request (one that had a token attached)
+  /// comes back 401 — the server rejected the token itself as missing,
+  /// invalid or expired, not a login attempt (no token yet) and not a 403
+  /// permission denial (a different, legitimate error the caller should
+  /// just show, not treat as a dead session). Set by AppSession to force a
+  /// clean logout instead of leaving the raw "Invalid or expired token."
+  /// message stuck on screen for whichever screen happened to be calling.
+  void Function()? onUnauthorized;
+
+  void _checkUnauthorized(int statusCode) {
+    if (statusCode == 401 && token != null) onUnauthorized?.call();
+  }
+
   Map<String, String> get headers => {
     'Content-Type': 'application/json',
     if (token != null) 'Authorization': 'Bearer $token',
@@ -108,6 +121,7 @@ class ApiClient {
       final message = data is Map
           ? (data['error'] ?? data['message'] ?? text)
           : text;
+      _checkUnauthorized(response.statusCode);
       throw ApiException(message.toString(), response.statusCode);
     }
     return ApiResult(response.statusCode, data);
@@ -135,6 +149,7 @@ class ApiClient {
       final message = data is Map
           ? (data['error'] ?? data['message'] ?? text)
           : text;
+      _checkUnauthorized(response.statusCode);
       throw ApiException(message.toString(), response.statusCode);
     }
     return ApiResult(response.statusCode, data);
