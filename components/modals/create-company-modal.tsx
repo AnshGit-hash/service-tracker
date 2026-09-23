@@ -112,7 +112,7 @@ export function CreateCompanyModal({ onClose, onSubmit }: CreateCompanyModalProp
               </div>
               <div className="space-y-2">
                 <Label htmlFor="email" className="text-white">
-                  Email *
+                  Email
                 </Label>
                 <Input
                   id="email"
@@ -120,7 +120,6 @@ export function CreateCompanyModal({ onClose, onSubmit }: CreateCompanyModalProp
                   value={formData.email}
                   onChange={(e) => handleInputChange("email", e.target.value)}
                   className="bg-gray-700 border-gray-600 text-white"
-                  required
                 />
               </div>
             </div>
@@ -128,14 +127,13 @@ export function CreateCompanyModal({ onClose, onSubmit }: CreateCompanyModalProp
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label htmlFor="contact" className="text-white">
-                  Contact Number *
+                  Contact Number
                 </Label>
                 <Input
                   id="contact"
                   value={formData.contact}
                   onChange={(e) => handleInputChange("contact", e.target.value)}
                   className="bg-gray-700 border-gray-600 text-white"
-                  required
                 />
               </div>
               <div className="space-y-2">
@@ -154,7 +152,7 @@ export function CreateCompanyModal({ onClose, onSubmit }: CreateCompanyModalProp
 
             <div className="space-y-2">
               <Label htmlFor="address" className="text-white">
-                Address *
+                Address
               </Label>
               <Textarea
                 id="address"
@@ -162,7 +160,6 @@ export function CreateCompanyModal({ onClose, onSubmit }: CreateCompanyModalProp
                 onChange={(e) => handleInputChange("address", e.target.value)}
                 className="bg-gray-700 border-gray-600 text-white"
                 rows={3}
-                required
               />
             </div>
 
