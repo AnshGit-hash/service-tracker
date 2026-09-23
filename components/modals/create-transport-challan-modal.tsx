@@ -13,16 +13,21 @@ import { useToast } from "@/hooks/use-toast";
 import { Combobox } from "@/components/ui/combobox";
 
 interface ServiceStockItem {
-    serviceRequestId: string;
-    rmaCode: string;
+    // RMA-sourced items carry serviceRequestId/rmaCode; standalone
+    // replacement-stock items being re-sent for repair carry
+    // replacementStockId instead (source === 'replacement_stock').
+    source?: "service_request" | "replacement_stock";
+    serviceRequestId?: string;
+    rmaCode?: string | null;
+    replacementStockId?: string;
     productName: string;
     modelNo: string;
     serialNumber: string;
     /** Customer unit after replacement; list serial is the defective unit going to SC */
     customerNewSerial?: string;
     problemDescription: string;
-    status: string; // Used to set 'startingStatus' in backend
-    customerName?: string;
+    status: string; // Used to set 'startingStatus' in backend; for stock items, 'available' | 'unrepaired'
+    customerName?: string | null;
 }
 
 interface Contact {
@@ -63,7 +68,8 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
     const [searchTerm, setSearchTerm] = useState("");
 
     // Helper to generate unique key
-    const getItemKey = (item: ServiceStockItem) => `${item.serviceRequestId}-${item.serialNumber}`;
+    const getItemKey = (item: ServiceStockItem) =>
+        item.source === "replacement_stock" ? `stock-${item.replacementStockId}` : `${item.serviceRequestId}-${item.serialNumber}`;
 
     // Fetch Contacts on Mount
     useEffect(() => {
@@ -218,16 +224,26 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
 
             // Explicitly map to ensure 'status' is sent.
             // The backend maps 'status' -> 'startingStatus' to handle logic for "same_day_replacement" vs "in_for_service"
-            const itemsPayload = itemsToSendRaw.map(item => ({
-                serviceRequestId: item.serviceRequestId,
-                rmaCode: item.rmaCode,
-                customerName: item.customerName,
-                serialNumber: item.serialNumber,
-                productName: item.productName,
-                modelNo: item.modelNo,
-                problemDescription: item.problemDescription,
-                status: item.status // <--- Critical: Needed for Backend Logic
-            }));
+            const itemsPayload = itemsToSendRaw.map(item =>
+                item.source === "replacement_stock"
+                    ? {
+                          replacementStockId: item.replacementStockId,
+                          serialNumber: item.serialNumber,
+                          productName: item.productName,
+                          modelNo: item.modelNo,
+                          problemDescription: item.problemDescription,
+                      }
+                    : {
+                          serviceRequestId: item.serviceRequestId,
+                          rmaCode: item.rmaCode,
+                          customerName: item.customerName,
+                          serialNumber: item.serialNumber,
+                          productName: item.productName,
+                          modelNo: item.modelNo,
+                          problemDescription: item.problemDescription,
+                          status: item.status, // <--- Critical: Needed for Backend Logic
+                      }
+            );
 
             const challanPayload = {
                 serviceCenterId: finalCenterId,
@@ -398,8 +414,14 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
                                                     <TableCell className="font-medium text-white">
                                                         {item.productName}
                                                         <div className="text-xs text-gray-400">{item.modelNo}</div>
-                                                        {/* CUSTOMER NAME DISPLAY */}
-                                                        <div className="text-xs text-blue-400 font-semibold">({item.customerName || 'Unknown Customer'})</div>
+                                                        {item.source === "replacement_stock" ? (
+                                                            <div className="text-xs text-purple-400 font-semibold">
+                                                                Replacement stock{item.status === "unrepaired" ? " · unrepaired" : ""}
+                                                            </div>
+                                                        ) : (
+                                                            /* CUSTOMER NAME DISPLAY */
+                                                            <div className="text-xs text-blue-400 font-semibold">({item.customerName || 'Unknown Customer'})</div>
+                                                        )}
                                                     </TableCell>
                                                     <TableCell className="text-gray-300">
                                                         {item.serialNumber}
@@ -412,7 +434,7 @@ export function CreateTransportChallanModal({ onClose, onSuccess }: CreateTransp
                                                     <TableCell className="text-gray-300 max-w-[200px] truncate" title={item.problemDescription}>
                                                         {item.problemDescription}
                                                     </TableCell>
-                                                    <TableCell className="text-blue-400">{item.rmaCode}</TableCell>
+                                                    <TableCell className="text-blue-400">{item.rmaCode || "—"}</TableCell>
                                                 </TableRow>
                                             );
                                         })

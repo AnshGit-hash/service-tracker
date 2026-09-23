@@ -1,7 +1,12 @@
 // lib/models/replacementStock.model.ts
 import { ObjectId } from "mongodb";
 
-export type ReplacementStockStatus = 'available' | 'used';
+// 'unrepaired' = came back from a service center still faulty; excluded from
+// getAvailableReplacementStock/markReplacementStockAsUsed so it can never be
+// handed to a customer while still broken. It can be re-sent for another
+// repair attempt (see lib/services/repairCycle.service.ts) and will flip to
+// 'available' once it comes back genuinely fixed/replaced.
+export type ReplacementStockStatus = 'available' | 'used' | 'unrepaired';
 
 // Represents an item in the 'replacementStock' collection
 export interface ReplacementStockItem {
@@ -12,7 +17,7 @@ export interface ReplacementStockItem {
     modelNo: string;          // Denormalized for display
     companyName: string;      // Denormalized for display
     serialNumber: string;     // Unique serial number of the replacement unit
-    status: ReplacementStockStatus; // 'available' or 'used'
+    status: ReplacementStockStatus; // 'available', 'unrepaired', or 'used'
     addedAt: Date;
     addedByUserId: ObjectId;
     serviceRequestId?: ObjectId | null; // ID of the request where it was used
@@ -20,6 +25,10 @@ export interface ReplacementStockItem {
     originalSerialNumber?: string | null; // Serial number of the item it replaced
     usedAt?: Date | null;          // Timestamp when marked as used
     usedByCustomerName?: string | null;
+    /** Count of repair-cycle round trips this physical unit has been through. */
+    repairCycleCount?: number;
+    /** Set while this unit is currently out at a service center (see repairCycle.service.ts). */
+    currentChallanId?: ObjectId | null;
 }
 
 // Projection type for frontend display (excluding sensitive/internal IDs)
@@ -38,4 +47,7 @@ export interface ReplacementStockItemDisplay {
     directStockBillId?: string | null;
     directBillInvoiceUrl?: string | null;
     usedByCustomerName?: string | null;
+    repairCycleCount?: number;
+    /** True while an outbound repair-cycle is open (item is currently away at a service center). */
+    outForRepair?: boolean;
 }

@@ -52,6 +52,9 @@ String statusLabel(String raw, {bool rma = false}) => (rma && raw == 'closed') ?
   // Converted and Active chips; only work that needs attention stays red.
   const done = ['resolved', 'closed', 'paid', 'complete', 'deliver', 'converted', 'approved', 'received', 'active'];
   if (negative.any(s.contains)) return (bg: AppColors.dangerGround, fg: AppColors.dangerText);
+  // Came back from a service center still broken — needs another repair
+  // attempt, and must read as distinct from 'available' good stock.
+  if (s == 'unrepaired') return (bg: AppColors.warning.withValues(alpha: 0.18), fg: AppColors.warning);
   // "Partially received" is still open work, not a settled state.
   if (s.contains('partial')) return (bg: AppColors.accent800, fg: AppColors.accent100);
   if (done.any(s.contains)) return (bg: AppColors.neutral800, fg: AppColors.neutral100);

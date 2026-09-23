@@ -4,15 +4,34 @@ import { ObjectId } from "mongodb";
 import {
     TransportChallan,
     TransportChallanDispatchDetails,
+    TransportChallanItem,
     TransportChallanItemReceiveDetails,
     TransportChallanItemReceiveReversal,
     TransportDispatchMode,
 } from "@/lib/models/transportChallan.model";
 import { ServiceRequest, ServiceStatus, StatusUpdate } from "@/lib/models/serviceRequest.model";
 import { updateServiceRequestItemStatus } from "./serviceRequest.service";
-import { addReturnedItemToReplacementStock } from "./replacementStock.service";
+import {
+    addReturnedItemToReplacementStock,
+    applyReceiveToStockItem,
+    getReplacementStockItemForFirm,
+    getReshippableReplacementStock,
+    restoreReplacementStockSnapshot,
+    setStockItemChallan,
+} from "./replacementStock.service";
 import { allocateEvenly } from "@/lib/utils/service-charges";
 import { normalizeSerial } from "@/lib/utils";
+import { RepairCycleSubject } from "@/lib/models/repairCycle.model";
+import {
+    closeCycle,
+    getCyclesForSubject,
+    getOpenCyclesForSubjects,
+    reopenCycle,
+    startCycle,
+    subjectFromChallanItem,
+    subjectKey,
+    voidOpenCycle,
+} from "./repairCycle.service";
 
 const TERMINAL_ITEM_STATUSES: ServiceStatus[] = ['closed', 'rejected_for_service', 'same_day_replacement'];
 
@@ -95,71 +114,31 @@ function calculateRequestOverallStatus(servicedProducts: ServiceRequest["service
     return "in_for_service";
 }
 
-async function getBlockedSerialsForFirm(params: {
-    db: any;
-    firmId: string;
-    serialNumbers: string[];
-    excludeChallanId?: string;
-}): Promise<Set<string>> {
-    const { db, firmId, serialNumbers, excludeChallanId } = params;
-    const uniqueSerials = [...new Set(serialNumbers.map((s) => String(s).trim()).filter(Boolean))];
-    if (uniqueSerials.length === 0) return new Set();
-
-    const firmObjectId = new ObjectId(firmId);
-    const uniqueSerialSet = new Set(uniqueSerials);
-
-    // Find transport challans (for this firm) that already include any of these serials.
-    // Then check the linked service request (RMA) status for each occurrence:
-    // - block the serial if the linked RMA is NOT `closed`
-    // - allow the serial if the linked RMA IS `closed` (new RMA cycle is fine)
-    const challanQuery: Record<string, any> = {
-        firmId: firmObjectId,
-        "items.serialNumber": { $in: uniqueSerials },
-    };
-    if (excludeChallanId) {
-        challanQuery._id = { $ne: new ObjectId(excludeChallanId) };
+/**
+ * Which of these subjects already have an OPEN repair cycle (i.e. are
+ * currently out at a service center, dispatched on some challan and not yet
+ * received back)? This is the single source of truth for "can this item be
+ * added to a new challan right now" — replacing the old heuristic that
+ * inferred blocking from whether the linked RMA's overall status was
+ * `closed`, which had no way to tell "already received, done with this
+ * challan" apart from "still out on that challan" and could both wrongly
+ * block a legitimate resend and wrongly allow adding an item that's still
+ * genuinely away.
+ */
+async function getBlockedSubjectKeys(firmId: string, subjects: RepairCycleSubject[]): Promise<Set<string>> {
+    const openCycles = await getOpenCyclesForSubjects(firmId, subjects);
+    const blocked = new Set<string>();
+    for (const cycle of openCycles) {
+        const subject: RepairCycleSubject = cycle.replacementStockId
+            ? { kind: "replacement_stock", replacementStockId: cycle.replacementStockId }
+            : {
+                  kind: "rma_item",
+                  serviceRequestId: cycle.serviceRequestId as ObjectId,
+                  originalSerialNumber: cycle.originalSerialNumber as string,
+              };
+        blocked.add(subjectKey(subject));
     }
-
-    const challans = await db
-        .collection<TransportChallan>("transportChallans")
-        .find(challanQuery, { projection: { status: 1, items: 1 } })
-        .toArray();
-
-    if (challans.length === 0) return new Set();
-
-    const occurrences: Array<{ serialNumber: string; serviceRequestId: ObjectId }> = [];
-    const serviceRequestIdSet = new Set<string>();
-
-    for (const challan of challans) {
-        for (const it of challan.items || []) {
-            const serial = String(it.serialNumber || "").trim();
-            if (!serial || !uniqueSerialSet.has(serial)) continue;
-            if (!it.serviceRequestId) continue;
-            occurrences.push({ serialNumber: serial, serviceRequestId: it.serviceRequestId });
-            serviceRequestIdSet.add(String(it.serviceRequestId));
-        }
-    }
-
-    if (occurrences.length === 0) return new Set();
-
-    const serviceRequestIds = [...serviceRequestIdSet].map((id) => new ObjectId(id));
-    const serviceRequests = await db.collection<ServiceRequest>("serviceRequests").find(
-        { firmId: firmObjectId, _id: { $in: serviceRequestIds } },
-        { projection: { status: 1 } }
-    ).toArray();
-
-    const statusByServiceRequestId = new Map<string, ServiceStatus>();
-    for (const sr of serviceRequests) {
-        statusByServiceRequestId.set(String(sr._id), sr.status);
-    }
-
-    const blockedSerials = new Set<string>();
-    for (const occ of occurrences) {
-        const linkedStatus = statusByServiceRequestId.get(String(occ.serviceRequestId));
-        if (linkedStatus && linkedStatus !== "closed") blockedSerials.add(occ.serialNumber);
-    }
-
-    return blockedSerials;
+    return blocked;
 }
 
 async function appendServiceRequestChargeUpdate(params: {
@@ -516,24 +495,50 @@ export async function getServiceStock(firmId: string, search: string = "") {
         }
     );
 
-    const stockItems = await db.collection<ServiceRequest>("serviceRequests").aggregate(pipeline).toArray();
+    const rmaStockItems = await db.collection<ServiceRequest>("serviceRequests").aggregate(pipeline).toArray();
 
-    // Prevent serials from appearing in the "create challan" list if they are already
-    // assigned in another transport challan, unless the linked previous RMA cycle is `closed`.
-    const serialsInStock = stockItems
-        .map((i) => String(i.serialNumber || "").trim())
-        .filter(Boolean);
+    // Exclude items that are currently out on an open repair cycle (already on
+    // another un-received challan) — everything else, including items that
+    // have completed one or more prior cycles, is fair game to send again.
+    const rmaSubjects: RepairCycleSubject[] = rmaStockItems
+        .filter((i: any) => i.serviceRequestId && String(i.serialNumber || "").trim())
+        .map((i: any) => ({
+            kind: "rma_item" as const,
+            serviceRequestId: i.serviceRequestId,
+            originalSerialNumber: String(i.serialNumber).trim(),
+        }));
+    const blockedRmaKeys = await getBlockedSubjectKeys(firmId, rmaSubjects);
 
-    const blockedSerials = await getBlockedSerialsForFirm({
-        db,
-        firmId,
-        serialNumbers: serialsInStock,
-    });
+    const eligibleRmaItems = rmaStockItems
+        .filter((i: any) => {
+            const serial = String(i.serialNumber || "").trim();
+            if (!serial || !i.serviceRequestId) return true;
+            return !blockedRmaKeys.has(subjectKey({ kind: "rma_item", serviceRequestId: i.serviceRequestId, originalSerialNumber: serial }));
+        })
+        .map((i: any) => ({ ...i, source: "service_request" as const }));
 
-    return stockItems.filter((i) => {
-        const serial = String(i.serialNumber || "").trim();
-        return serial ? !blockedSerials.has(serial) : true;
-    });
+    // Standalone replacement-stock items (available or unrepaired, not already
+    // out on a challan) that can also be picked to send for repair.
+    const stockDocs = await getReshippableReplacementStock(firmId, search);
+    const eligibleStockItems = stockDocs.map((doc) => ({
+        source: "replacement_stock" as const,
+        replacementStockId: String(doc._id),
+        serviceRequestId: doc.serviceRequestId ? String(doc.serviceRequestId) : null,
+        rmaCode: null,
+        customerName: null,
+        productId: String(doc.productId),
+        productName: doc.productName,
+        modelNo: doc.modelNo,
+        companyName: doc.companyName,
+        serialNumber: doc.serialNumber,
+        customerNewSerial: "",
+        problemDescription: doc.status === "unrepaired" ? "Returned unrepaired — needs another repair attempt" : "",
+        status: doc.status,
+        inWarranty: false,
+        createdAt: doc.addedAt,
+    }));
+
+    return [...eligibleRmaItems, ...eligibleStockItems];
 }
 
 async function getMaxTransportChallanSequence(db: any, firmId: string, year: number): Promise<number> {
@@ -585,8 +590,54 @@ async function getNextTransportChallanNumber(firmId: string): Promise<string> {
     return `TC-${year}-${String(sequenceValue).padStart(4, "0")}`;
 }
 
+/** Builds a challan-item doc (RMA-sourced or replacement-stock-sourced) plus its repair-cycle subject. */
+async function buildChallanItem(
+    db: any,
+    firmId: string,
+    item: any
+): Promise<{ doc: TransportChallanItem; subject: RepairCycleSubject }> {
+    if (item.replacementStockId) {
+        const stockDoc = await getReplacementStockItemForFirm(item.replacementStockId, firmId);
+        if (!stockDoc) throw new Error(`Replacement stock item ${item.replacementStockId} not found.`);
+        if (stockDoc.status === "used") {
+            throw new Error(`Replacement stock item ${stockDoc.serialNumber} has already been used and can't be sent for repair.`);
+        }
+        const doc: TransportChallanItem = {
+            replacementStockId: stockDoc._id,
+            serialNumber: normalizeSerial(stockDoc.serialNumber),
+            productName: stockDoc.productName,
+            modelNo: stockDoc.modelNo,
+            companyName: stockDoc.companyName,
+            problemDescription: item.problemDescription || (stockDoc.status === "unrepaired" ? "Returned unrepaired — sent for another repair attempt" : ""),
+            quantity: 1,
+        };
+        return { doc, subject: { kind: "replacement_stock", replacementStockId: stockDoc._id } };
+    }
+
+    if (!item.serviceRequestId) {
+        throw new Error("Each item requires either a serviceRequestId or a replacementStockId.");
+    }
+    const serviceRequestId = new ObjectId(item.serviceRequestId);
+    const serialNumber = normalizeSerial(item.serialNumber);
+    const doc: TransportChallanItem = {
+        serviceRequestId,
+        rmaCode: item.rmaCode,
+        customerName: item.customerName,
+        serialNumber,
+        productName: item.productName,
+        modelNo: item.modelNo,
+        problemDescription: item.problemDescription,
+        quantity: 1,
+        startingStatus: item.status,
+    };
+    return {
+        doc,
+        subject: { kind: "rma_item", serviceRequestId, originalSerialNumber: serialNumber, rmaCode: item.rmaCode },
+    };
+}
+
 export async function createTransportChallan(data: any, firmId: string, userId: string, creatorName?: string) {
-    const { db } = await connectToDatabase();
+    const { client, db } = await connectToDatabase();
 
     const { serviceCenterId, serviceCenterName, items, notes, weight } = data;
 
@@ -594,27 +645,15 @@ export async function createTransportChallan(data: any, firmId: string, userId: 
         throw new Error("Service Center and at least one item are required.");
     }
 
-    // Hard guard: the same serial should not be present in two transport challans,
-    // unless the linked previous RMA cycle is already `closed`.
-    const serialsToAdd = items
-        .map((item: any) => String(item?.serialNumber || "").trim())
-        .filter(Boolean);
+    const built = await Promise.all(items.map((item: any) => buildChallanItem(db, firmId, item)));
 
-    if (serialsToAdd.length > 0) {
-        const blockedSerials = await getBlockedSerialsForFirm({
-            db,
-            firmId,
-            serialNumbers: serialsToAdd,
-        });
-
-        const blockedInRequest = [...new Set(serialsToAdd.filter((s) => blockedSerials.has(s)))];
-        if (blockedInRequest.length > 0) {
-            throw new Error(
-                `These serial numbers are already present in another transport challan (for non-closed RMA cycles): ${blockedInRequest.join(
-                    ", "
-                )}`
-            );
-        }
+    // Hard guard: nothing being added may already be out on an open repair cycle.
+    const blockedKeys = await getBlockedSubjectKeys(firmId, built.map((b) => b.subject));
+    if (blockedKeys.size > 0) {
+        const blockedSerials = built.filter((b) => blockedKeys.has(subjectKey(b.subject))).map((b) => b.doc.serialNumber);
+        throw new Error(
+            `These serial numbers are already out on another open transport challan: ${[...new Set(blockedSerials)].join(", ")}`
+        );
     }
 
     const challanNumber = await getNextTransportChallanNumber(firmId);
@@ -633,18 +672,7 @@ export async function createTransportChallan(data: any, firmId: string, userId: 
         challanNumber,
         serviceCenterId: new ObjectId(serviceCenterId),
         serviceCenterName,
-        
-        items: items.map((item: any) => ({
-            serviceRequestId: new ObjectId(item.serviceRequestId),
-            rmaCode: item.rmaCode,
-            customerName: item.customerName,
-            serialNumber: normalizeSerial(item.serialNumber),
-            productName: item.productName,
-            modelNo: item.modelNo,
-            problemDescription: item.problemDescription,
-            quantity: 1,
-            startingStatus: item.status
-        })),
+        items: built.map((b) => b.doc),
         notes: notes || "",
         weight: weight || "",
         status: 'open',
@@ -654,14 +682,43 @@ export async function createTransportChallan(data: any, firmId: string, userId: 
         createdByName: resolvedCreatorName || undefined,
     };
 
+    const session = client.startSession();
     try {
-        const result = await db.collection("transportChallans").insertOne(newChallan as any);
-        return { ...newChallan, _id: result.insertedId };
+        let insertedId!: ObjectId;
+        await session.withTransaction(async () => {
+            const result = await db.collection("transportChallans").insertOne(newChallan as any, { session });
+            insertedId = result.insertedId;
+
+            for (let i = 0; i < built.length; i++) {
+                const { subject } = built[i];
+                const cycle = await startCycle({
+                    firmId,
+                    userId,
+                    subject,
+                    challanId: insertedId,
+                    challanNumber,
+                    session,
+                });
+                await db.collection("transportChallans").updateOne(
+                    { _id: insertedId },
+                    { $set: { [`items.${i}.cycleNumber`]: cycle.cycleNumber } },
+                    { session }
+                );
+                if (subject.kind === "replacement_stock") {
+                    await setStockItemChallan(firmId, subject.replacementStockId, insertedId, session);
+                }
+            }
+        });
+
+        const saved = await db.collection<TransportChallan>("transportChallans").findOne({ _id: insertedId! });
+        return saved || { ...newChallan, _id: insertedId! };
     } catch (err: any) {
         if (err?.code === 11000) {
             throw new Error("Duplicate challan number detected. Please try again.");
         }
         throw err;
+    } finally {
+        await session.endSession();
     }
 }
 
@@ -695,12 +752,13 @@ function deriveTransportChallanReceiveStatus(
     return "sent";
 }
 
-export async function updateTransportChallan(id: string, firmId: string, data: any) {
-    const { db } = await connectToDatabase();
+export async function updateTransportChallan(id: string, firmId: string, data: any, userId: string) {
+    const { client, db } = await connectToDatabase();
     const { items, serviceCenterId, serviceCenterName, notes, weight } = data;
+    const challanOid = new ObjectId(id);
 
     const existing = await db.collection<TransportChallan>("transportChallans").findOne({
-        _id: new ObjectId(id),
+        _id: challanOid,
         firmId: new ObjectId(firmId),
     });
     if (!existing) throw new Error("Challan not found.");
@@ -711,65 +769,56 @@ export async function updateTransportChallan(id: string, firmId: string, data: a
         pdfUrl: null // <--- Forces "Regenerate PDF" button to appear on frontend
     };
 
+    let droppedSubjects: RepairCycleSubject[] = [];
+    let addedEntries: { doc: TransportChallanItem; subject: RepairCycleSubject; index: number }[] = [];
+
     if (items) {
-        const existingByKey = new Map(
-            (existing.items || []).map((item) => [
-                `${String(item.serviceRequestId)}::${String(item.serialNumber).trim()}`,
-                item,
-            ])
-        );
+        const built = await Promise.all(items.map((item: any) => buildChallanItem(db, firmId, item)));
+
+        const existingByKey = new Map<string, TransportChallanItem>();
+        for (const oldItem of existing.items || []) {
+            existingByKey.set(subjectKey(subjectFromChallanItem(oldItem)), oldItem);
+        }
+        const newKeys = new Set(built.map((b) => subjectKey(b.subject)));
 
         // Do not drop already-received lines via edit — reverse them first.
-        for (const oldItem of existing.items || []) {
-            if (!oldItem.received) continue;
-            const key = `${String(oldItem.serviceRequestId)}::${String(oldItem.serialNumber).trim()}`;
-            const stillPresent = items.some((item: any) => {
-                const sid = String(item.serviceRequestId?.$oid || item.serviceRequestId || "");
-                return `${sid}::${String(item.serialNumber || "").trim()}` === key;
-            });
-            if (!stillPresent) {
+        for (const [key, oldItem] of existingByKey) {
+            if (oldItem.received && !newKeys.has(key)) {
                 throw new Error(
                     `Cannot remove already-received serial ${oldItem.serialNumber} from this challan. Reverse the receive entry first.`
                 );
             }
         }
 
-        const serialsToCheck = items
-            .map((item: any) => String(item?.serialNumber || "").trim())
-            .filter(Boolean);
-        if (serialsToCheck.length > 0) {
-            const blockedSerials = await getBlockedSerialsForFirm({
-                db,
-                firmId,
-                serialNumbers: serialsToCheck,
-                excludeChallanId: id,
-            });
-            const blockedInRequest = [...new Set(serialsToCheck.filter((s: string) => blockedSerials.has(s)))];
+        // Unreceived lines being dropped: free up their open repair cycle.
+        for (const [key, oldItem] of existingByKey) {
+            if (!oldItem.received && !newKeys.has(key)) {
+                droppedSubjects.push(subjectFromChallanItem(oldItem));
+            }
+        }
+
+        // Genuinely new lines need an open-cycle check before they can be added.
+        addedEntries = built
+            .map((b, index) => ({ ...b, index }))
+            .filter((b) => !existingByKey.has(subjectKey(b.subject)));
+
+        if (addedEntries.length > 0) {
+            const blockedKeys = await getBlockedSubjectKeys(firmId, addedEntries.map((e) => e.subject));
+            const blockedInRequest = addedEntries
+                .filter((e) => blockedKeys.has(subjectKey(e.subject)))
+                .map((e) => e.doc.serialNumber);
             if (blockedInRequest.length > 0) {
                 throw new Error(
-                    `These serial numbers are already present in another transport challan (for non-closed RMA cycles): ${blockedInRequest.join(
-                        ", "
-                    )}`
+                    `These serial numbers are already out on another open transport challan: ${[...new Set(blockedInRequest)].join(", ")}`
                 );
             }
         }
 
-        updateDoc.items = items.map((item: any) => {
-            const serviceRequestId = new ObjectId(item.serviceRequestId);
-            const serialNumber = String(item.serialNumber || "").trim();
-            const key = `${String(serviceRequestId)}::${serialNumber}`;
-            const previous = existingByKey.get(key);
-
+        updateDoc.items = built.map((b) => {
+            const previous = existingByKey.get(subjectKey(b.subject));
             return {
-                serviceRequestId,
-                rmaCode: item.rmaCode,
-                customerName: item.customerName,
-                serialNumber,
-                productName: item.productName,
-                modelNo: item.modelNo,
-                problemDescription: item.problemDescription,
-                quantity: item.quantity || 1,
-                startingStatus: item.startingStatus || item.status,
+                ...b.doc,
+                cycleNumber: previous?.cycleNumber,
                 allocatedOutboundCourierCharge: previous?.allocatedOutboundCourierCharge,
                 // Preserve receive history when the same line stays on the challan
                 received: previous?.received || false,
@@ -795,23 +844,83 @@ export async function updateTransportChallan(id: string, firmId: string, data: a
         updateDoc.status = deriveTransportChallanReceiveStatus(itemsForStatus, existing.status);
     }
 
-    const result = await db.collection("transportChallans").updateOne(
-        { _id: new ObjectId(id), firmId: new ObjectId(firmId) },
-        { $set: updateDoc }
-    );
+    const session = client.startSession();
+    try {
+        await session.withTransaction(async () => {
+            const result = await db.collection("transportChallans").updateOne(
+                { _id: challanOid, firmId: new ObjectId(firmId) },
+                { $set: updateDoc },
+                { session }
+            );
+            if (result.matchedCount === 0) throw new Error("Challan not found.");
 
-    if (result.matchedCount === 0) throw new Error("Challan not found.");
+            for (const subject of droppedSubjects) {
+                await voidOpenCycle(firmId, subject, challanOid, session);
+                if (subject.kind === "replacement_stock") {
+                    await setStockItemChallan(firmId, subject.replacementStockId, null, session);
+                }
+            }
+
+            for (const entry of addedEntries) {
+                const cycle = await startCycle({
+                    firmId,
+                    userId,
+                    subject: entry.subject,
+                    challanId: challanOid,
+                    challanNumber: existing.challanNumber,
+                    session,
+                });
+                await db.collection("transportChallans").updateOne(
+                    { _id: challanOid },
+                    { $set: { [`items.${entry.index}.cycleNumber`]: cycle.cycleNumber } },
+                    { session }
+                );
+                if (entry.subject.kind === "replacement_stock") {
+                    await setStockItemChallan(firmId, entry.subject.replacementStockId, challanOid, session);
+                }
+            }
+        });
+    } finally {
+        await session.endSession();
+    }
+
     return true;
 }
 
 export async function deleteTransportChallan(id: string, firmId: string) {
-    const { db } = await connectToDatabase();
-    const result = await db.collection("transportChallans").deleteOne({
-        _id: new ObjectId(id),
-        firmId: new ObjectId(firmId)
-    });
+    const { client, db } = await connectToDatabase();
+    const challanOid = new ObjectId(id);
 
-    if (result.deletedCount === 0) throw new Error("Challan not found.");
+    const existing = await db.collection<TransportChallan>("transportChallans").findOne({
+        _id: challanOid,
+        firmId: new ObjectId(firmId),
+    });
+    if (!existing) throw new Error("Challan not found.");
+
+    const session = client.startSession();
+    try {
+        await session.withTransaction(async () => {
+            const result = await db.collection("transportChallans").deleteOne(
+                { _id: challanOid, firmId: new ObjectId(firmId) },
+                { session }
+            );
+            if (result.deletedCount === 0) throw new Error("Challan not found.");
+
+            // Free up any items that were still out for repair on this challan
+            // (never received) so they can be re-sent elsewhere.
+            for (const item of existing.items || []) {
+                if (item.received) continue;
+                const subject = subjectFromChallanItem(item);
+                await voidOpenCycle(firmId, subject, challanOid, session);
+                if (subject.kind === "replacement_stock") {
+                    await setStockItemChallan(firmId, subject.replacementStockId, null, session);
+                }
+            }
+        });
+    } finally {
+        await session.endSession();
+    }
+
     return true;
 }
 
@@ -880,6 +989,11 @@ export async function updateTransportChallanStatus(
         for (let index = 0; index < challan.items.length; index++) {
             const item = challan.items[index];
             const share = allocatedShares[index] || 0;
+
+            // Replacement-stock-sourced lines have no RMA to update/charge —
+            // dispatch just means the stock item is now away (already tracked
+            // via its repair cycle / currentChallanId at create time).
+            if (!item.serviceRequestId) continue;
 
             const serviceRequest = await db.collection<ServiceRequest>("serviceRequests").findOne({
                 _id: item.serviceRequestId,
@@ -996,7 +1110,7 @@ export async function receiveTransportChallanItems(
     }[],
     logistics?: TransportLogisticsInput | null
 ) {
-    const { db } = await connectToDatabase();
+    const { client, db } = await connectToDatabase();
     const receivedAt = new Date();
     const normalized = normalizeLogistics(logistics || { mode: "courier", totalCourierCharge: 0 });
     const allocatedShares = allocateEvenly(normalized.totalCourierCharge, receivedItems.length);
@@ -1018,158 +1132,201 @@ export async function receiveTransportChallanItems(
 
         if (!challan) continue;
 
-        for (const item of items) {
-            const originalItem = challan.items.find((i) => normalizeSerial(i.serialNumber) === normalizeSerial(item.serialNumber));
-            if (!originalItem) continue;
-            if (originalItem.received) {
-                throw new Error(
-                    `Serial ${item.serialNumber} is already marked received on challan ${challan.challanNumber}.`
-                );
-            }
+        const session = client.startSession();
+        try {
+            await session.withTransaction(async () => {
+                for (const item of items) {
+                    const originalItem = challan.items.find((i) => normalizeSerial(i.serialNumber) === normalizeSerial(item.serialNumber));
+                    if (!originalItem) continue;
+                    if (originalItem.received) {
+                        throw new Error(
+                            `Serial ${item.serialNumber} is already marked received on challan ${challan.challanNumber}.`
+                        );
+                    }
 
-            // Guard against receiving the same RMA+serial on two different challans.
-            const duplicateReceive = await db.collection<TransportChallan>("transportChallans").findOne({
-                firmId: new ObjectId(firmId),
-                _id: { $ne: challanOid },
-                items: {
-                    $elemMatch: {
-                        serialNumber: item.serialNumber,
-                        serviceRequestId: originalItem.serviceRequestId,
-                        received: true,
-                    },
-                },
-            });
-            if (duplicateReceive) {
-                throw new Error(
-                    `Serial ${item.serialNumber} was already received on challan ${duplicateReceive.challanNumber} for the same RMA. Reverse that receive first if this was a mistake.`
-                );
-            }
+                    const subject = subjectFromChallanItem(originalItem);
+                    const share = allocatedShares[item._shareIndex] || 0;
+                    const returnedSerialNumber = getReturnedSerialNumber(item);
 
-            const share = allocatedShares[item._shareIndex] || 0;
+                    // Snapshot a stock-sourced item's pre-receive state so a later
+                    // reversal can restore it exactly.
+                    let preReceiveStockSnapshot: { status: string; serialNumber: string } | null = null;
+                    if (subject.kind === "replacement_stock") {
+                        const stockDoc = await getReplacementStockItemForFirm(subject.replacementStockId.toString(), firmId);
+                        if (!stockDoc) throw new Error(`Replacement stock item for serial ${item.serialNumber} not found.`);
+                        preReceiveStockSnapshot = { status: stockDoc.status, serialNumber: stockDoc.serialNumber };
+                    }
 
-            const receiveDetails: TransportChallanItemReceiveDetails = {
-                action: item.action,
-                repairCost: parseFloat(item.repairCost) || 0,
-                newSerialNumber: item.newSerialNumber || "",
-                remarks: item.remarks || "",
-                receivedAt,
-                receivedByUserId: new ObjectId(userId),
-                receiveMode: normalized.mode,
-                courierName: normalized.courierName || undefined,
-                docketNumber: normalized.docketNumber || undefined,
-                personName: normalized.personName || undefined,
-                inboundCourierCharge: share,
-                batchTotalCourierCharge: normalized.totalCourierCharge,
-                batchItemCount: receivedItems.length,
-            };
-
-            await db.collection("transportChallans").updateOne(
-                { _id: challanOid, "items.serialNumber": item.serialNumber },
-                {
-                    $set: {
-                        "items.$.received": true,
-                        "items.$.receiveDetails": receiveDetails,
-                    },
-                }
-            );
-
-            const serviceRequestId = originalItem.serviceRequestId;
-            const serviceRequest = await db.collection<ServiceRequest>("serviceRequests").findOne({
-                _id: serviceRequestId,
-            });
-
-            if (!serviceRequest) continue;
-
-            const product = serviceRequest.servicedProducts.find((p) =>
-                p.items.some((i) => normalizeSerial(i.serialNumber) === normalizeSerial(item.serialNumber))
-            );
-            const serviceItem = product?.items.find((i) => normalizeSerial(i.serialNumber) === normalizeSerial(item.serialNumber));
-
-            if (!serviceItem || !product) continue;
-
-            const isCurrentlyTerminal = TERMINAL_ITEM_STATUSES.includes(serviceItem.status);
-            const startedAsTerminal = originalItem.startingStatus
-                ? TERMINAL_ITEM_STATUSES.includes(originalItem.startingStatus)
-                : false;
-            const hasTerminalStatusHistory = hasTerminalHistory(serviceRequest, item.serialNumber);
-            const wasReplacement =
-                serviceItem.status === "same_day_replacement" ||
-                originalItem.startingStatus === "same_day_replacement" ||
-                serviceRequest.statusUpdates.some(
-                    (u) =>
-                        u.status === "same_day_replacement" &&
-                        statusUpdateBelongsToSerial(u, item.serialNumber)
-                );
-
-            const logisticsDetails = {
-                notes: `Received from Service Center via Challan ${challan.challanNumber}`,
-                challanNumber: challan.challanNumber,
-                repairCost: receiveDetails.repairCost,
-                serviceCenterAction: item.action,
-                receiveMode: normalized.mode,
-                courierName: normalized.courierName,
-                inboundDocketNumber: normalized.docketNumber,
-                docketNumber: normalized.docketNumber,
-                personName: normalized.personName,
-                inboundCourierCharge: share,
-                courierCharge: share,
-                serviceChargeOnReturn: receiveDetails.repairCost,
-                batchTotalCourierCharge: normalized.totalCourierCharge,
-                batchItemCount: receivedItems.length,
-                chargeSource: "transport_challan_receive",
-            };
-
-            if (wasReplacement || isCurrentlyTerminal || startedAsTerminal || hasTerminalStatusHistory) {
-                const returnedSerialNumber = getReturnedSerialNumber(item);
-
-                if (!returnedSerialNumber) {
-                    throw new Error(`A new serial number is required for replaced item ${item.serialNumber}.`);
-                }
-
-                await addReturnedItemToReplacementStock({
-                    firmId,
-                    userId,
-                    productId: product.productId.toString(),
-                    productName: product.productName,
-                    modelNo: (product as any).modelNo || (product as any).model || "",
-                    companyName: product.companyName,
-                    serialNumber: returnedSerialNumber,
-                    serviceRequestId: serviceRequestId.toString(),
-                    originalSerialNumber: item.serialNumber,
-                });
-
-                // Still post the inbound courier share onto the customer balance.
-                if (share > 0 || Number(receiveDetails.repairCost || 0) > 0) {
-                    await appendServiceRequestChargeUpdate({
-                        db,
-                        serviceRequestId,
+                    // Closes the exact repair cycle this challan opened for this
+                    // subject — this is what replaces the old cross-challan
+                    // "already received" scan, so a legitimately re-sent item
+                    // (its earlier cycle already closed on a different challan)
+                    // is never confused with this new, still-open cycle.
+                    await closeCycle({
                         firmId,
                         userId,
-                        serialNumber: item.serialNumber,
-                        status: "informationUpdated",
-                        details: {
-                            ...logisticsDetails,
-                            note: `Transport challan ${challan.challanNumber} receive charge allocated for replacement/terminal unit.`,
-                            changes: "Transport challan inbound courier/service charge allocated to customer balance.",
-                        },
+                        subject,
+                        challanId: challanOid,
+                        action: item.action,
+                        resultingSerialNumber: returnedSerialNumber,
+                        repairCost: parseFloat(item.repairCost) || 0,
+                        remarks: item.remarks || "",
+                        receiveMode: normalized.mode,
+                        courierName: normalized.courierName,
+                        docketNumber: normalized.docketNumber,
+                        personName: normalized.personName,
+                        inboundCourierCharge: share,
+                        preReceiveStockSnapshot,
+                        session,
                     });
-                }
 
-                console.log(
-                    `Terminal/replacement item ${item.serialNumber} (current: ${serviceItem.status}, starting: ${originalItem.startingStatus || "unknown"}) was received into replacement stock as ${returnedSerialNumber}.`
-                );
-            } else {
-                await updateServiceRequestItemStatus(
-                    serviceRequestId.toString(),
-                    item.serialNumber,
-                    firmId,
-                    userId,
-                    "back_from_service",
-                    logisticsDetails,
-                    undefined,
-                    false
-                );
-            }
+                    const receiveDetails: TransportChallanItemReceiveDetails = {
+                        action: item.action,
+                        repairCost: parseFloat(item.repairCost) || 0,
+                        newSerialNumber: item.newSerialNumber || "",
+                        remarks: item.remarks || "",
+                        receivedAt,
+                        receivedByUserId: new ObjectId(userId),
+                        receiveMode: normalized.mode,
+                        courierName: normalized.courierName || undefined,
+                        docketNumber: normalized.docketNumber || undefined,
+                        personName: normalized.personName || undefined,
+                        inboundCourierCharge: share,
+                        batchTotalCourierCharge: normalized.totalCourierCharge,
+                        batchItemCount: receivedItems.length,
+                    };
+
+                    await db.collection("transportChallans").updateOne(
+                        { _id: challanOid, "items.serialNumber": item.serialNumber },
+                        {
+                            $set: {
+                                "items.$.received": true,
+                                "items.$.receiveDetails": receiveDetails,
+                            },
+                        },
+                        { session }
+                    );
+
+                    if (subject.kind === "replacement_stock") {
+                        // Track 2: a standalone replacement-stock item re-sent for
+                        // repair. No RMA/customer is billed for this — it's a
+                        // firm-internal maintenance trip.
+                        if (!returnedSerialNumber) {
+                            throw new Error(`A new serial number is required for replaced item ${item.serialNumber}.`);
+                        }
+                        await applyReceiveToStockItem({
+                            firmId,
+                            stockItemId: subject.replacementStockId,
+                            action: item.action,
+                            newSerialNumber: item.newSerialNumber,
+                            session,
+                        });
+                        continue;
+                    }
+
+                    // Track 1: a live RMA line item.
+                    const serviceRequestId = originalItem.serviceRequestId!;
+                    const serviceRequest = await db.collection<ServiceRequest>("serviceRequests").findOne(
+                        { _id: serviceRequestId },
+                        { session }
+                    );
+
+                    if (!serviceRequest) continue;
+
+                    const product = serviceRequest.servicedProducts.find((p) =>
+                        p.items.some((i) => normalizeSerial(i.serialNumber) === normalizeSerial(item.serialNumber))
+                    );
+                    const serviceItem = product?.items.find((i) => normalizeSerial(i.serialNumber) === normalizeSerial(item.serialNumber));
+
+                    if (!serviceItem || !product) continue;
+
+                    const isCurrentlyTerminal = TERMINAL_ITEM_STATUSES.includes(serviceItem.status);
+                    const startedAsTerminal = originalItem.startingStatus
+                        ? TERMINAL_ITEM_STATUSES.includes(originalItem.startingStatus)
+                        : false;
+                    const hasTerminalStatusHistory = hasTerminalHistory(serviceRequest, item.serialNumber);
+                    const wasReplacement =
+                        serviceItem.status === "same_day_replacement" ||
+                        originalItem.startingStatus === "same_day_replacement" ||
+                        serviceRequest.statusUpdates.some(
+                            (u) =>
+                                u.status === "same_day_replacement" &&
+                                statusUpdateBelongsToSerial(u, item.serialNumber)
+                        );
+
+                    const logisticsDetails = {
+                        notes: `Received from Service Center via Challan ${challan.challanNumber}`,
+                        challanNumber: challan.challanNumber,
+                        repairCost: receiveDetails.repairCost,
+                        serviceCenterAction: item.action,
+                        receiveMode: normalized.mode,
+                        courierName: normalized.courierName,
+                        inboundDocketNumber: normalized.docketNumber,
+                        docketNumber: normalized.docketNumber,
+                        personName: normalized.personName,
+                        inboundCourierCharge: share,
+                        courierCharge: share,
+                        serviceChargeOnReturn: receiveDetails.repairCost,
+                        batchTotalCourierCharge: normalized.totalCourierCharge,
+                        batchItemCount: receivedItems.length,
+                        chargeSource: "transport_challan_receive",
+                    };
+
+                    if (wasReplacement || isCurrentlyTerminal || startedAsTerminal || hasTerminalStatusHistory) {
+                        if (!returnedSerialNumber) {
+                            throw new Error(`A new serial number is required for replaced item ${item.serialNumber}.`);
+                        }
+
+                        await addReturnedItemToReplacementStock({
+                            firmId,
+                            userId,
+                            productId: product.productId.toString(),
+                            productName: product.productName,
+                            modelNo: (product as any).modelNo || (product as any).model || "",
+                            companyName: product.companyName,
+                            serialNumber: returnedSerialNumber,
+                            action: item.action,
+                            serviceRequestId: serviceRequestId.toString(),
+                            originalSerialNumber: item.serialNumber,
+                            session,
+                        });
+
+                        // Still post the inbound courier share onto the customer balance.
+                        if (share > 0 || Number(receiveDetails.repairCost || 0) > 0) {
+                            await appendServiceRequestChargeUpdate({
+                                db,
+                                serviceRequestId,
+                                firmId,
+                                userId,
+                                serialNumber: item.serialNumber,
+                                status: "informationUpdated",
+                                details: {
+                                    ...logisticsDetails,
+                                    note: `Transport challan ${challan.challanNumber} receive charge allocated for replacement/terminal unit.`,
+                                    changes: "Transport challan inbound courier/service charge allocated to customer balance.",
+                                },
+                            });
+                        }
+
+                        console.log(
+                            `Terminal/replacement item ${item.serialNumber} (current: ${serviceItem.status}, starting: ${originalItem.startingStatus || "unknown"}) was received into replacement stock as ${returnedSerialNumber}.`
+                        );
+                    } else {
+                        await updateServiceRequestItemStatus(
+                            serviceRequestId.toString(),
+                            item.serialNumber,
+                            firmId,
+                            userId,
+                            "back_from_service",
+                            logisticsDetails,
+                            undefined,
+                            false
+                        );
+                    }
+                }
+            });
+        } finally {
+            await session.endSession();
         }
 
         const updatedChallan = await db.collection<TransportChallan>("transportChallans").findOne({
@@ -1219,6 +1376,60 @@ export async function reverseReceivedTransportChallanItem(params: {
                 throw new Error("This item is not marked as received.");
             }
 
+            const subject = subjectFromChallanItem(challanItem);
+
+            // Reopens the exact repair cycle this challan closed. This must
+            // happen for every reversal (both subject kinds) so the repair-cycle
+            // collection — the single source of truth for "is this item
+            // currently out for repair" — stays in sync with the challan item's
+            // `received` flag; otherwise a later legitimate receive would find
+            // no open cycle and be rejected.
+            const reopenedCycle = await reopenCycle({ firmId, userId, subject, challanId: challan._id, reason, session });
+
+            if (subject.kind === "replacement_stock") {
+                if (reopenedCycle.preReceiveStockSnapshot) {
+                    await restoreReplacementStockSnapshot(
+                        firmId,
+                        subject.replacementStockId,
+                        reopenedCycle.preReceiveStockSnapshot,
+                        challan._id,
+                        session
+                    );
+                } else {
+                    await setStockItemChallan(firmId, subject.replacementStockId, challan._id, session);
+                }
+
+                const reversalLog: TransportChallanItemReceiveReversal = {
+                    reversedAt: now,
+                    reversedByUserId: new ObjectId(userId),
+                    reason: reason || "",
+                    previousReceiveDetails: challanItem.receiveDetails,
+                };
+                await db.collection<TransportChallan>("transportChallans").updateOne(
+                    { _id: challan._id, firmId: new ObjectId(firmId), "items.serialNumber": serialNumber },
+                    {
+                        $set: { "items.$.received": false, updatedAt: now },
+                        $unset: { "items.$.receiveDetails": "" },
+                        $push: { "items.$.receiveReversalHistory": reversalLog },
+                    },
+                    { session }
+                );
+
+                const refreshedChallan = await db.collection<TransportChallan>("transportChallans").findOne(
+                    { _id: challan._id, firmId: new ObjectId(firmId) },
+                    { session }
+                );
+                if (refreshedChallan) {
+                    const status = deriveTransportChallanReceiveStatus(refreshedChallan.items || [], refreshedChallan.status);
+                    await db.collection<TransportChallan>("transportChallans").updateOne(
+                        { _id: refreshedChallan._id, firmId: new ObjectId(firmId) },
+                        { $set: { status, updatedAt: now } },
+                        { session }
+                    );
+                }
+                return; // stock-sourced subject: nothing else to do
+            }
+
             const serviceRequest = await db.collection<ServiceRequest>("serviceRequests").findOne(
                 { _id: challanItem.serviceRequestId, firmId: new ObjectId(firmId) },
                 { session }
@@ -1235,22 +1446,13 @@ export async function reverseReceivedTransportChallanItem(params: {
             );
             const currentItem = serviceRequest.servicedProducts[productIndex].items[itemIndex];
 
-            // Another challan may still hold a valid receive for the same RMA+serial
-            // (duplicate receive mistake). In that case only undo THIS challan row.
-            const otherReceivedForSameItem = await db.collection<TransportChallan>("transportChallans").findOne(
-                {
-                    firmId: new ObjectId(firmId),
-                    _id: { $ne: challan._id },
-                    items: {
-                        $elemMatch: {
-                            serialNumber,
-                            serviceRequestId: challanItem.serviceRequestId,
-                            received: true,
-                        },
-                    },
-                },
-                { projection: { _id: 1, challanNumber: 1 }, session }
-            );
+            // Only restore the RMA item's status if this was the most recent
+            // repair cycle for it — if a newer cycle has since started (or even
+            // closed), the item has moved on and this reversal should only
+            // undo the challan-level receive record, not rewind live status.
+            const allCycles = await getCyclesForSubject(firmId, subject, session);
+            const maxCycleNumber = allCycles.reduce((max, c) => Math.max(max, c.cycleNumber), 0);
+            const isLatestCycle = reopenedCycle.cycleNumber === maxCycleNumber;
 
             const relatedBackUpdates = serviceRequest.statusUpdates
                 .filter(
@@ -1266,7 +1468,7 @@ export async function reverseReceivedTransportChallanItem(params: {
 
             const latestBackUpdate = relatedBackUpdates[0];
             const canRestoreServiceStatus =
-                !otherReceivedForSameItem &&
+                isLatestCycle &&
                 currentItem.status === "back_from_service" &&
                 !!latestBackUpdate;
 
@@ -1340,7 +1542,6 @@ export async function reverseReceivedTransportChallanItem(params: {
                         reversalReason: reason || "",
                         reversalOfReceiveAt: challanItem.receiveDetails.receivedAt,
                         challanOnlyReverse: true,
-                        otherActiveReceiveChallan: otherReceivedForSameItem?.challanNumber || null,
                         changes: "Transport challan receive reversed (challan record only).",
                     },
                 });

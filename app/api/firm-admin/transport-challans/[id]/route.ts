@@ -29,7 +29,7 @@ const putHandler = async (request: NextRequest, token: DecodedToken, context: { 
         }
 
         // 1. Update the database record
-        await updateTransportChallan(id, token.firmId, body);
+        await updateTransportChallan(id, token.firmId, body, token.id);
 
         // 2. REGENERATE PDF LOGIC
         // Step A: Fetch the updated challan and the firm details (Parallel)

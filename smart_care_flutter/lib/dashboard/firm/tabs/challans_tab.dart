@@ -251,7 +251,7 @@ class _ChallansTabState extends State<ChallansTab> with AutomaticKeepAliveClient
     final weight = TextEditingController(text: '${c['weight'] ?? ''}');
     final search = TextEditingController();
     final currentItems = (c['items'] as List? ?? []).cast<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
-    String itemKey(Map it) => '${it['serviceRequestId']}-${it['serialNumber']}';
+    String itemKey(Map it) => it['replacementStockId'] != null ? 'stock-${it['replacementStockId']}' : '${it['serviceRequestId']}-${it['serialNumber']}';
     final selectedKeys = <String>{for (final it in currentItems) itemKey(it)};
     var stock = List<Map<String, dynamic>>.from(currentItems);
     var loadingStock = canEditItems;
@@ -316,11 +316,12 @@ class _ChallansTabState extends State<ChallansTab> with AutomaticKeepAliveClient
                 final key = itemKey(item);
                 final sel = selectedKeys.contains(key);
                 final received = item['received'] == true;
+                final stockLabel = item['replacementStockId'] != null ? ' · Replacement stock' : '';
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 7),
                   child: SelectableUnitRow(
                     sn: '${item['serialNumber']}',
-                    name: '${item['productName'] ?? ''}${received ? ' · Received (locked)' : ''}',
+                    name: '${item['productName'] ?? ''}$stockLabel${received ? ' · Received (locked)' : ''}',
                     selected: sel,
                     onTap: received
                         ? () => d.session.showToast('Reverse this receive first to remove it from the challan.', error: true)
@@ -349,16 +350,24 @@ class _ChallansTabState extends State<ChallansTab> with AutomaticKeepAliveClient
                 if (canEditItems) {
                   final selectedItems = stock.where((it) => selectedKeys.contains(itemKey(it))).toList();
                   body['items'] = selectedItems
-                      .map((item) => {
-                            'serviceRequestId': item['serviceRequestId'],
-                            'rmaCode': item['rmaCode'],
-                            'customerName': item['customerName'],
-                            'serialNumber': item['serialNumber'],
-                            'productName': item['productName'],
-                            'modelNo': item['modelNo'],
-                            'problemDescription': item['problemDescription'],
-                            'startingStatus': item['status'] ?? item['startingStatus'],
-                          })
+                      .map((item) => item['replacementStockId'] != null
+                          ? {
+                              'replacementStockId': item['replacementStockId'],
+                              'serialNumber': item['serialNumber'],
+                              'productName': item['productName'],
+                              'modelNo': item['modelNo'],
+                              'problemDescription': item['problemDescription'],
+                            }
+                          : {
+                              'serviceRequestId': item['serviceRequestId'],
+                              'rmaCode': item['rmaCode'],
+                              'customerName': item['customerName'],
+                              'serialNumber': item['serialNumber'],
+                              'productName': item['productName'],
+                              'modelNo': item['modelNo'],
+                              'problemDescription': item['problemDescription'],
+                              'startingStatus': item['status'] ?? item['startingStatus'],
+                            })
                       .toList();
                 }
                 Navigator.of(context).pop();

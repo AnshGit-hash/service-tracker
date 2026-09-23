@@ -157,14 +157,22 @@ class _StockTabState extends State<StockTab> with AutomaticKeepAliveClientMixin 
   Widget _replacementRow(FirmData d, Map<String, dynamic> item) {
     final available = item['status'] == 'available';
     final used = item['status'] == 'used' && item['directStockBillId'] != null;
+    final outForRepair = item['outForRepair'] == true;
+    final cycles = item['repairCycleCount'] as int?;
+    final cycleNote = (cycles != null && cycles > 0) ? '$cycles repair trip${cycles == 1 ? '' : 's'}' : null;
+    final meta = used
+        ? 'Bill: ${item['usedInDirectBill'] ?? '—'} · ${formatDate(item['usedAt'])}'
+        : outForRepair
+            ? 'Out for repair${cycleNote != null ? ' · $cycleNote' : ''}'
+            : [formatDate(item['addedAt']), ?cycleNote].join(' · ');
     return ScListRow(
       title: '${item['serialNumber'] ?? ''}',
       monoTitle: true,
       sub: '${item['productName'] ?? ''}',
       tag: ScTag.status('${item['status'] ?? ''}'),
       icon: PhosphorIconsRegular.swap,
-      meta: used ? 'Bill: ${item['usedInDirectBill'] ?? '—'} · ${formatDate(item['usedAt'])}' : formatDate(item['addedAt']),
-      onTap: available
+      meta: meta,
+      onTap: available && !outForRepair
           ? () => _replacementMenu(d, item)
           : used
               ? () => _usedBillMenu(d, item)
