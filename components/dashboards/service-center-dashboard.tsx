@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useAuth } from "@/components/auth-provider"
-import { LogOut, Search, CheckCircle, Wrench, Settings, RefreshCw } from "lucide-react" // Added RefreshCw
+import { LogOut, Search, CheckCircle, Wrench, Settings, RefreshCw, FileText } from "lucide-react" // Added RefreshCw
 import { useToast } from "@/hooks/use-toast"
 import { ServiceCenterStatusModal } from "@/components/modals/service-center-status-modal"
 import { Badge } from "@/components/ui/badge"
@@ -35,6 +35,28 @@ interface FoundRequest extends AcceptedRequest {
     item: ServiceItem | null;
 }
 
+interface IncomingChallan {
+    id: string;
+    challanNumber: string;
+    firmName: string;
+    items: { productName: string; serialNumber: string; modelNo?: string }[];
+    status: string;
+    weight?: string;
+    notes?: string;
+    pdfUrl?: string;
+    createdAt: string;
+}
+
+function challanStatusStyle(status: string) {
+    switch (status) {
+        case "sent": return "border-blue-700 text-blue-400";
+        case "partially_received": return "border-yellow-700 text-yellow-400";
+        case "fully_received": return "border-green-700 text-green-400";
+        case "closed": return "border-gray-600 text-gray-400";
+        default: return "border-gray-600 text-gray-300";
+    }
+}
+
 export function ServiceCenterDashboard() {
     const { user, logout } = useAuth()
     const { toast } = useToast()
@@ -42,6 +64,8 @@ export function ServiceCenterDashboard() {
     const [serialNumber, setSerialNumber] = useState("")
     const [foundRequest, setFoundRequest] = useState<FoundRequest | null>(null)
     const [acceptedRequests, setAcceptedRequests] = useState<AcceptedRequest[]>([])
+    const [incomingChallans, setIncomingChallans] = useState<IncomingChallan[]>([])
+    const [challansLoading, setChallansLoading] = useState(false)
     const [loading, setLoading] = useState(false)
     const [updatingItem, setUpdatingItem] = useState<{ serviceId: string, item: ServiceItem } | null>(null);
     const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
@@ -73,11 +97,30 @@ export function ServiceCenterDashboard() {
         }
     }, [toast]);
 
+    const fetchIncomingChallans = useCallback(async () => {
+        setChallansLoading(true);
+        try {
+            const response = await fetch('/api/service-center/challans');
+            if (response.ok) {
+                setIncomingChallans(await response.json());
+            } else {
+                toast({ title: "Error", description: "Could not fetch challans.", variant: "destructive" });
+            }
+        } catch (error) {
+            console.error(error);
+            toast({ title: "Error", description: "An error occurred while fetching challans.", variant: "destructive" });
+        } finally {
+            setChallansLoading(false);
+        }
+    }, [toast]);
+
     useEffect(() => {
         if (activeTab === 'accepted') {
             fetchAcceptedRequests();
+        } else if (activeTab === 'challans') {
+            fetchIncomingChallans();
         }
-    }, [activeTab, fetchAcceptedRequests, refreshKey]); // Added refreshKey dependency
+    }, [activeTab, fetchAcceptedRequests, fetchIncomingChallans, refreshKey]); // Added refreshKey dependency
 
 
     const handleSearch = async (e: React.FormEvent) => {
@@ -163,6 +206,7 @@ export function ServiceCenterDashboard() {
                     <TabsList className="bg-gray-800 border-gray-700">
                         <TabsTrigger value="accept" className="data-[state=active]:bg-red-600">Accept Product</TabsTrigger>
                         <TabsTrigger value="accepted" className="data-[state=active]:bg-red-600">Accepted Products</TabsTrigger>
+                        <TabsTrigger value="challans" className="data-[state=active]:bg-red-600">Challans Received</TabsTrigger>
                     </TabsList>
 
                     <TabsContent value="accept">
@@ -248,6 +292,65 @@ export function ServiceCenterDashboard() {
                                                 </TableCell>
                                             </TableRow>
                                         ))))}
+                                    </TableBody>
+                                </Table>
+                            </CardContent>
+                        </Card>
+                    </TabsContent>
+
+                    <TabsContent value="challans">
+                        <Card className="bg-gray-800 border-gray-700">
+                            <CardHeader>
+                                <CardTitle>Challans Received</CardTitle>
+                                <CardDescription>Shipments dispatched to you, and what's in each one.</CardDescription>
+                            </CardHeader>
+                            <CardContent>
+                                <Table>
+                                    <TableHeader>
+                                        <TableRow className="hover:bg-gray-700/50 border-gray-700">
+                                            <TableHead className="text-white">Challan #</TableHead>
+                                            <TableHead className="text-white">From</TableHead>
+                                            <TableHead className="text-white">Date</TableHead>
+                                            <TableHead className="text-white">Status</TableHead>
+                                            <TableHead className="text-center text-white">Items</TableHead>
+                                            <TableHead className="text-right text-white">PDF</TableHead>
+                                        </TableRow>
+                                    </TableHeader>
+                                    <TableBody>
+                                        {challansLoading ? (
+                                            <TableRow><TableCell colSpan={6} className="text-center py-8">Loading...</TableCell></TableRow>
+                                        ) : incomingChallans.length === 0 ? (
+                                            <TableRow><TableCell colSpan={6} className="text-center py-8 text-gray-500">No challans have been sent to you yet.</TableCell></TableRow>
+                                        ) : (
+                                            incomingChallans.map((challan) => (
+                                                <TableRow key={challan.id} className="hover:bg-gray-700/50 border-gray-700">
+                                                    <TableCell className="font-medium text-white">{challan.challanNumber}</TableCell>
+                                                    <TableCell>{challan.firmName}</TableCell>
+                                                    <TableCell className="text-gray-400">{new Date(challan.createdAt).toLocaleDateString()}</TableCell>
+                                                    <TableCell>
+                                                        <Badge variant="outline" className={challanStatusStyle(challan.status)}>
+                                                            {challan.status.toUpperCase().replace(/_/g, ' ')}
+                                                        </Badge>
+                                                    </TableCell>
+                                                    <TableCell className="text-center">
+                                                        <Badge variant="secondary" className="bg-blue-900/30 text-blue-400 hover:bg-blue-900/50">
+                                                            {challan.items.length} {challan.items.length === 1 ? "Item" : "Items"}
+                                                        </Badge>
+                                                    </TableCell>
+                                                    <TableCell className="text-right">
+                                                        {challan.pdfUrl ? (
+                                                            <Button size="sm" variant="outline" className="h-8 border-gray-600 text-gray-300 hover:text-white" asChild>
+                                                                <a href={challan.pdfUrl} target="_blank" rel="noopener noreferrer">
+                                                                    <FileText className="h-3.5 w-3.5" />
+                                                                </a>
+                                                            </Button>
+                                                        ) : (
+                                                            <span className="text-xs text-gray-500">Pending</span>
+                                                        )}
+                                                    </TableCell>
+                                                </TableRow>
+                                            ))
+                                        )}
                                     </TableBody>
                                 </Table>
                             </CardContent>
