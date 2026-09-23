@@ -33,7 +33,7 @@ async function findMasterAdminByPassword(db: any, password: string) {
     return null;
 }
 
-async function createTokenAndUserPayload(user: any, db: any, options: LoginPayloadOptions = {}) {
+export async function createTokenAndUserPayload(user: any, db: any, options: LoginPayloadOptions = {}) {
     let firmName = null;
     let isGracePeriod = false;
     let gracePeriodEndDate = null;

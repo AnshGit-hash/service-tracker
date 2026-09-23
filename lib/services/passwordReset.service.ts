@@ -80,7 +80,7 @@ export async function lookupPasswordResetAccounts(identifier: string) {
     return { action: "select_user" as const, choices };
 }
 
-async function resolveTargetUser(db: any, identifier: string, selectedUserId?: string) {
+export async function resolveTargetUser(db: any, identifier: string, selectedUserId?: string) {
     if (selectedUserId) {
         if (!ObjectId.isValid(selectedUserId)) {
             throw new Error("Invalid user selection.");
