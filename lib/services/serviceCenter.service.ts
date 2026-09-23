@@ -140,6 +140,65 @@ export async function updateServiceCenterItemStatus(
 }
 
 /**
+ * Fetches transport challans dispatched to this service-center user.
+ *
+ * There's no direct link between a `service-center` user account and the
+ * `service_contacts`/legacy `contacts` entries firm admins pick as challan
+ * recipients — those are just address-book rows, never tied to a login. So,
+ * same as notifyChallanSent (notification-events.ts), the join is by phone
+ * number: find every contact entry (across any firm) that shares this
+ * user's phone, then find challans addressed to any of those contact ids.
+ * Read-only — the service center views what was sent, it doesn't mark
+ * anything received (that stays a firm-side action).
+ */
+export async function getIncomingChallans(serviceCenterUserId: string) {
+    const { db } = await connectToDatabase();
+
+    const user = await db.collection('users').findOne(
+        { _id: new ObjectId(serviceCenterUserId) },
+        { projection: { phone: 1 } }
+    );
+    if (!user?.phone) return [];
+
+    const [contactMatches, legacyMatches] = await Promise.all([
+        db.collection('service_contacts').find({ phone: user.phone }, { projection: { _id: 1 } }).toArray(),
+        db.collection('contacts').find({ phone: user.phone, type: 'service_center' }, { projection: { _id: 1 } }).toArray(),
+    ]);
+    const contactIds = [...contactMatches, ...legacyMatches].map(c => c._id);
+    if (contactIds.length === 0) return [];
+
+    const challans = await db.collection('transportChallans').aggregate([
+        { $match: { serviceCenterId: { $in: contactIds } } },
+        { $sort: { createdAt: -1 } },
+        {
+            $lookup: {
+                from: 'firms',
+                localField: 'firmId',
+                foreignField: '_id',
+                as: 'firm',
+            }
+        },
+        { $unwind: { path: '$firm', preserveNullAndEmptyArrays: true } },
+        {
+            $project: {
+                _id: 1,
+                challanNumber: 1,
+                firmName: { $ifNull: ['$firm.name', 'N/A'] },
+                items: 1,
+                notes: 1,
+                weight: 1,
+                status: 1,
+                dispatchDetails: 1,
+                pdfUrl: 1,
+                createdAt: 1,
+            }
+        }
+    ]).toArray();
+
+    return challans.map(c => ({ ...c, id: c._id.toString(), _id: undefined }));
+}
+
+/**
  * Fetches all service requests that have items accepted by a specific service center user.
  * @param serviceCenterUserId - The ID of the service center user.
  * @returns A list of service requests relevant to the service center.

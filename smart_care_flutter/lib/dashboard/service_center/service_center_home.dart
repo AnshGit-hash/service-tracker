@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/alerts.dart';
+import '../../core/challan_view.dart' show formatDateTime;
 import '../../core/helpers.dart';
 import '../../core/session.dart';
 import '../../theme/app_theme.dart';
@@ -12,6 +13,8 @@ import '../shared/alerts_screen.dart';
 import '../../widgets/common.dart';
 import '../../widgets/scan_screen.dart';
 import '../../widgets/dynamic_form_sheet.dart';
+import '../../widgets/pdf_viewer_screen.dart';
+import '../../widgets/sheet_scaffold.dart';
 import '../shared/profile_screen.dart';
 
 // Must match the website's vocabulary exactly (components/modals/service-center-status-modal.tsx
@@ -55,6 +58,12 @@ class _ServiceCenterHomeState extends State<ServiceCenterHome> {
           _queueRefresh.value++;
           setState(() => _tab = 0);
         }),
+      ),
+      const NavSpec(
+        icon: PhosphorIconsRegular.package,
+        iconFilled: PhosphorIconsFill.package,
+        label: 'Challans',
+        screen: _ChallansTab(),
       ),
       NavSpec(
         icon: PhosphorIconsRegular.bell,
@@ -308,5 +317,122 @@ class _QueueTabState extends State<_QueueTab> with AutomaticKeepAliveClientMixin
     if (body == null) return;
     final ok = await session.send('PUT', '/api/service-center/requests/${c['requestId']}/items/${c['serialNumber']}/status', body: {'status': body['status'], 'details': {'notes': body['details']}}, success: 'Status updated.');
     if (ok) _load();
+  }
+}
+
+/// Shipments dispatched to this service centre — read-only, matched
+/// server-side by phone number (see serviceCenter.service.ts
+/// getIncomingChallans). Nothing here is markable as received; that stays a
+/// firm-side action on the dispatching end.
+class _ChallansTab extends StatefulWidget {
+  const _ChallansTab();
+  @override
+  State<_ChallansTab> createState() => _ChallansTabState();
+}
+
+class _ChallansTabState extends State<_ChallansTab> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+  bool _loading = true;
+  List<Map<String, dynamic>> _challans = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load({bool quiet = false}) async {
+    if (!quiet) setState(() => _loading = true);
+    final session = context.read<AppSession>();
+    try {
+      final res = await session.api.request('GET', '/api/service-center/challans');
+      setState(() => _challans = normalizeItems(res.data));
+    } catch (e) {
+      if (!quiet) session.showToast(friendlyError(e), error: true);
+    } finally {
+      if (mounted && !quiet) setState(() => _loading = false);
+    }
+  }
+
+  void _openDetails(Map<String, dynamic> c) {
+    final items = (c['items'] as List? ?? []).cast<Map>();
+    final pdfUrl = '${c['pdfUrl'] ?? ''}';
+    showScSheet(
+      context,
+      title: '${c['challanNumber'] ?? ''}',
+      subtitle: 'From ${c['firmName'] ?? ''} · ${formatDateTime(c['createdAt'])}',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final it in items) ...[
+            Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(11),
+              decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(AppRadius.md), border: Border.all(color: AppColors.neutral800)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('${it['productName'] ?? ''}${it['modelNo'] != null && '${it['modelNo']}'.isNotEmpty ? ' · ${it['modelNo']}' : ''}', style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500)),
+                  const SizedBox(height: 4),
+                  Text('${it['serialNumber'] ?? ''}', style: TextStyle(fontSize: 12, fontFamily: 'Menlo', fontFamilyFallback: const ['monospace'], color: AppColors.textMuted(0.6))),
+                ],
+              ),
+            ),
+          ],
+          if ('${c['notes'] ?? ''}'.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text('Notes: ${c['notes']}', style: TextStyle(fontSize: 12.5, color: AppColors.textMuted(0.6))),
+          ],
+          const SizedBox(height: 14),
+          if (pdfUrl.isNotEmpty && pdfUrl != 'null')
+            ScButton(label: 'View challan PDF', icon: PhosphorIconsRegular.filePdf, expand: true, onTap: () {
+              Navigator.of(context).pop();
+              openDocument(context, pdfUrl, title: 'Challan ${c['challanNumber'] ?? ''}');
+            })
+          else
+            const InfoBanner(icon: PhosphorIconsRegular.filePdf, text: 'No PDF has been generated for this challan yet.'),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return Scaffold(
+      appBar: AppHeader(
+        title: 'Challans',
+        subtitle: '${_challans.length} received · ${context.watch<AppSession>().user?.name ?? 'Service centre'}',
+        showBack: false,
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : RefreshIndicator(
+              onRefresh: _load,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(14, 2, 14, 24),
+                children: [
+                  if (_challans.isEmpty)
+                    const EmptyState(icon: PhosphorIconsRegular.package, text: 'No shipments have been sent to you yet.')
+                  else
+                    for (final c in _challans) ...[
+                      ScListRow(
+                        title: '${c['challanNumber'] ?? ''}',
+                        monoTitle: true,
+                        sub: 'From ${c['firmName'] ?? ''}',
+                        tag: ScTag.status('${c['status'] ?? ''}'),
+                        icon: PhosphorIconsRegular.package,
+                        meta: formatDateTime(c['createdAt']),
+                        flag: '${(c['items'] as List? ?? []).length} items',
+                        onTap: () => _openDetails(c),
+                      ),
+                      const SizedBox(height: 9),
+                    ],
+                ],
+              ),
+            ),
+    );
   }
 }
