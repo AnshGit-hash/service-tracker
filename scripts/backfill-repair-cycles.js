@@ -12,12 +12,21 @@
  *     is treated as currently away, matching how the app already blocked
  *     re-adding a serial to a new challan while it was outstanding)
  *
- * Items sharing the same subject (serviceRequestId + serialNumber) across
- * multiple existing challans are numbered by that challan's createdAt, oldest
- * first, exactly as if repair-cycle tracking had been in place from day one.
- * This also fixes any firm that's currently stuck with a legitimate second
- * trip it couldn't receive — after this runs, that trip's cycle exists and is
- * open, ready to be received normally.
+ * Items sharing the same subject — serviceRequestId + serialNumber + productId
+ * — across multiple existing challans are numbered by that challan's
+ * createdAt, oldest first, exactly as if repair-cycle tracking had been in
+ * place from day one. This also fixes any firm that's currently stuck with a
+ * legitimate second trip it couldn't receive — after this runs, that trip's
+ * cycle exists and is open, ready to be received normally.
+ *
+ * productId is part of the subject, not just the serial number, because a
+ * serial isn't guaranteed unique within one RMA — some firms log a
+ * placeholder (e.g. "000") for every item with no visible serial, and two
+ * different products sharing that placeholder must not collide onto the same
+ * subject. This script resolves productId for every RMA item from the linked
+ * service request (never trusts a stale value), and — when --execute is
+ * passed — also stamps it onto the transportChallans.items[] documents
+ * themselves so the live app never needs to re-derive it on the hot path.
  *
  * Pre-existing `replacementStock` documents are left untouched — before this
  * feature there was no way for one to be "currently out for repair", so
@@ -58,10 +67,39 @@ function parseArgs(argv) {
   return flags;
 }
 
-function subjectKeyFor(item) {
+function normSerial(value) {
+  return String(value || "").trim().toLowerCase();
+}
+
+function subjectKeyFor(item, productId) {
   if (item.replacementStockId) return `stock:${String(item.replacementStockId)}`;
-  const serial = String(item.serialNumber || "").trim().toLowerCase();
-  return `rma:${String(item.serviceRequestId)}:${serial}`;
+  return `rma:${String(item.serviceRequestId)}:${normSerial(item.serialNumber)}:${String(productId)}`;
+}
+
+/** Builds a (serviceRequestId -> (normalizedSerial -> productId)) lookup from the serviceRequests these challans reference. */
+async function buildProductIdMap(db, serviceRequestIds) {
+  const map = new Map();
+  if (serviceRequestIds.length === 0) return map;
+
+  const BATCH = 200;
+  for (let i = 0; i < serviceRequestIds.length; i += BATCH) {
+    const batch = serviceRequestIds.slice(i, i + BATCH);
+    const docs = await db
+      .collection("serviceRequests")
+      .find({ _id: { $in: batch } }, { projection: { servicedProducts: 1 } })
+      .toArray();
+    for (const doc of docs) {
+      const serials = new Map();
+      for (const product of doc.servicedProducts || []) {
+        for (const item of product.items || []) {
+          const key = normSerial(item.serialNumber);
+          if (key && !serials.has(key)) serials.set(key, product.productId);
+        }
+      }
+      map.set(String(doc._id), serials);
+    }
+  }
+  return map;
 }
 
 async function main() {
@@ -106,22 +144,54 @@ async function main() {
     console.log(`Mode: ${execute ? "EXECUTE (will write)" : "DRY-RUN (no writes)"}`);
     console.log(`Challans scanned: ${allChallans.length}`);
 
+    // Resolve productId for every RMA item up front (never trust a stale
+    // client-era value on the item itself — always derive from the RMA).
+    const serviceRequestIds = [
+      ...new Set(
+        allChallans
+          .flatMap((c) => c.items || [])
+          .filter((i) => i.serviceRequestId && !i.replacementStockId)
+          .map((i) => String(i.serviceRequestId))
+      ),
+    ].map((id) => new ObjectId(id));
+    const productIdMap = await buildProductIdMap(db, serviceRequestIds);
+
+    function resolveProductId(item) {
+      const serials = productIdMap.get(String(item.serviceRequestId));
+      return serials ? serials.get(normSerial(item.serialNumber)) || null : null;
+    }
+
     // Group every item occurrence by (firmId, subjectKey), in challan createdAt order.
     const bySubject = new Map();
     let itemsMissingIdentity = 0;
+    let itemsMissingProductId = 0;
+    const challanItemUpdates = []; // { challanId, index, productId } — stamp productId back onto the item doc
 
     for (const challan of allChallans) {
-      for (const item of challan.items || []) {
+      (challan.items || []).forEach((item, index) => {
         const hasServiceRequest = !!item.serviceRequestId;
         const hasStock = !!item.replacementStockId;
         if (!hasServiceRequest && !hasStock) {
           itemsMissingIdentity++;
-          continue;
+          return;
         }
-        const key = `${String(challan.firmId)}::${subjectKeyFor(item)}`;
+
+        let productId = null;
+        if (hasServiceRequest) {
+          productId = item.productId || resolveProductId(item);
+          if (!productId) {
+            itemsMissingProductId++;
+            return; // can't safely build a subject without it — reported below
+          }
+          if (!item.productId) {
+            challanItemUpdates.push({ challanId: challan._id, index, productId });
+          }
+        }
+
+        const key = `${String(challan.firmId)}::${subjectKeyFor(item, productId)}`;
         if (!bySubject.has(key)) bySubject.set(key, []);
-        bySubject.get(key).push({ challan, item });
-      }
+        bySubject.get(key).push({ challan, item, productId });
+      });
     }
 
     const toInsert = [];
@@ -131,7 +201,7 @@ async function main() {
     for (const [, occurrences] of bySubject) {
       occurrences.sort((a, b) => new Date(a.challan.createdAt).getTime() - new Date(b.challan.createdAt).getTime());
 
-      occurrences.forEach(({ challan, item }, idx) => {
+      occurrences.forEach(({ challan, item, productId }, idx) => {
         const cycleNumber = idx + 1;
         const isReceived = item.received === true && !!item.receiveDetails;
         const now = new Date();
@@ -140,6 +210,7 @@ async function main() {
           firmId: challan.firmId,
           serviceRequestId: item.serviceRequestId || null,
           originalSerialNumber: item.serviceRequestId ? String(item.serialNumber || "").trim() : null,
+          productId: item.serviceRequestId ? productId : null,
           rmaCode: item.rmaCode || null,
           replacementStockId: item.replacementStockId || null,
           cycleNumber,
@@ -179,6 +250,12 @@ async function main() {
     if (itemsMissingIdentity > 0) {
       console.log(`Skipped ${itemsMissingIdentity} item(s) with neither serviceRequestId nor replacementStockId (malformed rows).`);
     }
+    if (itemsMissingProductId > 0) {
+      console.log(`Skipped ${itemsMissingProductId} RMA item(s) whose serial couldn't be matched on the linked service request (its items may have changed since) — no cycle seeded for these; investigate manually.`);
+    }
+    if (challanItemUpdates.length > 0) {
+      console.log(`${challanItemUpdates.length} challan item(s) need productId stamped onto them${execute ? " (writing now)" : " (would be written with --execute)"}.`);
+    }
 
     const multiCycleSubjects = [...bySubject.entries()].filter(([, occ]) => occ.length > 1);
     if (multiCycleSubjects.length > 0) {
@@ -190,8 +267,28 @@ async function main() {
     }
 
     if (!execute) {
-      console.log("\nDry-run only. Re-run with --execute to write repairCycles rows and create indexes.");
+      console.log("\nDry-run only. Re-run with --execute to stamp productId onto items, write repairCycles rows, and create indexes.");
       return;
+    }
+
+    if (challanItemUpdates.length > 0) {
+      const byChallan = new Map();
+      for (const u of challanItemUpdates) {
+        if (!byChallan.has(String(u.challanId))) byChallan.set(String(u.challanId), []);
+        byChallan.get(String(u.challanId)).push(u);
+      }
+      const ops = [...byChallan.entries()].map(([, updates]) => {
+        const set = {};
+        for (const u of updates) set[`items.${u.index}.productId`] = u.productId;
+        return { updateOne: { filter: { _id: updates[0].challanId }, update: { $set: set } } };
+      });
+      const BATCH = 500;
+      let modified = 0;
+      for (let i = 0; i < ops.length; i += BATCH) {
+        const result = await challans.bulkWrite(ops.slice(i, i + BATCH), { ordered: false });
+        modified += result.modifiedCount;
+      }
+      console.log(`Stamped productId onto items in ${modified} challan(s).`);
     }
 
     if (toInsert.length > 0) {
@@ -233,23 +330,37 @@ async function main() {
     const withTimeout = (p, label) =>
       Promise.race([p, new Promise((_, reject) => setTimeout(() => reject(new Error(`${label} timed out after 30s`)), 30000))]);
 
+    // A same-named index with the pre-productId key shape may already exist
+    // from earlier live-app usage — replace it rather than erroring, since no
+    // repairCycles data currently depends on the old shape.
+    async function createOrReplaceIndex(col, name, keys, options) {
+      try {
+        await withTimeout(col.createIndex(keys, { ...options, name, background: true }), name);
+      } catch (err) {
+        if (err?.code === 85 || err?.code === 86 || err?.codeName === "IndexOptionsConflict" || err?.codeName === "IndexKeySpecsConflict") {
+          await col.dropIndex(name).catch(() => {});
+          await withTimeout(col.createIndex(keys, { ...options, name, background: true }), name);
+        } else {
+          throw err;
+        }
+      }
+    }
+
     try {
-      await withTimeout(
-        cycles.createIndex(
-          { serviceRequestId: 1, originalSerialNumber: 1, cycleNumber: 1 },
-          { unique: true, name: "uniq_rma_item_cycle", partialFilterExpression: { serviceRequestId: { $type: "objectId" } }, background: true }
-        ),
-        "uniq_rma_item_cycle"
+      await createOrReplaceIndex(
+        cycles,
+        "uniq_rma_item_cycle",
+        { serviceRequestId: 1, originalSerialNumber: 1, productId: 1, cycleNumber: 1 },
+        { unique: true, partialFilterExpression: { serviceRequestId: { $type: "objectId" } } }
       );
-      await withTimeout(
-        cycles.createIndex(
-          { replacementStockId: 1, cycleNumber: 1 },
-          { unique: true, name: "uniq_replacement_stock_cycle", partialFilterExpression: { replacementStockId: { $type: "objectId" } }, background: true }
-        ),
-        "uniq_replacement_stock_cycle"
+      await createOrReplaceIndex(
+        cycles,
+        "uniq_replacement_stock_cycle",
+        { replacementStockId: 1, cycleNumber: 1 },
+        { unique: true, partialFilterExpression: { replacementStockId: { $type: "objectId" } } }
       );
       await withTimeout(cycles.createIndex({ challanId: 1 }, { background: true }), "challanId index");
-      await withTimeout(cycles.createIndex({ firmId: 1, serviceRequestId: 1, originalSerialNumber: 1 }, { background: true }), "firm/rma index");
+      await withTimeout(cycles.createIndex({ firmId: 1, serviceRequestId: 1, originalSerialNumber: 1, productId: 1 }, { background: true }), "firm/rma index");
       await withTimeout(cycles.createIndex({ firmId: 1, replacementStockId: 1 }, { background: true }), "firm/stock index");
       console.log("Indexes ensured.");
     } catch (err) {

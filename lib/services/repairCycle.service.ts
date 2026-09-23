@@ -23,17 +23,34 @@ const COLLECTION = "repairCycles";
 
 let indexesReady: Promise<void> | null = null;
 
+/** Creates/replaces a named index — if an index with this name already exists with a
+ *  different key shape (e.g. from before productId joined the unique key), drop and
+ *  recreate it rather than erroring, since there's no data loss in an index rebuild. */
+async function createOrReplaceIndex(col: ReturnType<Db["collection"]>, name: string, keys: Record<string, 1>, options: Record<string, any>) {
+    try {
+        await col.createIndex(keys, { ...options, name });
+    } catch (err: any) {
+        if (err?.code === 85 || err?.code === 86 || err?.codeName === "IndexOptionsConflict" || err?.codeName === "IndexKeySpecsConflict") {
+            await col.dropIndex(name).catch(() => {});
+            await col.createIndex(keys, { ...options, name });
+        } else {
+            throw err;
+        }
+    }
+}
+
 async function ensureIndexes(db: Db) {
     if (!indexesReady) {
         indexesReady = (async () => {
             const col = db.collection(COLLECTION);
-            await col.createIndex(
-                { serviceRequestId: 1, originalSerialNumber: 1, cycleNumber: 1 },
-                {
-                    unique: true,
-                    name: "uniq_rma_item_cycle",
-                    partialFilterExpression: { serviceRequestId: { $type: "objectId" } },
-                }
+            // productId is part of the unique key alongside serviceRequestId+serialNumber
+            // because a serial number isn't guaranteed unique within one RMA — see
+            // lib/models/repairCycle.model.ts.
+            await createOrReplaceIndex(
+                col,
+                "uniq_rma_item_cycle",
+                { serviceRequestId: 1, originalSerialNumber: 1, productId: 1, cycleNumber: 1 },
+                { unique: true, partialFilterExpression: { serviceRequestId: { $type: "objectId" } } }
             );
             await col.createIndex(
                 { replacementStockId: 1, cycleNumber: 1 },
@@ -44,7 +61,7 @@ async function ensureIndexes(db: Db) {
                 }
             );
             await col.createIndex({ challanId: 1 });
-            await col.createIndex({ firmId: 1, serviceRequestId: 1, originalSerialNumber: 1 });
+            await col.createIndex({ firmId: 1, serviceRequestId: 1, originalSerialNumber: 1, productId: 1 });
             await col.createIndex({ firmId: 1, replacementStockId: 1 });
         })().catch((err) => {
             indexesReady = null; // try again next time
@@ -59,6 +76,7 @@ function subjectFilter(subject: RepairCycleSubject): Filter<RepairCycle> {
         return {
             serviceRequestId: subject.serviceRequestId,
             originalSerialNumber: subject.originalSerialNumber,
+            productId: subject.productId,
         };
     }
     return { replacementStockId: subject.replacementStockId };
@@ -66,7 +84,7 @@ function subjectFilter(subject: RepairCycleSubject): Filter<RepairCycle> {
 
 export function subjectKey(subject: RepairCycleSubject): string {
     return subject.kind === "rma_item"
-        ? `rma:${subject.serviceRequestId}:${normalizeKeySerial(subject.originalSerialNumber)}`
+        ? `rma:${subject.serviceRequestId}:${normalizeKeySerial(subject.originalSerialNumber)}:${subject.productId}`
         : `stock:${subject.replacementStockId}`;
 }
 
@@ -80,12 +98,19 @@ function subjectLabel(subject: RepairCycleSubject): string {
         : `replacement stock item ${subject.replacementStockId}`;
 }
 
-/** Builds the subject for an existing transport-challan item (create/receive/reverse paths). */
+/**
+ * Builds the subject for an existing transport-challan item (create/receive/reverse
+ * paths). `productId` must already be resolved by the caller for an rma_item — see
+ * `resolveRmaProductId` in transportChallan.service.ts, which looks it up from the
+ * service request when it isn't already stamped on the item (e.g. an item created
+ * before productId joined the subject identity).
+ */
 export function subjectFromChallanItem(item: {
     serviceRequestId?: ObjectId | string | null;
     replacementStockId?: ObjectId | string | null;
     serialNumber: string;
     rmaCode?: string;
+    productId?: ObjectId | string | null;
 }): RepairCycleSubject {
     if (item.replacementStockId) {
         return {
@@ -97,11 +122,15 @@ export function subjectFromChallanItem(item: {
     if (!item.serviceRequestId) {
         throw new Error("Transport challan item is missing both serviceRequestId and replacementStockId.");
     }
+    if (!item.productId) {
+        throw new Error("Transport challan item is missing productId — resolve it before building a repair-cycle subject.");
+    }
     return {
         kind: "rma_item",
         serviceRequestId:
             item.serviceRequestId instanceof ObjectId ? item.serviceRequestId : new ObjectId(item.serviceRequestId),
         originalSerialNumber: item.serialNumber,
+        productId: item.productId instanceof ObjectId ? item.productId : new ObjectId(item.productId),
         rmaCode: item.rmaCode,
     };
 }
@@ -132,9 +161,12 @@ export async function getOpenCyclesForSubjects(
 
     const or: Filter<RepairCycle>[] = [];
     if (rmaKeys.length > 0) {
+        // Broad $in-on-each-field match (a superset, not exact pairs) — callers always
+        // re-check the exact subjectKey() against what's returned, so this is safe.
         or.push({
             serviceRequestId: { $in: rmaKeys.map((s) => s.serviceRequestId) },
             originalSerialNumber: { $in: rmaKeys.map((s) => s.originalSerialNumber) },
+            productId: { $in: rmaKeys.map((s) => s.productId) },
         });
     }
     if (stockIds.length > 0) {
@@ -183,6 +215,7 @@ export async function startCycle(params: {
         firmId: new ObjectId(firmId),
         serviceRequestId: subject.kind === "rma_item" ? subject.serviceRequestId : null,
         originalSerialNumber: subject.kind === "rma_item" ? subject.originalSerialNumber : null,
+        productId: subject.kind === "rma_item" ? subject.productId : null,
         rmaCode: subject.kind === "rma_item" ? subject.rmaCode || null : null,
         replacementStockId: subject.kind === "replacement_stock" ? subject.replacementStockId : null,
         cycleNumber,

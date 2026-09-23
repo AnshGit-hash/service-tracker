@@ -46,6 +46,16 @@ export interface TransportChallanItem {
     rmaCode?: string;
     replacementStockId?: ObjectId;
 
+    // The RMA line item's product — part of the repair-cycle subject identity
+    // alongside serviceRequestId+serialNumber, because a serial number isn't
+    // guaranteed unique within one RMA (some firms log a placeholder like
+    // "000" for every item that has no visible serial). Without productId,
+    // two different products sharing that placeholder would collide onto the
+    // same subject. Derived server-side from the service request, not trusted
+    // from the client. Not set for replacement-stock-sourced items (their
+    // replacementStockId is already a unique identity).
+    productId?: ObjectId;
+
     serialNumber: string;
     productName: string;
     modelNo: string;

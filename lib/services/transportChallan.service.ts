@@ -135,6 +135,7 @@ async function getBlockedSubjectKeys(firmId: string, subjects: RepairCycleSubjec
                   kind: "rma_item",
                   serviceRequestId: cycle.serviceRequestId as ObjectId,
                   originalSerialNumber: cycle.originalSerialNumber as string,
+                  productId: cycle.productId as ObjectId,
               };
         blocked.add(subjectKey(subject));
     }
@@ -502,19 +503,20 @@ export async function getServiceStock(firmId: string, search: string = "") {
     // another un-received challan) — everything else, including items that
     // have completed one or more prior cycles, is fair game to send again.
     const rmaSubjects: RepairCycleSubject[] = rmaStockItems
-        .filter((i: any) => i.serviceRequestId && String(i.serialNumber || "").trim())
+        .filter((i: any) => i.serviceRequestId && i.productId && String(i.serialNumber || "").trim())
         .map((i: any) => ({
             kind: "rma_item" as const,
             serviceRequestId: i.serviceRequestId,
             originalSerialNumber: String(i.serialNumber).trim(),
+            productId: i.productId,
         }));
     const blockedRmaKeys = await getBlockedSubjectKeys(firmId, rmaSubjects);
 
     const eligibleRmaItems = rmaStockItems
         .filter((i: any) => {
             const serial = String(i.serialNumber || "").trim();
-            if (!serial || !i.serviceRequestId) return true;
-            return !blockedRmaKeys.has(subjectKey({ kind: "rma_item", serviceRequestId: i.serviceRequestId, originalSerialNumber: serial }));
+            if (!serial || !i.serviceRequestId || !i.productId) return true;
+            return !blockedRmaKeys.has(subjectKey({ kind: "rma_item", serviceRequestId: i.serviceRequestId, originalSerialNumber: serial, productId: i.productId }));
         })
         .map((i: any) => ({ ...i, source: "service_request" as const }));
 
@@ -591,6 +593,47 @@ async function getNextTransportChallanNumber(firmId: string): Promise<string> {
     return `TC-${year}-${String(sequenceValue).padStart(4, "0")}`;
 }
 
+/**
+ * Looks up which product a serial number belongs to on a service request —
+ * needed because a serial number alone isn't a reliable identity within an
+ * RMA (some firms log a placeholder like "000" for every item with no
+ * visible serial, so two different products can share it). Never trusted
+ * from the client: always derived from the RMA itself.
+ */
+async function resolveRmaProductId(db: any, firmId: string, serviceRequestId: ObjectId, serialNumber: string): Promise<ObjectId> {
+    const serviceRequest = (await db.collection("serviceRequests").findOne(
+        { _id: serviceRequestId, firmId: new ObjectId(firmId) },
+        { projection: { servicedProducts: 1 } }
+    )) as ServiceRequest | null;
+    if (!serviceRequest) {
+        throw new Error(`Linked service request not found while resolving the product for serial ${serialNumber}.`);
+    }
+    const target = normalizeSerial(serialNumber);
+    for (const product of serviceRequest.servicedProducts || []) {
+        if ((product.items || []).some((i: any) => normalizeSerial(i.serialNumber) === target)) {
+            return product.productId;
+        }
+    }
+    throw new Error(`Could not find serial ${serialNumber} on the linked service request to resolve its product.`);
+}
+
+/**
+ * Builds the repair-cycle subject for an already-stored challan item (receive/reverse/
+ * delete paths). Uses `item.productId` when present (every item created since productId
+ * joined the subject identity has one); resolves it from the service request on the fly
+ * for older items that predate it, so nothing breaks before the backfill catches up.
+ */
+async function subjectForItem(db: any, firmId: string, item: TransportChallanItem): Promise<RepairCycleSubject> {
+    if (item.replacementStockId) {
+        return subjectFromChallanItem(item);
+    }
+    if (!item.serviceRequestId) {
+        throw new Error("Transport challan item is missing both serviceRequestId and replacementStockId.");
+    }
+    const productId = item.productId || (await resolveRmaProductId(db, firmId, item.serviceRequestId, item.serialNumber));
+    return subjectFromChallanItem({ ...item, productId });
+}
+
 /** Builds a challan-item doc (RMA-sourced or replacement-stock-sourced) plus its repair-cycle subject. */
 async function buildChallanItem(
     db: any,
@@ -620,11 +663,13 @@ async function buildChallanItem(
     }
     const serviceRequestId = new ObjectId(item.serviceRequestId);
     const serialNumber = normalizeSerial(item.serialNumber);
+    const productId = await resolveRmaProductId(db, firmId, serviceRequestId, serialNumber);
     const doc: TransportChallanItem = {
         serviceRequestId,
         rmaCode: item.rmaCode,
         customerName: item.customerName,
         serialNumber,
+        productId,
         productName: item.productName,
         modelNo: item.modelNo,
         problemDescription: item.problemDescription,
@@ -633,7 +678,7 @@ async function buildChallanItem(
     };
     return {
         doc,
-        subject: { kind: "rma_item", serviceRequestId, originalSerialNumber: serialNumber, rmaCode: item.rmaCode },
+        subject: { kind: "rma_item", serviceRequestId, originalSerialNumber: serialNumber, productId, rmaCode: item.rmaCode },
     };
 }
 
@@ -778,7 +823,7 @@ export async function updateTransportChallan(id: string, firmId: string, data: a
 
         const existingByKey = new Map<string, TransportChallanItem>();
         for (const oldItem of existing.items || []) {
-            existingByKey.set(subjectKey(subjectFromChallanItem(oldItem)), oldItem);
+            existingByKey.set(subjectKey(await subjectForItem(db, firmId, oldItem)), oldItem);
         }
         const newKeys = new Set(built.map((b) => subjectKey(b.subject)));
 
@@ -794,7 +839,7 @@ export async function updateTransportChallan(id: string, firmId: string, data: a
         // Unreceived lines being dropped: free up their open repair cycle.
         for (const [key, oldItem] of existingByKey) {
             if (!oldItem.received && !newKeys.has(key)) {
-                droppedSubjects.push(subjectFromChallanItem(oldItem));
+                droppedSubjects.push(await subjectForItem(db, firmId, oldItem));
             }
         }
 
@@ -911,7 +956,7 @@ export async function deleteTransportChallan(id: string, firmId: string) {
             // (never received) so they can be re-sent elsewhere.
             for (const item of existing.items || []) {
                 if (item.received) continue;
-                const subject = subjectFromChallanItem(item);
+                const subject = await subjectForItem(db, firmId, item);
                 await voidOpenCycle(firmId, subject, challanOid, session);
                 if (subject.kind === "replacement_stock") {
                     await setStockItemChallan(firmId, subject.replacementStockId, null, session);
@@ -1145,7 +1190,7 @@ export async function receiveTransportChallanItems(
                         );
                     }
 
-                    const subject = subjectFromChallanItem(originalItem);
+                    const subject = await subjectForItem(db, firmId, originalItem);
                     const share = allocatedShares[item._shareIndex] || 0;
                     const returnedSerialNumber = getReturnedSerialNumber(item);
 
@@ -1377,7 +1422,7 @@ export async function reverseReceivedTransportChallanItem(params: {
                 throw new Error("This item is not marked as received.");
             }
 
-            const subject = subjectFromChallanItem(challanItem);
+            const subject = await subjectForItem(db, firmId, challanItem);
 
             // Reopens the exact repair cycle this challan closed. This must
             // happen for every reversal (both subject kinds) so the repair-cycle
