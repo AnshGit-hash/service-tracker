@@ -108,6 +108,7 @@ Future<void> showEditProfileSheet(BuildContext context, AppSession session) asyn
                         impersonatedByName: user.impersonatedByName,
                         isGracePeriod: user.isGracePeriod,
                         gracePeriodEndDate: user.gracePeriodEndDate,
+                        permissions: user.permissions,
                       ));
                       if (context.mounted) Navigator.of(context).pop();
                       session.showToast('Profile updated.');
