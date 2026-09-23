@@ -1,23 +1,44 @@
 import 'dart:io';
 
+import 'package:excel/excel.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'challan_view.dart' show formatDateTime;
 import 'helpers.dart';
 
-/// Exports one RMA's summary, items, status history and payments as a CSV file
-/// and hands it to the OS share sheet — same data the website's "Export Excel"
-/// button puts in an .xlsx (lib/export-service-requests.ts,
-/// exportSingleServiceRequestToXlsx), as a CSV instead: a true .xlsx writer
-/// conflicts irreconcilably with this app's existing `image` package (both pin
-/// incompatible major versions of `archive`), and a commercial xlsx library
-/// isn't this app's call to add. CSV opens in Excel/Sheets identically for
-/// tabular data; it just can't carry the coloured status badges.
-Future<void> exportRmaToCsv(Map<String, dynamic> request) async {
-  final buffer = StringBuffer();
-  void row(List<Object?> cells) => buffer.writeln(cells.map(_csvCell).join(','));
-  void blank() => buffer.writeln();
+/// Exports one RMA's summary, items, status history and payments as an
+/// .xlsx file and hands it to the OS share sheet — same data the website's
+/// "Export Excel" button puts in an .xlsx (lib/export-service-requests.ts,
+/// exportSingleServiceRequestToXlsx).
+///
+/// This used to be CSV: the `excel` package's `archive` dependency
+/// conflicted with the already-used `image` package (image >=4.4.0 all
+/// require archive ^4.x, excel requires archive ^3.x). Fixed by pinning
+/// `image` to ^4.0.0 (resolves to 4.3.0) — the only file using it
+/// (core/text_reader.dart) calls nothing newer than that: decodeImage,
+/// bakeOrientation, copyRotate, copyCrop, copyResize, encodeJpg are all
+/// long-stable parts of the package's v4 API.
+Future<void> exportRmaToXlsx(Map<String, dynamic> request) async {
+  final excel = Excel.createExcel();
+  final sheetName = excel.getDefaultSheet()!;
+  final sheet = excel[sheetName];
+  var rowIndex = 0;
+
+  void row(List<Object?> cells, {bool bold = false}) {
+    sheet.appendRow(cells.map(_cell).toList());
+    if (bold) {
+      for (var col = 0; col < cells.length; col++) {
+        sheet.cell(CellIndex.indexByColumnRow(columnIndex: col, rowIndex: rowIndex)).cellStyle = CellStyle(bold: true);
+      }
+    }
+    rowIndex++;
+  }
+
+  void blank() {
+    sheet.appendRow(const []);
+    rowIndex++;
+  }
 
   final requester = (request['requesterInfo'] as Map?) ?? const {};
   final collectible = (request['collectible'] as Map?) ?? const {};
@@ -25,11 +46,11 @@ Future<void> exportRmaToCsv(Map<String, dynamic> request) async {
   final statusUpdates = (request['statusUpdates'] as List? ?? []).cast<Map>();
   final payments = (request['payments'] as List? ?? []).cast<Map>();
 
-  row(['Smart Care — RMA ${request['rmaCode'] ?? '—'}']);
+  row(['Smart Care — RMA ${request['rmaCode'] ?? '—'}'], bold: true);
   row(['Generated', formatDateTime(DateTime.now())]);
   blank();
 
-  row(['Request Summary']);
+  row(['Request Summary'], bold: true);
   row(['RMA Code', request['rmaCode'] ?? '—']);
   row(['Overall Status', labelize('${request['status'] ?? ''}')]);
   row(['Requester Name', requester['name'] ?? '—']);
@@ -51,8 +72,8 @@ Future<void> exportRmaToCsv(Map<String, dynamic> request) async {
   }
   blank();
 
-  row(['Serviced Products & Items']);
-  row(['#', 'Product Name', 'Model', 'Company', 'Serial Number', 'Item Status', 'In Warranty', 'Purchase Date', 'Problem Description', 'Service Charge', 'Closed At']);
+  row(['Serviced Products & Items'], bold: true);
+  row(['#', 'Product Name', 'Model', 'Company', 'Serial Number', 'Item Status', 'In Warranty', 'Purchase Date', 'Problem Description', 'Service Charge', 'Closed At'], bold: true);
   var itemIndex = 0;
   for (final p in products) {
     final items = (p['items'] as List? ?? []).cast<Map>();
@@ -75,8 +96,8 @@ Future<void> exportRmaToCsv(Map<String, dynamic> request) async {
   }
   blank();
 
-  row(['Status History']);
-  row(['#', 'Status', 'Updated At', 'Updated By', 'Details / Notes']);
+  row(['Status History'], bold: true);
+  row(['#', 'Status', 'Updated At', 'Updated By', 'Details / Notes'], bold: true);
   if (statusUpdates.isEmpty) {
     row(['—', 'No status updates', '—', '—', '—']);
   } else {
@@ -108,26 +129,32 @@ Future<void> exportRmaToCsv(Map<String, dynamic> request) async {
 
   if (payments.isNotEmpty) {
     blank();
-    row(['Payments Collected']);
-    row(['#', 'Amount', 'Mode', 'Reference', 'Collected At', 'Notes']);
+    row(['Payments Collected'], bold: true);
+    row(['#', 'Amount', 'Mode', 'Reference', 'Collected At', 'Notes'], bold: true);
     for (var i = 0; i < payments.length; i++) {
       final p = payments[i];
       row([i + 1, p['amount'] ?? 0, p['paymentMode'] ?? '—', p['paymentReference'] ?? '—', formatDateTime(p['collectedAt']), p['notes'] ?? '—']);
     }
   }
 
+  final bytes = excel.encode();
+  if (bytes == null) throw Exception('Could not build the export file.');
+
   final safeRma = '${request['rmaCode'] ?? 'rma'}'.replaceAll(RegExp(r'[^\w.-]+'), '_');
-  final fileName = 'RMA_${safeRma}_${DateTime.now().toIso8601String().split('T').first}.csv';
+  final fileName = 'RMA_${safeRma}_${DateTime.now().toIso8601String().split('T').first}.xlsx';
   final dir = await getTemporaryDirectory();
   final file = File('${dir.path}/$fileName');
-  await file.writeAsString(buffer.toString());
-  await SharePlus.instance.share(ShareParams(files: [XFile(file.path, mimeType: 'text/csv')], subject: 'RMA ${request['rmaCode'] ?? ''} export'));
+  await file.writeAsBytes(bytes, flush: true);
+  await SharePlus.instance.share(ShareParams(
+    files: [XFile(file.path, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')],
+    subject: 'RMA ${request['rmaCode'] ?? ''} export',
+  ));
 }
 
-String _csvCell(Object? value) {
-  final s = '${value ?? ''}';
-  if (s.contains(',') || s.contains('"') || s.contains('\n')) {
-    return '"${s.replaceAll('"', '""')}"';
-  }
-  return s;
+CellValue? _cell(Object? value) {
+  if (value == null) return null;
+  if (value is int) return IntCellValue(value);
+  if (value is double) return DoubleCellValue(value);
+  if (value is num) return DoubleCellValue(value.toDouble());
+  return TextCellValue('$value');
 }
