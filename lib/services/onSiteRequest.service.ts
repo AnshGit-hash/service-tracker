@@ -607,7 +607,7 @@ export async function assignEngineerToOnSiteRequest(
         }
     );
 
-    await notifyOnSiteAssigned(request, actor.id, new ObjectId(engineerId), engineer.name);
+    await notifyOnSiteAssigned(request, actor.id, new ObjectId(engineerId), engineer.name, expectedVisitDate, engineer.phone);
 
     const whatsapp = await getFirmWhatsAppState(firmObjectId);
     let customerNotified = false;

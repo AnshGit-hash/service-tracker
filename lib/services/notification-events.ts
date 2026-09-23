@@ -193,7 +193,7 @@ type OnSiteRef = {
     ticketId: string;
     createdByUserId?: ObjectId | null;
     assignedEngineerId?: ObjectId | null;
-    customerDetails?: { name?: string; phone?: string };
+    customerDetails?: { name?: string; phone?: string; address?: string };
     priority?: string;
 };
 
@@ -233,13 +233,16 @@ export async function notifyOnSiteCreated(t: OnSiteRef, actorId: string) {
 }
 
 /** An engineer was assigned: they get the job, whoever logged it hears who took it, and the customer hears who's coming. */
-export async function notifyOnSiteAssigned(t: OnSiteRef, actorId: string, engineerId: ObjectId, engineerName: string) {
+export async function notifyOnSiteAssigned(t: OnSiteRef, actorId: string, engineerId: ObjectId, engineerName: string, expectedVisitAt?: Date | null, engineerPhone?: string) {
     try {
+        // Same detail level as the WhatsApp version (notifyEngineerAssignmentDetails
+        // in whatsapp-utils.ts) — address and expected visit time, not just the ticket id.
+        const visitText = expectedVisitAt ? expectedVisitAt.toLocaleString() : undefined;
         await notifyUsers({
             ...onsiteBase(t, actorId),
             recipients: [engineerId],
             title: t.priority === "urgent" ? "Urgent job assigned to you" : "New job assigned to you",
-            message: join(t.ticketId, t.customerDetails?.name),
+            message: join(t.ticketId, t.customerDetails?.name, t.customerDetails?.address, visitText),
         });
         await notifyUsers({
             ...onsiteBase(t, actorId),
@@ -251,7 +254,7 @@ export async function notifyOnSiteAssigned(t: OnSiteRef, actorId: string, engine
             ...onsiteBase(t, actorId),
             recipients: await onsiteCustomer(t),
             title: "An engineer has been assigned to your visit",
-            message: join(t.ticketId, engineerName),
+            message: join(t.ticketId, engineerName, engineerPhone),
         });
     } catch (err) {
         console.error("notifyOnSiteAssigned failed:", err);
