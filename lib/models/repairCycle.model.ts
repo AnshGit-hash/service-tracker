@@ -8,9 +8,14 @@ export type RepairCycleStatus = "in_transit" | "received";
  * One physical round trip (out to a service center, back) for a single unit.
  *
  * Subject identity is one of two kinds, never both:
- * - `serviceRequestId` + `originalSerialNumber`: the unit is still a live line
- *   item on an RMA (its serial on the RMA never changes even if the company
- *   eventually sends back a different physical unit).
+ * - `serviceRequestId` + `originalSerialNumber` + `productId`: the unit is
+ *   still a live line item on an RMA (its serial on the RMA never changes
+ *   even if the company eventually sends back a different physical unit).
+ *   `productId` is part of the identity, not just `serialNumber`, because a
+ *   serial number isn't guaranteed unique within one RMA — some firms log a
+ *   placeholder (e.g. "000") for every item with no visible serial, and
+ *   without productId two different products sharing that placeholder would
+ *   collide onto the same subject.
  * - `replacementStockId`: the unit is a standalone replacement-stock item
  *   (either added directly, or born from an earlier RMA cycle that diverted
  *   into stock). Its own `_id` is the stable identity — a `replaced` outcome
@@ -27,6 +32,7 @@ export interface RepairCycle {
 
     serviceRequestId?: ObjectId | null;
     originalSerialNumber?: string | null;
+    productId?: ObjectId | null;
     rmaCode?: string | null;
 
     replacementStockId?: ObjectId | null;
@@ -71,5 +77,5 @@ export interface RepairCycle {
 }
 
 export type RepairCycleSubject =
-    | { kind: "rma_item"; serviceRequestId: ObjectId; originalSerialNumber: string; rmaCode?: string }
+    | { kind: "rma_item"; serviceRequestId: ObjectId; originalSerialNumber: string; productId: ObjectId; rmaCode?: string }
     | { kind: "replacement_stock"; replacementStockId: ObjectId };
