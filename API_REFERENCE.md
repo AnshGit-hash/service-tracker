@@ -524,7 +524,7 @@ All routes wrapped by `withAuth`; exact roles per-route below. `actor` context p
 
 #### `POST /api/on-site/requests/{id}/escalate`
 - Purpose: escalate an on-site job to a full RMA (in-shop) flow.
-- Role: `['engineer', 'firmAdmin', 'employee']`.
+- Role: `['firmAdmin', 'employee']` — office only; engineers get `403` (they request a part, or put the job on hold with a reason, and the office decides).
 - Body: `{ reason: string (required), notes? }`.
 - Response: `{ success: true, message: "Request escalated to RMA successfully.", escalationCode, notificationSent, notificationReason? }`. `escalationCode` format `RMA-<year>-<random6>`.
 - Side effects: sets status → `on_hold`, `escalatedToRma` set; sends WhatsApp if enabled.

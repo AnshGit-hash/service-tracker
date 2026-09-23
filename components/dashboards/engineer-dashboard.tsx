@@ -7,11 +7,10 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Badge } from "@/components/ui/badge"
 import { useAuth } from "@/components/auth-provider"
 import { useToast } from "@/hooks/use-toast"
-import { LogOut, MapPin, Phone, Clock, Play, Pause, CheckCircle, RefreshCw, Box, Wrench, Search, ArrowUpRight, AlertTriangle, Plus, Upload, Users } from "lucide-react"
+import { LogOut, MapPin, Phone, Clock, Play, Pause, CheckCircle, RefreshCw, Box, Wrench, Search, AlertTriangle, Plus, Upload, Users } from "lucide-react"
 import { EngineerStatusModal } from "@/components/modals/engineer-status-modal"
 import { OnSiteCheckInModal } from "@/components/modals/on-site-check-in-modal"
 import { CloseOnSiteRequestModal } from "../modals/close-on-site-request-modal"
-import { EscalateOnSiteModal } from "../modals/escalate-on-site-modal"
 import { CreateOnSiteRequestModal } from "@/components/modals/create-on-site-request-modal"
 import { InstallationBillUploadModal } from "@/components/modals/installation-bill-upload-modal"
 import { InstallationPaymentModal } from "@/components/modals/installation-payment-modal"
@@ -30,7 +29,6 @@ export function EngineerDashboard() {
     const [statusModal, setStatusModal] = useState<{ req: any, status: string } | null>(null);
     const [checkInModal, setCheckInModal] = useState<any | null>(null);
     const [closureModal, setClosureModal] = useState<any | null>(null);
-    const [escalateModal, setEscalateModal] = useState<any | null>(null);
     const [showCreateModal, setShowCreateModal] = useState(false);
 
     // Installation state
@@ -321,11 +319,6 @@ export function EngineerDashboard() {
                                                 Waiting for a part. Use the SmartCare app to check the warranty, request parts and mark a part received.
                                             </p>
                                         )}
-                                        {(req.status === 'work_in_progress' || req.status === 'on_hold') && (
-                                            <Button variant="outline" className="col-span-2 rounded-xl border-red-500/40 text-red-300 bg-transparent hover:bg-red-500/10" onClick={() => setEscalateModal(req)}>
-                                                <ArrowUpRight className="mr-2 h-4 w-4"/> Can&apos;t Fix On-Site — Escalate
-                                            </Button>
-                                        )}
                                     </div>
                                 )}
                             </CardContent>
@@ -433,14 +426,6 @@ export function EngineerDashboard() {
                     request={closureModal}
                     onClose={() => setClosureModal(null)}
                     onSubmit={() => { setClosureModal(null); fetchRequests(); }}
-                />
-            )}
-
-            {escalateModal && (
-                <EscalateOnSiteModal
-                    request={escalateModal}
-                    onClose={() => setEscalateModal(null)}
-                    onSubmit={() => { setEscalateModal(null); fetchRequests(); }}
                 />
             )}
 
