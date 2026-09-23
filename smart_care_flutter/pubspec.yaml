@@ -42,9 +42,10 @@ dependencies:
   mobile_scanner: ^7.4.2
   http_parser: ^4.1.2
   camera: ^0.12.1
-  image: ^4.10.1
+  image: ^4.0.0
   share_plus: ^13.3.0
   path_provider: ^2.1.6
+  excel: ^4.0.6
 
 dev_dependencies:
   flutter_test:

@@ -392,7 +392,7 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
 
   Future<void> _export(FirmData d, Map<String, dynamic> r) async {
     try {
-      await exportRmaToCsv(r);
+      await exportRmaToXlsx(r);
     } catch (e) {
       d.session.showToast(friendlyError(e), error: true);
     }
