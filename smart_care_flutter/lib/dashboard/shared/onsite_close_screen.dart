@@ -48,12 +48,21 @@ class _OnsiteCloseScreenState extends State<OnsiteCloseScreen> {
   bool _sendingOtp = false;
   bool _uploading = false;
   bool _closing = false;
+  late final String? _role;
 
   @override
   void initState() {
     super.initState();
+    _role = context.read<AppSession>().user?.role;
     _syncCollected(); // start from the full amount due
   }
+
+  bool get _isEngineer => _role == 'engineer';
+
+  // Matches the website: only a firm admin closing from the office can skip the
+  // customer OTP (`isFirmAdminOtpBypass` in onSiteRequest.service.ts). An
+  // employee closing from the office still needs it, same as an engineer.
+  bool get _canBypassOtp => _role == 'firmAdmin';
 
   @override
   void dispose() {
@@ -79,13 +88,24 @@ class _OnsiteCloseScreenState extends State<OnsiteCloseScreen> {
     if (!_collectedTouched) _collected.text = _plain(_billing.amountDue);
   }
 
-  String? get _problem {
-    if (!_damaged.any((d) => d.name.text.trim().length >= 2)) return 'Record what was damaged';
+  /// Everything except the OTP itself — shared by the normal close button (which
+  /// still needs a real OTP even for a firm admin) and the bypass button below it.
+  String? get _problemExcludingOtp {
+    // Recording what was damaged is only mandatory for an engineer closing at the
+    // site — office staff (who weren't there) can leave it blank, same as the
+    // backend's `isEngineer && damagedItems.length === 0 && !faultyParts` check.
+    if (_isEngineer && !_damaged.any((d) => d.name.text.trim().length >= 2)) return 'Record what was damaged';
     if (_damaged.any((d) => d.name.text.trim().isNotEmpty && d.name.text.trim().length < 2)) return 'Each damaged item needs a name';
     if (_resolution.text.trim().length < 3) return 'Describe what was done';
     final b = _billing;
     final pay = paymentProblem(amountDue: b.amountDue, mode: _mode, amountCollected: _collectedValue, notes: _payNotes.text, hasScreenshot: _screenshot.isNotEmpty);
     if (pay != null) return pay.replaceAll(RegExp(r'\.$'), '');
+    return null;
+  }
+
+  String? get _problem {
+    final base = _problemExcludingOtp;
+    if (base != null) return base;
     if (!_otpSent) return 'Send the OTP to the customer';
     if (_otp.text.trim().length < 4) return "Enter the customer's OTP";
     return null;
@@ -105,14 +125,14 @@ class _OnsiteCloseScreenState extends State<OnsiteCloseScreen> {
     }
   }
 
-  Future<void> _close() async {
-    if (_problem != null || _busy) return;
+  Future<void> _close({bool bypassOtp = false}) async {
+    if (bypassOtp ? (_problemExcludingOtp != null || _busy) : (_problem != null || _busy)) return;
     final session = context.read<AppSession>();
     final b = _billing;
     setState(() => _closing = true);
     try {
       await session.api.request('POST', '/api/on-site/requests/${recordId(widget.job)}/close', body: {
-        'otp': _otp.text.trim(),
+        'otp': bypassOtp ? '' : _otp.text.trim(),
         'damagedItems': [for (final d in _damaged) if (d.name.text.trim().isNotEmpty) {'name': d.name.text.trim(), 'note': d.note.text.trim()}],
         'resolutionSummary': _resolution.text.trim(),
         if (!b.fromParts && _replaced.text.trim().isNotEmpty) 'replacedParts': _replaced.text.trim(),
@@ -252,7 +272,17 @@ class _OnsiteCloseScreenState extends State<OnsiteCloseScreen> {
             ),
           ),
           const SizedBox(height: 22),
-          ScButton(label: _closing ? 'Closing…' : (problem ?? 'Close job'), icon: PhosphorIconsRegular.checkCircle, expand: true, onTap: problem == null && !_busy ? _close : null),
+          ScButton(label: _closing ? 'Closing…' : (problem ?? 'Close job'), icon: PhosphorIconsRegular.checkCircle, expand: true, onTap: problem == null && !_busy ? () => _close() : null),
+          if (_canBypassOtp) ...[
+            const SizedBox(height: 9),
+            ScButton(
+              label: 'Close directly, without OTP',
+              icon: PhosphorIconsRegular.shieldWarning,
+              kind: ScButtonKind.secondary,
+              expand: true,
+              onTap: _problemExcludingOtp == null && !_busy ? () => _close(bypassOtp: true) : null,
+            ),
+          ],
         ],
       ),
     );

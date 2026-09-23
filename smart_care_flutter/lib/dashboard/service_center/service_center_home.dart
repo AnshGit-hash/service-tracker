@@ -14,7 +14,11 @@ import '../../widgets/scan_screen.dart';
 import '../../widgets/dynamic_form_sheet.dart';
 import '../shared/profile_screen.dart';
 
-const _kServiceCenterStatuses = ['accepted', 'in_repair', 'repaired', 'unrepairable', 'ready_to_dispatch'];
+// Must match the website's vocabulary exactly (components/modals/service-center-status-modal.tsx
+// and the serviceCenterStatusColors map in service-details-modal.tsx) — the backend stores and
+// returns whatever raw string either client sends, with no server-side enum validation, so a
+// status set from one client that isn't in the other's list renders unstyled there.
+const _kServiceCenterStatuses = ['accepted', 'under_repair', 'awaiting_parts', 'ready_for_pickup', 'rejected'];
 
 /// Service-centre app: the Queue (this centre's accepted items, with the
 /// short service-centre status vocabulary — see CURRENT_ARCHITECTURE.md §3 /
