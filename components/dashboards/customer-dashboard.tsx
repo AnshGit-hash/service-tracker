@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { useAuth } from "@/components/auth-provider"
-import { LogOut, Search, FileText, PackageCheck, Wrench, Truck, CircleCheck, CircleX, Plus, QrCode, Settings } from "lucide-react"
+import { LogOut, Search, FileText, PackageCheck, Wrench, Truck, CircleCheck, CircleX, Plus, QrCode, Settings, Download } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import { CreatePreServiceRequestModal } from "@/components/modals/create-pre-service-request-modal"
 import { ProfileSettingsModal } from "@/components/modals/profile-settings-modal"
@@ -33,12 +33,34 @@ interface ServiceRequest {
     status: ServiceStatus;
     servicedProducts: ServicedProduct[];
     createdAt: string;
+    rmaSlipUrl?: string;
+    finalChallanUrl?: string;
     firmInfo: {
         name: string;
         address: string;
         phone: string;
     };
 }
+
+const ITEM_STATUS_LABELS: Record<ServiceStatus, string> = {
+    in_for_service: "In for Service",
+    gone_for_service: "Sent to Service Center",
+    in_house_repair: "Under Repair",
+    back_from_service: "Ready for Collection",
+    same_day_replacement: "Replacement Issued",
+    rejected_for_service: "Request Rejected",
+    closed: "Delivered",
+};
+
+const ITEM_STATUS_COLORS: Record<ServiceStatus, string> = {
+    in_for_service: "bg-blue-900/40 text-blue-300 border-blue-700/50",
+    gone_for_service: "bg-yellow-900/40 text-yellow-300 border-yellow-700/50",
+    in_house_repair: "bg-purple-900/40 text-purple-300 border-purple-700/50",
+    back_from_service: "bg-emerald-900/40 text-emerald-300 border-emerald-700/50",
+    same_day_replacement: "bg-green-900/40 text-green-300 border-green-700/50",
+    rejected_for_service: "bg-red-900/40 text-red-300 border-red-700/50",
+    closed: "bg-gray-700/50 text-gray-300 border-gray-600/50",
+};
 
 interface PreServiceRequest {
     preRmaCode: string;
@@ -76,8 +98,11 @@ export function CustomerDashboard() {
         if (!user?.phone) return;
         setLoading(true);
         try {
-            // Fetch Real Requests
-            const requestsRes = await fetch(`/api/public/service-requests?phone=${user.phone}`);
+            // Authenticated endpoint, scoped server-side to the signed-in customer's
+            // own phone — unlike /api/public/service-requests (which matches any
+            // phone in the query string with no session check), this also returns
+            // rmaSlipUrl/finalChallanUrl, which the public lookup deliberately omits.
+            const requestsRes = await fetch(`/api/customer/service-requests`);
             if (requestsRes.ok) {
                 const data = await requestsRes.json();
                 setServiceRequests(data);
@@ -106,7 +131,10 @@ export function CustomerDashboard() {
             const lowercasedFilter = searchTerm.toLowerCase();
             filtered = filtered.filter(req =>
                 req.rmaCode?.toLowerCase().includes(lowercasedFilter) ||
-                req.servicedProducts?.some(p => p.productName?.toLowerCase().includes(lowercasedFilter))
+                req.servicedProducts?.some(p =>
+                    p.productName?.toLowerCase().includes(lowercasedFilter) ||
+                    p.items?.some(item => item.serialNumber?.toLowerCase().includes(lowercasedFilter))
+                )
             );
         }
         setFilteredRequests(filtered);
@@ -196,7 +224,7 @@ export function CustomerDashboard() {
                         <h2 className="text-xl font-semibold text-gray-300">Active Service Requests</h2>
                         <div className="relative w-64">
                             <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
-                            <Input placeholder="Search RMA..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white h-9" />
+                            <Input placeholder="Search RMA, product or serial no..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white h-9" />
                         </div>
                     </div>
                 
@@ -207,7 +235,7 @@ export function CustomerDashboard() {
                             {filteredRequests.length > 0 ? filteredRequests.map(req => (
                                 <Card key={req.id} className="bg-gray-800 border-gray-700">
                                     <CardHeader>
-                                        <div className="flex justify-between items-start">
+                                        <div className="flex justify-between items-start flex-wrap gap-3">
                                             <div>
                                                 <CardTitle className="text-white">RMA: {req.rmaCode}</CardTitle>
                                                 <CardDescription className="text-gray-400">
@@ -217,11 +245,46 @@ export function CustomerDashboard() {
                                                     Service Center: {req.firmInfo?.name}
                                                 </CardDescription>
                                             </div>
-                                            <p className="text-xs text-gray-500">Requested on: {new Date(req.createdAt).toLocaleDateString()}</p>
+                                            <div className="flex flex-col items-end gap-2">
+                                                <p className="text-xs text-gray-500">Requested on: {new Date(req.createdAt).toLocaleDateString()}</p>
+                                                <div className="flex gap-2">
+                                                    {req.rmaSlipUrl && (
+                                                        <Button asChild size="sm" variant="outline" className="h-7 text-xs border-gray-600 text-white hover:bg-gray-700 bg-transparent">
+                                                            <a href={req.rmaSlipUrl} target="_blank" rel="noopener noreferrer"><FileText className="h-3.5 w-3.5 mr-1.5" />RMA Slip</a>
+                                                        </Button>
+                                                    )}
+                                                    {req.finalChallanUrl && (
+                                                        <Button asChild size="sm" variant="outline" className="h-7 text-xs border-gray-600 text-white hover:bg-gray-700 bg-transparent">
+                                                            <a href={req.finalChallanUrl} target="_blank" rel="noopener noreferrer"><Download className="h-3.5 w-3.5 mr-1.5" />Delivery Challan</a>
+                                                        </Button>
+                                                    )}
+                                                </div>
+                                            </div>
                                         </div>
                                     </CardHeader>
-                                    <CardContent>
+                                    <CardContent className="space-y-5">
                                         <StatusTracker currentStatus={req.status} />
+
+                                        <div className="space-y-3">
+                                            {req.servicedProducts.map((product, pIdx) => (
+                                                <div key={pIdx} className="rounded-lg border border-gray-700 bg-gray-900/40 p-3">
+                                                    <p className="text-sm font-medium text-gray-200 mb-2">{product.productName}{product.model ? ` · ${product.model}` : ''}</p>
+                                                    <div className="space-y-1.5">
+                                                        {product.items?.map((item, iIdx) => (
+                                                            <div key={iIdx} className="flex items-center justify-between gap-3 text-xs">
+                                                                <div className="min-w-0">
+                                                                    <span className="font-mono text-gray-300">{item.serialNumber || '—'}</span>
+                                                                    {item.problemDescription && <span className="text-gray-500 ml-2">{item.problemDescription}</span>}
+                                                                </div>
+                                                                <span className={`shrink-0 rounded-full border px-2 py-0.5 font-medium ${ITEM_STATUS_COLORS[item.status] ?? 'bg-gray-700/50 text-gray-300 border-gray-600/50'}`}>
+                                                                    {ITEM_STATUS_LABELS[item.status] ?? item.status}
+                                                                </span>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
                                     </CardContent>
                                 </Card>
                             )) : (
