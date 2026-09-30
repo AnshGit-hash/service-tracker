@@ -7,6 +7,7 @@ import '../../core/session.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/ph_icons.dart';
 import '../../widgets/common.dart';
+import 'delete_account_sheet.dart';
 import 'edit_profile_sheet.dart';
 import 'offline_queue_screen.dart';
 
@@ -95,6 +96,17 @@ class ProfileScreen extends StatelessWidget {
           ),
           const SizedBox(height: 7),
           MenuRow(icon: PhosphorIconsRegular.signOut, label: 'Sign out', sub: 'End this session', filled: false, onTap: session.logout),
+          // masterAdmin is the platform owner: the backend refuses to delete it, so don't offer it there.
+          if (user.role != 'masterAdmin') ...[
+            const SizedBox(height: 7),
+            MenuRow(
+              icon: PhosphorIconsRegular.trash,
+              label: user.role == 'firmAdmin' || user.role == 'service-center' ? 'Request account deletion' : 'Delete account',
+              sub: 'Remove your data from SmartCare',
+              filled: false,
+              onTap: () => showDeleteAccountSheet(context, session),
+            ),
+          ],
         ],
       ),
     );
