@@ -79,8 +79,11 @@ export function Footer() {
                             <p>&copy; {new Date().getFullYear()} SmartCare. All rights reserved.</p>
                             <p className="text-gray-500">Service Management for Security Equipment</p>
                         </div>
-                        <div className="flex space-x-4">
-                            {/* Social media icons can go here */}
+                        <div className="flex flex-wrap justify-center gap-x-4 gap-y-1 text-sm">
+                            <a href="/privacy" className="hover:text-white transition-colors">Privacy Policy</a>
+                            <a href="/terms" className="hover:text-white transition-colors">Terms of Use</a>
+                            <a href="/support" className="hover:text-white transition-colors">Support</a>
+                            <a href="/delete-account" className="hover:text-white transition-colors">Delete account</a>
                         </div>
                     </div>
                 </div>
