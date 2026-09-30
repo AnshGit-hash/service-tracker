@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Same near-black as the app's own background (AppColors.bg), so the splash hands off to the first frame without a flash. -->
+    <color name="splash_background">#0C0C0C</color>
+</resources>
