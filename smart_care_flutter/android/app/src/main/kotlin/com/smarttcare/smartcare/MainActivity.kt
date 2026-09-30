@@ -1,4 +1,4 @@
-package com.example.smart_care_flutter
+package com.smarttcare.smartcare
 
 import android.graphics.Bitmap
 import android.graphics.Color
