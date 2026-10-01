@@ -174,7 +174,7 @@ async function appendServiceRequestChargeUpdate(params: {
 
 /**
  * Of the given `back_from_service` RMA rows, which subjects' latest received
- * repair cycle ended as `returned_unrepaired` (and wasn't reversed)?
+ * repair cycle ended as `returned_unrepaired`?
  */
 async function getUnrepairedReturnKeys(firmId: string, rows: any[]): Promise<Set<string>> {
     const result = new Set<string>();
@@ -190,7 +190,7 @@ async function getUnrepairedReturnKeys(firmId: string, rows: any[]): Promise<Set
 
     const latest = new Map<string, any>();
     for (const c of cycles) {
-        if (c.reversed || !c.serviceRequestId || !c.productId) continue;
+        if (!c.serviceRequestId || !c.productId) continue;
         const key = subjectKey({
             kind: "rma_item",
             serviceRequestId: c.serviceRequestId,
