@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -28,6 +28,8 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
 
     // Item Selection State
     const [stockItems, setStockItems] = useState<any[]>([]);
+    // Every item seen across searches, so selections made under an earlier search still save.
+    const knownItemsRef = useRef<Map<string, any>>(new Map());
     
     // Store Unique Keys (ServiceReqId + Serial) instead of just Serials
     const [selectedItemKeys, setSelectedItemKeys] = useState<string[]>([]);
@@ -88,7 +90,23 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
                     }));
 
                     // Add current items to the list if they are missing from stock API
-                    const missingItems = currentChallanItems.filter((i: any) => !stockKeys.has(getItemKey(i)));
+                    const term = searchTerm.trim().toLowerCase();
+                    const matchesSearch = (i: any) =>
+                        !term ||
+                        [i.serialNumber, i.rmaCode, i.productName, i.modelNo, i.customerName, i.customerNewSerial].some((v) =>
+                            String(v ?? "").toLowerCase().includes(term)
+                        );
+
+                    // While searching, only keep challan items that match the search; the rest stay selected but hidden.
+                    const missingItems = currentChallanItems.filter(
+                        (i: any) => !stockKeys.has(getItemKey(i)) && matchesSearch(i)
+                    );
+
+                    for (const i of [...currentChallanItems, ...data]) {
+                        if (!knownItemsRef.current.has(getItemKey(i)) || stockKeys.has(getItemKey(i))) {
+                            knownItemsRef.current.set(getItemKey(i), i);
+                        }
+                    }
 
                     setStockItems([...missingItems, ...data]);
                 }
@@ -151,7 +169,9 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
                 }
 
                 // Filter stock items to get the full objects of selected keys
-                const rawItems = stockItems.filter(i => selectedItemKeys.includes(getItemKey(i)));
+                const rawItems = selectedItemKeys
+                    .map(k => knownItemsRef.current.get(k))
+                    .filter((i): i is any => !!i);
 
                 // Safety check
                 if (rawItems.length !== selectedItemKeys.length) {
