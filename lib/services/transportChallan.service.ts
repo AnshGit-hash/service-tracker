@@ -172,6 +172,40 @@ async function appendServiceRequestChargeUpdate(params: {
     );
 }
 
+/**
+ * Of the given `back_from_service` RMA rows, which subjects' latest received
+ * repair cycle ended as `returned_unrepaired` (and wasn't reversed)?
+ */
+async function getUnrepairedReturnKeys(firmId: string, rows: any[]): Promise<Set<string>> {
+    const result = new Set<string>();
+    const candidates = rows.filter((r) => r.serviceRequestId && r.productId && String(r.serialNumber || "").trim());
+    if (candidates.length === 0) return result;
+
+    const { db } = await connectToDatabase();
+    const serviceRequestIds = [...new Set(candidates.map((r) => String(r.serviceRequestId)))].map((id) => new ObjectId(id));
+    const cycles = await db
+        .collection("repairCycles")
+        .find({ firmId: new ObjectId(firmId), serviceRequestId: { $in: serviceRequestIds }, status: "received" })
+        .toArray();
+
+    const latest = new Map<string, any>();
+    for (const c of cycles) {
+        if (c.reversed || !c.serviceRequestId || !c.productId) continue;
+        const key = subjectKey({
+            kind: "rma_item",
+            serviceRequestId: c.serviceRequestId,
+            originalSerialNumber: c.originalSerialNumber,
+            productId: c.productId,
+        });
+        const prev = latest.get(key);
+        if (!prev || c.cycleNumber > prev.cycleNumber) latest.set(key, c);
+    }
+    for (const [key, c] of latest) {
+        if (c.action === "returned_unrepaired") result.add(key);
+    }
+    return result;
+}
+
 // UPDATED: Accepts 'search' parameter for server-side filtering
 export async function getServiceStock(firmId: string, search: string = "") {
     const { db } = await connectToDatabase();
@@ -179,7 +213,10 @@ export async function getServiceStock(firmId: string, search: string = "") {
     // `same_day_replacement` = customer got a new unit; old defective serial stays here
     // until sent to SC via transport challan.
     // Also include legacy `closed` rows that were closed-as-replaced (before the fix).
-    const allowedStatuses = ["in_for_service", "same_day_replacement", "closed"];
+    // `back_from_service` is included so a customer unit the service center
+    // returned unrepaired can be re-sent; it is narrowed below to only those
+    // whose latest repair cycle really came back unrepaired.
+    const allowedStatuses = ["in_for_service", "same_day_replacement", "back_from_service", "closed"];
 
     const pipeline: any[] = [
         {
@@ -206,7 +243,7 @@ export async function getServiceStock(firmId: string, search: string = "") {
                 $or: [
                     {
                         "servicedProducts.items.status": {
-                            $in: ["in_for_service", "same_day_replacement"],
+                            $in: ["in_for_service", "same_day_replacement", "back_from_service"],
                         },
                     },
                     // Legacy: closed + replaced should still be sendable to SC
@@ -497,7 +534,26 @@ export async function getServiceStock(firmId: string, search: string = "") {
         }
     );
 
-    const rmaStockItems = await db.collection<ServiceRequest>("serviceRequests").aggregate(pipeline).toArray();
+    const rawRmaItems = await db.collection<ServiceRequest>("serviceRequests").aggregate(pipeline).toArray();
+
+    // A `back_from_service` unit is normally ready for customer pickup, so it is
+    // only offered for re-sending when its most recent repair cycle was
+    // received back as unrepaired.
+    const unrepairedBackKeys = await getUnrepairedReturnKeys(
+        firmId,
+        rawRmaItems.filter((i: any) => i.status === "back_from_service")
+    );
+    const rmaStockItems = rawRmaItems.filter((i: any) => {
+        if (i.status !== "back_from_service") return true;
+        return unrepairedBackKeys.has(
+            subjectKey({
+                kind: "rma_item",
+                serviceRequestId: i.serviceRequestId,
+                originalSerialNumber: String(i.serialNumber || "").trim(),
+                productId: i.productId,
+            })
+        );
+    });
 
     // Exclude items that are currently out on an open repair cycle (already on
     // another un-received challan) — everything else, including items that
@@ -1094,7 +1150,11 @@ export async function updateTransportChallanStatus(
 
             // For standard active items, update status to 'gone_for_service'
             // without notifying the customer.
-            if (currentServiceItem.status === "in_for_service" || currentServiceItem.status === "in_house_repair") {
+            if (
+                currentServiceItem.status === "in_for_service" ||
+                currentServiceItem.status === "in_house_repair" ||
+                currentServiceItem.status === "back_from_service"
+            ) {
                 try {
                     await updateServiceRequestItemStatus(
                         item.serviceRequestId.toString(),
