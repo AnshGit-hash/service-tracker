@@ -118,6 +118,7 @@ export function EngineerDashboard() {
         work_in_progress: "bg-purple-500",
         on_hold: "bg-orange-500",
         awaiting_part: "bg-amber-500",
+        doa: "bg-red-500",
         closed: "bg-green-500"
     };
 
@@ -282,17 +283,10 @@ export function EngineerDashboard() {
                                         {req.productDetails.serialNumber && (
                                             <div className="text-xs text-gray-500 mt-1">Serial: {req.productDetails.serialNumber}</div>
                                         )}
-                                        {req.escalatedToRma && (
-                                            <>
-                                                <br/>
-                                                <div className="text-[11px] uppercase tracking-wide text-orange-300 mb-1">Escalation</div>
-                                                <div className="text-orange-300">{req.escalatedToRma}</div>
-                                            </>
-                                        )}
                                     </div>
                                 </div>
 
-                                {req.status !== 'closed' && !req.escalatedToRma && (
+                                {req.status !== 'closed' && (
                                     <div className="grid grid-cols-2 gap-2 pt-1">
                                         {(req.status === 'assigned' || req.status === 'engineer_en_route') && (
                                             <Button className="col-span-2 w-full rounded-xl bg-cyan-500 text-black hover:bg-cyan-400 font-medium" onClick={() => setCheckInModal(req)}>
@@ -313,6 +307,11 @@ export function EngineerDashboard() {
                                             <Button className="col-span-2 rounded-xl bg-blue-500 text-black hover:bg-blue-400 font-medium" onClick={() => setStatusModal({ req, status: 'work_in_progress' })}>
                                                 <Play className="mr-2 h-4 w-4"/> Resume Work
                                             </Button>
+                                        )}
+                                        {req.status === 'doa' && (
+                                            <p className="col-span-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">
+                                                DOA requested. The office will approve it and tell you which unit to hand over. Use the SmartCare app to follow it and close the job with the customer&apos;s OTP.
+                                            </p>
                                         )}
                                         {req.status === 'awaiting_part' && (
                                             <p className="col-span-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">

@@ -104,12 +104,15 @@ void main() {
     expect(received, isEmpty);
   }));
 
-  testWidgets('engineer: Resume needs no reason', (tester) => withApi(() async {
+  testWidgets('engineer: Resume needs no reason, only an optional note', (tester) => withApi(() async {
     await open(tester, role: 'engineer', j: job(status: 'on_hold', holdReason: 'Customer not home'));
     await tester.tap(find.text('Resume work'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ScButton, 'Resume work').last);
     await tester.pump();
     await settleIo(tester);
-    expect(received.single.body, {'status': 'work_in_progress'});
+    expect(received.single.body['status'], 'work_in_progress');
+    expect(received.single.body.containsKey('holdReason'), isFalse);
   }));
 
   testWidgets('the reason is shown on a held job', (tester) => withApi(() async {
@@ -169,26 +172,14 @@ void main() {
     expect(received.single.body, {'status': 'cancelled', 'notes': ''});
   }));
 
-  group("escalate to the firm is the office's button", () {
-    for (final status in ['assigned', 'work_in_progress', 'on_hold', 'awaiting_part', 'engineer_en_route']) {
-      testWidgets('engineer never sees it ($status)', (tester) => withApi(() async {
-        await open(tester, role: 'engineer', j: job(status: status));
-        expect(find.textContaining('Escalate'), findsNothing);
-      }));
-    }
-
-    for (final role in ['firmAdmin', 'employee']) {
-      testWidgets('$role can escalate and it is sent to the escalate route', (tester) => withApi(() async {
-        await open(tester, role: role, j: job());
-        await tester.tap(find.text('Escalate to RMA'));
-        await tester.pumpAndSettle();
-        await tester.enterText(find.byType(TextField).first, 'Needs the workshop');
-        await tester.tap(find.widgetWithText(ScButton, 'Escalate'));
-        await tester.pump();
-        await settleIo(tester);
-        expect(received.single.path, '/api/on-site/requests/job1/escalate');
-        expect(received.single.body['reason'], 'Needs the workshop');
-      }));
+  group('escalating to RMA is gone for every role', () {
+    for (final role in ['engineer', 'firmAdmin', 'employee']) {
+      for (final status in ['assigned', 'work_in_progress', 'on_hold', 'awaiting_part', 'engineer_en_route']) {
+        testWidgets('$role does not see it ($status)', (tester) => withApi(() async {
+          await open(tester, role: role, j: job(status: status));
+          expect(find.textContaining('Escalate'), findsNothing);
+        }));
+      }
     }
   });
 }

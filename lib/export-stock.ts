@@ -31,6 +31,7 @@ function replacementStockRows(items: any[]) {
     formatExportDateTime(item.addedAt),
     formatExportDateTime(item.usedAt),
     dash(item.usedInRma),
+    dash(item.usedInOnSite),
     dash(item.usedInDirectBill),
     dash(item.usedByCustomerName),
     dash(item.originalSerialNumber),
@@ -57,6 +58,7 @@ const REPLACEMENT_HEADERS = [
   "Added At",
   "Used At",
   "Used In RMA",
+  "Used In On-site Ticket",
   "Direct Bill",
   "Customer",
   "Original Serial",
@@ -100,7 +102,7 @@ export function exportStockToXlsx(params: {
       subtitle: `Date filter: ${dateLabel}  ·  Exported: ${new Date().toLocaleString()}  ·  Items: ${replacementRows.length}`,
       headers: REPLACEMENT_HEADERS,
       rows: replacementRows,
-      colWidths: [24, 16, 20, 18, 12, 16, 20, 20, 14, 16, 20, 18],
+      colWidths: [24, 16, 20, 18, 12, 16, 20, 20, 14, 18, 16, 20, 18],
     },
   ]);
 }

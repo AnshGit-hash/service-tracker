@@ -8,6 +8,8 @@ import { markReplacementStockAsUsed } from "./replacementStock.service";
 import { deletePreServiceRequest } from "./preServiceRequest.service";
 import { getCollectibleBreakdown, type PaymentMode } from "@/lib/utils/service-charges";
 import { normalizeSerial } from "@/lib/utils";
+import { localPhoneDigits } from "@/lib/utils/phone";
+import type { DoaRequest, OnSiteRequest } from "@/lib/models/onSiteRequest.model";
 import { notifyRmaCreated, notifyRmaStatusChange, notifyRmaInfoUpdated } from "./notification-events";
 
 const OTP_TERMINAL_STATUSES: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
@@ -32,7 +34,11 @@ function resolveEffectiveItemStatus(
 }
 
 export interface ReplacementHistoryHop {
+    /** Where the replacement was issued: an RMA, or an on-site DOA. */
+    source: 'rma' | 'on_site';
+    /** The RMA code, or the on-site ticket id when `source` is 'on_site'. */
     rmaCode: string;
+    /** Empty for an on-site hop (on-site tickets only record the customer's phone). */
     contactId: string;
     contactName: string;
     eventDate: Date;
@@ -56,11 +62,20 @@ export interface ReplacementLineageResult {
     sameCustomer: {
         issuedAt: Date;
         rmaCode: string;
+        source: 'rma' | 'on_site';
         oldSerialNumber: string;
         originalPurchaseDate: string | Date | null;
         originalRmaCode: string;
+        originalSource: 'rma' | 'on_site';
+        /** The serial of the unit the customer originally bought. */
+        originalSerialNumber: string;
     } | null;
 }
+
+const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Matches a serial however the engineer typed its case or surrounding spaces. */
+export const serialRegex = (serial: string) => new RegExp(`^\\s*${escapeRegex(serial.trim())}\\s*$`, "i");
 
 /**
  * A same-day-replaced unit's own serial is stamped forever as the *old* (defective)
@@ -70,22 +85,44 @@ export interface ReplacementLineageResult {
  *   1. What is this serial's full history? (`history` — always computed, any customer)
  *   2. What purchase date should govern warranty for the customer asking right now?
  *      (`sameCustomer` — only computed when the trail back to the true origin never
- *      crosses to a different contactId; otherwise this customer's own recorded
+ *      crosses to a different customer; otherwise this customer's own recorded
  *      purchase date for their own item is the correct origin, handled by the caller)
+ *
+ * A replacement can also come from an on-site DOA (the engineer found the product
+ * beyond repair and the office handed over a new unit); those hops are walked too.
+ * The customer asking is identified by `contactId` (RMA callers) and/or their phone
+ * (on-site callers) — on-site tickets only record a phone number.
  */
 export async function findReplacementLineage(
     firmId: string,
     serialNumber: string,
-    contactId?: string
+    contactId?: string,
+    opts: { customerPhone?: string; includeOnSite?: boolean } = {}
 ): Promise<ReplacementLineageResult> {
     const target = normalizeSerial(serialNumber);
     if (!target) return { hasHistory: false, history: [], sameCustomer: null };
+    const includeOnSite = opts.includeOnSite !== false;
 
     const { db } = await connectToDatabase();
     const firmObjectId = new ObjectId(firmId);
     const history: ReplacementHistoryHop[] = [];
-    const contactNameCache = new Map<string, string>();
-    const visited = new Set<string>([target]);
+    const hopPhones: string[] = [];
+    const contactCache = new Map<string, { name: string; phone: string }>();
+    const getContact = async (id: ObjectId) => {
+        const key = id.toString();
+        if (!contactCache.has(key)) {
+            const contact = await db.collection('contacts').findOne({ _id: id });
+            contactCache.set(key, { name: contact?.name || 'Unknown', phone: contact?.phone || '' });
+        }
+        return contactCache.get(key)!;
+    };
+
+    let callerPhone = localPhoneDigits(opts.customerPhone);
+    if (!callerPhone && contactId && ObjectId.isValid(contactId)) {
+        callerPhone = localPhoneDigits((await getContact(new ObjectId(contactId))).phone);
+    }
+
+    const visited = new Set<string>([target.toLowerCase()]);
     let current = target;
     // A serial's own prior issuance must chronologically precede the hop that reused
     // it — otherwise the same digits showing up again later for an unrelated
@@ -114,49 +151,94 @@ export async function findReplacementLineage(
                 }
             }
         }
-        if (!best) break;
-        beforeDate = new Date(best.update.updatedAt);
 
-        const fromSerial = normalizeSerial(best.update.details?.item || best.entry.oldSerial);
-        const fromItem = best.request.servicedProducts
-            .flatMap((p) => p.items)
-            .find((i) => normalizeSerial(i.serialNumber) === fromSerial);
-
-        const contactIdStr = best.request.contactId.toString();
-        if (!contactNameCache.has(contactIdStr)) {
-            const contact = await db.collection('contacts').findOne({ _id: best.request.contactId });
-            contactNameCache.set(contactIdStr, contact?.name || 'Unknown');
+        let bestOnSite: { doa: DoaRequest; ticket: OnSiteRequest } | null = null;
+        if (includeOnSite) {
+            const tickets = await db.collection<OnSiteRequest>('onSiteRequests').find({
+                firmId: firmObjectId,
+                doaRequests: { $elemMatch: { status: 'delivered', 'replacement.serialNumber': serialRegex(current) } },
+            }).toArray();
+            for (const ticket of tickets) {
+                for (const doa of ticket.doaRequests ?? []) {
+                    if (doa.status !== 'delivered' || !doa.deliveredAt) continue;
+                    if (!serialRegex(current).test(doa.replacement?.serialNumber ?? '')) continue;
+                    if (beforeDate && new Date(doa.deliveredAt).getTime() >= beforeDate.getTime()) continue;
+                    if (!bestOnSite || new Date(doa.deliveredAt).getTime() > new Date(bestOnSite.doa.deliveredAt!).getTime()) {
+                        bestOnSite = { doa, ticket };
+                    }
+                }
+            }
         }
 
-        history.push({
-            rmaCode: best.request.rmaCode,
-            contactId: contactIdStr,
-            contactName: contactNameCache.get(contactIdStr)!,
-            eventDate: best.update.updatedAt,
-            fromSerial,
-            toSerial: current,
-            fromPurchaseDate: fromItem?.purchaseDate ?? null,
-        });
+        const rmaTime = best ? new Date(best.update.updatedAt).getTime() : -Infinity;
+        const onSiteTime = bestOnSite ? new Date(bestOnSite.doa.deliveredAt!).getTime() : -Infinity;
+        if (!best && !bestOnSite) break;
 
-        if (!fromSerial || visited.has(fromSerial)) break; // no further hop, or a cyclic/corrupt chain
-        visited.add(fromSerial);
+        let fromSerial: string;
+        if (bestOnSite && onSiteTime > rmaTime) {
+            const { doa, ticket } = bestOnSite;
+            beforeDate = new Date(doa.deliveredAt!);
+            fromSerial = normalizeSerial(doa.faultySerialNumber);
+            history.push({
+                source: 'on_site',
+                rmaCode: ticket.ticketId,
+                contactId: '',
+                contactName: ticket.customerDetails?.name || 'Unknown',
+                eventDate: doa.deliveredAt!,
+                fromSerial,
+                toSerial: current,
+                // The sale date the engineer confirmed from the invoice, else the one the office typed in.
+                fromPurchaseDate: ticket.warranty?.saleDate ?? ticket.billingDetails?.billingDate ?? null,
+            });
+            hopPhones.push(localPhoneDigits(ticket.customerDetails?.phone));
+        } else {
+            const rma = best!;
+            beforeDate = new Date(rma.update.updatedAt);
+            fromSerial = normalizeSerial(rma.update.details?.item || rma.entry.oldSerial);
+            const fromItem = rma.request.servicedProducts
+                .flatMap((p) => p.items)
+                .find((i) => normalizeSerial(i.serialNumber) === fromSerial);
+            const contact = await getContact(rma.request.contactId);
+            history.push({
+                source: 'rma',
+                rmaCode: rma.request.rmaCode,
+                contactId: rma.request.contactId.toString(),
+                contactName: contact.name,
+                eventDate: rma.update.updatedAt,
+                fromSerial,
+                toSerial: current,
+                fromPurchaseDate: fromItem?.purchaseDate ?? null,
+            });
+            hopPhones.push(localPhoneDigits(contact.phone));
+        }
+
+        if (!fromSerial || visited.has(fromSerial.toLowerCase())) break; // no further hop, or a cyclic/corrupt chain
+        visited.add(fromSerial.toLowerCase());
         current = fromSerial;
     }
 
     history.reverse(); // oldest -> newest, last entry's toSerial === the queried serial
+    hopPhones.reverse();
+
+    const isCaller = (i: number) =>
+        (!!contactId && !!history[i].contactId && history[i].contactId === contactId) ||
+        (!!callerPhone && hopPhones[i] === callerPhone);
 
     let sameCustomer: ReplacementLineageResult['sameCustomer'] = null;
-    if (contactId && history.length > 0 && history[history.length - 1].contactId === contactId) {
+    if (history.length > 0 && isCaller(history.length - 1)) {
         let idx = history.length - 1;
-        while (idx > 0 && history[idx - 1].contactId === contactId) idx--;
+        while (idx > 0 && isCaller(idx - 1)) idx--;
         const originHop = history[idx];
         const mostRecentHop = history[history.length - 1];
         sameCustomer = {
             issuedAt: mostRecentHop.eventDate,
             rmaCode: mostRecentHop.rmaCode,
+            source: mostRecentHop.source,
             oldSerialNumber: mostRecentHop.fromSerial,
             originalPurchaseDate: originHop.fromPurchaseDate,
             originalRmaCode: originHop.rmaCode,
+            originalSource: originHop.source,
+            originalSerialNumber: originHop.fromSerial,
         };
     }
 

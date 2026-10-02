@@ -55,6 +55,8 @@ interface ReplacementLineage {
         oldSerialNumber: string;
         originalPurchaseDate: string | null;
         originalRmaCode: string;
+        source?: 'rma' | 'on_site';
+        originalSource?: 'rma' | 'on_site';
     } | null;
 }
 
@@ -308,10 +310,10 @@ export function ServicedProductCard({ product, allCompanies, warrantyMonths, con
                                             <span>
                                                 {lineageByIndex[index]!.sameCustomer ? (
                                                     <>
-                                                        This unit was issued as a replacement on {formatDateDisplay(lineageByIndex[index]!.sameCustomer!.issuedAt)} under RMA{" "}
+                                                        This unit was issued as a replacement on {formatDateDisplay(lineageByIndex[index]!.sameCustomer!.issuedAt)} under {lineageByIndex[index]!.sameCustomer!.source === "on_site" ? "on-site job" : "RMA"}{" "}
                                                         <span className="font-mono">{lineageByIndex[index]!.sameCustomer!.rmaCode}</span>.
                                                         {lineageByIndex[index]!.sameCustomer!.originalPurchaseDate && (
-                                                            <> Original purchase date: <span className="font-semibold">{formatDateDisplay(lineageByIndex[index]!.sameCustomer!.originalPurchaseDate!)}</span> (RMA{" "}
+                                                            <> Original purchase date: <span className="font-semibold">{formatDateDisplay(lineageByIndex[index]!.sameCustomer!.originalPurchaseDate!)}</span> ({lineageByIndex[index]!.sameCustomer!.originalSource === "on_site" ? "on-site job" : "RMA"}{" "}
                                                             <span className="font-mono">{lineageByIndex[index]!.sameCustomer!.originalRmaCode}</span>).</>
                                                         )}
                                                     </>

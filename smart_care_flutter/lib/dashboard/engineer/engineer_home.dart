@@ -235,7 +235,7 @@ class _JobsTabState extends State<_JobsTab> {
   Widget _row(BuildContext context, Map<String, dynamic> j) {
     final status = '${j['status'] ?? 'open'}';
     final customer = (j['customerDetails'] as Map?) ?? {};
-    final priority = j['escalatedToRma'] != null;
+    final priority = status == 'doa';
     return ScListRow(
       title: '${j['ticketId'] ?? 'Job'}',
       monoTitle: true,
@@ -243,7 +243,7 @@ class _JobsTabState extends State<_JobsTab> {
       tag: ScTag.status(status),
       icon: priority ? PhosphorIconsRegular.warningOctagon : PhosphorIconsRegular.mapPin,
       meta: '${customer['address'] ?? ''}',
-      flag: priority ? 'Escalated' : (isUrgentTicket(j) ? 'Urgent' : null),
+      flag: priority ? 'DOA' : (isUrgentTicket(j) ? 'Urgent' : null),
       onTap: () async {
         final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => OnsiteDetailScreen(job: j)));
         if (changed == true) widget.onRefresh();

@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/helpers.dart';
 import '../../core/onsite_billing.dart';
+import '../../core/onsite_doa.dart';
 import '../../core/session.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/ph_icons.dart';
@@ -22,6 +23,10 @@ class _Damaged {
 /// The engineer closes the job: what was damaged and what was done, what the
 /// customer owes (worked out from the office's approval or the warranty), how
 /// they paid, and finally the customer's OTP. Pops `true` once closed.
+///
+/// When the office has approved a DOA the job is closed by the handover of the
+/// new unit instead: nothing was repaired and nothing is charged, so only the
+/// summary and the OTP are asked for.
 class OnsiteCloseScreen extends StatefulWidget {
   const OnsiteCloseScreen({super.key, required this.job});
   final Map<String, dynamic> job;
@@ -59,6 +64,10 @@ class _OnsiteCloseScreenState extends State<OnsiteCloseScreen> {
 
   bool get _isEngineer => _role == 'engineer';
 
+  /// The approved DOA being closed by this handover, if any.
+  late final Map<String, dynamic>? _doa = '${widget.job['status']}' == 'doa' ? approvedDoaOf(widget.job) : null;
+  bool get _doaMode => _doa != null;
+
   // Matches the website: only a firm admin closing from the office can skip the
   // customer OTP (`isFirmAdminOtpBypass` in onSiteRequest.service.ts). An
   // employee closing from the office still needs it, same as an engineer.
@@ -91,6 +100,7 @@ class _OnsiteCloseScreenState extends State<OnsiteCloseScreen> {
   /// Everything except the OTP itself — shared by the normal close button (which
   /// still needs a real OTP even for a firm admin) and the bypass button below it.
   String? get _problemExcludingOtp {
+    if (_doaMode) return _resolution.text.trim().length < 3 ? 'Describe what was done' : null;
     // Recording what was damaged is only mandatory for an engineer closing at the
     // site — office staff (who weren't there) can leave it blank, same as the
     // backend's `isEngineer && damagedItems.length === 0 && !faultyParts` check.
@@ -131,7 +141,12 @@ class _OnsiteCloseScreenState extends State<OnsiteCloseScreen> {
     final b = _billing;
     setState(() => _closing = true);
     try {
-      await session.api.request('POST', '/api/on-site/requests/${recordId(widget.job)}/close', body: {
+      await session.api.request('POST', '/api/on-site/requests/${recordId(widget.job)}/close', body: _doaMode ? {
+        'otp': bypassOtp ? '' : _otp.text.trim(),
+        'resolutionSummary': _resolution.text.trim(),
+        'followUpRequired': _needsFollowUp,
+        'followUpNotes': _needsFollowUp ? _followUp.text.trim() : '',
+      } : {
         'otp': bypassOtp ? '' : _otp.text.trim(),
         'damagedItems': [for (final d in _damaged) if (d.name.text.trim().isNotEmpty) {'name': d.name.text.trim(), 'note': d.note.text.trim()}],
         'resolutionSummary': _resolution.text.trim(),
@@ -148,7 +163,7 @@ class _OnsiteCloseScreenState extends State<OnsiteCloseScreen> {
             if (_mode == 'online' && _screenshot.isNotEmpty) 'screenshotUrl': _screenshot.first.url,
           },
       });
-      session.showToast('Job closed.');
+      session.showToast(_doaMode ? 'Replacement handed over. Job closed.' : 'Job closed.');
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
       session.showToast(friendlyError(e), error: true);
@@ -169,11 +184,22 @@ class _OnsiteCloseScreenState extends State<OnsiteCloseScreen> {
     final b = _billing;
     final problem = _problem;
     final balance = b.amountDue - (_collectedValue ?? 0);
+    final doa = _doa;
     return Scaffold(
-      appBar: AppHeader(title: 'Close job', subtitle: '${widget.job['ticketId'] ?? ''} · ${customer['name'] ?? ''}'),
+      appBar: AppHeader(title: _doaMode ? 'Hand over & close' : 'Close job', subtitle: '${widget.job['ticketId'] ?? ''} · ${customer['name'] ?? ''}'),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(18, 4, 18, 28),
         children: [
+          if (doa != null) ...[
+            const SectionLabel('Replacement'),
+            FactCard(rows: [
+              FactRow(k: 'Hand over', v: doaReplacementLine(doa['replacement'] is Map ? Map<String, dynamic>.from(doa['replacement'] as Map) : null), width: 110),
+              FactRow(k: 'Take back', v: [for (final v in ['${doa['faultySerialNumber'] ?? ''}', '${doa['productName'] ?? ''}']) if (v.trim().isNotEmpty) v].join(' · '), width: 110),
+            ]),
+            const SizedBox(height: 8),
+            Text('Nothing is charged for a DOA replacement. Give the customer the new unit, take the faulty one back, then ask for their OTP.', style: TextStyle(fontSize: 12, height: 1.4, color: AppColors.textMuted(0.55))),
+            const SizedBox(height: 18),
+          ] else ...[
           const SectionLabel('What was damaged'),
           for (var i = 0; i < _damaged.length; i++) ...[
             _card(
@@ -202,9 +228,11 @@ class _OnsiteCloseScreenState extends State<OnsiteCloseScreen> {
           ],
           if (_damaged.length < 20) ScButton(label: 'Add another item', icon: PhosphorIconsRegular.plus, kind: ScButtonKind.secondary, expand: true, onTap: () => setState(() => _damaged.add(_Damaged()))),
           const SizedBox(height: 18),
+          ],
           const SectionLabel('What was done'),
-          ScField(label: 'Summary', controller: _resolution, maxLines: 3, hint: 'What you repaired or replaced', onChanged: (_) => setState(() {})),
-          if (!b.fromParts) ...[
+          ScField(label: 'Summary', controller: _resolution, maxLines: 3, hint: _doaMode ? 'e.g. Unit beyond repair; new unit handed over' : 'What you repaired or replaced', onChanged: (_) => setState(() {})),
+          if (_doaMode) ...[
+          ] else if (!b.fromParts) ...[
             const SizedBox(height: 12),
             ScField(label: 'Parts replaced (optional)', controller: _replaced, hint: 'Comma separated'),
           ] else ...[
@@ -219,10 +247,12 @@ class _OnsiteCloseScreenState extends State<OnsiteCloseScreen> {
             ],
           ),
           if (_needsFollowUp) ScField(label: 'Follow-up notes', controller: _followUp, maxLines: 2),
+          if (!_doaMode) ...[
           const SizedBox(height: 18),
           const SectionLabel('Charges'),
           ..._charges(b),
-          if (b.amountDue > 0) ...[
+          ],
+          if (!_doaMode && b.amountDue > 0) ...[
             const SizedBox(height: 18),
             const SectionLabel('Payment'),
             _card(
@@ -272,7 +302,7 @@ class _OnsiteCloseScreenState extends State<OnsiteCloseScreen> {
             ),
           ),
           const SizedBox(height: 22),
-          ScButton(label: _closing ? 'Closing…' : (problem ?? 'Close job'), icon: PhosphorIconsRegular.checkCircle, expand: true, onTap: problem == null && !_busy ? () => _close() : null),
+          ScButton(label: _closing ? 'Closing…' : (problem ?? (_doaMode ? 'Hand over & close' : 'Close job')), icon: PhosphorIconsRegular.checkCircle, expand: true, onTap: problem == null && !_busy ? () => _close() : null),
           if (_canBypassOtp) ...[
             const SizedBox(height: 9),
             ScButton(

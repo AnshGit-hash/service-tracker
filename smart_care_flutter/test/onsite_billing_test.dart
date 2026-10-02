@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:smart_care_flutter/core/api_client.dart';
 import 'package:smart_care_flutter/core/onsite_billing.dart';
 import 'package:smart_care_flutter/core/session.dart';
 import 'package:smart_care_flutter/dashboard/shared/onsite_close_screen.dart';
@@ -102,12 +103,14 @@ void main() {
   });
 
   group('closing screen', () {
-    Future<void> open(WidgetTester tester, Map<String, dynamic> j) async {
+    Future<void> open(WidgetTester tester, Map<String, dynamic> j, {String? role}) async {
       SharedPreferences.setMockInitialValues({});
       tester.view.physicalSize = const Size(1000, 6000);
       tester.view.devicePixelRatio = 2;
       addTearDown(tester.view.reset);
-      await tester.pumpWidget(ChangeNotifierProvider(create: (_) => AppSession(), child: MaterialApp(theme: AppTheme.dark, home: OnsiteCloseScreen(job: j))));
+      final session = AppSession();
+      if (role != null) session.user = UserSession(id: 'u1', name: 'User', role: role);
+      await tester.pumpWidget(ChangeNotifierProvider.value(value: session, child: MaterialApp(theme: AppTheme.dark, home: OnsiteCloseScreen(job: j))));
       await tester.pump();
     }
 
@@ -175,7 +178,7 @@ void main() {
     });
 
     testWidgets('the button says what is still missing, step by step, and stays disabled', (tester) async {
-      await open(tester, job(warranty: 'in_warranty'));
+      await open(tester, job(warranty: 'in_warranty'), role: 'engineer');
       expect(find.text('Record what was damaged'), findsOneWidget);
       expect(mainButton(tester).onTap, isNull);
       await tester.enterText(find.byType(TextField).at(0), 'Compressor');

@@ -29,6 +29,10 @@ export interface ReplacementStockItem {
     repairCycleCount?: number;
     /** Set while this unit is currently out at a service center (see repairCycle.service.ts). */
     currentChallanId?: ObjectId | null;
+    /** On-site ticket this unit was handed to as a DOA replacement. */
+    usedInOnSiteRequestId?: ObjectId | null;
+    /** On-site ticket whose DOA made this unit faulty stock (status 'unrepaired'). */
+    faultyFromOnSiteRequestId?: ObjectId | null;
 }
 
 // Projection type for frontend display (excluding sensitive/internal IDs)
@@ -43,6 +47,8 @@ export interface ReplacementStockItemDisplay {
     addedBy: string; // User name
     usedAt?: string | null; // Date as string
     usedInRma?: string | null; // RMA code
+    usedInOnSite?: string | null; // On-site ticket id (DOA replacement)
+    faultyFromOnSite?: string | null; // On-site ticket id whose DOA produced this faulty unit
     usedInDirectBill?: string | null; // Direct stock bill number
     directStockBillId?: string | null;
     directBillInvoiceUrl?: string | null;

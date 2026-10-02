@@ -10,6 +10,7 @@ import { effectiveWarrantyDecision, parseMoney, type WarrantyDecision } from "@/
  *  - Otherwise the engineer's service charge is what's due. An engineer can only
  *    charge once the warranty is checked and the product is out of warranty.
  *    The office can charge freely.
+ *  - A DOA (product beyond repair, replaced by a new unit) is never charged.
  */
 
 export type PaymentMode = "cash" | "online";
@@ -43,9 +44,15 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 
 export function computeOnSiteBilling(
     request: { warranty?: { decision: WarrantyDecision; override?: { decision: WarrantyDecision } | null } | null; partRequests?: PartLike[] },
-    opts: { serviceCharge?: unknown; enforceWarranty: boolean }
+    opts: { serviceCharge?: unknown; enforceWarranty: boolean; doa?: boolean }
 ): OnSiteBilling {
     const warranty = effectiveWarrantyDecision(request.warranty ?? null);
+    // A DOA unit is replaced free of charge, whatever else was quoted before it was found beyond repair.
+    if (opts.doa) {
+        const charged = opts.serviceCharge === undefined || opts.serviceCharge === null || opts.serviceCharge === "" ? 0 : parseMoney(opts.serviceCharge, "Service charge");
+        if (charged > 0) throw new Error("A DOA replacement is free of charge.");
+        return { source: "none", warranty, partsCost: 0, serviceCharge: 0, amountDue: 0, parts: [] };
+    }
     const received = (request.partRequests ?? []).filter((p) => p.status === "received" && p.quote);
     const typed = opts.serviceCharge === undefined || opts.serviceCharge === null || opts.serviceCharge === "" ? 0 : parseMoney(opts.serviceCharge, "Service charge");
 

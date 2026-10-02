@@ -5,7 +5,7 @@ import {
     resendOnSiteWhatsAppNotification,
 } from "@/lib/services/onSiteRequest.service";
 
-const VALID_EVENTS: OnSiteNotificationEvent[] = ["created", "assigned", "closed", "escalated"];
+const VALID_EVENTS: OnSiteNotificationEvent[] = ["created", "assigned", "closed"];
 
 export const POST = withAuth(async (request, token, { params }) => {
     try {

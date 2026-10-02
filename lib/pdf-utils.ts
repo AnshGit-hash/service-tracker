@@ -779,8 +779,28 @@ export const buildFieldServiceReport = (firmDetails: any, onSiteRequest: any, en
     });
     currentY = (doc as any).lastAutoTable.finalY + 10;
 
+    // --- DOA: the product was beyond repair and a new unit was handed over
+    const doa = (onSiteRequest.doaRequests || []).find((d: any) => d.status === 'delivered');
+    if (doa?.replacement) {
+        autoTable(doc, {
+            startY: currentY,
+            head: [['Replacement (product beyond repair)', '']],
+            body: [
+                ['Faulty unit taken back', `${doa.productName || onSiteRequest.productDetails.name}${doa.modelNo ? ` (${doa.modelNo})` : ''}\nSerial Number: ${doa.faultySerialNumber}`],
+                ['Why it can\'t be repaired', doa.reason],
+                ['New unit handed over', `${doa.replacement.productName}${doa.replacement.modelNo ? ` (${doa.replacement.modelNo})` : ''}\nSerial Number: ${doa.replacement.serialNumber}`],
+            ],
+            theme: 'grid',
+            headStyles: FSR_HEAD,
+            styles: FSR_STYLES,
+            columnStyles: { 0: { cellWidth: 55, fontStyle: 'bold' } }
+        });
+        currentY = (doc as any).lastAutoTable.finalY + 10;
+    }
+
     // --- Warranty
     const warranty = onSiteRequest.warranty;
+    const carryOver = onSiteRequest.warrantyCarryOver;
     if (warranty) {
         const decision = warranty.override?.decision ?? warranty.decision;
         const reasons: string[] = (warranty.reasons || []).map((r: string) => (WARRANTY_REASON_LABELS as Record<string, string>)[r] || r);
@@ -790,7 +810,8 @@ export const buildFieldServiceReport = (firmDetails: any, onSiteRequest: any, en
             body: [
                 ['Decision', decision === 'in_warranty' ? 'In warranty' : 'Out of warranty'],
                 ...(reasons.length > 0 ? [['Because', reasons.join(', ')]] : []),
-                ['Date of sale', fsrDate(warranty.saleDate)],
+                [carryOver ? 'Original purchase' : 'Date of sale', fsrDate(warranty.saleDate)],
+                ...(carryOver ? [['Replaced unit', `This unit replaced ${carryOver.replacedSerialNumber || 'an earlier unit'} (${carryOver.reference}). Its warranty counts from the original purchase.`]] : []),
                 ['Warranty period', warranty.warrantyMonths != null ? `${warranty.warrantyMonths} months` : 'N/A'],
                 ['Warranty ends', fsrDate(warranty.expiresOn)],
                 ...(warranty.override ? [['Reviewed by the office', warranty.override.reason]] : []),
@@ -826,7 +847,7 @@ export const buildFieldServiceReport = (firmDetails: any, onSiteRequest: any, en
         } else if (billing.amountDue > 0) {
             rows.push([bold('Balance due'), right(rs(billing.amountDue), 'bold')]);
         } else {
-            rows.push(['Payment', right(billing.warranty === 'in_warranty' ? 'Nothing to pay (covered by warranty)' : 'Nothing to pay')]);
+            rows.push(['Payment', right(doa ? 'Nothing to pay (replaced under warranty)' : billing.warranty === 'in_warranty' ? 'Nothing to pay (covered by warranty)' : 'Nothing to pay')]);
         }
         autoTable(doc, {
             startY: currentY,

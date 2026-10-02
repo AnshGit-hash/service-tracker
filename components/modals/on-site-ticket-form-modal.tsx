@@ -11,7 +11,7 @@ import { Combobox } from "@/components/ui/combobox"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useToast } from "@/hooks/use-toast"
 import { useAuth } from "@/components/auth-provider"
-import { AlertTriangle, CheckCircle2, Loader2, Paperclip, X } from "lucide-react"
+import { AlertTriangle, CheckCircle2, History, Loader2, Paperclip, X } from "lucide-react"
 import { shrinkImage } from "@/lib/utils/shrink-image"
 import { ONSITE_UPLOAD_TYPE } from "@/lib/utils/on-site-visit"
 import { addMonthsUtc, parseSaleDate } from "@/lib/utils/on-site-warranty"
@@ -52,6 +52,45 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
                 {hint && <div className="text-xs text-gray-500 mt-0.5">{hint}</div>}
             </div>
             {children}
+        </div>
+    )
+}
+
+const RECORD_STATUS: Record<string, string> = {
+    open: "Open", assigned: "Assigned", engineer_en_route: "Engineer en route", work_in_progress: "In progress", on_hold: "On hold",
+    awaiting_part: "Awaiting part", doa: "DOA", closed: "Closed", cancelled: "Cancelled",
+}
+const day = (v: any) => (v ? new Date(v).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }) : "")
+
+/** Earlier RMA / on-site jobs for the serial number being typed, and whether it is a replacement unit. */
+function SerialHistoryPanel({ history, loading, phoneGiven }: { history: any | null; loading: boolean; phoneGiven: boolean }) {
+    if (!history) return loading ? <div className="flex items-center gap-2 text-xs text-gray-500"><Loader2 className="h-3 w-3 animate-spin" /> Checking this serial number…</div> : null
+    const { records = [], replacement, carryOver } = history
+    if (records.length === 0 && !replacement) return <div className="text-xs text-gray-500">No earlier service record for this serial number.</div>
+    return (
+        <div className="rounded-md border border-blue-500/30 bg-blue-500/5 p-3 text-sm text-blue-100 space-y-2">
+            <div className="flex items-center gap-2 font-medium"><History className="h-4 w-4" /> Seen before: {records.length} earlier record{records.length === 1 ? "" : "s"}</div>
+            {replacement && (
+                <div className="text-xs text-blue-200">
+                    This is a <strong>replacement unit</strong> issued under {replacement.reference} on {day(replacement.issuedAt)} in place of {replacement.replacedSerial}.{" "}
+                    {carryOver
+                        ? <>It was issued to this customer, so the warranty counts from the original purchase on <strong>{day(carryOver.originalPurchaseDate)}</strong>.</>
+                        : phoneGiven
+                            ? "It was issued to a different customer, so it starts a new warranty here."
+                            : "Enter the customer's phone number to see whether the earlier warranty carries over."}
+                </div>
+            )}
+            {records.length > 0 && (
+                <ul className="space-y-1 text-xs">
+                    {records.slice(0, 5).map((r: any) => (
+                        <li key={`${r.kind}-${r.id}`} className="text-gray-300">
+                            <span className="font-mono text-white">{r.reference}</span> · {r.kind === "rma" ? "RMA" : "On-site"} · {day(r.date)} · {RECORD_STATUS[r.status] || String(r.status).replace(/_/g, " ")} · {r.customerName}
+                            {r.summary ? <span className="text-gray-400"> — {r.summary}</span> : null}
+                        </li>
+                    ))}
+                    {records.length > 5 && <li className="text-gray-500">…and {records.length - 5} more</li>}
+                </ul>
+            )}
         </div>
     )
 }
@@ -123,6 +162,7 @@ export function OnSiteTicketFormModal({ mode, request, onClose, onSubmit }: Prop
         const name = e.target.name
         if (name === "contactName" || name === "contactPhone") setContactTouched(true)
         if (name === "productName" || name === "productModel") setPickedProduct("")
+        if (name === "purchaseDate") typedPurchaseDate.current = e.target.value
         set(name as keyof typeof form, e.target.value)
     }
     const sameAsCustomer = () => {
@@ -244,6 +284,44 @@ export function OnSiteTicketFormModal({ mode, request, onClose, onSubmit }: Prop
         }, 500)
         return () => clearTimeout(timer)
     }, [form.customerPhone, form.productSerialNumber, request?._id])
+
+    // ---- what the system already knows about this serial number (earlier jobs; a replaced unit keeps its original warranty)
+    const [serialHistory, setSerialHistory] = useState<any | null>(null)
+    const [historyLoading, setHistoryLoading] = useState(false)
+    useEffect(() => {
+        const serial = form.productSerialNumber.trim()
+        const phone = isValidPhone10(form.customerPhone) ? form.customerPhone : ""
+        if (serial.length < 3) {
+            setSerialHistory(null)
+            return
+        }
+        let alive = true
+        const timer = setTimeout(async () => {
+            setHistoryLoading(true)
+            try {
+                const qs = new URLSearchParams({ serial, phone, ...(request?._id ? { excludeId: request._id } : {}) })
+                const res = await fetch(`/api/on-site/serial-history?${qs}`)
+                if (alive) setSerialHistory(res.ok ? (await res.json()).history || null : null)
+            } catch {
+                if (alive) setSerialHistory(null)
+            } finally {
+                if (alive) setHistoryLoading(false)
+            }
+        }, 500)
+        return () => {
+            alive = false
+            clearTimeout(timer)
+        }
+    }, [form.productSerialNumber, form.customerPhone, request?._id])
+
+    // A replaced unit keeps the warranty of the unit it replaced, so its purchase date is the original one and can't be changed.
+    const carryOver = serialHistory?.carryOver ?? null
+    const carryOverDate = carryOver ? dateInputValue(carryOver.originalPurchaseDate) : ""
+    const typedPurchaseDate = useRef(form.purchaseDate)
+    useEffect(() => {
+        if (carryOverDate) setForm((f) => (f.purchaseDate === carryOverDate ? f : { ...f, purchaseDate: carryOverDate }))
+        else setForm((f) => (f.purchaseDate === typedPurchaseDate.current ? f : { ...f, purchaseDate: typedPurchaseDate.current }))
+    }, [carryOverDate])
 
     // ---- invoice photo
     const uploadInvoice = async (files: FileList | null) => {
@@ -441,6 +519,11 @@ export function OnSiteTicketFormModal({ mode, request, onClose, onSubmit }: Prop
                             <Field label="Product / System" required><Input name="productName" value={form.productName} onChange={onText} placeholder="e.g. 8-Ch NVR System" className={inputClass} /></Field>
                             <Field label="Model"><Input name="productModel" value={form.productModel} onChange={onText} placeholder="Model number" className={inputClass} /></Field>
                             <Field label="Serial Number" className="md:col-span-2"><Input name="productSerialNumber" value={form.productSerialNumber} onChange={onText} placeholder="Product serial number" className={inputClass} /></Field>
+                            {(historyLoading || serialHistory) && (
+                                <div className="md:col-span-2">
+                                    <SerialHistoryPanel history={serialHistory} loading={historyLoading} phoneGiven={isValidPhone10(form.customerPhone)} />
+                                </div>
+                            )}
                             <Field label="Type of visit">
                                 <Select value={form.serviceType} onValueChange={(v) => set("serviceType", v)}>
                                     <SelectTrigger className={inputClass}><SelectValue /></SelectTrigger>
@@ -478,7 +561,10 @@ export function OnSiteTicketFormModal({ mode, request, onClose, onSubmit }: Prop
                     {/* ---------------- Purchase & warranty ---------------- */}
                     <Section title="Purchase & warranty" hint="Optional, but it means the engineer's warranty check starts filled in. The warranty period comes from the product list.">
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            <Field label="Purchase date"><Input name="purchaseDate" type="date" max={today()} value={form.purchaseDate} onChange={onText} className={inputClass} /></Field>
+                            <Field label="Purchase date">
+                                <Input name="purchaseDate" type="date" max={today()} value={form.purchaseDate} onChange={onText} disabled={!!carryOver} className={inputClass} />
+                                {carryOver && <div className="text-xs text-blue-300">Locked: this unit replaced {carryOver.replacedSerialNumber || "an earlier unit"}, so the warranty counts from the original purchase.</div>}
+                            </Field>
                             <Field label="Biller name"><Input name="billerName" value={form.billerName} onChange={onText} placeholder="Shop or billing party" className={inputClass} /></Field>
                             <Field label="Invoice photo">
                                 <div className="flex items-center gap-2">
