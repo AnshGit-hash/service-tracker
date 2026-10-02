@@ -2,6 +2,7 @@ import { ObjectId } from "mongodb";
 import { connectToDatabase } from "@/lib/mongodb";
 import {
     activeFirmUserIds,
+    branchManagerIds,
     firmAdminIds,
     masterAdminIds,
     notifyUsers,
@@ -193,6 +194,8 @@ type OnSiteRef = {
     ticketId: string;
     createdByUserId?: ObjectId | null;
     assignedEngineerId?: ObjectId | null;
+    /** The on-site service center handling the ticket; its manager is part of the office for this ticket. */
+    branchId?: ObjectId | null;
     customerDetails?: { name?: string; phone?: string; address?: string };
     priority?: string;
 };
@@ -206,6 +209,12 @@ async function ticketCreator(t: OnSiteRef) {
     return activeFirmUserIds(t.firmId, [t.createdByUserId]);
 }
 
+/** The firm admin(s), plus the manager of the service center the ticket belongs to. */
+async function officeIds(t: OnSiteRef): Promise<ObjectId[]> {
+    const admins = await firmAdminIds(t.firmId);
+    return t.branchId ? [...admins, ...(await branchManagerIds(t.branchId))] : admins;
+}
+
 function onsiteBase(t: OnSiteRef, actorId: string) {
     return { actorId, firmId: t.firmId, kind: "onsite" as const, ref: t._id.toString(), refLabel: t.ticketId };
 }
@@ -215,7 +224,7 @@ export async function notifyOnSiteCreated(t: OnSiteRef, actorId: string) {
     try {
         await notifyUsers({
             ...onsiteBase(t, actorId),
-            recipients: await firmAdminIds(t.firmId),
+            recipients: await officeIds(t),
             title: t.priority === "urgent" ? "Urgent on-site ticket" : "New on-site ticket",
             message: join(t.ticketId, t.customerDetails?.name),
             dedupeKey: `onsite:${t._id}:created`,
@@ -261,6 +270,46 @@ export async function notifyOnSiteAssigned(t: OnSiteRef, actorId: string, engine
     }
 }
 
+/**
+ * The firm sent a ticket to a service center (or took it back). The center's manager gets the new job; if an
+ * engineer was taken off it, they are told too.
+ */
+export async function notifyOnSiteBranchAssigned(
+    t: OnSiteRef,
+    actorId: string,
+    branch: { id: ObjectId; name: string } | null,
+    removedEngineerId?: ObjectId | null
+) {
+    try {
+        if (branch) {
+            await notifyUsers({
+                ...onsiteBase(t, actorId),
+                recipients: await branchManagerIds(branch.id),
+                title: t.priority === "urgent" ? "Urgent ticket sent to your center" : "New ticket for your center",
+                message: join(t.ticketId, t.customerDetails?.name, t.customerDetails?.address),
+            });
+        }
+        if (t.branchId && (!branch || !t.branchId.equals(branch.id))) {
+            await notifyUsers({
+                ...onsiteBase(t, actorId),
+                recipients: await branchManagerIds(t.branchId),
+                title: branch ? `Ticket moved to ${branch.name}` : "Ticket taken back by the firm",
+                message: join(t.ticketId, t.customerDetails?.name),
+            });
+        }
+        if (removedEngineerId) {
+            await notifyUsers({
+                ...onsiteBase(t, actorId),
+                recipients: [removedEngineerId],
+                title: "You were taken off a job",
+                message: join(t.ticketId, t.customerDetails?.name),
+            });
+        }
+    } catch (err) {
+        console.error("notifyOnSiteBranchAssigned failed:", err);
+    }
+}
+
 const onsiteStatusLabel: Record<string, string> = {
     assigned: "assigned",
     engineer_en_route: "engineer is on the way",
@@ -280,7 +329,7 @@ export async function notifyOnSiteStatus(t: OnSiteRef, actor: { id: string; role
         const label = onsiteStatusLabel[status] ?? status.replace(/_/g, " ");
         const stalled = status === "on_hold" || status === "cancelled";
         const recipients: ObjectId[] = [...(await ticketCreator(t))];
-        if (stalled) recipients.push(...(await firmAdminIds(t.firmId)));
+        if (stalled) recipients.push(...(await officeIds(t)));
         if (actor.role !== "engineer" && t.assignedEngineerId) recipients.push(t.assignedEngineerId);
         await notifyUsers({
             ...onsiteBase(t, actor.id),
@@ -298,7 +347,7 @@ export async function notifyOnSiteClosed(t: OnSiteRef, actorId: string, closedBy
     try {
         await notifyUsers({
             ...onsiteBase(t, actorId),
-            recipients: [...(await ticketCreator(t)), ...(await firmAdminIds(t.firmId))],
+            recipients: [...(await ticketCreator(t)), ...(await officeIds(t))],
             title: `Ticket closed by ${closedBy}`,
             message: join(t.ticketId, t.customerDetails?.name, paymentSummary),
             dedupeKey: `onsite:${t._id}:closed`,
@@ -324,7 +373,7 @@ export async function notifyPartRequested(t: OnSiteRef, actorId: string, itemsSu
     try {
         await notifyUsers({
             ...onsiteBase(t, actorId),
-            recipients: [...(await ticketCreator(t)), ...(await firmAdminIds(t.firmId))],
+            recipients: [...(await ticketCreator(t)), ...(await officeIds(t))],
             title: "Part requested",
             message: join(t.ticketId, itemsSummary),
         });
@@ -366,7 +415,7 @@ export async function notifyPartReceived(t: OnSiteRef, actorId: string) {
     try {
         await notifyUsers({
             ...onsiteBase(t, actorId),
-            recipients: [...(await ticketCreator(t)), ...(await firmAdminIds(t.firmId))],
+            recipients: [...(await ticketCreator(t)), ...(await officeIds(t))],
             title: "Part received, work resumed",
             message: join(t.ticketId, t.customerDetails?.name),
         });
@@ -381,7 +430,7 @@ export async function notifyPartCancelled(t: OnSiteRef, actor: { id: string; rol
         const byEngineer = actor.role === "engineer";
         await notifyUsers({
             ...onsiteBase(t, actor.id),
-            recipients: byEngineer ? [...(await ticketCreator(t)), ...(await firmAdminIds(t.firmId))] : t.assignedEngineerId ? [t.assignedEngineerId] : [],
+            recipients: byEngineer ? [...(await ticketCreator(t)), ...(await officeIds(t))] : t.assignedEngineerId ? [t.assignedEngineerId] : [],
             title: "Part request cancelled",
             message: join(t.ticketId, reason),
         });
@@ -411,7 +460,7 @@ export async function notifyDoaRequested(t: OnSiteRef, actorId: string, faultySe
     try {
         await notifyUsers({
             ...onsiteBase(t, actorId),
-            recipients: [...(await ticketCreator(t)), ...(await firmAdminIds(t.firmId))],
+            recipients: [...(await ticketCreator(t)), ...(await officeIds(t))],
             title: "DOA: replacement unit requested",
             message: join(t.ticketId, t.customerDetails?.name, `Serial ${faultySerial}`),
         });
@@ -440,7 +489,7 @@ export async function notifyDoaDeclined(t: OnSiteRef, actor: { id: string; role:
         const byEngineer = actor.role === "engineer";
         await notifyUsers({
             ...onsiteBase(t, actor.id),
-            recipients: byEngineer ? [...(await ticketCreator(t)), ...(await firmAdminIds(t.firmId))] : t.assignedEngineerId ? [t.assignedEngineerId] : [],
+            recipients: byEngineer ? [...(await ticketCreator(t)), ...(await officeIds(t))] : t.assignedEngineerId ? [t.assignedEngineerId] : [],
             title,
             message: join(t.ticketId, reason),
         });
@@ -472,6 +521,77 @@ export async function notifyDirectStockBillCreated(
         });
     } catch (err) {
         console.error("notifyDirectStockBillCreated failed:", err);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* On-site service center stock transfers                              */
+/* ------------------------------------------------------------------ */
+
+type BranchTransferRef = {
+    _id: ObjectId;
+    firmId: ObjectId;
+    branchId: ObjectId;
+    direction: "to_branch" | "to_firm";
+    transferNo: string;
+    items: unknown[];
+};
+
+/** The side that has to act on a transfer: the center for stock sent to it, the firm for stock it sent back. */
+async function transferReceivers(t: BranchTransferRef) {
+    return t.direction === "to_branch" ? branchManagerIds(t.branchId) : firmAdminIds(t.firmId);
+}
+
+async function transferSenders(t: BranchTransferRef) {
+    return t.direction === "to_branch" ? firmAdminIds(t.firmId) : branchManagerIds(t.branchId);
+}
+
+export async function notifyBranchTransferSent(t: BranchTransferRef, actorId: string, branchName: string) {
+    try {
+        const n = t.items.length;
+        await notifyUsers({
+            recipients: await transferReceivers(t),
+            actorId,
+            firmId: t.firmId,
+            kind: "system",
+            title: t.direction === "to_branch" ? "Stock is on its way to your service center" : `${branchName} sent stock back`,
+            message: join(t.transferNo, `${n} ${n === 1 ? "item" : "items"}`),
+            dedupeKey: `branch-transfer:${t._id}:sent`,
+        });
+    } catch (err) {
+        console.error("notifyBranchTransferSent failed:", err);
+    }
+}
+
+export async function notifyBranchTransferReceived(t: BranchTransferRef, actorId: string, branchName: string) {
+    try {
+        await notifyUsers({
+            recipients: await transferSenders(t),
+            actorId,
+            firmId: t.firmId,
+            kind: "system",
+            title: t.direction === "to_branch" ? `${branchName} received the stock` : "Your returned stock was received",
+            message: t.transferNo,
+            dedupeKey: `branch-transfer:${t._id}:received`,
+        });
+    } catch (err) {
+        console.error("notifyBranchTransferReceived failed:", err);
+    }
+}
+
+export async function notifyBranchTransferCancelled(t: BranchTransferRef, actorId: string, branchName: string, reason?: string) {
+    try {
+        await notifyUsers({
+            recipients: await transferReceivers(t),
+            actorId,
+            firmId: t.firmId,
+            kind: "system",
+            title: t.direction === "to_branch" ? "A stock transfer to you was cancelled" : `${branchName} cancelled a return shipment`,
+            message: join(t.transferNo, reason),
+            dedupeKey: `branch-transfer:${t._id}:cancelled`,
+        });
+    } catch (err) {
+        console.error("notifyBranchTransferCancelled failed:", err);
     }
 }
 

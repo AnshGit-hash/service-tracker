@@ -24,4 +24,4 @@ const postHandler = async (request: NextRequest, token: DecodedToken) => {
     }
 };
 
-export const POST = withAuth(postHandler, ["firmAdmin", "employee", "customer", "service-center", "engineer"]);
+export const POST = withAuth(postHandler, ["firmAdmin", "employee", "customer", "service-center", "engineer", "branchManager"]);

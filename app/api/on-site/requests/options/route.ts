@@ -9,4 +9,4 @@ export const GET = withAuth(async (_request, token) => {
     } catch (error: any) {
         return NextResponse.json({ error: error.message }, { status: 500 });
     }
-}, ["firmAdmin", "employee", "engineer"], "on-site");
+}, ["firmAdmin", "employee", "engineer", "branchManager"], "on-site");

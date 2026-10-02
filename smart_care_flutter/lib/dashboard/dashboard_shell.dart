@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/session.dart';
+import 'branch/branch_shell.dart';
 import 'coming_soon_screen.dart';
 import 'customer/customer_home.dart';
 import 'engineer/engineer_home.dart';
@@ -11,7 +12,8 @@ import 'service_center/service_center_home.dart';
 
 /// Role dispatch — exact role strings from the backend (see
 /// API_REFERENCE.md §1 / CURRENT_ARCHITECTURE.md §1): masterAdmin,
-/// firmAdmin, employee, customer, service-center, engineer.
+/// firmAdmin, employee, branchManager (an on-site service center's manager), customer,
+/// service-center, engineer.
 class DashboardShell extends StatelessWidget {
   const DashboardShell({super.key});
 
@@ -26,6 +28,8 @@ class DashboardShell extends StatelessWidget {
         return const FirmShell(employeeMode: false);
       case 'employee':
         return const FirmShell(employeeMode: true);
+      case 'branchManager':
+        return const BranchShell();
       case 'engineer':
         return const EngineerHome();
       case 'service-center':

@@ -6,4 +6,4 @@ import { rejectOnSiteDoa } from "@/lib/services/onSiteDoa.service";
 export const POST = withAuth(async (request, token, { params }) => {
     const body = await request.json().catch(() => ({}));
     return onSiteFlow(() => rejectOnSiteDoa(params.id, params.doaId, token, body));
-}, ["firmAdmin", "employee"], "on-site");
+}, ["firmAdmin", "employee", "branchManager"], "on-site");

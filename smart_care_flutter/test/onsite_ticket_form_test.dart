@@ -23,6 +23,8 @@ void main() {
   late Map<String, dynamic> options;
   late List<Map<String, dynamic>> duplicates;
   late Map<String, dynamic> createReply;
+  late Map<String, dynamic> centers;
+  final centerQueries = <String>[];
   bool? result;
 
   setUp(() {
@@ -30,6 +32,8 @@ void main() {
     options = {'whatsappEnabled': true, 'whatsappNote': ''};
     duplicates = [];
     createReply = {'success': true, 'ticketId': 'OS-2026-0009', 'assigned': false};
+    centers = {'branches': [], 'suggestions': []};
+    centerQueries.clear();
     result = null;
   });
 
@@ -40,6 +44,10 @@ void main() {
         if (req.method == 'GET' && req.url.path == '/api/on-site/requests/options') reply = options;
         if (req.method == 'GET' && req.url.path == '/api/on-site/requests/duplicates') reply = {'duplicates': duplicates};
         if (req.method == 'POST' && req.url.path == '/api/on-site/requests') reply = createReply;
+        if (req.method == 'GET' && req.url.path == '/api/on-site/branches/options') {
+          centerQueries.add(req.url.query);
+          reply = centers;
+        }
         return http.Response(jsonEncode(reply), 200, headers: {'content-type': 'application/json'});
       }));
 
@@ -706,6 +714,132 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Edit request'), findsOneWidget);
       expect(tester.widget<TextField>(field('Landmark')).controller!.text, 'Blue gate opposite the temple');
+    }));
+  });
+
+  group('sending a new ticket to a service center', () {
+    setUp(() {
+      centers = {
+        'branches': [
+          {'id': 'b1', 'name': 'Lucknow Service Center', 'code': 'LKO', 'city': 'Lucknow', 'pincode': '226001', 'status': 'active'},
+          {'id': 'b2', 'name': 'Delhi Service Center', 'code': 'DEL', 'city': 'Delhi', 'pincode': '110001', 'status': 'active'},
+        ],
+        'suggestions': [],
+      };
+    });
+
+    testWidgets('the firm office is offered its centers and the ticket stays with its own engineers unless one is picked', (tester) => withApi(() async {
+      await openForm(tester);
+      expect(find.text('Handled by'), findsOneWidget);
+      expect(find.text("Firm's own engineers"), findsOneWidget);
+      expect(find.text('Engineer'), findsOneWidget, reason: 'the firm\'s own engineers are on offer');
+
+      await fillRequired(tester);
+      await tester.tap(find.widgetWithText(ScButton, 'Create ticket'));
+      await tester.pump();
+      await settleIo(tester);
+      expect(createCall().body.containsKey('branchId'), isFalse);
+    }));
+
+    testWidgets('picking a center sends its id and swaps the engineer list for that center\'s team', (tester) => withApi(() async {
+      await openForm(tester);
+      await tester.ensureVisible(find.text("Firm's own engineers"));
+      await tester.tap(find.text("Firm's own engineers"));
+      await tester.pumpAndSettle();
+      expect(find.text('Lucknow Service Center'), findsOneWidget);
+      expect(find.text('Delhi Service Center'), findsOneWidget);
+
+      await tester.tap(find.text('Lucknow Service Center'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('The ticket goes to Lucknow Service Center'), findsOneWidget);
+      expect(find.text('Engineer'), findsNothing, reason: 'Ravi is on the firm\'s own team, not this center\'s');
+      expect(find.textContaining('has no active engineers yet; it can assign one itself'), findsOneWidget);
+
+      await fillRequired(tester);
+      await tester.tap(find.widgetWithText(ScButton, 'Create ticket'));
+      await tester.pump();
+      await settleIo(tester);
+      expect(createCall().body['branchId'], 'b1');
+      expect(createCall().body.containsKey('assignment'), isFalse);
+    }));
+
+    testWidgets('a center\'s own engineer can be assigned straight away', (tester) => withApi(() async {
+      final team = <Map<String, dynamic>>[
+        {'id': 'e1', 'name': 'Ravi Kumar', 'area': 'North', 'status': 'active'},
+        {'id': 'e5', 'name': 'Lucknow Lalit', 'area': 'Aliganj', 'status': 'active', 'branchId': 'b1'},
+      ];
+      SharedPreferences.setMockInitialValues({});
+      tester.view.physicalSize = const Size(900, 9000);
+      tester.view.devicePixelRatio = 2;
+      addTearDown(tester.view.reset);
+      final session = AppSession()
+        ..api.token = 't'
+        ..user = UserSession(id: 'u1', name: 'User', role: 'firmAdmin');
+      await session.queue.load('u1');
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [ChangeNotifierProvider<AppSession>.value(value: session), ChangeNotifierProvider<OfflineQueue>.value(value: session.queue)],
+          child: MaterialApp(theme: AppTheme.dark, home: OnsiteTicketFormScreen(engineers: team, contacts: contacts, products: products)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text("Firm's own engineers"));
+      await tester.tap(find.text("Firm's own engineers"));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Lucknow Service Center'));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('Assign later'));
+      await tester.tap(find.text('Assign later'));
+      await tester.pumpAndSettle();
+      expect(find.text('Lucknow Lalit'), findsOneWidget);
+      expect(find.text('Ravi Kumar'), findsNothing, reason: 'a firm engineer is not offered for a center\'s ticket');
+    }));
+
+    testWidgets('a pincode a center serves puts that center first and says so', (tester) => withApi(() async {
+      centers = {
+        ...centers,
+        'suggestions': [
+          {'branchId': 'b2', 'reason': 'Serves 110001'},
+        ],
+      };
+      await openForm(tester);
+      await tester.enterText(field('Pincode'), '110001');
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pump();
+
+      expect(centerQueries.last, 'pincode=110001');
+      expect(find.textContaining('A service center serves 110001'), findsOneWidget);
+
+      await tester.ensureVisible(find.text("Firm's own engineers"));
+      await tester.tap(find.text("Firm's own engineers"));
+      await tester.pumpAndSettle();
+      final delhi = tester.getTopLeft(find.text('★ Delhi Service Center')).dy;
+      final lucknow = tester.getTopLeft(find.text('Lucknow Service Center')).dy;
+      expect(delhi, lessThan(lucknow), reason: 'the center that serves the pincode comes first');
+    }));
+
+    testWidgets('a firm without centers sees no choice at all', (tester) => withApi(() async {
+      centers = {'branches': [], 'suggestions': []};
+      await openForm(tester);
+      expect(find.text('Handled by'), findsNothing);
+      await fillRequired(tester);
+      await tester.tap(find.widgetWithText(ScButton, 'Create ticket'));
+      await tester.pump();
+      await settleIo(tester);
+      expect(createCall().body.containsKey('branchId'), isFalse);
+    }));
+
+    testWidgets('a center\'s own manager is never offered the other centers', (tester) => withApi(() async {
+      await openForm(tester, role: 'branchManager');
+      expect(find.text('Handled by'), findsNothing);
+      expect(centerQueries, isEmpty, reason: 'the list is not even requested');
+      await fillRequired(tester);
+      await tester.tap(find.widgetWithText(ScButton, 'Create ticket'));
+      await tester.pump();
+      await settleIo(tester);
+      expect(createCall().body.containsKey('branchId'), isFalse, reason: 'the server files it under their own center');
     }));
   });
 }

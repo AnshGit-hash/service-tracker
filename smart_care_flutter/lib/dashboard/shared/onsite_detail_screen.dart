@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/helpers.dart';
 import '../../core/offline_queue.dart';
+import '../../core/onsite_branch.dart';
 import '../../core/onsite_doa.dart';
 import '../../core/onsite_parts.dart';
 import '../../core/onsite_photos.dart';
@@ -14,6 +15,7 @@ import '../../theme/ph_icons.dart';
 import '../../widgets/common.dart';
 import '../../widgets/dynamic_form_sheet.dart';
 import '../../widgets/photo_strip.dart';
+import '../../widgets/sheet_scaffold.dart';
 import 'onsite_check_in_screen.dart';
 import 'onsite_close_screen.dart';
 import 'onsite_doa_card.dart';
@@ -59,9 +61,13 @@ int? _flowIndex(String status) {
 }
 
 class OnsiteDetailScreen extends StatelessWidget {
-  const OnsiteDetailScreen({super.key, required this.job, this.engineers = const []});
+  const OnsiteDetailScreen({super.key, required this.job, this.engineers = const [], this.centers = const []});
   final Map<String, dynamic> job;
   final List<Map<String, dynamic>> engineers;
+
+  /// The firm's active on-site service centers (as `GET /api/on-site/branches/options` lists them). Only the
+  /// firm's own office can send a ticket to one; empty hides that action when the firm has none.
+  final List<Map<String, dynamic>> centers;
 
   @override
   Widget build(BuildContext context) {
@@ -73,6 +79,9 @@ class OnsiteDetailScreen extends StatelessWidget {
     final customer = (r['customerDetails'] as Map?) ?? {};
     final product = (r['productDetails'] as Map?) ?? {};
     final isEngineer = session.user?.role == 'engineer';
+    final isFirmStaff = session.user?.role == 'firmAdmin' || session.user?.role == 'employee';
+    final centerName = centerNameOf(r);
+    final fulfilledBy = fulfilledByTextOf(r);
 
     final canEdit = !isEngineer && status != 'closed' && status != 'cancelled';
 
@@ -88,7 +97,11 @@ class OnsiteDetailScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
         children: [
-          Wrap(spacing: 8, children: [ScTag.status(status), if (isUrgentTicket(r)) const ScTag('Urgent', bg: AppColors.dangerBg, fg: AppColors.dangerFg)]),
+          Wrap(spacing: 8, runSpacing: 6, children: [
+            ScTag.status(status),
+            if (isUrgentTicket(r)) const ScTag('Urgent', bg: AppColors.dangerBg, fg: AppColors.dangerFg),
+            if (centerName != null) ScTag(centerName, bg: AppColors.neutral800, fg: AppColors.neutral100),
+          ]),
           if (_flowIndex(status) != null) ...[
             const SizedBox(height: 14),
             Container(
@@ -115,7 +128,7 @@ class OnsiteDetailScreen extends StatelessWidget {
           if (status != 'cancelled' && status != 'closed') ..._actions(context, session, r, status, isEngineer),
           if (activeDoaOf(r) != null) OnsiteDoaCard(job: r, isEngineer: isEngineer, onChanged: () => Navigator.of(context).pop(true)),
           ..._visitPhotos(r),
-          OnsiteWarrantyCard(job: r, canOverride: !isEngineer && status != 'closed' && status != 'cancelled', onChanged: () => Navigator.of(context).pop(true)),
+          OnsiteWarrantyCard(job: r, canOverride: isFirmStaff && status != 'closed' && status != 'cancelled', onChanged: () => Navigator.of(context).pop(true)),
           OnsitePartsCard(job: r, isEngineer: isEngineer, onChanged: () => Navigator.of(context).pop(true)),
           if (activeDoaOf(r) == null) OnsiteDoaCard(job: r, isEngineer: isEngineer, onChanged: () => Navigator.of(context).pop(true)),
           OnsiteBillingCard(job: r),
@@ -128,6 +141,8 @@ class OnsiteDetailScreen extends StatelessWidget {
             FactRow(k: 'Product', v: '${product['name'] ?? '—'}'),
             FactRow(k: 'Serial', v: '${product['serialNumber'] ?? '—'}'),
             FactRow(k: 'Engineer', v: '${r['assignedEngineerName'] ?? 'Unassigned'}'),
+            if (centerName != null) FactRow(k: 'Service center', v: centerName),
+            if (fulfilledBy != null) FactRow(k: 'Fulfilled by', v: fulfilledBy),
           ]),
           ..._visitAndSite(context, r),
         ],
@@ -284,6 +299,18 @@ class OnsiteDetailScreen extends StatelessWidget {
     } else {
       actions.add(ScButton(label: 'Assign an engineer', icon: PhosphorIconsRegular.engine, expand: true, onTap: () => _assign(context, session, r)));
       actions.add(const SizedBox(height: 9));
+      // Only before the visit starts, and only for the firm's own office (a center can't hand its ticket back).
+      final firmStaff = session.user?.role == 'firmAdmin' || session.user?.role == 'employee';
+      if (firmStaff && canRouteToCenter(r) && (centers.isNotEmpty || centerNameOf(r) != null)) {
+        actions.add(ScButton(
+          label: centerNameOf(r) == null ? 'Send to a service center' : 'Change service center',
+          icon: PhosphorIconsRegular.buildings,
+          kind: ScButtonKind.secondary,
+          expand: true,
+          onTap: () => _routeToCenter(context, session, r),
+        ));
+        actions.add(const SizedBox(height: 9));
+      }
       actions.add(ScButton(label: 'Update status', icon: PhosphorIconsRegular.arrowsClockwise, kind: ScButtonKind.secondary, expand: true, onTap: () => _updateStatus(context, session, r)));
       actions.add(const SizedBox(height: 9));
       // Office staff can close a job too, same as the website (firm admins can also
@@ -389,17 +416,69 @@ class OnsiteDetailScreen extends StatelessWidget {
     if (saved == true && context.mounted) Navigator.of(context).pop(true);
   }
 
+  /// Choose where a ticket that hasn't been visited yet goes: one of the firm's service centers, or back to the firm's own engineers.
+  Future<void> _routeToCenter(BuildContext context, AppSession session, Map<String, dynamic> r) async {
+    final customer = (r['customerDetails'] as Map?) ?? const {};
+    final pin = '${customer['pincode'] ?? ''}'.trim();
+    var options = centerOptionsFromResponse({'branches': centers});
+    try {
+      // Centers that serve the customer's pincode come back first.
+      final res = await session.api.request('GET', '/api/on-site/branches/options${RegExp(r'^\d{6}$').hasMatch(pin) ? '?pincode=$pin' : ''}');
+      final fresh = centerOptionsFromResponse(res.data);
+      if (fresh.isNotEmpty) options = fresh;
+    } catch (_) {
+      // The list the screen was opened with is enough.
+    }
+    if (!context.mounted) return;
+    final currentId = '${r['branchId'] ?? ''}';
+    final choices = options.where((c) => c.id != currentId).toList();
+    final picked = await showScSheet<String>(
+      context,
+      title: currentId.isEmpty ? 'Send to a service center' : 'Change service center',
+      subtitle: '${r['ticketId'] ?? ''}',
+      child: Column(
+        children: [
+          if (currentId.isNotEmpty) ...[
+            MenuRow(icon: PhosphorIconsRegular.users, label: "Firm's own engineers", sub: 'Take it back from ${centerNameOf(r)}', onTap: () => Navigator.of(context).pop('firm')),
+            const SizedBox(height: 8),
+          ],
+          if (choices.isEmpty && currentId.isEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 14), child: Text('No active service centers yet.', style: TextStyle(fontSize: 13, color: AppColors.textMuted(0.6)))),
+          for (final c in choices) ...[
+            MenuRow(icon: PhosphorIconsRegular.buildings, label: c.suggestedReason != null ? '★ ${c.name}' : c.name, sub: [if (c.suggestedReason != null) c.suggestedReason!, if (c.city != null) c.city!, if (c.code != null) c.code!].join(' · '), onTap: () => Navigator.of(context).pop(c.id)),
+            const SizedBox(height: 8),
+          ],
+        ],
+      ),
+    );
+    if (picked == null || !context.mounted) return;
+    final target = picked == 'firm' ? null : choices.firstWhere((c) => c.id == picked);
+    final hasEngineer = '${r['assignedEngineerId'] ?? ''}'.isNotEmpty;
+    final body = await showDynamicFormSheet(
+      context,
+      title: target == null ? "Back to the firm's engineers" : 'Send to ${target.name}',
+      subtitle: hasEngineer ? 'The engineer now on this ticket will be taken off it, and it goes back to open.' : null,
+      submitLabel: 'Confirm',
+      fields: const [FieldSpec('notes', 'Note (optional)', multiline: true)],
+    );
+    if (body == null) return;
+    final ok = await session.send('POST', '/api/on-site/requests/${recordId(r)}/branch', body: {'branchId': target?.id, 'notes': body['notes']?.trim() ?? ''}, success: target == null ? 'Ticket is with the firm again.' : 'Sent to ${target.name}.');
+    if (ok && context.mounted) Navigator.of(context).pop(true);
+  }
+
   Future<void> _assign(BuildContext context, AppSession session, Map<String, dynamic> r) async {
-    if (engineers.isEmpty) {
-      session.showToast('No engineers available.', error: true);
+    // Only the ticket's own team: its service center's engineers, or the firm's own when it has none.
+    final teamId = '${r['branchId'] ?? ''}';
+    final team = engineers.where((e) => '${e['status'] ?? 'active'}' == 'active' && '${e['branchId'] ?? ''}' == teamId).toList();
+    if (team.isEmpty) {
+      session.showToast(centerNameOf(r) != null ? 'No active engineers at ${centerNameOf(r)}.' : 'No engineers available.', error: true);
       return;
     }
     final engineerId = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
         backgroundColor: AppColors.surface,
-        title: const Text('Assign engineer'),
-        children: engineers.map((e) => SimpleDialogOption(onPressed: () => Navigator.of(context).pop(recordId(e)), child: Text('${e['name']} · ${e['phone']}'))).toList(),
+        title: Text(centerNameOf(r) != null ? 'Assign at ${centerNameOf(r)}' : 'Assign engineer'),
+        children: team.map((e) => SimpleDialogOption(onPressed: () => Navigator.of(context).pop(recordId(e)), child: Text('${e['name']} · ${e['phone']}'))).toList(),
       ),
     );
     if (engineerId == null) return;

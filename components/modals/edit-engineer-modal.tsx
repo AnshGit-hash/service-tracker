@@ -8,6 +8,8 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { useToast } from "@/hooks/use-toast"
 import { Loader2 } from "lucide-react"
+import { useAuth } from "@/components/auth-provider"
+import { useBranchOptions } from "@/components/on-site/use-branch-options"
 
 interface Engineer {
     _id: string;
@@ -19,6 +21,8 @@ interface Engineer {
     pincode?: string;
     status: "active" | "inactive";
     permissions?: string[];
+    branchId?: string | null;
+    branchName?: string | null;
 }
 
 interface EditEngineerModalProps {
@@ -27,8 +31,15 @@ interface EditEngineerModalProps {
     onSubmit: () => void;
 }
 
+const OWN_TEAM = "__firm__";
+
 export function EditEngineerModal({ engineer, onClose, onSubmit }: EditEngineerModalProps) {
     const { toast } = useToast();
+    const { user } = useAuth();
+    // Only the firm admin can move an engineer between its own team and the service centers.
+    const canPickCenter = user?.role === "firmAdmin";
+    const { branches } = useBranchOptions(canPickCenter);
+    const [branchId, setBranchId] = useState<string>(engineer.branchId ? String(engineer.branchId) : OWN_TEAM);
     const [loading, setLoading] = useState(false);
     const [formData, setFormData] = useState({
         name: engineer.name || "",
@@ -58,7 +69,7 @@ export function EditEngineerModal({ engineer, onClose, onSubmit }: EditEngineerM
             const res = await fetch(`/api/firm-admin/engineers/${engineer._id}`, {
                 method: "PATCH",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ ...formData, permissions: canCreateOnSite ? ['on-site-create'] : [] }),
+                body: JSON.stringify({ ...formData, permissions: canCreateOnSite ? ['on-site-create'] : [], ...(canPickCenter ? { branchId: branchId === OWN_TEAM ? null : branchId } : {}) }),
             });
 
             if (res.ok) {
@@ -86,6 +97,25 @@ export function EditEngineerModal({ engineer, onClose, onSubmit }: EditEngineerM
                 </DialogHeader>
 
                 <form onSubmit={handleSubmit} className="grid gap-4 py-4">
+                    {canPickCenter && (
+                        <div className="grid gap-2">
+                            <Label htmlFor="edit-engineer-center" className="text-gray-300">Team</Label>
+                            <select
+                                id="edit-engineer-center"
+                                value={branchId}
+                                onChange={(e) => setBranchId(e.target.value)}
+                                className="bg-gray-800 border border-gray-700 text-white rounded-md px-3 py-2 text-sm"
+                            >
+                                <option value={OWN_TEAM}>Firm&apos;s own engineers</option>
+                                {branches.map((b) => <option key={b.id} value={b.id}>{b.name}{b.city ? ` — ${b.city}` : ""}</option>)}
+                                {engineer.branchId && !branches.some((b) => b.id === String(engineer.branchId)) && (
+                                    <option value={String(engineer.branchId)}>{engineer.branchName || "Current center"} (inactive)</option>
+                                )}
+                            </select>
+                            <p className="text-xs text-gray-500">An engineer with active on-site jobs can&apos;t be moved until those are reassigned or closed.</p>
+                        </div>
+                    )}
+
                     <div className="grid gap-2">
                         <Label htmlFor="edit-engineer-name" className="text-gray-300">Full Name <span className="text-red-400">*</span></Label>
                         <Input id="edit-engineer-name" name="name" value={formData.name} onChange={handleChange} className="bg-gray-800 border-gray-700 text-white" required />

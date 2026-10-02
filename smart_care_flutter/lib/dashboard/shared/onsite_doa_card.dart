@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/helpers.dart';
+import '../../core/onsite_branch.dart';
 import '../../core/onsite_doa.dart';
 import '../../core/session.dart';
 import '../../theme/app_theme.dart';
@@ -84,11 +85,14 @@ class _DoaCard extends StatelessWidget {
             FactRow(k: 'Reason', v: '${doa['reason'] ?? '—'}', width: 110),
             if ('${doa['notes'] ?? ''}'.isNotEmpty) FactRow(k: 'Notes', v: '${doa['notes']}', width: 110),
             if (replacement != null) FactRow(k: 'New unit', v: doaReplacementLine(replacement), width: 110),
+            if (doaStockSourceLine(replacement, centerName: '${job['branchName'] ?? ''}') case final source?) FactRow(k: 'Taken from', v: source, width: 110),
             if (replacementNotes.isNotEmpty) FactRow(k: 'Office note', v: replacementNotes, width: 110),
             if (_status == 'rejected') FactRow(k: 'Rejected', v: '${doa['rejectReason'] ?? ''}'.isEmpty ? _date(doa['rejectedAt']) : '${doa['rejectReason']}', width: 110),
             if (_status == 'cancelled') FactRow(k: 'Cancelled', v: '${doa['cancelReason'] ?? ''}'.isEmpty ? _date(doa['cancelledAt']) : '${doa['cancelReason']}', width: 110),
             if (_status == 'delivered') FactRow(k: 'Handed over', v: _date(doa['deliveredAt']), width: 110),
           ]),
+          if (_status == 'delivered')
+            if (doaFaultyAtCenterLine(doa, centerName: '${job['branchName'] ?? ''}') case final note?) Padding(padding: const EdgeInsets.only(top: 8), child: Text(note, style: TextStyle(fontSize: 12, color: AppColors.textMuted(0.55)))),
           if (photos.isNotEmpty) ...[const SizedBox(height: 10), PhotoStrip(photos: photos)],
           ..._actions(context),
         ],
@@ -139,16 +143,19 @@ class _DoaCard extends StatelessWidget {
     final session = context.read<AppSession>();
     final id = recordId(job);
     List<Map<String, dynamic>> options = const [];
+    String? centerName;
     try {
       final res = await session.api.request('GET', '/api/on-site/requests/$id/doa/stock-options');
-      final raw = res.data is Map ? (res.data as Map)['options'] : null;
+      final data = res.data is Map ? res.data as Map : const {};
+      final raw = data['options'];
       options = raw is List ? [for (final o in raw.whereType<Map>()) Map<String, dynamic>.from(o)] : const [];
+      if ('${data['source']}' == 'branch') centerName = '${data['branchName'] ?? ''}'.isEmpty ? 'This service center' : '${data['branchName']}';
     } catch (e) {
       session.showToast(friendlyError(e), error: true);
       return false;
     }
     if (!context.mounted) return false;
-    final body = await _showApproveSheet(context, options: options, productName: '${(job['productDetails'] as Map?)?['name'] ?? ''}');
+    final body = await _showApproveSheet(context, options: options, productName: '${(job['productDetails'] as Map?)?['name'] ?? ''}', centerName: centerName);
     if (body == null) return false;
     return session.send('POST', '/api/on-site/requests/$id/doa/${recordId(doa)}/approve', body: body, success: 'DOA approved. The engineer has been told.');
   }
@@ -171,7 +178,7 @@ class _DoaCard extends StatelessWidget {
 /// The office picks the unit the engineer hands over: one from replacement stock
 /// (matching products first), or one that isn't in stock, typed in by hand.
 /// Resolves to the request body for the approve route.
-Future<Map<String, dynamic>?> _showApproveSheet(BuildContext context, {required List<Map<String, dynamic>> options, required String productName}) {
+Future<Map<String, dynamic>?> _showApproveSheet(BuildContext context, {required List<Map<String, dynamic>> options, required String productName, String? centerName}) {
   final query = TextEditingController();
   final serial = TextEditingController();
   final product = TextEditingController(text: productName);
@@ -183,7 +190,7 @@ Future<Map<String, dynamic>?> _showApproveSheet(BuildContext context, {required 
   return showScSheet<Map<String, dynamic>>(
     context,
     title: 'Approve the DOA',
-    subtitle: 'Choose the new unit the engineer will hand over.',
+    subtitle: centerName == null ? 'Choose the new unit the engineer will hand over.' : 'Choose the new unit from $centerName\'s stock.',
     child: StatefulBuilder(builder: (context, setState) {
       final q = query.text.trim().toLowerCase();
       final shown = (q.isEmpty ? options : options.where((o) => '${o['serialNumber']} ${o['productName']} ${o['modelNo']}'.toLowerCase().contains(q))).take(40).toList();
@@ -222,6 +229,10 @@ Future<Map<String, dynamic>?> _showApproveSheet(BuildContext context, {required 
               ),
             ),
           ] else ...[
+            if (options.isEmpty && centerName != null) ...[
+              InfoBanner(icon: PhosphorIconsRegular.package, text: '$centerName has no unit in its stock. Ask the firm to send one over, or enter the serial of a unit that is coming from elsewhere.'),
+              const SizedBox(height: 12),
+            ],
             ScField(label: 'Serial number of the new unit *', controller: serial, monospace: true, scan: true, onChanged: (_) => setState(() {})),
             const SizedBox(height: 12),
             ScField(label: 'Product *', controller: product, onChanged: (_) => setState(() {})),

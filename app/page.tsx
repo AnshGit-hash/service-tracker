@@ -8,6 +8,7 @@ import { EmployeeDashboard } from "@/components/dashboards/employee-dashboard";
 import { CustomerDashboard } from "@/components/dashboards/customer-dashboard";
 import { ServiceCenterDashboard } from "@/components/dashboards/service-center-dashboard"; // Import the new dashboard
 import { EngineerDashboard } from "@/components/dashboards/engineer-dashboard";
+import { BranchDashboard } from "@/components/dashboards/branch-dashboard";
 
 export default function Home() {
   const { user, loading } = useAuth();
@@ -37,6 +38,8 @@ export default function Home() {
       return <ServiceCenterDashboard />;
     case "engineer": // Add the new case for engineer role
       return <EngineerDashboard />;
+    case "branchManager":
+      return <BranchDashboard />;
     default:
       return <LoginForm />;
   }

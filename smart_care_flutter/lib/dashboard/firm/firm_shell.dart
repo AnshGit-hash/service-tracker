@@ -81,7 +81,7 @@ class _FirmShellState extends State<FirmShell> {
         return PollingHost(
           every: const Duration(minutes: 3),
           onTick: () => d.reload(['requests', 'onSite']),
-          child: NavShell(tabs: tabs, index: _index, onTap: (i) => setState(() => _index = i), onAlertArrival: () => d.reload(['requests', 'onSite']), banner: d.errors.isEmpty ? null : _LoadErrorBanner(data: d)),
+          child: NavShell(tabs: tabs, index: _index, onTap: (i) => setState(() => _index = i), onAlertArrival: () => d.reload(['requests', 'onSite']), banner: d.errors.isEmpty ? null : FirmLoadErrorBanner(data: d)),
         );
       }),
     );
@@ -91,8 +91,8 @@ class _FirmShellState extends State<FirmShell> {
 
 /// Shown when one or more lists failed to load, so an empty screen is never
 /// mistaken for "no data". Retries only the sections that failed.
-class _LoadErrorBanner extends StatelessWidget {
-  const _LoadErrorBanner({required this.data});
+class FirmLoadErrorBanner extends StatelessWidget {
+  const FirmLoadErrorBanner({super.key, required this.data});
   final FirmData data;
 
   @override

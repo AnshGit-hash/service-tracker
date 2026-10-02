@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/contact_text.dart';
 import '../../core/helpers.dart';
+import '../../core/onsite_branch.dart';
 import '../../core/onsite_ticket.dart';
 import '../../core/serial_history.dart';
 import '../../core/session.dart';
@@ -96,10 +97,32 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
 
   bool get _isOffice {
     final role = context.read<AppSession>().user?.role;
+    return role == 'firmAdmin' || role == 'employee' || role == 'branchManager';
+  }
+
+  /// The firm's own office can choose which service center takes the ticket; a center's manager cannot.
+  bool get _isFirmStaff {
+    final role = context.read<AppSession>().user?.role;
     return role == 'firmAdmin' || role == 'employee';
   }
 
-  List<Map<String, dynamic>> get _activeEngineers => widget.engineers.where((e) => '${e['status'] ?? 'active'}' == 'active').toList();
+  // Which service center handles a new ticket: null is the firm's own engineers.
+  String? _branchId;
+  List<CenterOption> _centers = [];
+  Timer? _centersTimer;
+  String _centersPincode = '';
+
+  CenterOption? get _pickedCenter => _branchId == null ? null : _centers.where((c) => c.id == _branchId).firstOrNull;
+
+  /// Engineers of the chosen team (a center's, or the firm's own); everyone for a center's manager.
+  List<Map<String, dynamic>> get _activeEngineers {
+    final active = widget.engineers.where((e) => '${e['status'] ?? 'active'}' == 'active');
+    if (!_isFirmStaff) return active.toList();
+    return active.where((e) {
+      final team = '${e['branchId'] ?? ''}';
+      return _branchId == null ? team.isEmpty : team == _branchId;
+    }).toList();
+  }
 
   @override
   void initState() {
@@ -115,6 +138,10 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
     _product.addListener(_forgetPickedProduct);
     _model.addListener(_forgetPickedProduct);
     _loadOptions();
+    if (!_editing && _isFirmStaff) {
+      _loadCenters();
+      _pincode.addListener(_scheduleCenters);
+    }
     _phone.addListener(_scheduleDuplicateCheck);
     _serial.addListener(_scheduleDuplicateCheck);
     _scheduleDuplicateCheck();
@@ -128,6 +155,7 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
   void dispose() {
     _dupTimer?.cancel();
     _historyTimer?.cancel();
+    _centersTimer?.cancel();
     _customerQuery.dispose();
     _productQuery.dispose();
     for (final c in [_name, _phone, _altPhone, _address, _pincode, _product, _model, _serial, _problem, _biller, _landmark, _mapLink, _contactName, _contactPhone, _assignNotes]) {
@@ -202,6 +230,26 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
     } catch (_) {
       // Only a note about WhatsApp; the ticket can be saved without it.
     }
+  }
+
+  /// Service centers to offer; once a 6-digit pincode is typed, the ones that serve it come first.
+  Future<void> _loadCenters() async {
+    final pin = RegExp(r'^\d{6}$').hasMatch(_pincode.text.trim()) ? _pincode.text.trim() : '';
+    _centersPincode = pin;
+    try {
+      final res = await context.read<AppSession>().api.request('GET', '/api/on-site/branches/options${pin.isEmpty ? '' : '?pincode=$pin'}');
+      if (!mounted || pin != _centersPincode) return;
+      setState(() => _centers = centerOptionsFromResponse(res.data));
+    } catch (_) {
+      // Only a convenience; the ticket can still go to the firm's own engineers.
+    }
+  }
+
+  void _scheduleCenters() {
+    _centersTimer?.cancel();
+    final pin = RegExp(r'^\d{6}$').hasMatch(_pincode.text.trim()) ? _pincode.text.trim() : '';
+    if (pin == _centersPincode) return;
+    _centersTimer = Timer(const Duration(milliseconds: 500), _loadCenters);
   }
 
   void _scheduleDuplicateCheck() {
@@ -317,6 +365,31 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
     });
   }
 
+  Future<void> _pickCenter() async {
+    final items = <Map<String, dynamic>>[
+      {'id': '', 'name': "Firm's own engineers", 'sub': 'Not sent to a service center'},
+      for (final c in _centers) {'id': c.id, 'name': c.suggestedReason != null ? '★ ${c.name}' : c.name, 'sub': [c.suggestedReason ?? '', c.city ?? '', c.code ?? ''].where((e) => e.isNotEmpty).join(' · ')},
+    ];
+    final picked = await _pickFrom(
+      title: 'Handled by',
+      hint: 'Service center',
+      items: items,
+      match: (e, q) => '${e['name']} ${e['sub']}'.toLowerCase().contains(q),
+      title1: (e) => '${e['name'] ?? ''}',
+      title2: (e) => '${e['sub'] ?? ''}',
+    );
+    if (picked == null) return;
+    final id = '${picked['id']}';
+    final next = id.isEmpty ? null : id;
+    if (next == _branchId) return;
+    // The engineers on offer are the new team's, so the one chosen for the old team no longer applies.
+    setState(() {
+      _branchId = next;
+      _d.engineerId = null;
+      _d.visitDate = null;
+    });
+  }
+
   Future<void> _pickEngineer() async {
     final picked = await _pickFrom(
       title: 'Assign an engineer',
@@ -389,6 +462,7 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
     setState(() => _saving = true);
     try {
       final body = _d.toBody(editing: _editing);
+      if (!_editing && _isFirmStaff && _branchId != null) body['branchId'] = _branchId;
       if (_editing) {
         await session.api.request('PATCH', '/api/on-site/requests/${recordId(widget.job!)}', body: body);
         session.showToast('On-site request updated.');
@@ -545,8 +619,27 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
             const SectionLabel('Assign now'),
             Text('Optional. Leave it and pick an engineer from the ticket afterwards.', style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(0.5))),
             const SizedBox(height: 10),
+            if (_isFirmStaff && _centers.isNotEmpty) ...[
+              _DateTile(
+                label: 'Handled by',
+                value: _pickedCenter?.name ?? "Firm's own engineers",
+                icon: PhosphorIconsRegular.buildings,
+                onTap: _pickCenter,
+                onClear: _branchId == null ? null : () => setState(() { _branchId = null; _d.engineerId = null; _d.visitDate = null; }),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                _pickedCenter == null
+                    ? (_centersPincode.isNotEmpty && _centers.any((c) => c.suggestedReason != null)
+                        ? 'A service center serves $_centersPincode — tap to send the ticket there.'
+                        : 'Tap to send this ticket to one of your on-site service centers.')
+                    : 'The ticket goes to ${_pickedCenter!.name}; pick one of its engineers below, or leave it for the center to assign.',
+                style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(0.5)),
+              ),
+              const SizedBox(height: 12),
+            ],
             if (_activeEngineers.isEmpty)
-              Text('No engineers to choose from.', style: TextStyle(fontSize: 12.5, color: AppColors.textMuted(0.55)))
+              Text(_branchId == null ? 'No engineers to choose from.' : 'This service center has no active engineers yet; it can assign one itself.', style: TextStyle(fontSize: 12.5, color: AppColors.textMuted(0.55)))
             else ...[
               _DateTile(
                 label: 'Engineer',

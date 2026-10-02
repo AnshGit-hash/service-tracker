@@ -38,4 +38,4 @@ export const POST = withAuth(async (request, token, { params }) => {
     } catch (error: any) {
         return NextResponse.json({ error: error.message }, { status: error instanceof OnSiteFlowError ? 400 : 500 });
     }
-}, ['engineer', 'firmAdmin', 'employee'], 'on-site');
+}, ['engineer', 'firmAdmin', 'employee', 'branchManager'], 'on-site');

@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
+import { useBranchOptions } from "@/components/on-site/use-branch-options"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -108,6 +109,9 @@ export function OnSiteTicketFormModal({ mode, request, onClose, onSubmit }: Prop
     const { toast } = useToast()
     const { user } = useAuth()
     const isOffice = user?.role === "firmAdmin" || user?.role === "employee"
+    const isCenterManager = user?.role === "branchManager"
+    // The firm picks which service center takes the call; a center's own manager always logs it for their center.
+    const canAssignNow = isOffice || isCenterManager
     const editing = mode === "edit"
 
     const [loading, setLoading] = useState(false)
@@ -189,11 +193,27 @@ export function OnSiteTicketFormModal({ mode, request, onClose, onSubmit }: Prop
         load("/api/firm-admin/contacts", (d) => Array.isArray(d) && setContacts(d))
         load("/api/firm-admin/products", (d) => Array.isArray(d) && setProducts(d))
         load("/api/on-site/requests/options", (d) => setWhatsapp({ enabled: !!d.whatsappEnabled, note: d.whatsappNote || "" }))
-        if (!editing && isOffice) load("/api/firm-admin/engineers", (d) => Array.isArray(d) && setEngineers(d.filter((e: any) => e.status === "active")))
         return () => {
             alive = false
         }
-    }, [editing, isOffice])
+    }, [editing])
+
+    // ---- service center (firm staff only) and the engineers of the team that takes the call
+    const FIRM_TEAM = "__firm__"
+    const [branchId, setBranchId] = useState<string>(FIRM_TEAM)
+    const { branches, suggestions: branchSuggestions } = useBranchOptions(!editing && isOffice, form.customerPincode)
+    useEffect(() => {
+        if (editing || !canAssignNow) return
+        let alive = true
+        const team = isOffice ? `?branchId=${encodeURIComponent(branchId === FIRM_TEAM ? "none" : branchId)}` : ""
+        setEngineers([])
+        fetch(`/api/firm-admin/engineers${team}`)
+            .then((r) => (r.ok ? r.json() : []))
+            .then((d) => { if (alive && Array.isArray(d)) setEngineers(d.filter((e: any) => e.status === "active")) })
+            .catch(() => { /* optional data */ })
+        return () => { alive = false }
+    }, [editing, canAssignNow, isOffice, branchId])
+    useEffect(() => { setForm((f) => (f.engineerId === NONE ? f : { ...f, engineerId: NONE })) }, [branchId])
 
     // ---- find an existing customer (the same search box as the RMA form: type to search, Enter to enter a new one)
     const customerKey = (c: any): string => String(c.id ?? c._id ?? c.phone)
@@ -402,6 +422,7 @@ export function OnSiteTicketFormModal({ mode, request, onClose, onSubmit }: Prop
             },
         }
         if (!editing) {
+            if (isOffice && branchId !== FIRM_TEAM) payload.branchId = branchId
             payload.notifyCustomer = notifyCustomer
             payload.saveContact = saveContact && !phoneKnown
             if (engineerChosen) {
@@ -615,9 +636,29 @@ export function OnSiteTicketFormModal({ mode, request, onClose, onSubmit }: Prop
                     </Section>
 
                     {/* ---------------- Assign now ---------------- */}
-                    {!editing && isOffice && (
-                        <Section title="Assign now" hint="Optional. Leave it as “Assign later” to pick an engineer from the ticket afterwards.">
+                    {!editing && canAssignNow && (
+                        <Section title={isOffice ? "Service center & assignment" : "Assign now"} hint="Optional. Leave it as “Assign later” to pick an engineer from the ticket afterwards.">
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                {isOffice && (
+                                    <Field label="Handled by" className="md:col-span-2">
+                                        <Select value={branchId} onValueChange={setBranchId}>
+                                            <SelectTrigger className={inputClass}><SelectValue /></SelectTrigger>
+                                            <SelectContent className={`${selectContentClass} max-h-64`}>
+                                                <SelectItem value={FIRM_TEAM}>Firm&apos;s own engineers</SelectItem>
+                                                {branches.map((b) => (
+                                                    <SelectItem key={b.id} value={b.id}>
+                                                        {b.name}{b.city ? ` — ${b.city}` : ""}{branchSuggestions[b.id] ? "  ★" : ""}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                        {branches.some((b) => branchSuggestions[b.id]) && (
+                                            <span className="text-xs text-blue-300">
+                                                ★ {branches.filter((b) => branchSuggestions[b.id]).map((b) => `${b.name} (${branchSuggestions[b.id]})`).join("; ")}
+                                            </span>
+                                        )}
+                                    </Field>
+                                )}
                                 <Field label="Engineer">
                                     <Select value={form.engineerId} onValueChange={(v) => set("engineerId", v)}>
                                         <SelectTrigger className={inputClass}><SelectValue /></SelectTrigger>

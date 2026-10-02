@@ -1,8 +1,9 @@
 import { ObjectId, type Db } from "mongodb";
 import { connectToDatabase } from "@/lib/mongodb";
 import type { DecodedToken } from "@/lib/models/user.model";
-import type { OnSiteRequest, OnSiteWarranty, PartRequest, PartRequestItem, PartRequestStatus } from "@/lib/models/onSiteRequest.model";
-import { getAuthorizedOnSiteRequest } from "@/lib/services/onSiteRequest.service";
+import type { OnSiteRequest, OnSiteWarranty, PartIssuedFromStock, PartRequest, PartRequestItem, PartRequestStatus } from "@/lib/models/onSiteRequest.model";
+import { getAuthorizedOnSiteRequest, restockCancelledPartRequest } from "@/lib/services/onSiteRequest.service";
+import { issuePartsFromBranchStock, restockIssuedParts, stockOptionsForRequest } from "@/lib/services/branchStock.service";
 import { resolveWarrantyCarryOver } from "@/lib/services/serialHistory.service";
 import { OnSiteFlowError } from "@/lib/services/on-site-flow-error";
 import { PUBLIC_URL_BASE } from "@/lib/services/upload.service";
@@ -36,11 +37,14 @@ import {
  * part request is open at a time.
  */
 
-type Actor = Pick<DecodedToken, "id" | "role" | "firmId" | "name">;
+type Actor = Pick<DecodedToken, "id" | "role" | "firmId" | "name" | "branchId">;
 
 export { OnSiteFlowError };
 
-const FIRM_ROLES = ["firmAdmin", "employee"];
+/** Everyone who works the office side of a job: the firm's staff and the manager of the center the job belongs to. */
+const FIRM_ROLES = ["firmAdmin", "employee", "branchManager"];
+/** Only the firm itself decides the warranty. */
+const FIRM_STAFF_ROLES = ["firmAdmin", "employee"];
 const WORKING_STATUSES = ["work_in_progress", "on_hold", "awaiting_part"];
 const ACTIVE_PART_STATUSES: PartRequestStatus[] = ["requested", "quoted", "sent"];
 const MAX_ITEMS = 20;
@@ -186,7 +190,7 @@ export async function assessOnSiteWarranty(requestId: string, actor: Actor, data
 
 /** The office disagrees with the engineer's warranty decision (with a reason). Any priced part is recalculated. */
 export async function overrideOnSiteWarranty(requestId: string, actor: Actor, data: { decision?: unknown; reason?: unknown }) {
-    requireRole(actor, FIRM_ROLES, "Only the office can change the warranty decision.");
+    requireRole(actor, FIRM_STAFF_ROLES, "Only the firm can change the warranty decision.");
     const request = await load(requestId, actor);
     if (request.status === "closed" || request.status === "cancelled") throw new OnSiteFlowError("This job is already finished.");
     if (!request.warranty) throw new OnSiteFlowError("The engineer hasn't checked the warranty yet.");
@@ -350,7 +354,12 @@ export async function quotePartRequest(requestId: string, partId: string, actor:
 }
 
 /** The office has sent the part to the engineer. */
-export async function dispatchPartRequest(requestId: string, partId: string, actor: Actor, data: { expectedAt?: unknown; notes?: unknown }) {
+export async function dispatchPartRequest(
+    requestId: string,
+    partId: string,
+    actor: Actor,
+    data: { expectedAt?: unknown; notes?: unknown; issueFromStock?: unknown }
+) {
     requireRole(actor, FIRM_ROLES, "Only the office can mark a part as sent.");
     const request = await load(requestId, actor);
     const part = findPart(request, partId);
@@ -364,6 +373,23 @@ export async function dispatchPartRequest(requestId: string, partId: string, act
     const now = new Date();
     const notes = text(data.notes, 500);
     const { db } = await connectToDatabase();
+
+    // A service center can hand the part over from its own shelf. The stock is taken first (all or nothing)
+    // and put back if the request turns out to have changed in the meantime.
+    const wanted = Array.isArray(data.issueFromStock) ? data.issueFromStock : [];
+    let issued: PartIssuedFromStock | null = null;
+    if (wanted.length > 0) {
+        if (!request.branchId) throw new OnSiteFlowError("Only a ticket that belongs to a service center can use that center's stock.");
+        issued = await issuePartsFromBranchStock(db, {
+            firmId: request.firmId,
+            branchId: request.branchId,
+            items: wanted as { partId: unknown; quantity: unknown }[],
+            request,
+            by: { id: actor.id, name: actor.name },
+        });
+    }
+
+    const issuedSummary = issued ? issued.items.map((i) => `${i.name}${i.quantity > 1 ? ` ×${i.quantity}` : ""}`).join(", ") : "";
     const res = await db.collection<OnSiteRequest>("onSiteRequests").updateOne(
         { _id: request._id, status: "awaiting_part", partRequests: { $elemMatch: { _id: part._id, status: "quoted" } } },
         {
@@ -373,12 +399,28 @@ export async function dispatchPartRequest(requestId: string, partId: string, act
                 "partRequests.$.sentByUserId": new ObjectId(actor.id),
                 "partRequests.$.expectedAt": expectedAt,
                 ...(notes ? { "partRequests.$.sentNotes": notes } : {}),
+                ...(issued ? { "partRequests.$.issuedFromStock": issued } : {}),
                 updatedAt: now,
             },
-            $push: { logs: { status: "awaiting_part", updatedAt: now, updatedByUserId: new ObjectId(actor.id), notes: "Part sent to the engineer.", metadata: { partRequestId: part._id } } },
+            $push: {
+                logs: {
+                    status: "awaiting_part",
+                    updatedAt: now,
+                    updatedByUserId: new ObjectId(actor.id),
+                    notes: issued ? `Part issued from the center's stock (${issuedSummary}) and sent to the engineer.` : "Part sent to the engineer.",
+                    metadata: { partRequestId: part._id, ...(issued ? { issuedFromStock: true } : {}) },
+                },
+            },
         }
     );
-    if (res.matchedCount === 0) throw new OnSiteFlowError("This part request changed. Please refresh and try again.");
+    if (res.matchedCount === 0) {
+        if (issued) {
+            await restockIssuedParts(db, { firmId: request.firmId, issued, request, by: { id: actor.id, name: actor.name } }).catch((e) =>
+                console.error(`Could not put the parts of ${request.ticketId} back after a failed dispatch:`, e)
+            );
+        }
+        throw new OnSiteFlowError("This part request changed. Please refresh and try again.");
+    }
 
     await notifyPartSent(request, actor.id);
     return true;
@@ -426,6 +468,8 @@ export async function cancelPartRequest(requestId: string, partId: string, actor
     const { db } = await connectToDatabase();
     const ok = await cancelPart(db, request, part._id, actor.id, reason || "Withdrawn by the engineer.");
     if (!ok) throw new OnSiteFlowError("This part request changed. Please refresh and try again.");
+    // Parts the center had already handed over for this request go back on its shelf.
+    await restockCancelledPartRequest(db, request, part, actor.id);
 
     await notifyPartCancelled(request, actor, reason);
     return true;
@@ -448,4 +492,19 @@ async function cancelPart(db: Db, request: OnSiteRequest, partId: ObjectId, byUs
         }
     );
     return res.matchedCount > 0;
+}
+
+/**
+ * What the ticket's service center has on its shelf, with a best guess at which stocked part matches each
+ * requested one. Empty for a ticket that belongs to the firm itself.
+ */
+export async function getPartStockOptions(requestId: string, partId: string, actor: Actor) {
+    requireRole(actor, FIRM_ROLES, "Only the office can issue parts from stock.");
+    const request = await load(requestId, actor);
+    const part = findPart(request, partId);
+    if (!request.branchId) return { branchId: null, branchName: null, parts: [], suggestions: [] };
+    const { db } = await connectToDatabase();
+    const branch = await db.collection("onSiteBranches").findOne({ _id: request.branchId }, { projection: { name: 1 } });
+    const options = await stockOptionsForRequest(request.branchId, part.items.map((i) => ({ name: i.name, quantity: i.quantity })));
+    return { branchId: request.branchId.toString(), branchName: branch?.name ?? null, ...options };
 }

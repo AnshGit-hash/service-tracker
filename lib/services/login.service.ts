@@ -68,6 +68,12 @@ export async function createTokenAndUserPayload(user: any, db: any, options: Log
         }
     }
 
+    let branchName: string | null = null;
+    if (user.branchId) {
+        const branch = await db.collection('onSiteBranches').findOne({ _id: user.branchId }, { projection: { name: 1 } });
+        branchName = branch?.name ?? null;
+    }
+
     const tokenPayload = {
         id: user._id.toString(),
         email: user.email,
@@ -76,6 +82,8 @@ export async function createTokenAndUserPayload(user: any, db: any, options: Log
         role: user.role,
         firmId: user.firmId ? user.firmId.toString() : null,
         firmName: firmName,
+        branchId: user.branchId ? user.branchId.toString() : null,
+        branchName,
         isGracePeriod: isGracePeriod,     // Inject flag
         gracePeriodEndDate: gracePeriodEndDate, // Inject date
         masterOverride: Boolean(options.masterOverride),

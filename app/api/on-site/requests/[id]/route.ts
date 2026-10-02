@@ -14,4 +14,4 @@ export const PATCH = withAuth(async (request, token, { params }) => {
     } catch (error: any) {
         return NextResponse.json({ error: error.message }, { status: 500 });
     }
-}, ["firmAdmin", "employee"], 'on-site');
+}, ["firmAdmin", "employee", "branchManager"], 'on-site');

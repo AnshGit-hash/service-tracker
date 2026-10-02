@@ -3,6 +3,8 @@ import { ObjectId } from "mongodb";
 import bcrypt from "bcryptjs";
 import { withAuth } from "@/lib/handlers/api-handler";
 import { connectToDatabase } from "@/lib/mongodb";
+import { engineerScope, resolveActorBranch } from "@/lib/services/onSiteBranch.service";
+import { OnSiteFlowError } from "@/lib/services/on-site-flow-error";
 
 const isValidObjectId = (id: string) => ObjectId.isValid(id);
 
@@ -16,6 +18,8 @@ export const PATCH = withAuth(async (request, token, { params }) => {
         const { db } = await connectToDatabase();
         const engineerId = new ObjectId(params.id);
         const firmId = new ObjectId(token.firmId as string);
+        // A center's manager can only reach their own center's engineers.
+        const scope = { _id: engineerId, ...engineerScope(token) };
 
         const updateDoc: Record<string, any> = {
             updatedAt: new Date(),
@@ -57,14 +61,21 @@ export const PATCH = withAuth(async (request, token, { params }) => {
             updateDoc.password = await bcrypt.hash(body.password.trim(), salt);
         }
 
-        const result = await db.collection("users").updateOne(
-            {
-                _id: engineerId,
-                firmId,
-                role: "engineer",
-            },
-            { $set: updateDoc }
-        );
+        // Only the firm admin moves an engineer between its own team and the centers.
+        if (token.role === "firmAdmin" && body.branchId !== undefined) {
+            const current = await db.collection("users").findOne(scope, { projection: { branchId: 1 } });
+            if (!current) return NextResponse.json({ error: "Engineer not found." }, { status: 404 });
+            const nextBranch = body.branchId ? (await resolveActorBranch(db, token, body.branchId, { requireActive: true }))._id : null;
+            if ((current.branchId?.toString() ?? null) !== (nextBranch?.toString() ?? null)) {
+                const busy = await db.collection("onSiteRequests").findOne({ firmId, assignedEngineerId: engineerId, status: { $nin: ["closed", "cancelled"] } }, { projection: { _id: 1 } });
+                if (busy) {
+                    return NextResponse.json({ error: "This engineer has active on-site work. Reassign or close those requests before moving them to another team." }, { status: 400 });
+                }
+                updateDoc.branchId = nextBranch;
+            }
+        }
+
+        const result = await db.collection("users").updateOne(scope, { $set: updateDoc });
 
         if (result.matchedCount === 0) {
             return NextResponse.json({ error: "Engineer not found." }, { status: 404 });
@@ -72,9 +83,10 @@ export const PATCH = withAuth(async (request, token, { params }) => {
 
         return NextResponse.json({ success: true, message: "Engineer details updated successfully." });
     } catch (error: any) {
+        if (error instanceof OnSiteFlowError) return NextResponse.json({ error: error.message }, { status: 400 });
         return NextResponse.json({ error: error.message }, { status: 500 });
     }
-}, ["firmAdmin"]);
+}, ["firmAdmin", "branchManager"]);
 
 export const DELETE = withAuth(async (request, token, { params }) => {
     try {
@@ -99,11 +111,8 @@ export const DELETE = withAuth(async (request, token, { params }) => {
             );
         }
 
-        const engineer = await db.collection("users").findOne({
-            _id: engineerId,
-            firmId,
-            role: "engineer",
-        });
+        const scope = { _id: engineerId, ...engineerScope(token) };
+        const engineer = await db.collection("users").findOne(scope);
 
         if (!engineer) {
             return NextResponse.json({ error: "Engineer not found." }, { status: 404 });
@@ -125,11 +134,7 @@ export const DELETE = withAuth(async (request, token, { params }) => {
             }
         );
 
-        const result = await db.collection("users").deleteOne({
-            _id: engineerId,
-            firmId,
-            role: "engineer",
-        });
+        const result = await db.collection("users").deleteOne(scope);
 
         if (result.deletedCount === 0) {
             return NextResponse.json({ error: "Engineer not found." }, { status: 404 });
@@ -139,4 +144,4 @@ export const DELETE = withAuth(async (request, token, { params }) => {
     } catch (error: any) {
         return NextResponse.json({ error: error.message }, { status: 500 });
     }
-}, ["firmAdmin"]);
+}, ["firmAdmin", "branchManager"]);

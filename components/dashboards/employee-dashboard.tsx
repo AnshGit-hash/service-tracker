@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Plus, LogOut, Edit, Search, Eye, Printer, X, Trash2, ShieldAlert, RefreshCw, Phone, Mail, Settings, Users, Download, AlertTriangle, ArrowUpRight, CalendarClock }
+import { Plus, LogOut, Edit, Search, Eye, Printer, X, Trash2, ShieldAlert, RefreshCw, Phone, Mail, Settings, Users, Download, AlertTriangle, ArrowUpRight, CalendarClock, Building2 }
   from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -46,6 +46,12 @@ import { EngineerStatusModal } from "@/components/modals/engineer-status-modal"
 import { CloseOnSiteRequestModal } from "@/components/modals/close-on-site-request-modal"
 import { EditOnSiteRequestModal } from "@/components/modals/edit-on-site-request-modal"
 import { getOnSiteUrgency, compareOnSiteRequests } from "@/lib/utils/on-site"
+import { AssignBranchModal } from "@/components/modals/assign-branch-modal"
+import { GroupedOnSiteTickets } from "@/components/on-site/grouped-tickets"
+import { ServiceCentersPanel } from "@/components/on-site/service-centers-panel"
+import { TransfersPanel } from "@/components/on-site/transfers-panel"
+import { TicketViewControls, centerOptionsFromRequests, matchesCenterFilter, ALL_CENTERS, type TicketView } from "@/components/on-site/ticket-view-controls"
+import { useBranchOptions } from "@/components/on-site/use-branch-options"
 import { hasModuleAccess } from "@/lib/permissions"
 import { CreateInstallationModal } from "@/components/modals/create-installation-modal"
 import { AssignInstallationEngineersModal } from "@/components/modals/assign-installation-engineers-modal"
@@ -157,6 +163,9 @@ export function EmployeeDashboard() {
   const [requestDateFrom, setRequestDateFrom] = useState("");
   const [requestDateTo, setRequestDateTo] = useState("");
   const [onSiteStatusFilter, setOnSiteStatusFilter] = useState<string>("all");
+  const [onSiteView, setOnSiteView] = useState<TicketView>("list");
+  const [onSiteCenterFilter, setOnSiteCenterFilter] = useState<string>(ALL_CENTERS);
+  const [assigningBranchRequest, setAssigningBranchRequest] = useState<any | null>(null);
 
   const [showCreateProduct, setShowCreateProduct] = useState(false);
   const [showCreateCompany, setShowCreateCompany] = useState(false);
@@ -299,6 +308,9 @@ export function EmployeeDashboard() {
 
   const filteredOnSiteRequests = useMemo(() => {
     let filtered = onSiteRequests;
+    if (onSiteCenterFilter !== ALL_CENTERS) {
+      filtered = filtered.filter((req) => matchesCenterFilter(req, onSiteCenterFilter));
+    }
     if (onSiteStatusFilter !== "all") {
       filtered = filtered.filter((req) => req.status === onSiteStatusFilter);
     }
@@ -317,11 +329,15 @@ export function EmployeeDashboard() {
         req.assignedEngineerName?.toLowerCase().includes(lowercasedFilter) ||
         req.assignedEngineerArea?.toLowerCase().includes(lowercasedFilter) ||
         req.assignedEngineerPincode?.toLowerCase().includes(lowercasedFilter) ||
+        req.branchName?.toLowerCase().includes(lowercasedFilter) ||
         req.status?.toLowerCase().includes(lowercasedFilter)
       );
     }
     return [...filtered].sort(compareOnSiteRequests);
-  }, [onSiteRequests, onSiteSearchTerm, onSiteStatusFilter]);
+  }, [onSiteRequests, onSiteSearchTerm, onSiteStatusFilter, onSiteCenterFilter]);
+
+  const onSiteCenterOptions = useMemo(() => centerOptionsFromRequests(onSiteRequests), [onSiteRequests]);
+  const { branches: centerChoices } = useBranchOptions(canSee('on-site'));
 
   const filteredInstallations = useMemo(() => {
     if (!installationSearchTerm.trim()) return installations;
@@ -596,6 +612,8 @@ export function EmployeeDashboard() {
                   <TabsList className="bg-gray-700">
                       <TabsTrigger value="active-tasks">Active Tasks</TabsTrigger>
                       <TabsTrigger value="schedule">Today&apos;s Schedule</TabsTrigger>
+                      <TabsTrigger value="centers">Service Centers</TabsTrigger>
+                      <TabsTrigger value="transfers">Transfers</TabsTrigger>
                   </TabsList>
 
                   <TabsContent value="active-tasks" className="space-y-4 pt-4">
@@ -626,8 +644,14 @@ export function EmployeeDashboard() {
                           </div>
                       </div>
 
+                      <TicketViewControls view={onSiteView} onViewChange={setOnSiteView} center={onSiteCenterFilter} onCenterChange={setOnSiteCenterFilter} centerOptions={onSiteCenterOptions} />
+
+                      {onSiteView === "centers" && (
+                          <GroupedOnSiteTickets requests={filteredOnSiteRequests} onView={setViewingOnSiteRequest} />
+                      )}
+
                       {/* MOBILE CARD LIST */}
-                      <div className="md:hidden space-y-3">
+                      <div className={`${onSiteView === "centers" ? "hidden" : "md:hidden"} space-y-3`}>
                           {filteredOnSiteRequests.map(req => {
                               const urgency = getOnSiteUrgency(req);
                               return (
@@ -637,6 +661,7 @@ export function EmployeeDashboard() {
                                               <div>
                                                   <div className="text-white font-medium">{req.customerDetails.name}</div>
                                                   <div className="text-xs text-gray-500 font-mono">{req.ticketId}</div>
+                                                  {req.branchName && <div className="mt-1 flex items-center gap-1 text-xs text-indigo-300"><Building2 className="h-3 w-3" />{req.branchName}</div>}
                                               </div>
                                               <div className="flex flex-col items-end gap-1">
                                                   <Badge className={`${onSiteStatusColors[req.status] || "bg-gray-600"} text-white`}>{onSiteStatusLabels[req.status as OnSiteStatusKey] || req.status.replace(/_/g, ' ')}</Badge>
@@ -667,7 +692,7 @@ export function EmployeeDashboard() {
                       </div>
 
                       {/* DESKTOP TABLE */}
-                      <Card className="hidden md:block bg-gray-800 border-gray-700">
+                      <Card className={`${onSiteView === "centers" ? "hidden" : "hidden md:block"} bg-gray-800 border-gray-700`}>
                           <CardContent className="p-0 overflow-x-auto">
                               <Table>
                                   <TableHeader>
@@ -695,6 +720,7 @@ export function EmployeeDashboard() {
                                                   {req.productDetails?.serialNumber && <div className="text-xs text-gray-500">SN: {req.productDetails.serialNumber}</div>}
                                               </TableCell>
                                               <TableCell className="text-gray-300">
+                                                  {req.branchName && <div className="mb-1 flex items-center gap-1 text-xs text-indigo-300"><Building2 className="h-3 w-3" />{req.branchName}</div>}
                                                   {req.assignedEngineerName !== 'Unassigned' ? (
                                                       <div className="space-y-1">
                                                           <div className="flex items-center text-green-400"><Users className="h-3 w-3 mr-1"/> {req.assignedEngineerName}</div>
@@ -765,6 +791,21 @@ export function EmployeeDashboard() {
                               ))}
                           </div>
                       )}
+                  </TabsContent>
+
+                  {/* SERVICE CENTERS SUB-TAB — read-only for staff; the firm admin manages the centers */}
+                  <TabsContent value="centers" className="space-y-4 pt-4">
+                      <ServiceCentersPanel
+                          requests={onSiteRequests}
+                          onViewTicket={setViewingOnSiteRequest}
+                          onChanged={() => setRefreshKey(prev => prev + 1)}
+                          canManage={false}
+                      />
+                  </TabsContent>
+
+                  {/* TRANSFERS SUB-TAB */}
+                  <TabsContent value="transfers" className="space-y-4 pt-4">
+                      <TransfersPanel viewer="firm" branches={centerChoices.map((b) => ({ id: b.id, name: b.name }))} onChanged={() => setRefreshKey(prev => prev + 1)} />
                   </TabsContent>
               </Tabs>
           </TabsContent>
@@ -1007,10 +1048,12 @@ export function EmployeeDashboard() {
           onClose={() => setViewingOnSiteRequest(null)}
           onEdit={(req) => { setViewingOnSiteRequest(null); setEditingOnSiteRequest(req); }}
           onAssign={(req) => { setViewingOnSiteRequest(null); setAssigningRequest(req); }}
+          onAssignBranch={(req) => { setViewingOnSiteRequest(null); setAssigningBranchRequest(req); }}
           onClosure={(req) => { setViewingOnSiteRequest(null); setClosingOnSiteRequest(req); }}
           onStatusChange={(req, status) => { setViewingOnSiteRequest(null); setOnSiteStatusUpdate({ request: req, status }); }}
         />
       )}
+      {assigningBranchRequest && <AssignBranchModal request={assigningBranchRequest} onClose={() => setAssigningBranchRequest(null)} onSubmit={() => { setAssigningBranchRequest(null); fetchOnSiteRequests(); }} />}
       {editingOnSiteRequest && <EditOnSiteRequestModal request={editingOnSiteRequest} onClose={() => setEditingOnSiteRequest(null)} onSubmit={() => { setEditingOnSiteRequest(null); fetchOnSiteRequests(); }} />}
       {closingOnSiteRequest && <CloseOnSiteRequestModal request={closingOnSiteRequest} onClose={() => setClosingOnSiteRequest(null)} onSubmit={() => { setClosingOnSiteRequest(null); fetchOnSiteRequests(); }} />}
 

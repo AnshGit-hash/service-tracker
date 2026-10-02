@@ -33,6 +33,12 @@ export interface ReplacementStockItem {
     usedInOnSiteRequestId?: ObjectId | null;
     /** On-site ticket whose DOA made this unit faulty stock (status 'unrepaired'). */
     faultyFromOnSiteRequestId?: ObjectId | null;
+    /**
+     * Set while the unit sits with an on-site service center (status stays 'used' so every "available"
+     * query skips it). Cleared when the center sends it back or the transfer is cancelled.
+     */
+    transferredToBranchId?: ObjectId | null;
+    branchTransferId?: ObjectId | null;
 }
 
 // Projection type for frontend display (excluding sensitive/internal IDs)
@@ -49,6 +55,9 @@ export interface ReplacementStockItemDisplay {
     usedInRma?: string | null; // RMA code
     usedInOnSite?: string | null; // On-site ticket id (DOA replacement)
     faultyFromOnSite?: string | null; // On-site ticket id whose DOA produced this faulty unit
+    /** Name of the on-site service center currently holding this unit. */
+    atBranch?: string | null;
+    branchTransferNo?: string | null;
     usedInDirectBill?: string | null; // Direct stock bill number
     directStockBillId?: string | null;
     directBillInvoiceUrl?: string | null;

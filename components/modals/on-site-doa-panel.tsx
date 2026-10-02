@@ -69,10 +69,19 @@ export function OnSiteDoaPanel({ request, onChanged }: { request: any; onChanged
                                     <div className="rounded-md bg-gray-900/60 p-2 space-y-1">
                                         <div className="text-gray-400 text-xs">{d.status === "delivered" ? "Replacement handed over" : "Replacement to hand over"}</div>
                                         <div className="text-white">{d.replacement.productName}{d.replacement.modelNo ? ` (${d.replacement.modelNo})` : ""} · Serial {d.replacement.serialNumber}</div>
-                                        <div className="text-xs text-gray-400">{d.replacement.stockItemId ? "From replacement stock" : "Entered by hand (not in stock)"}{d.replacement.notes ? ` · ${d.replacement.notes}` : ""}</div>
+                                        <div className="text-xs text-gray-400">
+                                            {d.replacement.stockItemId
+                                                ? d.replacement.stockSource === "branch" || d.replacement.branchId
+                                                    ? `From ${request.branchName ? `${request.branchName} stock` : "the service center's stock"}`
+                                                    : "From the firm's replacement stock"
+                                                : "Entered by hand (not in stock)"}
+                                            {d.replacement.notes ? ` · ${d.replacement.notes}` : ""}
+                                        </div>
                                     </div>
                                 )}
-                                {d.status === "delivered" && <div className="text-xs text-gray-400">Handed over {fmtDate(d.deliveredAt)}{d.faultyUnitStocked ? ". The dead unit was added to replacement stock as faulty." : ""}</div>}
+                                {d.status === "delivered" && <div className="text-xs text-gray-400">Handed over {fmtDate(d.deliveredAt)}{d.faultyUnitStockedAtBranch
+                                    ? `. The dead unit was added to ${request.branchName ? `${request.branchName}'s` : "the service center's"} faulty stock.`
+                                    : d.faultyUnitStocked ? ". The dead unit was added to replacement stock as faulty." : ""}</div>}
                                 {d.status === "rejected" && d.rejectReason && <div className="text-xs text-gray-400">Rejected: {d.rejectReason}</div>}
                                 {d.status === "cancelled" && d.cancelReason && <div className="text-xs text-gray-400">Cancelled: {d.cancelReason}</div>}
                                 {active && (
@@ -131,6 +140,7 @@ const inputClass = "bg-gray-800 border-gray-700 text-white"
 function ApproveDialog({ request, doa, onClose, onDone }: { request: any; doa: any; onClose: () => void; onDone: () => void }) {
     const { toast } = useToast()
     const [options, setOptions] = useState<any[] | null>(null)
+    const [source, setSource] = useState<{ kind: "firm" | "branch"; branchName: string | null }>({ kind: "firm", branchName: request.branchName ?? null })
     const [mode, setMode] = useState<"stock" | "manual">("stock")
     const [stockItemId, setStockItemId] = useState("")
     const [serialNumber, setSerialNumber] = useState("")
@@ -147,6 +157,7 @@ function ApproveDialog({ request, doa, onClose, onDone }: { request: any; doa: a
                 if (cancelled) return
                 if (!ok) throw new Error(d.error || "Could not load replacement stock.")
                 const list = d.options || []
+                setSource({ kind: d.source === "branch" ? "branch" : "firm", branchName: d.branchName ?? request.branchName ?? null })
                 setOptions(list)
                 if (list.length === 0) setMode("manual")
                 else setStockItemId(list[0].id)
@@ -178,7 +189,7 @@ function ApproveDialog({ request, doa, onClose, onDone }: { request: any; doa: a
                     </DialogHeader>
                     <div className="grid gap-4 py-4">
                         <div className="flex gap-2">
-                            <Button type="button" size="sm" variant={mode === "stock" ? "default" : "outline"} className={mode === "stock" ? "bg-blue-600 text-white" : "border-gray-600 bg-transparent text-white hover:bg-gray-800"} onClick={() => setMode("stock")} disabled={!options || options.length === 0}>From replacement stock</Button>
+                            <Button type="button" size="sm" variant={mode === "stock" ? "default" : "outline"} className={mode === "stock" ? "bg-blue-600 text-white" : "border-gray-600 bg-transparent text-white hover:bg-gray-800"} onClick={() => setMode("stock")} disabled={!options || options.length === 0}>{source.kind === "branch" ? `From ${source.branchName || "center"} stock` : "From replacement stock"}</Button>
                             <Button type="button" size="sm" variant={mode === "manual" ? "default" : "outline"} className={mode === "manual" ? "bg-blue-600 text-white" : "border-gray-600 bg-transparent text-white hover:bg-gray-800"} onClick={() => setMode("manual")}>Enter a serial</Button>
                         </div>
 
@@ -200,7 +211,7 @@ function ApproveDialog({ request, doa, onClose, onDone }: { request: any; doa: a
 
                         {mode === "manual" && options && (
                             <>
-                                {options.length === 0 && <p className="text-xs text-amber-300">No unit is available in replacement stock. You can enter the serial of a unit that is being sent from elsewhere.</p>}
+                                {options.length === 0 && <p className="text-xs text-amber-300">{source.kind === "branch" ? `${source.branchName || "This service center"} has no unit available in its stock. Ask the firm to transfer one, or you can enter` : "No unit is available in replacement stock. You can enter"} the serial of a unit that is being sent from elsewhere.</p>}
                                 <div className="grid gap-2"><Label className="text-gray-300">New unit&apos;s serial number *</Label><Input className={inputClass} value={serialNumber} onChange={(e) => setSerialNumber(e.target.value)} /></div>
                                 <div className="grid grid-cols-2 gap-3">
                                     <div className="grid gap-2"><Label className="text-gray-300">Product *</Label><Input className={inputClass} value={productName} onChange={(e) => setProductName(e.target.value)} /></div>

@@ -6,4 +6,4 @@ import { cancelOnSiteDoa } from "@/lib/services/onSiteDoa.service";
 export const POST = withAuth(async (request, token, { params }) => {
     const body = await request.json().catch(() => ({}));
     return onSiteFlow(() => cancelOnSiteDoa(params.id, params.doaId, token, body));
-}, ["engineer", "firmAdmin", "employee"], "on-site");
+}, ["engineer", "firmAdmin", "employee", "branchManager"], "on-site");

@@ -15,6 +15,8 @@ Future<void> openFirmAlert(BuildContext context, FirmData d, AppAlert a) async {
   final nav = Navigator.of(context);
 
   if (a.kind == AlertKind.rma) {
+    // A service center's manager has no RMA module.
+    if (d.branchMode) return;
     if (!d.serviceRequests.any((r) => recordId(r) == ref)) await d.reload(['requests']); // it may be brand new
     if (!nav.mounted) return;
     await nav.push(
@@ -37,7 +39,7 @@ Future<void> openFirmAlert(BuildContext context, FirmData d, AppAlert a) async {
     final opened = job;
     final changed = await nav.push<bool>(
       MaterialPageRoute(
-        builder: (_) => OnsiteDetailScreen(job: opened, engineers: d.engineers),
+        builder: (_) => OnsiteDetailScreen(job: opened, engineers: d.engineers, centers: d.branches),
       ),
     );
     if (changed == true) d.reload(['onSite', 'engineers']);

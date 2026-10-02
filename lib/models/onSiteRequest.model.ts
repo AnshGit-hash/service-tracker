@@ -105,6 +105,23 @@ export interface PartRequestItem {
     notes?: string;
 }
 
+/** Parts the on-site service center handed over from its own stock for this request. */
+export interface PartIssuedFromStock {
+    branchId: ObjectId;
+    items: { partId: ObjectId; name: string; quantity: number }[];
+    issuedAt: Date;
+    issuedByUserId: ObjectId;
+    /** Set when the parts came back to good stock because the request was cancelled before the engineer received them. */
+    restockedAt?: Date;
+}
+
+/** The faulty parts that came back into the center's faulty stock when the job was closed. */
+export interface PartFaultyCollected {
+    items: { partId: ObjectId; name: string; quantity: number }[];
+    collectedAt: Date;
+    collectedByUserId: ObjectId;
+}
+
 /** A part the engineer needs. One is active at a time; the ticket waits ("awaiting_part") until it is received. */
 export interface PartRequest {
     _id: ObjectId;
@@ -136,14 +153,22 @@ export interface PartRequest {
     cancelledAt?: Date;
     cancelledByUserId?: ObjectId;
     cancelReason?: string;
+    /** Set when the on-site service center issued the parts from its own stock. */
+    issuedFromStock?: PartIssuedFromStock | null;
+    /** Set at closure for parts issued from a center's stock. */
+    faultyCollected?: PartFaultyCollected | null;
 }
 
 export type DoaStatus = 'requested' | 'approved' | 'rejected' | 'cancelled' | 'delivered';
 
 /** The unit the office is handing over in place of the dead one. */
 export interface DoaReplacementUnit {
-    /** Set when it is a unit from the firm's replacement stock; absent for a unit entered by hand. */
+    /** Set when it is a unit from stock; absent for a unit entered by hand. */
     stockItemId?: ObjectId | null;
+    /** Where `stockItemId` lives: the firm's replacement stock, or an on-site service center's own units. */
+    stockSource?: 'firm' | 'branch';
+    /** The on-site service center whose unit this is (when `stockSource` is 'branch'). */
+    branchId?: ObjectId | null;
     serialNumber: string;
     productName: string;
     modelNo?: string;
@@ -181,6 +206,8 @@ export interface DoaRequest {
     deliveredByUserId?: ObjectId;
     /** Whether the dead unit was added to replacement stock (as "unrepaired") so it can be sent back for repair. */
     faultyUnitStocked?: boolean;
+    /** Whether the dead unit went into the on-site service center's faulty stock. */
+    faultyUnitStockedAtBranch?: boolean;
 }
 
 /**
@@ -198,6 +225,19 @@ export interface WarrantyCarryOver {
     reference: string;
     /** Where the original purchase date was recorded. */
     originalReference?: string;
+}
+
+/**
+ * Who actually did the job, frozen when the ticket is closed so reports stay right
+ * after an engineer is removed or a center is renamed.
+ */
+export interface OnSiteFulfilledBy {
+    branchId: ObjectId | null;
+    branchName: string | null;
+    engineerId: ObjectId | null;
+    engineerName: string | null;
+    engineerPhone?: string | null;
+    closedAt: Date;
 }
 
 /** What the job cost the customer, worked out by the server when the job is closed. */
@@ -260,6 +300,14 @@ export interface OnSiteRequest {
     /** Where exactly to go and who to ask for. */
     siteDetails?: OnSiteSiteDetails;
 
+    /**
+     * The on-site service center handling the ticket. Null/absent = the firm itself (its own engineers),
+     * which is also how every ticket from before centers existed reads.
+     */
+    branchId?: ObjectId | null;
+    branchAssignedAt?: Date | null;
+    branchAssignedByUserId?: ObjectId | null;
+
     assignedEngineerId: ObjectId | null;
     assignmentDetails?: OnSiteAssignmentDetails | null;
     
@@ -293,6 +341,9 @@ export interface OnSiteRequest {
 
     /** Set when the ticket's serial is a replacement unit: its warranty counts from the original purchase. */
     warrantyCarryOver?: WarrantyCarryOver | null;
+
+    /** Set when the job is closed: the center and engineer who fulfilled it. */
+    fulfilledBy?: OnSiteFulfilledBy | null;
 
     /** Set when the job is closed. */
     billing?: OnSiteBillingRecord | null;
