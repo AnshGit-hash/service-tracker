@@ -10,7 +10,7 @@ export const GET = withAuth(async (request, token) => {
     } catch (error: any) {
         return NextResponse.json({ error: error.message }, { status: 500 });
     }
-}, ['firmAdmin', 'employee', 'engineer'], 'on-site');
+}, ['firmAdmin', 'employee', 'engineer', 'branchManager'], 'on-site');
 
 export const POST = withAuth(async (request, token) => {
     try {
@@ -37,4 +37,4 @@ export const POST = withAuth(async (request, token) => {
         const status = error instanceof OnSiteFlowError || message.includes("required") || message.includes("valid") ? 400 : 500;
         return NextResponse.json({ error: message }, { status });
     }
-}, ['firmAdmin', 'employee', 'engineer'], 'on-site');
+}, ['firmAdmin', 'employee', 'engineer', 'branchManager'], 'on-site');

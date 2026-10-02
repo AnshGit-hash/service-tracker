@@ -153,7 +153,7 @@ async function main() {
     check("quote is stored with who and when", (await get(job)).partRequests[0].status === "quoted" && (await get(job)).partRequests[0].quote.partsCost === 1500 && !!(await get(job)).partRequests[0].quote.quotedAt);
 
     // warranty override
-    check("engineer can't override the warranty", await throwsWith(() => parts.overrideOnSiteWarranty(job, act(engA), { decision: "out_of_warranty", reason: "no" }), /Only the office/));
+    check("engineer can't override the warranty", await throwsWith(() => parts.overrideOnSiteWarranty(job, act(engA), { decision: "out_of_warranty", reason: "no" }), /Only the firm/));
     check("override needs a reason", await throwsWith(() => parts.overrideOnSiteWarranty(job, act(emp), { decision: "out_of_warranty", reason: "  " }), /reason/));
     check("override to the same decision is pointless", await throwsWith(() => parts.overrideOnSiteWarranty(job, act(emp), { decision: "in_warranty", reason: "same" }), /already the decision/));
     check("override needs a valid decision", await throwsWith(() => parts.overrideOnSiteWarranty(job, act(emp), { decision: "maybe", reason: "x y z" }), /Choose in warranty/));

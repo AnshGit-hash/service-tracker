@@ -28,7 +28,9 @@ export function AssignEngineerModal({ request, onClose, onSubmit }: AssignEngine
     useEffect(() => {
         const fetchEngineers = async () => {
             try {
-                const res = await fetch("/api/firm-admin/engineers");
+                // Only the engineers of the ticket's own team: its service center, or the firm's own when it has none.
+                const team = request.branchId ? String(request.branchId) : "none";
+                const res = await fetch(`/api/firm-admin/engineers?branchId=${encodeURIComponent(team)}`);
                 if (res.ok) {
                     const data = await res.json();
                     setEngineers(data.filter((engineer: any) => engineer.status === "active"));
@@ -42,7 +44,7 @@ export function AssignEngineerModal({ request, onClose, onSubmit }: AssignEngine
             }
         };
         fetchEngineers();
-    }, [toast]);
+    }, [toast, request.branchId]);
 
     const handleAssign = async () => {
         if (!selectedEngineerId) {
@@ -96,7 +98,7 @@ export function AssignEngineerModal({ request, onClose, onSubmit }: AssignEngine
                     <DialogTitle className="text-xl text-white">Assign Field Engineer</DialogTitle>
                     <DialogDescription>
                         <span className="text-gray-400">
-                            Assign an engineer to ticket <strong className="text-white">{request.ticketId}</strong>. Customer and engineer will be notified when WhatsApp is enabled.
+                            Assign an engineer to ticket <strong className="text-white">{request.ticketId}</strong>{request.branchName ? <> at <strong className="text-white">{request.branchName}</strong></> : null}. Customer and engineer will be notified when WhatsApp is enabled.
                         </span>
                     </DialogDescription>
                 </DialogHeader>
@@ -115,7 +117,7 @@ export function AssignEngineerModal({ request, onClose, onSubmit }: AssignEngine
                                 </SelectTrigger>
                                 <SelectContent className="bg-gray-800 border-gray-700 text-white">
                                     {engineers.length === 0 ? (
-                                        <SelectItem value="none" disabled>No active engineers found</SelectItem>
+                                        <SelectItem value="none" disabled>{request.branchName ? `No active engineers at ${request.branchName}` : "No active engineers found"}</SelectItem>
                                     ) : (
                                         [...engineers].sort((a, b) => (a.activeJobCount || 0) - (b.activeJobCount || 0)).map(eng => (
                                             <SelectItem key={eng._id} value={eng._id}>

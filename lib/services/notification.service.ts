@@ -67,6 +67,18 @@ export async function firmAdminIds(firmId: IdLike): Promise<ObjectId[]> {
     return admins.map((a) => a._id as ObjectId);
 }
 
+/** Active login(s) running an on-site service center. */
+export async function branchManagerIds(branchId: IdLike): Promise<ObjectId[]> {
+    const branch = toObjectId(branchId);
+    if (!branch) return [];
+    const { db } = await connectToDatabase();
+    const managers = await db
+        .collection("users")
+        .find({ role: "branchManager", branchId: branch, status: { $ne: "inactive" } }, { projection: { _id: 1 } })
+        .toArray();
+    return managers.map((m) => m._id as ObjectId);
+}
+
 /** Every master admin. */
 export async function masterAdminIds(): Promise<ObjectId[]> {
     const { db } = await connectToDatabase();

@@ -6,4 +6,4 @@ import { quotePartRequest } from "@/lib/services/onSiteParts.service";
 export const POST = withAuth(async (request, token, { params }) => {
     const body = await request.json().catch(() => ({}));
     return onSiteFlow(() => quotePartRequest(params.id, params.partId, token, body));
-}, ["firmAdmin", "employee"], "on-site");
+}, ["firmAdmin", "employee", "branchManager"], "on-site");

@@ -1,6 +1,6 @@
 // lib/services/replacementStock.service.ts
 import { connectToDatabase } from "@/lib/mongodb";
-import { ClientSession, ObjectId } from "mongodb";
+import { ClientSession, Db, ObjectId } from "mongodb";
 import { ReplacementStockItem, ReplacementStockItemDisplay, ReplacementStockStatus } from "@/lib/models/replacementStock.model";
 import { Product } from "@/lib/models/product.model";
 import { User } from "@/lib/models/user.model";
@@ -428,6 +428,30 @@ export async function releaseReplacementStockFromOnSite(
     return result.matchedCount > 0;
 }
 
+type StockProductInput = { productId?: ObjectId | null; productName: string; modelNo?: string; companyName?: string };
+
+/** Works out which product a unit belongs to so a stock record can be created for it. Null if it can't be identified. */
+async function resolveStockProduct(db: Db, firmId: ObjectId, p: StockProductInput) {
+    if (p.productId) {
+        return { productId: p.productId, productName: p.productName, modelNo: p.modelNo || '', companyName: p.companyName || 'Unknown Company' };
+    }
+    const product = await db.collection<Product>('products').findOne({
+        firmId,
+        name: { $regex: `^\\s*${p.productName.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, $options: 'i' },
+        ...(p.modelNo ? { modelNo: p.modelNo } : {}),
+    });
+    if (!product) return null;
+    const company = await db.collection('companies').findOne({ _id: product.companyId });
+    return {
+        productId: product._id,
+        productName: product.name,
+        modelNo: product.modelNo,
+        companyName: company?.name || p.companyName || 'Unknown Company',
+    };
+}
+
+const CLEAR_ON_SITE_USE = { usedAt: '', usedInOnSiteRequestId: '', usedByCustomerName: '', transferredToBranchId: '', branchTransferId: '' } as const;
+
 /**
  * Records the dead unit taken back from a DOA as faulty stock ('unrepaired'), so
  * it can be sent to the service center on a transport challan like any other
@@ -438,61 +462,105 @@ export async function releaseReplacementStockFromOnSite(
 export async function stockFaultyUnitFromOnSite(params: {
     firmId: string;
     userId: string;
-    onSiteRequestId: ObjectId;
+    onSiteRequestId?: ObjectId | null;
     serialNumber: string;
     productId?: ObjectId | null;
     productName: string;
     modelNo?: string;
     companyName?: string;
 }): Promise<boolean> {
+    return stockUnitBackFromOnSite({ ...params, condition: 'faulty' });
+}
+
+/**
+ * Puts a unit that an on-site service center sent back into the firm's stock: a faulty one as
+ * 'unrepaired' (ready for a repair challan), a good surplus one as 'available'.
+ */
+export async function stockUnitBackFromOnSite(params: {
+    firmId: string;
+    userId: string;
+    onSiteRequestId?: ObjectId | null;
+    serialNumber: string;
+    productId?: ObjectId | null;
+    productName: string;
+    modelNo?: string;
+    companyName?: string;
+    condition: 'faulty' | 'good';
+}): Promise<boolean> {
     const serial = params.serialNumber.trim();
     if (!serial) return false;
     const { db } = await connectToDatabase();
     const stock = db.collection<ReplacementStockItem>('replacementStock');
     const firmId = new ObjectId(params.firmId);
-    const faultyFields = { status: 'unrepaired' as const, faultyFromOnSiteRequestId: params.onSiteRequestId, currentChallanId: null };
+    const faulty = params.condition === 'faulty';
+    const fields: Record<string, unknown> = { status: faulty ? 'unrepaired' : 'available', currentChallanId: null };
+    if (faulty && params.onSiteRequestId) fields.faultyFromOnSiteRequestId = params.onSiteRequestId;
 
     const existing = await stock.findOne({ firmId, serialNumber: serial });
     if (existing) {
-        // A unit that is on the shelf or already away can't also be at the customer's.
+        // A unit that is on the shelf or already away can't also be at the customer's / a center's.
         if (existing.status === 'available' || existing.currentChallanId) return false;
-        await stock.updateOne(
-            { _id: existing._id },
-            { $set: faultyFields, $unset: { usedAt: '', usedInOnSiteRequestId: '', usedByCustomerName: '' } }
-        );
+        await stock.updateOne({ _id: existing._id }, { $set: fields, $unset: CLEAR_ON_SITE_USE });
         return true;
     }
 
-    let productId = params.productId ?? null;
-    let productName = params.productName;
-    let modelNo = params.modelNo || '';
-    let companyName = params.companyName || '';
-    if (!productId) {
-        const product = await db.collection<Product>('products').findOne({
-            firmId,
-            name: { $regex: `^\\s*${params.productName.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, $options: 'i' },
-            ...(params.modelNo ? { modelNo: params.modelNo } : {}),
-        });
-        if (!product) return false;
-        productId = product._id;
-        productName = product.name;
-        modelNo = product.modelNo;
-        const company = await db.collection('companies').findOne({ _id: product.companyId });
-        companyName = company?.name || companyName;
-    }
-
+    const product = await resolveStockProduct(db, firmId, params);
+    if (!product) return false;
     await stock.insertOne({
         firmId,
-        productId,
-        productName,
-        modelNo,
-        companyName: companyName || 'Unknown Company',
+        ...product,
         serialNumber: serial,
         addedAt: new Date(),
         addedByUserId: new ObjectId(params.userId),
-        ...faultyFields,
+        ...fields,
     } as any);
     return true;
+}
+
+/**
+ * Sets an available unit aside for an on-site service center (a firm -> center transfer). The status
+ * becomes 'used' so RMA, challans and direct bills never see it. Atomic; null if it can't be taken.
+ */
+export async function reserveReplacementStockForBranch(params: {
+    stockItemId: ObjectId;
+    firmId: ObjectId;
+    branchId: ObjectId;
+    transferId: ObjectId;
+}): Promise<ReplacementStockItem | null> {
+    const { db } = await connectToDatabase();
+    const result = await db.collection<ReplacementStockItem>('replacementStock').findOneAndUpdate(
+        { _id: params.stockItemId, firmId: params.firmId, status: 'available', currentChallanId: null },
+        { $set: { status: 'used', transferredToBranchId: params.branchId, branchTransferId: params.transferId } },
+        { returnDocument: 'after' }
+    );
+    return result || null;
+}
+
+/** The transfer was cancelled: the unit is back on the firm's shelf. */
+export async function releaseReplacementStockFromBranch(stockItemId: ObjectId, firmId: ObjectId, transferId: ObjectId): Promise<boolean> {
+    const { db } = await connectToDatabase();
+    const result = await db.collection<ReplacementStockItem>('replacementStock').updateOne(
+        { _id: stockItemId, firmId, status: 'used', branchTransferId: transferId },
+        { $set: { status: 'available' }, $unset: { transferredToBranchId: '', branchTransferId: '' } }
+    );
+    return result.matchedCount > 0;
+}
+
+/** Mirrors a center's DOA hand-over on the firm's own record of that unit, so the firm stock view shows where it went. */
+export async function markBranchUnitUsedOnFirmStock(stockItemId: ObjectId, firmId: ObjectId, p: { onSiteRequestId: ObjectId; customerName: string } | null) {
+    const { db } = await connectToDatabase();
+    const col = db.collection<ReplacementStockItem>('replacementStock');
+    if (p) {
+        await col.updateOne(
+            { _id: stockItemId, firmId, transferredToBranchId: { $ne: null } },
+            { $set: { usedAt: new Date(), usedInOnSiteRequestId: p.onSiteRequestId, usedByCustomerName: p.customerName } }
+        );
+    } else {
+        await col.updateOne(
+            { _id: stockItemId, firmId, transferredToBranchId: { $ne: null } },
+            { $unset: { usedAt: '', usedInOnSiteRequestId: '', usedByCustomerName: '' } }
+        );
+    }
 }
 
 /**
@@ -590,6 +658,24 @@ export async function getAllReplacementStockForFirm(firmId: string): Promise<Rep
         },
         { $unwind: { path: '$onSiteFaultyInfo', preserveNullAndEmptyArrays: true } },
         {
+            $lookup: {
+                from: 'onSiteBranches',
+                localField: 'transferredToBranchId',
+                foreignField: '_id',
+                as: 'atBranchInfo'
+            }
+        },
+        { $unwind: { path: '$atBranchInfo', preserveNullAndEmptyArrays: true } },
+        {
+            $lookup: {
+                from: 'branchTransfers',
+                localField: 'branchTransferId',
+                foreignField: '_id',
+                as: 'branchTransferInfo'
+            }
+        },
+        { $unwind: { path: '$branchTransferInfo', preserveNullAndEmptyArrays: true } },
+        {
             $project: {
                 _id: 0,
                 id: { $toString: '$_id' },
@@ -610,6 +696,8 @@ export async function getAllReplacementStockForFirm(firmId: string): Promise<Rep
                 usedInRma: { $ifNull: ['$requestInfo.rmaCode', null] },
                 usedInOnSite: { $ifNull: ['$onSiteUseInfo.ticketId', null] },
                 faultyFromOnSite: { $ifNull: ['$onSiteFaultyInfo.ticketId', null] },
+                atBranch: { $ifNull: ['$atBranchInfo.name', null] },
+                branchTransferNo: { $ifNull: ['$branchTransferInfo.transferNo', null] },
                 usedInDirectBill: { $ifNull: ['$directBillInfo.billNumber', null] },
                 directStockBillId: {
                     $cond: {

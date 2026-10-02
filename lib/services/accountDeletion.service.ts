@@ -17,7 +17,8 @@ export class AccountDeletionError extends Error {
 // completes (App Store 5.1.1(v) / Play's account-deletion policy allow that, as long as the user can
 // start it from inside the app).
 const IMMEDIATE_ROLES = ["customer", "employee", "engineer"];
-const REQUEST_ROLES = ["firmAdmin", "service-center"];
+// A branch manager is the only login of an on-site service center, so removing it is not instant either.
+const REQUEST_ROLES = ["firmAdmin", "service-center", "branchManager"];
 
 export async function deleteOwnAccount(userId: string, password: string): Promise<AccountDeletionResult> {
     const { db } = await connectToDatabase();

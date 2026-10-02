@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/helpers.dart';
+import '../../core/onsite_branch.dart';
 import '../../core/onsite_parts.dart';
 import '../../core/onsite_warranty.dart';
 import '../../core/session.dart';
@@ -13,6 +14,7 @@ import '../../widgets/dynamic_form_sheet.dart';
 import '../../widgets/photo_strip.dart';
 import '../../widgets/sheet_scaffold.dart';
 import '../../widgets/pdf_viewer_screen.dart';
+import 'issue_from_stock_sheet.dart';
 
 final _dateFmt = DateFormat('d MMM yyyy');
 
@@ -146,6 +148,11 @@ class _PartCard extends StatelessWidget {
           for (final i in items) Padding(padding: const EdgeInsets.only(bottom: 4), child: Text('${i['name']}${(int.tryParse('${i['quantity']}') ?? 1) > 1 ? '  ×${i['quantity']}' : ''}', style: const TextStyle(fontSize: 14))),
           if ('${part['notes'] ?? ''}'.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text('${part['notes']}', style: TextStyle(fontSize: 12.5, height: 1.4, color: AppColors.textMuted(0.6)))),
           if (photos.isNotEmpty) ...[const SizedBox(height: 10), PhotoStrip(photos: photos)],
+          if (issuedFromStockLine(part, centerName: '${job['branchName'] ?? ''}') case final issued?) ...[
+            const SizedBox(height: 10),
+            InfoBanner(icon: PhosphorIconsRegular.package, text: issued),
+          ],
+          if (faultyCollectedLine(part) case final collected?) Padding(padding: const EdgeInsets.only(top: 8), child: Text(collected, style: TextStyle(fontSize: 12, color: AppColors.textMuted(0.55)))),
           if (quote != null && _status != 'cancelled') ...[
             const SizedBox(height: 12),
             FactCard(rows: [
@@ -224,12 +231,26 @@ class _PartCard extends StatelessWidget {
 
   Future<bool> _dispatch(BuildContext context) async {
     final session = context.read<AppSession>();
-    final body = await showDynamicFormSheet(context, title: 'Mark as sent', submitLabel: 'Mark sent', fields: const [
-      FieldSpec('expectedAt', 'Expected on (optional)', hint: 'YYYY-MM-DD'),
-      FieldSpec('notes', 'Courier / notes (optional)', multiline: true),
-    ]);
+    final path = '/api/on-site/requests/${recordId(job)}/part-requests/${recordId(part)}';
+    // A ticket that belongs to a service center can hand the part over from that center's shelf.
+    var options = StockIssueOptions();
+    if (job['branchId'] != null) {
+      try {
+        options = StockIssueOptions.fromJson((await session.api.request('GET', '$path/stock-options')).data);
+      } catch (e) {
+        session.showToast(friendlyError(e), error: true);
+        return false;
+      }
+    }
+    if (!context.mounted) return false;
+    final body = options.usable
+        ? await showIssueFromStockSheet(context, options: options)
+        : await showDynamicFormSheet(context, title: 'Mark as sent', submitLabel: 'Mark sent', fields: const [
+            FieldSpec('expectedAt', 'Expected on (optional)', hint: 'YYYY-MM-DD'),
+            FieldSpec('notes', 'Courier / notes (optional)', multiline: true),
+          ]);
     if (body == null) return false;
-    return session.send('POST', '/api/on-site/requests/${recordId(job)}/part-requests/${recordId(part)}/dispatch', body: {'expectedAt': body['expectedAt'], 'notes': body['notes']}, success: 'Marked as sent. The engineer has been told.');
+    return session.send('POST', '$path/dispatch', body: {'expectedAt': body['expectedAt'], 'notes': body['notes'], if (body['issueFromStock'] != null) 'issueFromStock': body['issueFromStock']}, success: body['issueFromStock'] != null ? 'Marked as sent and taken off the center\'s stock. The engineer has been told.' : 'Marked as sent. The engineer has been told.');
   }
 
   Future<bool> _cancel(BuildContext context) async {

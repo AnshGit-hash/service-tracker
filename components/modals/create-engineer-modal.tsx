@@ -8,14 +8,25 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { useToast } from "@/hooks/use-toast"
 import { Loader2 } from "lucide-react"
+import { useAuth } from "@/components/auth-provider"
+import { useBranchOptions } from "@/components/on-site/use-branch-options"
 
 interface CreateEngineerModalProps {
     onClose: () => void;
     onSubmit: () => void;
+    /** Pre-selects a service center for the firm admin (e.g. when adding from a center's own list). */
+    defaultBranchId?: string | null;
 }
 
-export function CreateEngineerModal({ onClose, onSubmit }: CreateEngineerModalProps) {
+const OWN_TEAM = "__firm__";
+
+export function CreateEngineerModal({ onClose, onSubmit, defaultBranchId }: CreateEngineerModalProps) {
     const { toast } = useToast();
+    const { user } = useAuth();
+    // A center's manager always adds to their own center, so only the firm admin picks one.
+    const canPickCenter = user?.role === "firmAdmin";
+    const { branches } = useBranchOptions(canPickCenter);
+    const [branchId, setBranchId] = useState<string>(defaultBranchId || OWN_TEAM);
     const [loading, setLoading] = useState(false);
     
     const [formData, setFormData] = useState({
@@ -46,7 +57,7 @@ export function CreateEngineerModal({ onClose, onSubmit }: CreateEngineerModalPr
             const res = await fetch("/api/firm-admin/engineers", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ ...formData, permissions: canCreateOnSite ? ['on-site-create'] : [] })
+                body: JSON.stringify({ ...formData, permissions: canCreateOnSite ? ['on-site-create'] : [], ...(canPickCenter ? { branchId: branchId === OWN_TEAM ? null : branchId } : {}) })
             });
 
             if (res.ok) {
@@ -74,6 +85,22 @@ export function CreateEngineerModal({ onClose, onSubmit }: CreateEngineerModalPr
                 </DialogHeader>
                 
                 <form onSubmit={handleSubmit} className="grid gap-4 py-4">
+                    {canPickCenter && (
+                        <div className="grid gap-2">
+                            <Label htmlFor="engineer-center" className="text-gray-300">Team</Label>
+                            <select
+                                id="engineer-center"
+                                value={branchId}
+                                onChange={(e) => setBranchId(e.target.value)}
+                                className="bg-gray-800 border border-gray-700 text-white rounded-md px-3 py-2 text-sm"
+                            >
+                                <option value={OWN_TEAM}>Firm&apos;s own engineers</option>
+                                {branches.map((b) => <option key={b.id} value={b.id}>{b.name}{b.city ? ` — ${b.city}` : ""}</option>)}
+                            </select>
+                            <p className="text-xs text-gray-500">Engineers of a service center only get that center&apos;s tickets.</p>
+                        </div>
+                    )}
+
                     <div className="grid gap-2">
                         <Label htmlFor="name" className="text-gray-300">Full Name <span className="text-red-400">*</span></Label>
                         <Input id="name" name="name" value={formData.name} onChange={handleChange} placeholder="Engineer Name" required className="bg-gray-800 border-gray-700 text-white placeholder:text-gray-500" />

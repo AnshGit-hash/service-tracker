@@ -8,9 +8,12 @@ export interface User {
     phone: string;
     password?: string; // Password is not always present in data sent to client
     // Added 'engineer' role
-    role: 'masterAdmin' | 'firmAdmin' | 'employee' | 'customer' | 'service-center' | 'engineer';
+    role: 'masterAdmin' | 'firmAdmin' | 'employee' | 'customer' | 'service-center' | 'engineer' | 'branchManager';
     status: 'active' | 'inactive';
     firmId: ObjectId | null;
+    // The on-site service center (branch) an engineer works for, or a branch manager runs.
+    // Absent/null = the firm's own staff. See lib/models/onSiteBranch.model.ts.
+    branchId?: ObjectId | null;
     createdAt: Date;
     // Added address field (Mandatory for engineers)
     address?: string;
@@ -29,9 +32,12 @@ export interface DecodedToken {
     phone: string;
     name: string;
     // Added 'engineer' role
-    role: 'masterAdmin' | 'firmAdmin' | 'employee' | 'customer' | 'service-center' | 'engineer';
+    role: 'masterAdmin' | 'firmAdmin' | 'employee' | 'customer' | 'service-center' | 'engineer' | 'branchManager';
     firmId: string | null;
     firmName: string | null;
+    /** On-site service center of an engineer / branch manager (re-read from the database on every API call). */
+    branchId?: string | null;
+    branchName?: string | null;
     iat: number;
     exp: number;
     isGracePeriod?: boolean;

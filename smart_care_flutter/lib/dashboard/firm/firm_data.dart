@@ -6,15 +6,19 @@ import '../../core/session.dart';
 
 /// Fetches and holds every list the firmAdmin/employee dashboard needs.
 ///
+/// A service center's manager ([branchMode]) uses the same holder with only the on-site
+/// jobs and the center's own engineers; the server already scopes both to their center.
+///
 /// Each list is its own section that loads and fails independently: one
 /// endpoint erroring (a permission change, a slow query) no longer blanks every
 /// other list. Failures are recorded per section in [errors] so the UI can say
 /// what didn't load and retry just that, instead of showing empty lists that
 /// look like "no data". An expired token (HTTP 401) signs the user out.
 class FirmData extends ChangeNotifier {
-  FirmData(this.session, {required this.employeeMode});
+  FirmData(this.session, {required this.employeeMode, this.branchMode = false});
   final AppSession session;
   final bool employeeMode;
+  final bool branchMode;
 
   /// True until the first load finishes (used only to show the initial spinner).
   bool loading = true;
@@ -47,10 +51,14 @@ class FirmData extends ChangeNotifier {
   List<Map<String, dynamic>> deletionLogs = [];
   List<Map<String, dynamic>> transactions = [];
 
+  /// The firm's active on-site service centers (id, name, code, city, pincode), for routing a job.
+  List<Map<String, dynamic>> branches = [];
+
   /// Readable names for the banner.
   static const sectionLabels = {
     'requests': 'RMAs',
     'onSite': 'on-site tickets',
+    'branches': 'service centers',
     'engineers': 'engineers',
     'employees': 'team',
     'products': 'products',
@@ -64,6 +72,12 @@ class FirmData extends ChangeNotifier {
   /// endpoint + assignment for every section this role can see.
   Map<String, ({String path, void Function(dynamic data) assign})> get _sections {
     final firmId = session.user?.firmId;
+    if (branchMode) {
+      return {
+        'onSite': (path: '/api/on-site/requests', assign: (d) => onSiteRequests = normalizeItems(d)),
+        'engineers': (path: '/api/firm-admin/engineers', assign: (d) => engineers = normalizeItems(d)),
+      };
+    }
     return {
       'requests': (
         path: '/api/employee/service-requests',
@@ -71,6 +85,11 @@ class FirmData extends ChangeNotifier {
       ),
       'onSite': (path: '/api/on-site/requests', assign: (d) => onSiteRequests = normalizeItems(d)),
       'engineers': (path: '/api/firm-admin/engineers', assign: (d) => engineers = normalizeItems(d)),
+      if (session.user?.hasModuleAccess('on-site') ?? false)
+        'branches': (
+          path: '/api/on-site/branches/options',
+          assign: (d) => branches = d is Map && d['branches'] is List ? normalizeItems(d['branches']) : [],
+        ),
       'products': (path: '/api/firm-admin/products', assign: (d) => products = normalizeItems(d)),
       'companies': (path: '/api/firm-admin/companies', assign: (d) => companies = normalizeItems(d)),
       'contacts': (path: '/api/firm-admin/contacts', assign: (d) => contacts = normalizeItems(d)),

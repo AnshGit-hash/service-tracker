@@ -155,7 +155,7 @@ String labelize(String text) {
 }
 
 String roleLabel(String role) => labelize(
-      role.replaceAll('firmAdmin', 'Firm Admin').replaceAll('masterAdmin', 'Master Admin'),
+      role.replaceAll('firmAdmin', 'Firm Admin').replaceAll('masterAdmin', 'Master Admin').replaceAll('branchManager', 'Service Center Manager'),
     );
 
 String prettyJson(Object object) => const JsonEncoder.withIndent('  ').convert(object);

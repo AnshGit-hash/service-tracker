@@ -1,6 +1,7 @@
 import { connectToDatabase } from "@/lib/mongodb";
 import {
     notifyOnSiteAssigned,
+    notifyOnSiteBranchAssigned,
     notifyOnSiteClosed,
     notifyOnSiteCreated,
     notifyOnSiteStatus,
@@ -8,7 +9,7 @@ import {
 import { ObjectId, type Db } from "mongodb";
 import { generateFieldServiceReport } from "@/lib/pdf-utils";
 import { DecodedToken } from "@/lib/models/user.model";
-import { OnSiteRequest, OnSiteStatus } from "@/lib/models/onSiteRequest.model";
+import { OnSiteFulfilledBy, OnSiteRequest, OnSiteStatus } from "@/lib/models/onSiteRequest.model";
 import { PUBLIC_URL_BASE } from "@/lib/services/upload.service";
 import { validateVisitPhotos } from "@/lib/utils/on-site-visit";
 import { OnSiteFlowError } from "@/lib/services/on-site-flow-error";
@@ -18,6 +19,9 @@ import { cleanDamagedItems, computeOnSiteBilling, validatePayment, type PaymentI
 import { cancelActiveDoa } from "@/lib/services/onSiteDoaCleanup";
 import { resolveWarrantyCarryOver } from "@/lib/services/serialHistory.service";
 import { stockFaultyUnitFromOnSite } from "@/lib/services/replacementStock.service";
+import { collectFaultyParts, restockIssuedParts, stockFaultyUnitAtBranch } from "@/lib/services/branchStock.service";
+import { engineerScope, resolveTicketBranch } from "@/lib/services/onSiteBranch.service";
+import { branchTicketScope, isFirmStaff, isOnSiteOffice } from "@/lib/utils/on-site-roles";
 import { activeDoa, approvedDoa } from "@/lib/utils/on-site-doa";
 import {
     notifyOnSiteCreation,
@@ -32,7 +36,7 @@ const OTP_RESEND_COOLDOWN_SECONDS = 60;
 const OTP_MAX_RESENDS = 3;
 const OTP_MAX_ATTEMPTS = 5;
 
-type OnSiteActor = Pick<DecodedToken, "id" | "role" | "firmId" | "name">;
+type OnSiteActor = Pick<DecodedToken, "id" | "role" | "firmId" | "name" | "branchId">;
 export type OnSiteNotificationEvent = "created" | "assigned" | "closed";
 
 export type NotificationResult = {
@@ -168,6 +172,8 @@ export async function getAuthorizedOnSiteRequest(
     const request = await db.collection<OnSiteRequest>("onSiteRequests").findOne({
         _id: new ObjectId(requestId),
         firmId: new ObjectId(actor.firmId),
+        // A service center's manager only reaches their own center's tickets.
+        ...branchTicketScope(actor),
     });
 
     if (!request) {
@@ -189,7 +195,7 @@ export async function getOnSiteRequestsForActor(actor: OnSiteActor) {
     }
 
     const { db } = await connectToDatabase();
-    const matchStage: any = { firmId: new ObjectId(actor.firmId) };
+    const matchStage: any = { firmId: new ObjectId(actor.firmId), ...branchTicketScope(actor) };
 
     if (actor.role === "engineer") {
         matchStage.assignedEngineerId = new ObjectId(actor.id);
@@ -212,7 +218,19 @@ export async function getOnSiteRequestsForActor(actor: OnSiteActor) {
             },
         },
         {
+            $lookup: {
+                from: "onSiteBranches",
+                localField: "branchId",
+                foreignField: "_id",
+                as: "branch",
+                pipeline: [{ $project: { name: 1, code: 1 } }],
+            },
+        },
+        { $unwind: { path: "$branch", preserveNullAndEmptyArrays: true } },
+        {
             $addFields: {
+                // Closed tickets keep the center's name as it was when the job was done.
+                branchName: { $ifNull: ["$branch.name", "$fulfilledBy.branchName"] },
                 assignedEngineerName: { $ifNull: ["$assignedEngineer.name", { $ifNull: ["$assignmentDetails.engineerName", "Unassigned"] }] },
                 assignedEngineerPhone: { $ifNull: ["$assignedEngineer.phone", "$assignmentDetails.engineerPhone"] },
                 assignedEngineerArea: { $ifNull: ["$assignedEngineer.area", "$assignmentDetails.engineerArea"] },
@@ -222,6 +240,7 @@ export async function getOnSiteRequestsForActor(actor: OnSiteActor) {
         {
             $project: {
                 assignedEngineer: 0,
+                branch: 0,
             },
         },
         { $sort: { createdAt: -1 } },
@@ -261,6 +280,29 @@ async function findCarryOver(firmId: string, serial: unknown, customerPhone: str
     }
 }
 
+/**
+ * Which center a ticket ends up with once an engineer is picked. A ticket that belongs to a center only takes
+ * that center's engineers; a firm-level ticket given to a center's engineer goes to that center.
+ */
+async function branchForEngineer(db: Db, ticketBranchId: ObjectId | null, engineerBranchId: ObjectId | null): Promise<ObjectId | null> {
+    if (ticketBranchId) {
+        if (!engineerBranchId || !ticketBranchId.equals(engineerBranchId)) {
+            throw new OnSiteFlowError(
+                engineerBranchId
+                    ? "That engineer belongs to a different service center than this ticket."
+                    : "This ticket belongs to a service center. Choose one of its engineers, or move the ticket back to the firm first."
+            );
+        }
+        return ticketBranchId;
+    }
+    if (engineerBranchId) {
+        const branch = await db.collection("onSiteBranches").findOne({ _id: engineerBranchId }, { projection: { status: 1, name: 1 } });
+        if (!branch || branch.status !== "active") throw new OnSiteFlowError("That engineer's service center is inactive.");
+        return engineerBranchId;
+    }
+    return null;
+}
+
 export async function createOnSiteRequest(actor: OnSiteActor, body: any) {
     if (!actor.firmId) {
         throw new Error("Firm information is missing.");
@@ -292,12 +334,17 @@ export async function createOnSiteRequest(actor: OnSiteActor, body: any) {
 
     const { db } = await connectToDatabase();
     const firmObjectId = new ObjectId(actor.firmId);
+    // Which on-site service center (if any) takes the call: a center's own manager / engineer log it for
+    // their center, the firm may pick one or leave it with its own team.
+    const ticketBranch = await resolveTicketBranch(db, actor, body.branchId);
+    let ticketBranchId: ObjectId | null = ticketBranch?._id ?? null;
     if (assignment) {
         const engineer = await db.collection("users").findOne(
-            { _id: new ObjectId(assignment.engineerId), role: "engineer", firmId: firmObjectId, status: "active" },
-            { projection: { _id: 1 } }
+            { _id: new ObjectId(assignment.engineerId), ...engineerScope(actor), status: "active" },
+            { projection: { _id: 1, branchId: 1 } }
         );
         if (!engineer) throw new OnSiteFlowError("Invalid engineer selected.");
+        ticketBranchId = await branchForEngineer(db, ticketBranchId, engineer.branchId ?? null);
     }
     const ticketId = await getNextTicketId(actor.firmId);
 
@@ -327,6 +374,9 @@ export async function createOnSiteRequest(actor: OnSiteActor, body: any) {
         priority: extras.priority,
         issueCategory: extras.issueCategory,
         siteDetails: extras.siteDetails,
+        branchId: ticketBranchId,
+        branchAssignedAt: ticketBranchId ? new Date() : null,
+        branchAssignedByUserId: ticketBranchId ? new ObjectId(actor.id) : null,
         assignedEngineerId: null,
         assignmentDetails: null,
         status: "open",
@@ -336,7 +386,7 @@ export async function createOnSiteRequest(actor: OnSiteActor, body: any) {
             status: "open",
             updatedAt: new Date(),
             updatedByUserId: new ObjectId(actor.id),
-            notes: "Request created.",
+            notes: ticketBranch ? `Request created for ${ticketBranch.name}.` : "Request created.",
         }],
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -464,7 +514,7 @@ export async function updateOnSiteRequestDetails(requestId: string, actor: OnSit
         throw new Error("Firm information is missing.");
     }
 
-    if (actor.role !== "firmAdmin" && actor.role !== "employee") {
+    if (!isOnSiteOffice(actor.role)) {
         throw new Error("You are not allowed to edit on-site request details.");
     }
 
@@ -561,8 +611,7 @@ export async function assignEngineerToOnSiteRequest(
     const firmObjectId = new ObjectId(actor.firmId);
     const engineer = await db.collection("users").findOne({
         _id: new ObjectId(engineerId),
-        role: "engineer",
-        firmId: firmObjectId,
+        ...engineerScope(actor),
         status: "active",
     });
 
@@ -573,6 +622,7 @@ export async function assignEngineerToOnSiteRequest(
     const request = await db.collection<OnSiteRequest>("onSiteRequests").findOne({
         _id: new ObjectId(requestId),
         firmId: firmObjectId,
+        ...branchTicketScope(actor),
     });
 
     if (!request) {
@@ -586,6 +636,10 @@ export async function assignEngineerToOnSiteRequest(
         throw new OnSiteFlowError("A DOA request is open for this job. Cancel it before changing the engineer.");
     }
 
+    const ticketBranchId = request.branchId ?? null;
+    const resultingBranchId = await branchForEngineer(db, ticketBranchId, engineer.branchId ?? null);
+    const branchChanged = !!resultingBranchId && !ticketBranchId;
+
     const expectedVisitDate = expectedVisitAt ? new Date(expectedVisitAt) : null;
     const nextStatus: OnSiteStatus = "assigned";
 
@@ -593,6 +647,9 @@ export async function assignEngineerToOnSiteRequest(
         { _id: new ObjectId(requestId), firmId: firmObjectId },
         {
             $set: {
+                ...(branchChanged
+                    ? { branchId: resultingBranchId, branchAssignedAt: new Date(), branchAssignedByUserId: new ObjectId(actor.id) }
+                    : {}),
                 assignedEngineerId: new ObjectId(engineerId),
                 assignmentDetails: {
                     assignedAt: new Date(),
@@ -680,6 +737,69 @@ export async function assignEngineerToOnSiteRequest(
     };
 }
 
+/**
+ * The firm sends a ticket to an on-site service center (or takes it back, with `branchId` null). Only possible
+ * before the engineer starts the visit. An engineer who doesn't belong to the new owner is taken off the job.
+ */
+export async function assignBranchToOnSiteRequest(requestId: string, actor: OnSiteActor, branchId: string | null, opts: { notes?: string } = {}) {
+    if (!actor.firmId) throw new Error("Firm information is missing.");
+    if (!isFirmStaff(actor.role)) throw new OnSiteFlowError("Only the firm can move a ticket between service centers.");
+
+    const { db } = await connectToDatabase();
+    const request = await getAuthorizedOnSiteRequest(requestId, actor);
+    if (request.status === "closed" || request.status === "cancelled") throw new OnSiteFlowError("A completed ticket can't be moved.");
+    if (request.status !== "open" && request.status !== "assigned") {
+        throw new OnSiteFlowError("A ticket can only be moved before the engineer starts the visit. Put it back to open first.");
+    }
+    if (activeDoa(request) || (request.partRequests ?? []).some((p) => ACTIVE_PART_REQUEST_STATUSES.includes(p.status))) {
+        throw new OnSiteFlowError("This ticket has a part or DOA request in progress. Cancel it before moving the ticket.");
+    }
+
+    const target = branchId ? await resolveTicketBranch(db, actor, branchId) : null;
+    const targetId = target?._id ?? null;
+    if ((request.branchId?.toString() ?? null) === (targetId?.toString() ?? null)) {
+        return { changed: false, engineerRemoved: false, branchName: target?.name ?? null };
+    }
+
+    let engineerRemoved = false;
+    if (request.assignedEngineerId) {
+        const engineer = await db.collection("users").findOne({ _id: request.assignedEngineerId }, { projection: { branchId: 1 } });
+        const engineerBranch = engineer?.branchId?.toString() ?? null;
+        engineerRemoved = engineerBranch !== (targetId?.toString() ?? null);
+    }
+
+    const now = new Date();
+    const nextStatus: OnSiteStatus = engineerRemoved ? "open" : request.status;
+    const notes = target
+        ? `Sent to ${target.name}.${engineerRemoved && request.assignmentDetails?.engineerName ? ` ${request.assignmentDetails.engineerName} was taken off the job.` : ""}`
+        : `Moved back to the firm.${engineerRemoved && request.assignmentDetails?.engineerName ? ` ${request.assignmentDetails.engineerName} was taken off the job.` : ""}`;
+    const moved = await db.collection<OnSiteRequest>("onSiteRequests").updateOne(
+        { _id: request._id, status: request.status, branchId: request.branchId ?? null },
+        {
+            $set: {
+                branchId: targetId,
+                branchAssignedAt: targetId ? now : null,
+                branchAssignedByUserId: targetId ? new ObjectId(actor.id) : null,
+                updatedAt: now,
+                ...(engineerRemoved ? { status: nextStatus, assignedEngineerId: null, assignmentDetails: null, pendingOtp: null } : {}),
+            },
+            $push: {
+                logs: {
+                    status: nextStatus,
+                    updatedAt: now,
+                    updatedByUserId: new ObjectId(actor.id),
+                    notes: opts.notes ? `${notes} ${opts.notes}` : notes,
+                    metadata: { branchId: targetId, previousBranchId: request.branchId ?? null },
+                },
+            },
+        }
+    );
+    if (moved.matchedCount === 0) throw new OnSiteFlowError("This ticket changed while you were moving it. Refresh and try again.");
+
+    await notifyOnSiteBranchAssigned(request, actor.id, target ? { id: target._id, name: target.name } : null, engineerRemoved ? request.assignedEngineerId ?? null : null);
+    return { changed: true, engineerRemoved, branchName: target?.name ?? null };
+}
+
 export async function updateOnSiteStatus(
     requestId: string,
     actor: OnSiteActor,
@@ -694,7 +814,7 @@ export async function updateOnSiteStatus(
         throw new Error("This request is already completed.");
     }
 
-    const canOverrideStatusFlow = actor.role === "firmAdmin" || actor.role === "employee";
+    const canOverrideStatusFlow = isOnSiteOffice(actor.role);
 
     if (newStatus === "closed") {
         if (canOverrideStatusFlow) {
@@ -767,8 +887,8 @@ const ACTIVE_PART_REQUEST_STATUSES = ["requested", "quoted", "sent"];
 export async function cancelActivePartRequest(db: Db, request: OnSiteRequest, byUserId: string, reason: string) {
     const active = (request.partRequests ?? []).find((p) => ACTIVE_PART_REQUEST_STATUSES.includes(p.status));
     if (!active) return;
-    await db.collection<OnSiteRequest>("onSiteRequests").updateOne(
-        { _id: request._id, "partRequests._id": active._id },
+    const cancelled = await db.collection<OnSiteRequest>("onSiteRequests").updateOne(
+        { _id: request._id, partRequests: { $elemMatch: { _id: active._id, status: { $in: ACTIVE_PART_REQUEST_STATUSES } } } },
         {
             $set: {
                 "partRequests.$.status": "cancelled",
@@ -778,6 +898,28 @@ export async function cancelActivePartRequest(db: Db, request: OnSiteRequest, by
             },
         }
     );
+    if (cancelled.modifiedCount > 0) await restockCancelledPartRequest(db, request, active, byUserId);
+}
+
+/** Parts a center already handed over for a request that is now off go back on its shelf. */
+export async function restockCancelledPartRequest(
+    db: Db,
+    request: Pick<OnSiteRequest, "_id" | "firmId" | "ticketId">,
+    part: NonNullable<OnSiteRequest["partRequests"]>[number],
+    byUserId: string
+) {
+    const issued = part.issuedFromStock;
+    if (!issued || issued.restockedAt) return;
+    try {
+        const by = { id: byUserId, name: (await db.collection("users").findOne({ _id: new ObjectId(byUserId) }, { projection: { name: 1 } }))?.name ?? "User" };
+        await restockIssuedParts(db, { firmId: request.firmId, issued, request, by });
+        await db.collection<OnSiteRequest>("onSiteRequests").updateOne(
+            { _id: request._id, "partRequests._id": part._id },
+            { $set: { "partRequests.$.issuedFromStock.restockedAt": new Date() } }
+        );
+    } catch (error) {
+        console.error(`Could not put the issued parts of ${request.ticketId} back in stock:`, error);
+    }
 }
 
 /**
@@ -845,7 +987,7 @@ export async function generateAndSendClosureOtp(requestId: string, actor: OnSite
         throw new Error("OTP cannot be generated for a completed request.");
     }
 
-    const canOperatorRequestClosureOtp = actor.role === "firmAdmin" || actor.role === "employee";
+    const canOperatorRequestClosureOtp = isOnSiteOffice(actor.role);
     const doaHandover = request.status === "doa" && !!approvedDoa(request);
     if (request.status === "doa" && !doaHandover) {
         throw new OnSiteFlowError("The office hasn't approved the DOA yet. The customer's OTP is needed once the new unit is handed over.");
@@ -918,6 +1060,22 @@ export async function generateAndSendClosureOtp(requestId: string, actor: OnSite
     );
 
     return { success: true, notificationSent: true };
+}
+
+/** Who did the job, frozen at closing so reports stay right if an engineer is removed or a center renamed. */
+async function buildFulfilledBy(db: Db, request: OnSiteRequest, closedAt: Date): Promise<OnSiteFulfilledBy> {
+    const [branch, engineer] = await Promise.all([
+        request.branchId ? db.collection("onSiteBranches").findOne({ _id: request.branchId }, { projection: { name: 1 } }) : null,
+        request.assignedEngineerId ? db.collection("users").findOne({ _id: request.assignedEngineerId }, { projection: { name: 1, phone: 1 } }) : null,
+    ]);
+    return {
+        branchId: request.branchId ?? null,
+        branchName: branch?.name ?? null,
+        engineerId: request.assignedEngineerId ?? null,
+        engineerName: engineer?.name ?? request.assignmentDetails?.engineerName ?? null,
+        engineerPhone: engineer?.phone ?? request.assignmentDetails?.engineerPhone ?? null,
+        closedAt,
+    };
 }
 
 export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, data: CloseRequestData) {
@@ -1034,6 +1192,7 @@ export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, 
     const paymentRecord = payment ? { ...payment, collectedByUserId: new ObjectId(actor.id), collectedAt: new Date() } : null;
 
     const closedAt = new Date();
+    const fulfilledBy = await buildFulfilledBy(db, request, closedAt);
     const completedRequest = {
         ...request,
         status: "closed" as OnSiteStatus,
@@ -1059,6 +1218,7 @@ export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, 
                 billing,
                 payment: paymentRecord,
                 fsrUrl,
+                fulfilledBy,
                 pendingOtp: null,
                 updatedAt: closedAt,
                 ...(doa
@@ -1096,26 +1256,57 @@ export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, 
     }
 
     // The dead unit comes back with the engineer: record it as faulty stock so it can be sent for repair.
+    // A unit handed over from a service center's shelf is that center's faulty stock; any other goes into the firm's.
     if (doa) {
         try {
-            const stocked = await stockFaultyUnitFromOnSite({
-                firmId: actor.firmId!,
-                userId: actor.id,
-                onSiteRequestId: request._id,
-                serialNumber: doa.faultySerialNumber,
-                productName: doa.productName || request.productDetails.name,
-                modelNo: doa.modelNo,
-            });
+            const atBranch = doaReplacement?.stockSource === "branch" && !!doaReplacement.branchId;
+            const stocked = atBranch
+                ? await stockFaultyUnitAtBranch(db, {
+                      firmId: request.firmId,
+                      branchId: doaReplacement!.branchId!,
+                      request,
+                      serialNumber: doa.faultySerialNumber,
+                      productName: doa.productName || request.productDetails.name,
+                      modelNo: doa.modelNo,
+                      by: { id: actor.id, name: engineerName },
+                  })
+                : await stockFaultyUnitFromOnSite({
+                      firmId: actor.firmId!,
+                      userId: actor.id,
+                      onSiteRequestId: request._id,
+                      serialNumber: doa.faultySerialNumber,
+                      productName: doa.productName || request.productDetails.name,
+                      modelNo: doa.modelNo,
+                  });
             if (stocked) {
                 await db.collection<OnSiteRequest>("onSiteRequests").updateOne(
                     { _id: request._id },
-                    { $set: { "doaRequests.$[d].faultyUnitStocked": true } },
+                    { $set: { [atBranch ? "doaRequests.$[d].faultyUnitStockedAtBranch" : "doaRequests.$[d].faultyUnitStocked"]: true } },
                     { arrayFilters: [{ "d._id": doa._id }] }
                 );
             }
         } catch (error) {
             console.error(`Could not stock the faulty unit of DOA ${request.ticketId}:`, error);
         }
+    }
+
+    // Parts a center issued from its own stock have been swapped on site: the replaced ones come back as faulty stock.
+    try {
+        for (const part of request.partRequests ?? []) {
+            if (part.status !== "received" || !part.issuedFromStock || part.faultyCollected) continue;
+            const collected = await collectFaultyParts(db, {
+                firmId: request.firmId,
+                issued: part.issuedFromStock,
+                request,
+                by: { id: actor.id, name: engineerName },
+            });
+            await db.collection<OnSiteRequest>("onSiteRequests").updateOne(
+                { _id: request._id, "partRequests._id": part._id },
+                { $set: { "partRequests.$.faultyCollected": collected } }
+            );
+        }
+    } catch (error) {
+        console.error(`Could not collect the faulty parts of ${request.ticketId}:`, error);
     }
 
     await notifyOnSiteClosed(request, actor.id, engineerName, paymentRecord ? `Collected ₹${paymentRecord.amountCollected.toLocaleString("en-IN")} (${paymentRecord.mode})${paymentRecord.balance > 0 ? `, ₹${paymentRecord.balance.toLocaleString("en-IN")} still due` : ""}` : billing.amountDue > 0 ? `₹${billing.amountDue.toLocaleString("en-IN")} due, not collected` : undefined);
@@ -1155,7 +1346,7 @@ export async function resendOnSiteWhatsAppNotification(
     actor: OnSiteActor,
     event?: OnSiteNotificationEvent
 ): Promise<NotificationResult & { event: OnSiteNotificationEvent }> {
-    if (actor.role !== "firmAdmin" && actor.role !== "employee") {
+    if (!isOnSiteOffice(actor.role)) {
         throw new Error("You are not allowed to resend on-site notifications.");
     }
 

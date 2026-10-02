@@ -75,3 +75,119 @@ export function getOnSiteEditableStatuses(status: string): string[] {
     if (status === "closed" || status === "cancelled") return [];
     return OFFICE_SETTABLE_STATUSES.filter((s) => s !== status);
 }
+
+export const ON_SITE_STATUS_LABELS: Record<string, string> = {
+    open: "Open",
+    assigned: "Assigned",
+    engineer_en_route: "Engineer En Route",
+    work_in_progress: "Work In Progress",
+    on_hold: "On Hold",
+    awaiting_part: "Awaiting Part",
+    doa: "DOA",
+    closed: "Closed",
+    cancelled: "Cancelled",
+};
+
+export const FIRM_GROUP_KEY = "firm";
+export const UNROUTED_GROUP_KEY = "unrouted";
+export const NO_ENGINEER_KEY = "none";
+
+export interface TicketEngineerGroup {
+    key: string;
+    engineerName: string;
+    tickets: any[];
+    open: number;
+    closed: number;
+}
+
+export interface TicketCenterGroup {
+    key: string;
+    name: string;
+    kind: "center" | "firm" | "unrouted";
+    engineers: TicketEngineerGroup[];
+    total: number;
+    open: number;
+    closed: number;
+}
+
+const isDone = (status: string) => status === "closed" || status === "cancelled";
+
+/**
+ * Who a ticket belongs to for grouping. A closed ticket stays with whoever fulfilled it (the
+ * `fulfilledBy` snapshot), even if the engineer or center was later removed; otherwise it
+ * follows its current center and engineer.
+ */
+export function ticketOwner(req: any): { branchId: string | null; branchName: string | null; engineerId: string | null; engineerName: string | null } {
+    const f = req?.fulfilledBy;
+    if (req?.status === "closed" && f) {
+        return {
+            branchId: f.branchId ? String(f.branchId) : null,
+            branchName: f.branchName ?? req.branchName ?? null,
+            engineerId: f.engineerId ? String(f.engineerId) : null,
+            engineerName: f.engineerName ?? null,
+        };
+    }
+    const name = req?.assignedEngineerName;
+    return {
+        branchId: req?.branchId ? String(req.branchId) : null,
+        branchName: req?.branchName ?? null,
+        engineerId: req?.assignedEngineerId ? String(req.assignedEngineerId) : null,
+        engineerName: name && name !== "Unassigned" ? name : null,
+    };
+}
+
+/**
+ * Service center -> engineer grouping of on-site tickets. Centers come first (A-Z), then the
+ * firm's own engineers, then tickets that have not been routed anywhere yet. Inside a group the
+ * incoming order is kept, so sort before calling.
+ */
+export function groupTicketsByCenterAndEngineer(requests: any[]): TicketCenterGroup[] {
+    const centers = new Map<string, TicketCenterGroup>();
+
+    for (const req of requests) {
+        const owner = ticketOwner(req);
+        let key: string;
+        let name: string;
+        let kind: TicketCenterGroup["kind"];
+        if (owner.branchId) {
+            key = owner.branchId;
+            name = owner.branchName || "Service center";
+            kind = "center";
+        } else if (owner.engineerId || owner.engineerName || req.status === "closed" || req.status === "cancelled") {
+            key = FIRM_GROUP_KEY;
+            name = "Firm (own engineers)";
+            kind = "firm";
+        } else {
+            key = UNROUTED_GROUP_KEY;
+            name = "Not assigned yet";
+            kind = "unrouted";
+        }
+
+        let center = centers.get(key);
+        if (!center) {
+            center = { key, name, kind, engineers: [], total: 0, open: 0, closed: 0 };
+            centers.set(key, center);
+        }
+
+        const engineerKey = owner.engineerId || (owner.engineerName ? `name:${owner.engineerName}` : NO_ENGINEER_KEY);
+        let engineer = center.engineers.find((e) => e.key === engineerKey);
+        if (!engineer) {
+            engineer = { key: engineerKey, engineerName: owner.engineerName || "No engineer yet", tickets: [], open: 0, closed: 0 };
+            center.engineers.push(engineer);
+        }
+        engineer.tickets.push(req);
+        center.total++;
+        if (req.status === "closed") { engineer.closed++; center.closed++; }
+        else if (!isDone(req.status)) { engineer.open++; center.open++; }
+    }
+
+    const rank = (g: TicketCenterGroup) => (g.kind === "center" ? 0 : g.kind === "firm" ? 1 : 2);
+    const groups = Array.from(centers.values()).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+    for (const g of groups) {
+        g.engineers.sort((a, b) => {
+            if ((a.key === NO_ENGINEER_KEY) !== (b.key === NO_ENGINEER_KEY)) return a.key === NO_ENGINEER_KEY ? 1 : -1;
+            return a.engineerName.localeCompare(b.engineerName);
+        });
+    }
+    return groups;
+}

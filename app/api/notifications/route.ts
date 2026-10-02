@@ -26,4 +26,4 @@ const getHandler = async (request: NextRequest, token: DecodedToken) => {
     }
 };
 
-export const GET = withAuth(getHandler, ["masterAdmin", "firmAdmin", "employee", "customer", "service-center", "engineer"]);
+export const GET = withAuth(getHandler, ["masterAdmin", "firmAdmin", "employee", "customer", "service-center", "engineer", "branchManager"]);

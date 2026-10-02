@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/helpers.dart';
+import '../../../core/onsite_branch.dart';
 import '../../../theme/app_theme.dart';
 import '../../../theme/ph_icons.dart';
 import '../../../widgets/common.dart';
@@ -160,16 +161,18 @@ class _StockTabState extends State<StockTab> with AutomaticKeepAliveClientMixin 
     final outForRepair = item['outForRepair'] == true;
     final cycles = item['repairCycleCount'] as int?;
     final cycleNote = (cycles != null && cycles > 0) ? '$cycles repair trip${cycles == 1 ? '' : 's'}' : null;
-    final meta = used
-        ? 'Bill: ${item['usedInDirectBill'] ?? '—'} · ${formatDate(item['usedAt'])}'
-        : outForRepair
-            ? 'Out for repair${cycleNote != null ? ' · $cycleNote' : ''}'
-            : [formatDate(item['addedAt']), ?cycleNote].join(' · ');
+    final atCenter = replacementAtCenterText(item);
+    final meta = atCenter ??
+        (used
+            ? 'Bill: ${item['usedInDirectBill'] ?? '—'} · ${formatDate(item['usedAt'])}'
+            : outForRepair
+                ? 'Out for repair${cycleNote != null ? ' · $cycleNote' : ''}'
+                : [formatDate(item['addedAt']), ?cycleNote].join(' · '));
     return ScListRow(
       title: '${item['serialNumber'] ?? ''}',
       monoTitle: true,
       sub: '${item['productName'] ?? ''}',
-      tag: ScTag.status('${item['status'] ?? ''}'),
+      tag: atCenter != null ? const ScTag('At center', bg: AppColors.neutral900, fg: AppColors.neutral300) : ScTag.status('${item['status'] ?? ''}'),
       icon: PhosphorIconsRegular.swap,
       meta: meta,
       onTap: available && !outForRepair

@@ -15,4 +15,4 @@ const patchHandler = async (_request: NextRequest, token: DecodedToken, context:
     }
 };
 
-export const PATCH = withAuth(patchHandler, ["masterAdmin", "firmAdmin", "employee", "customer", "service-center", "engineer"]);
+export const PATCH = withAuth(patchHandler, ["masterAdmin", "firmAdmin", "employee", "customer", "service-center", "engineer", "branchManager"]);

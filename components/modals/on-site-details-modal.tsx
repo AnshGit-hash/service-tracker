@@ -13,7 +13,7 @@ import {
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { useToast } from "@/hooks/use-toast"
-import { AlertTriangle, ChevronDown, Edit, FileText, Loader2, MapPin, Phone, RefreshCw, Send, User, UserPlus, Wrench, Pause } from "lucide-react"
+import { AlertTriangle, Building2, ChevronDown, Edit, FileText, Loader2, MapPin, Phone, RefreshCw, Send, User, UserPlus, Wrench, Pause } from "lucide-react"
 import { VISIT_PHOTO_LABELS } from "@/lib/utils/on-site-visit"
 import { OnSitePartsPanel } from "@/components/modals/on-site-parts-panel"
 import { OnSiteDoaPanel } from "@/components/modals/on-site-doa-panel"
@@ -26,6 +26,8 @@ interface OnSiteDetailsModalProps {
     onClose: () => void
     onEdit?: (request: any) => void
     onAssign?: (request: any) => void
+    /** Firm staff only: send the ticket to an on-site service center (or take it back). */
+    onAssignBranch?: (request: any) => void
     onClosure?: (request: any) => void
     /** Moves the ticket to another status (never "closed": that is `onClosure`). Going on hold asks for a reason. */
     onStatusChange?: (request: any, status: string) => void
@@ -112,7 +114,7 @@ function MetadataList({ metadata }: { metadata: Record<string, any> }) {
     )
 }
 
-export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onClosure, onStatusChange, onChanged }: OnSiteDetailsModalProps) {
+export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onAssignBranch, onClosure, onStatusChange, onChanged }: OnSiteDetailsModalProps) {
     const { toast } = useToast()
     const [isResending, setIsResending] = useState(false)
     const isActive = request.status !== "closed" && request.status !== "cancelled"
@@ -165,6 +167,9 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onClosu
                                 {formatStatus(request.status)}
                             </Badge>
                             {request.priority === "urgent" && isActive && <Badge className="bg-red-600 text-white">URGENT</Badge>}
+                            {request.branchName && (
+                                <Badge className="bg-indigo-700 text-white flex items-center gap-1"><Building2 className="h-3 w-3" />{request.branchName}</Badge>
+                            )}
                         </div>
                         <DropdownMenu>
                             <DropdownMenuTrigger asChild>
@@ -202,11 +207,16 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onClosu
                     <DialogDescription className="text-gray-400">
                         Full lifecycle and service details for ticket {request.ticketId}
                     </DialogDescription>
-                    {isActive && (onEdit || onAssign || onClosure || statusOptions.length > 0) && (
+                    {isActive && (onEdit || onAssign || onAssignBranch || onClosure || statusOptions.length > 0) && (
                         <div className="flex flex-wrap gap-2 pt-1">
                             {onEdit && (
                                 <Button size="sm" variant="outline" className="border-amber-500 text-amber-400 bg-transparent hover:bg-amber-950/30" onClick={() => onEdit(request)}>
                                     <Edit className="h-4 w-4 mr-1" /> Edit
+                                </Button>
+                            )}
+                            {onAssignBranch && (
+                                <Button size="sm" variant="outline" className="border-indigo-500 text-indigo-300 bg-transparent hover:bg-indigo-950/30" onClick={() => onAssignBranch(request)}>
+                                    <Building2 className="h-4 w-4 mr-1" /> {request.branchName ? "Change center" : "Send to center"}
                                 </Button>
                             )}
                             {onAssign && (
@@ -384,6 +394,20 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onClosu
                             <CardTitle className="text-white text-base">Assignment</CardTitle>
                         </CardHeader>
                         <CardContent className="space-y-3 text-sm text-gray-300">
+                            <div>
+                                <div className="text-gray-400">Service center</div>
+                                <div className="text-white font-medium">{request.branchName || "Firm (own engineers)"}</div>
+                            </div>
+                            {request.status === "closed" && request.fulfilledBy && (
+                                <div>
+                                    <div className="text-gray-400">Fulfilled by</div>
+                                    <div className="text-white font-medium">
+                                        {request.fulfilledBy.engineerName || "Unknown engineer"}
+                                        {request.fulfilledBy.branchName ? ` · ${request.fulfilledBy.branchName}` : ""}
+                                    </div>
+                                    {request.fulfilledBy.closedAt && <div className="text-xs text-gray-500">Closed {formatDate(request.fulfilledBy.closedAt)}</div>}
+                                </div>
+                            )}
                             <div>
                                 <div className="text-gray-400">Engineer</div>
                                 <div className="text-white font-medium">{request.assignedEngineerName || "Unassigned"}</div>

@@ -110,4 +110,5 @@ export const PUT = withAuth(updateHandler, [
     "service-center",
     "masterAdmin",
     "engineer",
+    "branchManager",
 ]);

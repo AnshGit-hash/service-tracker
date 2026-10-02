@@ -57,6 +57,12 @@ import { EngineerStatusModal } from "@/components/modals/engineer-status-modal"
 import { CloseOnSiteRequestModal } from "@/components/modals/close-on-site-request-modal"
 import { EditOnSiteRequestModal } from "@/components/modals/edit-on-site-request-modal"
 import { getOnSiteUrgency, compareOnSiteRequests } from "@/lib/utils/on-site"
+import { AssignBranchModal } from "@/components/modals/assign-branch-modal"
+import { GroupedOnSiteTickets } from "@/components/on-site/grouped-tickets"
+import { ServiceCentersPanel } from "@/components/on-site/service-centers-panel"
+import { TransfersPanel } from "@/components/on-site/transfers-panel"
+import { TicketViewControls, centerOptionsFromRequests, matchesCenterFilter, ALL_CENTERS, FIRM_ONLY, type TicketView } from "@/components/on-site/ticket-view-controls"
+import { useBranchOptions } from "@/components/on-site/use-branch-options"
 import { CreateInstallationModal } from "@/components/modals/create-installation-modal"
 import { AssignInstallationEngineersModal } from "@/components/modals/assign-installation-engineers-modal"
 import { InstallationBillUploadModal } from "@/components/modals/installation-bill-upload-modal"
@@ -66,7 +72,7 @@ import { DeletedRequestDetailsModal } from "@/components/modals/deleted-request-
 
 // Interfaces
 interface Employee { id: string; name: string; email: string; phone: string; role: string; status: "active" | "inactive"; createdAt: string; permissions?: string[]; }
-interface Engineer { _id: string; name: string; email: string; phone: string; role: 'engineer'; status: "active" | "inactive"; address: string; area?: string; pincode?: string; permissions?: string[]; }
+interface Engineer { _id: string; name: string; email: string; phone: string; role: 'engineer'; status: "active" | "inactive"; address: string; area?: string; pincode?: string; permissions?: string[]; branchId?: string | null; branchName?: string | null; activeJobCount?: number; }
 interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
 interface Contact { _id: string; name: string; phone: string; email: string; address: string; type: 'customer' | 'dealer'; }
@@ -178,6 +184,10 @@ export function FirmAdminDashboard() {
   const [requestDateFrom, setRequestDateFrom] = useState("");
   const [requestDateTo, setRequestDateTo] = useState("");
   const [onSiteStatusFilter, setOnSiteStatusFilter] = useState<string>("all");
+  const [onSiteView, setOnSiteView] = useState<TicketView>("list");
+  const [onSiteCenterFilter, setOnSiteCenterFilter] = useState<string>(ALL_CENTERS);
+  const [engineerTeamFilter, setEngineerTeamFilter] = useState<string>(ALL_CENTERS);
+  const [assigningBranchRequest, setAssigningBranchRequest] = useState<any | null>(null);
 
   const [showCreateEmployee, setShowCreateEmployee] = useState(false);
   const [showCreateEngineer, setShowCreateEngineer] = useState(false);
@@ -299,6 +309,9 @@ export function FirmAdminDashboard() {
 
   const filteredOnSiteRequests = useMemo(() => {
     let filtered = onSiteRequests;
+    if (onSiteCenterFilter !== ALL_CENTERS) {
+      filtered = filtered.filter((req) => matchesCenterFilter(req, onSiteCenterFilter));
+    }
     if (onSiteStatusFilter !== "all") {
       filtered = filtered.filter((req) => req.status === onSiteStatusFilter);
     }
@@ -317,13 +330,26 @@ export function FirmAdminDashboard() {
         req.assignedEngineerName?.toLowerCase().includes(lowercasedFilter) ||
         req.assignedEngineerArea?.toLowerCase().includes(lowercasedFilter) ||
         req.assignedEngineerPincode?.toLowerCase().includes(lowercasedFilter) ||
+        req.branchName?.toLowerCase().includes(lowercasedFilter) ||
         req.status?.toLowerCase().includes(lowercasedFilter)
       );
     }
     // Overdue/unassigned-too-long tickets lead the list, then soonest-scheduled —
     // a dispatcher scanning the table should see what needs attention first.
     return [...filtered].sort(compareOnSiteRequests);
-  }, [onSiteRequests, onSiteSearchTerm, onSiteStatusFilter]);
+  }, [onSiteRequests, onSiteSearchTerm, onSiteStatusFilter, onSiteCenterFilter]);
+
+  const onSiteCenterOptions = useMemo(() => centerOptionsFromRequests(onSiteRequests), [onSiteRequests]);
+  const { branches: centerChoices } = useBranchOptions(true);
+  const engineerTeamOptions = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const e of engineers) if (e.branchId && !seen.has(String(e.branchId))) seen.set(String(e.branchId), e.branchName || "Service center");
+    return Array.from(seen, ([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
+  }, [engineers]);
+  const visibleEngineers = useMemo(
+    () => engineers.filter((e) => engineerTeamFilter === ALL_CENTERS || (engineerTeamFilter === FIRM_ONLY ? !e.branchId : String(e.branchId ?? "") === engineerTeamFilter)),
+    [engineers, engineerTeamFilter]
+  );
 
   const todaysScheduleByEngineer = useMemo(() => {
     const startOfDay = new Date();
@@ -685,6 +711,8 @@ export function FirmAdminDashboard() {
                       <TabsTrigger value="active-tasks">Active Tasks</TabsTrigger>
                       <TabsTrigger value="schedule">Today&apos;s Schedule</TabsTrigger>
                       <TabsTrigger value="engineers">Manage Engineers</TabsTrigger>
+                      <TabsTrigger value="centers">Service Centers</TabsTrigger>
+                      <TabsTrigger value="transfers">Transfers</TabsTrigger>
                   </TabsList>
 
                   {/* ACTIVE TASKS SUB-TAB */}
@@ -715,9 +743,14 @@ export function FirmAdminDashboard() {
                               <Button onClick={() => setShowCreateOnSiteRequest(true)} className="bg-blue-600 hover:bg-blue-700"><Plus className="h-4 w-4 mr-2"/> New On-Site Request</Button>
                           </div>
                       </div>
+                      <TicketViewControls view={onSiteView} onViewChange={setOnSiteView} center={onSiteCenterFilter} onCenterChange={setOnSiteCenterFilter} centerOptions={onSiteCenterOptions} />
+
+                      {onSiteView === "centers" && (
+                          <GroupedOnSiteTickets requests={filteredOnSiteRequests} onView={setViewingOnSiteRequest} />
+                      )}
 
                       {/* MOBILE CARD LIST — the table below is unusable on a phone screen */}
-                      <div className="md:hidden space-y-3">
+                      <div className={`${onSiteView === "centers" ? "hidden" : "md:hidden"} space-y-3`}>
                           {filteredOnSiteRequests.map(req => {
                               const urgency = getOnSiteUrgency(req);
                               return (
@@ -727,6 +760,7 @@ export function FirmAdminDashboard() {
                                               <div>
                                                   <div className="text-white font-medium">{req.customerDetails.name}</div>
                                                   <div className="text-xs text-gray-500 font-mono">{req.ticketId}</div>
+                                                  {req.branchName && <div className="mt-1 flex items-center gap-1 text-xs text-indigo-300"><Building2 className="h-3 w-3" />{req.branchName}</div>}
                                               </div>
                                               <div className="flex flex-col items-end gap-1">
                                                   <Badge className={`${onSiteStatusColors[req.status] || "bg-gray-600"} text-white`}>{onSiteStatusLabels[req.status as OnSiteStatusKey] || req.status.replace(/_/g, ' ')}</Badge>
@@ -757,7 +791,7 @@ export function FirmAdminDashboard() {
                       </div>
 
                       {/* DESKTOP TABLE */}
-                      <Card className="hidden md:block bg-gray-800 border-gray-700">
+                      <Card className={`${onSiteView === "centers" ? "hidden" : "hidden md:block"} bg-gray-800 border-gray-700`}>
                           <CardContent className="p-0 overflow-x-auto">
                               <Table>
                                   <TableHeader>
@@ -785,6 +819,7 @@ export function FirmAdminDashboard() {
                                                   {req.productDetails?.serialNumber && <div className="text-xs text-gray-500">SN: {req.productDetails.serialNumber}</div>}
                                               </TableCell>
                                       <TableCell className="text-gray-300">
+                                          {req.branchName && <div className="mb-1 flex items-center gap-1 text-xs text-indigo-300"><Building2 className="h-3 w-3" />{req.branchName}</div>}
                                           {req.assignedEngineerName !== 'Unassigned' ? (
                                               <div className="space-y-1">
                                                   <div className="flex items-center text-green-400"><Users className="h-3 w-3 mr-1"/> {req.assignedEngineerName}</div>
@@ -865,10 +900,22 @@ export function FirmAdminDashboard() {
                               <h3 className="text-lg font-medium text-white">Enrolled Engineers</h3>
                               <p className="text-sm text-gray-400">Manage field engineers, login details, and active assignment availability.</p>
                           </div>
-                          <Button onClick={() => setShowCreateEngineer(true)} className="bg-green-600 hover:bg-green-700"><Plus className="h-4 w-4 mr-2"/> Enroll Engineer</Button>
+                          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                              {engineerTeamOptions.length > 0 && (
+                                  <Select value={engineerTeamFilter} onValueChange={setEngineerTeamFilter}>
+                                      <SelectTrigger className="w-full sm:w-52 bg-gray-800 border-gray-600 text-white"><SelectValue placeholder="All teams" /></SelectTrigger>
+                                      <SelectContent className="bg-gray-800 border-gray-600 text-white">
+                                          <SelectItem value={ALL_CENTERS}>All teams</SelectItem>
+                                          <SelectItem value={FIRM_ONLY}>Firm&apos;s own engineers</SelectItem>
+                                          {engineerTeamOptions.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
+                                      </SelectContent>
+                                  </Select>
+                              )}
+                              <Button onClick={() => setShowCreateEngineer(true)} className="bg-green-600 hover:bg-green-700"><Plus className="h-4 w-4 mr-2"/> Enroll Engineer</Button>
+                          </div>
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                          {engineers.map(eng => (
+                          {visibleEngineers.map(eng => (
                               <Card key={eng._id} className="bg-gray-800 border-gray-700">
                                   <CardHeader className="pb-2">
                                       <div className="flex justify-between gap-3">
@@ -879,6 +926,11 @@ export function FirmAdminDashboard() {
                                           <Badge className={eng.status === 'active' ? 'bg-green-600 text-white' : 'bg-gray-600 text-gray-200'}>{eng.status}</Badge>
                                       </div>
                                       <CardDescription className="text-gray-400">{eng.phone}</CardDescription>
+                                      <div className="pt-1">
+                                          {eng.branchName
+                                              ? <Badge className="bg-indigo-700 text-white flex w-fit items-center gap-1"><Building2 className="h-3 w-3" />{eng.branchName}</Badge>
+                                              : <Badge variant="outline" className="border-gray-600 text-gray-300 w-fit">Firm team</Badge>}
+                                      </div>
                                   </CardHeader>
                                   <CardContent className="space-y-4">
                                       <div className="text-sm text-gray-300 flex items-start min-h-[40px]">
@@ -901,12 +953,27 @@ export function FirmAdminDashboard() {
                                   </CardContent>
                               </Card>
                           ))}
-                          {engineers.length === 0 && (
+                          {visibleEngineers.length === 0 && (
                               <Card className="bg-gray-800 border-gray-700 md:col-span-2 lg:col-span-3">
-                                  <CardContent className="py-8 text-center text-gray-400">No engineers enrolled yet. Add your first field engineer to start assigning on-site jobs.</CardContent>
+                                  <CardContent className="py-8 text-center text-gray-400">{engineers.length === 0 ? "No engineers enrolled yet. Add your first field engineer to start assigning on-site jobs." : "No engineers in this team."}</CardContent>
                               </Card>
                           )}
                       </div>
+                  </TabsContent>
+
+                  {/* SERVICE CENTERS SUB-TAB */}
+                  <TabsContent value="centers" className="space-y-4 pt-4">
+                      <ServiceCentersPanel
+                          requests={onSiteRequests}
+                          onViewTicket={setViewingOnSiteRequest}
+                          onChanged={() => { fetchOnSiteRequests(); fetchEngineers(); setRefreshKey(prev => prev + 1); }}
+                          canManage
+                      />
+                  </TabsContent>
+
+                  {/* TRANSFERS SUB-TAB */}
+                  <TabsContent value="transfers" className="space-y-4 pt-4">
+                      <TransfersPanel viewer="firm" branches={centerChoices.map((b) => ({ id: b.id, name: b.name }))} onChanged={() => setRefreshKey(prev => prev + 1)} />
                   </TabsContent>
               </Tabs>
           </TabsContent>
@@ -1204,10 +1271,12 @@ export function FirmAdminDashboard() {
           onClose={() => setViewingOnSiteRequest(null)}
           onEdit={(req) => { setViewingOnSiteRequest(null); setEditingOnSiteRequest(req); }}
           onAssign={(req) => { setViewingOnSiteRequest(null); setAssigningRequest(req); }}
+          onAssignBranch={(req) => { setViewingOnSiteRequest(null); setAssigningBranchRequest(req); }}
           onClosure={(req) => { setViewingOnSiteRequest(null); setClosingOnSiteRequest(req); }}
           onStatusChange={(req, status) => { setViewingOnSiteRequest(null); setOnSiteStatusUpdate({ request: req, status }); }}
         />
       )}
+      {assigningBranchRequest && <AssignBranchModal request={assigningBranchRequest} onClose={() => setAssigningBranchRequest(null)} onSubmit={() => { setAssigningBranchRequest(null); fetchOnSiteRequests(); fetchEngineers(); }} />}
       {editingOnSiteRequest && <EditOnSiteRequestModal request={editingOnSiteRequest} onClose={() => setEditingOnSiteRequest(null)} onSubmit={() => { setEditingOnSiteRequest(null); fetchOnSiteRequests(); }} />}
       {closingOnSiteRequest && <CloseOnSiteRequestModal request={closingOnSiteRequest} allowOtpBypass onClose={() => setClosingOnSiteRequest(null)} onSubmit={() => { setClosingOnSiteRequest(null); fetchOnSiteRequests(); }} />}
       {onSiteStatusUpdate && <EngineerStatusModal request={onSiteStatusUpdate.request} newStatus={onSiteStatusUpdate.status} onClose={() => setOnSiteStatusUpdate(null)} onSubmit={() => { setOnSiteStatusUpdate(null); fetchOnSiteRequests(); }} />}

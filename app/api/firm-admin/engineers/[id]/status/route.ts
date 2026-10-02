@@ -2,6 +2,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
 import { connectToDatabase } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
+import { engineerScope } from "@/lib/services/onSiteBranch.service";
 
 export const PATCH = withAuth(async (request, token, { params }) => {
     try {
@@ -13,11 +14,7 @@ export const PATCH = withAuth(async (request, token, { params }) => {
         }
 
         const result = await db.collection('users').updateOne(
-            { 
-                _id: new ObjectId(params.id), 
-                firmId: new ObjectId(token.firmId as string),
-                role: 'engineer'
-            },
+            { _id: new ObjectId(params.id), ...engineerScope(token) },
             {
                 $set: {
                     status: body.status,
@@ -34,4 +31,4 @@ export const PATCH = withAuth(async (request, token, { params }) => {
     } catch (error: any) {
         return NextResponse.json({ error: error.message }, { status: 500 });
     }
-}, ['firmAdmin']);
+}, ['firmAdmin', 'branchManager']);

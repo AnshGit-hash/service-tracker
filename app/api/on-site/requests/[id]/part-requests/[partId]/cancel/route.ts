@@ -6,4 +6,4 @@ import { cancelPartRequest } from "@/lib/services/onSiteParts.service";
 export const POST = withAuth(async (request, token, { params }) => {
     const body = await request.json().catch(() => ({}));
     return onSiteFlow(() => cancelPartRequest(params.id, params.partId, token, body));
-}, ["engineer", "firmAdmin", "employee"], "on-site");
+}, ["engineer", "firmAdmin", "employee", "branchManager"], "on-site");

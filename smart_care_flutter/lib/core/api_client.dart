@@ -173,7 +173,8 @@ class ApiException implements Exception {
 
 /// Decoded JWT payload (also the exact `user` object returned by login) —
 /// see API_REFERENCE.md §1. Role strings are verbatim from the backend:
-/// masterAdmin, firmAdmin, employee, customer, service-center, engineer.
+/// masterAdmin, firmAdmin, employee, customer, service-center, engineer,
+/// branchManager (an on-site service center's manager).
 class UserSession {
   UserSession({
     required this.id,
@@ -183,6 +184,8 @@ class UserSession {
     this.phone,
     this.firmId,
     this.firmName,
+    this.branchId,
+    this.branchName,
     this.masterOverride = false,
     this.impersonatedByName,
     this.isGracePeriod = false,
@@ -197,6 +200,11 @@ class UserSession {
   final String? phone;
   final String? firmId;
   final String? firmName;
+
+  /// The on-site service center this user belongs to — set for a center's manager
+  /// and for engineers on a center's team; null for the firm's own staff.
+  final String? branchId;
+  final String? branchName;
   final bool masterOverride;
   final String? impersonatedByName;
   final bool isGracePeriod;
@@ -218,6 +226,8 @@ class UserSession {
       phone: json['phone']?.toString(),
       firmId: json['firmId']?.toString(),
       firmName: json['firmName']?.toString(),
+      branchId: json['branchId']?.toString(),
+      branchName: json['branchName']?.toString(),
       masterOverride: json['masterOverride'] == true,
       impersonatedByName: impersonatedBy is Map
           ? impersonatedBy['name']?.toString()
@@ -236,6 +246,8 @@ class UserSession {
     'phone': phone,
     'firmId': firmId,
     'firmName': firmName,
+    if (branchId != null) 'branchId': branchId,
+    if (branchName != null) 'branchName': branchName,
     'masterOverride': masterOverride,
     if (impersonatedByName != null) 'impersonatedBy': {'name': impersonatedByName},
     'isGracePeriod': isGracePeriod,

@@ -9,9 +9,12 @@ interface User {
   id: string;
   name: string;
   email: string;
-  role: "masterAdmin" | "firmAdmin" | "employee" | "customer" | "service-center" | "engineer";
+  role: "masterAdmin" | "firmAdmin" | "employee" | "customer" | "service-center" | "engineer" | "branchManager";
   firmId?: string;
   firmName?: string;
+  // On-site service center of an engineer / branch manager.
+  branchId?: string | null;
+  branchName?: string | null;
   phone?: string;
   // Added these two fields to fix the TypeScript errors in the dashboard
   isGracePeriod?: boolean;

@@ -5,7 +5,9 @@ import type { DoaRequest, OnSiteRequest } from "@/lib/models/onSiteRequest.model
 import { cancelActivePartRequest, getAuthorizedOnSiteRequest } from "@/lib/services/onSiteRequest.service";
 import { OnSiteFlowError } from "@/lib/services/on-site-flow-error";
 import { PUBLIC_URL_BASE } from "@/lib/services/upload.service";
-import { getAvailableReplacementStock, releaseReplacementStockFromOnSite, reserveReplacementStockForOnSite } from "@/lib/services/replacementStock.service";
+import { getAvailableReplacementStock, reserveReplacementStockForOnSite } from "@/lib/services/replacementStock.service";
+import { availableBranchUnits, reserveBranchUnit } from "@/lib/services/branchStock.service";
+import { releaseDoaReplacement } from "@/lib/services/onSiteDoaCleanup";
 import { serialRegex } from "@/lib/services/serviceRequest.service";
 import { notifyDoaApproved, notifyDoaDeclined, notifyDoaRequested } from "@/lib/services/notification-events";
 import { assertOnsiteUploadUrl } from "@/lib/utils/on-site-visit";
@@ -23,14 +25,16 @@ import { ACTIVE_DOA_STATUSES, activeDoa } from "@/lib/utils/on-site-doa";
  *
  * The replacement unit is taken out of stock when the office approves, so two
  * tickets can never be promised the same unit; it goes back on the shelf if the
- * DOA is called off before the handover.
+ * DOA is called off before the handover. A ticket that belongs to an on-site
+ * service center is served from that center's own units, any other from the
+ * firm's replacement stock.
  */
 
-type Actor = Pick<DecodedToken, "id" | "role" | "firmId" | "name">;
+type Actor = Pick<DecodedToken, "id" | "role" | "firmId" | "name" | "branchId">;
 
 export { OnSiteFlowError };
 
-const FIRM_ROLES = ["firmAdmin", "employee"];
+const FIRM_ROLES = ["firmAdmin", "employee", "branchManager"];
 const WORKING_STATUSES = ["work_in_progress", "on_hold", "awaiting_part"];
 const MAX_PHOTOS = 10;
 
@@ -141,11 +145,22 @@ export type DoaApproveInput = {
     notes?: unknown;
 };
 
-/** Units the office can pick from when approving: available replacement stock, best matches first. */
+/**
+ * Units the office can pick from when approving, best matches first: the ticket's service center's own
+ * units, or the firm's available replacement stock for a ticket that doesn't belong to a center.
+ */
 export async function listDoaStockOptions(requestId: string, actor: Actor) {
     requireRole(actor, FIRM_ROLES, "Only the office can choose the replacement unit.");
     const request = await load(requestId, actor);
-    const units = await getAvailableReplacementStock(actor.firmId!);
+    let branchName: string | null = null;
+    let units: { id: string; serialNumber: string; productName: string; modelNo?: string; companyName?: string }[];
+    if (request.branchId) {
+        const { db } = await connectToDatabase();
+        branchName = (await db.collection("onSiteBranches").findOne({ _id: request.branchId }, { projection: { name: 1 } }))?.name ?? null;
+        units = await availableBranchUnits(db, request.branchId, request.firmId);
+    } else {
+        units = await getAvailableReplacementStock(actor.firmId!);
+    }
     const name = String(request.productDetails?.name ?? "").trim().toLowerCase();
     const model = String(request.productDetails?.model ?? "").trim().toLowerCase();
     const options = units.map((u) => ({
@@ -157,7 +172,7 @@ export async function listDoaStockOptions(requestId: string, actor: Actor) {
         suggested: (!!name && u.productName.trim().toLowerCase() === name) || (!!model && (u.modelNo ?? "").trim().toLowerCase() === model),
     }));
     options.sort((a, b) => Number(b.suggested) - Number(a.suggested));
-    return { options };
+    return { options, source: request.branchId ? ("branch" as const) : ("firm" as const), branchId: request.branchId?.toString() ?? null, branchName };
 }
 
 /** The office approves the DOA and says which unit the engineer hands over. */
@@ -172,21 +187,34 @@ export async function approveOnSiteDoa(requestId: string, doaId: string, actor: 
     const notes = text(data.notes, 500);
     let reservedStockId: ObjectId | null = null;
     let replacement: NonNullable<DoaRequest["replacement"]>;
+    const branchId = request.branchId ?? null;
 
     if (data.stockItemId) {
         const id = String(data.stockItemId);
         if (!ObjectId.isValid(id)) throw new OnSiteFlowError("Choose a unit from stock.");
-        const unit = await reserveReplacementStockForOnSite({
-            stockItemId: id,
-            firmId: actor.firmId!,
-            onSiteRequestId: request._id,
-            originalSerialNumber: doa.faultySerialNumber,
-            customerName: request.customerDetails?.name ?? "",
-        });
+        const unit = branchId
+            ? await reserveBranchUnit(db, {
+                  unitId: id,
+                  firmId: request.firmId,
+                  branchId,
+                  request,
+                  originalSerialNumber: doa.faultySerialNumber,
+                  customerName: request.customerDetails?.name ?? "",
+                  by: { id: actor.id, name: actor.name },
+              })
+            : await reserveReplacementStockForOnSite({
+                  stockItemId: id,
+                  firmId: actor.firmId!,
+                  onSiteRequestId: request._id,
+                  originalSerialNumber: doa.faultySerialNumber,
+                  customerName: request.customerDetails?.name ?? "",
+              });
         if (!unit) throw new OnSiteFlowError("That unit isn't available any more. Choose another one.");
         reservedStockId = unit._id;
         replacement = {
             stockItemId: unit._id,
+            stockSource: branchId ? "branch" : "firm",
+            ...(branchId ? { branchId } : {}),
             serialNumber: unit.serialNumber,
             productName: unit.productName,
             modelNo: unit.modelNo,
@@ -202,6 +230,8 @@ export async function approveOnSiteDoa(requestId: string, doaId: string, actor: 
         if (productName.length < 2) throw new OnSiteFlowError("Enter the product name of the new unit.");
         const inStock = await db.collection("replacementStock").findOne({ firmId: request.firmId, serialNumber: serialRegex(serialNumber) }, { projection: { _id: 1 } });
         if (inStock) throw new OnSiteFlowError("That serial number is already in your replacement stock. Pick it from the list instead.");
+        const atCenter = await db.collection("branchUnits").findOne({ firmId: request.firmId, serialNumber: serialRegex(serialNumber) }, { projection: { _id: 1 } });
+        if (atCenter) throw new OnSiteFlowError("That serial number is already in a service center's stock. Pick it from the list instead.");
         const modelNo = text(data.modelNo, 120);
         replacement = {
             stockItemId: null,
@@ -215,7 +245,7 @@ export async function approveOnSiteDoa(requestId: string, doaId: string, actor: 
     }
 
     const releaseOnFailure = async () => {
-        if (reservedStockId) await releaseReplacementStockFromOnSite(reservedStockId, request.firmId, request._id);
+        if (reservedStockId) await releaseDoaReplacement(db, request, replacement, actor.id);
     };
 
     if (replacement.serialNumber.trim().toLowerCase() === doa.faultySerialNumber.trim().toLowerCase()) {
@@ -335,9 +365,7 @@ export async function cancelOnSiteDoa(requestId: string, doaId: string, actor: A
     );
     if (res.matchedCount === 0) throw new OnSiteFlowError("This DOA request changed. Please refresh and try again.");
 
-    if (doa.replacement?.stockItemId) {
-        await releaseReplacementStockFromOnSite(doa.replacement.stockItemId, request.firmId, request._id);
-    }
+    await releaseDoaReplacement(db, request, doa.replacement, actor.id);
 
     await notifyDoaDeclined(request, actor, "DOA request cancelled", reason);
     return true;

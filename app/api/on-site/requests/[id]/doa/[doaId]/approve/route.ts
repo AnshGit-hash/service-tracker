@@ -9,4 +9,4 @@ import { approveOnSiteDoa } from "@/lib/services/onSiteDoa.service";
 export const POST = withAuth(async (request, token, { params }) => {
     const body = await request.json().catch(() => ({}));
     return onSiteFlow(() => approveOnSiteDoa(params.id, params.doaId, token, body));
-}, ["firmAdmin", "employee"], "on-site");
+}, ["firmAdmin", "employee", "branchManager"], "on-site");

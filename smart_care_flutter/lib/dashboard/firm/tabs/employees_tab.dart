@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../../core/onsite_branch.dart';
 import '../../../theme/app_theme.dart';
 import '../../../theme/ph_icons.dart';
 import '../../../widgets/common.dart';
@@ -12,6 +13,9 @@ import '../firm_data.dart';
 /// role. Both are accounts the firm admin creates and can deactivate; they
 /// live behind different endpoints (`/api/firm-admin/employees` and
 /// `/api/firm-admin/engineers`), so create/edit branch on the role.
+///
+/// A service center's manager ([FirmData.branchMode]) sees only that center's engineers. The
+/// firm admin can say which team an engineer belongs to: the firm's own, or one of its centers.
 class EmployeesTab extends StatefulWidget {
   const EmployeesTab({super.key});
   @override
@@ -25,7 +29,9 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
   @override
   bool get wantKeepAlive => true;
 
-  static const _filters = ['All', 'Employees', 'Engineers', 'Inactive'];
+  static const _firmFilters = ['All', 'Employees', 'Engineers', 'Inactive'];
+  static const _centerFilters = ['All', 'Inactive'];
+  static const _ownTeam = "Firm's own engineers";
   static const _onSiteCreate = 'on-site-create';
 
   // Must match lib/permissions.ts EMPLOYEE_MODULE_PERMISSIONS exactly — one per
@@ -57,7 +63,7 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
     super.build(context);
     final d = context.watch<FirmData>();
     final all = <_Member>[
-      for (final e in d.employees) (data: e, engineer: false),
+      if (!d.branchMode) for (final e in d.employees) (data: e, engineer: false),
       for (final e in d.engineers) (data: e, engineer: true),
     ];
     final q = _query.text.trim().toLowerCase();
@@ -74,11 +80,12 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
       return q.isEmpty || ['name', 'email', 'phone', 'area', 'pincode'].any((k) => '${m.data[k] ?? ''}'.toLowerCase().contains(q));
     }).toList();
     final failed = d.errors.containsKey('employees') || d.errors.containsKey('engineers');
+    final engineerCount = '${d.engineers.length} ${d.engineers.length == 1 ? 'engineer' : 'engineers'}';
 
     return Scaffold(
       appBar: AppHeader(
         title: 'Team',
-        subtitle: '${d.employees.length} ${d.employees.length == 1 ? 'employee' : 'employees'} · ${d.engineers.length} ${d.engineers.length == 1 ? 'engineer' : 'engineers'}',
+        subtitle: d.branchMode ? engineerCount : '${d.employees.length} ${d.employees.length == 1 ? 'employee' : 'employees'} · $engineerCount',
         showBack: false,
       ),
       floatingActionButton: FloatingActionButton(
@@ -94,7 +101,7 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
             if (all.isNotEmpty) ...[
               ScSearchBar(controller: _query, hint: 'Name, phone or area', onChanged: (_) => setState(() {})),
               const SizedBox(height: 10),
-              FilterChips(options: _filters, value: _filter, onChanged: (v) => setState(() => _filter = v)),
+              FilterChips(options: d.branchMode ? _centerFilters : _firmFilters, value: _filter, onChanged: (v) => setState(() => _filter = v)),
               const SizedBox(height: 12),
             ],
             if (list.isEmpty)
@@ -104,7 +111,9 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
                     ? 'No accounts match.'
                     : failed
                         ? "Couldn't load the team. Pull down to retry."
-                        : 'No team members yet.',
+                        : d.branchMode
+                            ? 'No engineers yet. Tap + to add the first one.'
+                            : 'No team members yet.',
               )
             else
               for (final m in list) ...[_row(d, m), const SizedBox(height: 9)],
@@ -119,10 +128,12 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
     final active = e['status'] != 'inactive';
     final where = [e['area'], e['pincode']].where((v) => '${v ?? ''}'.trim().isNotEmpty).join(' · ');
     final detail = m.engineer ? (where.isNotEmpty ? where : '${e['address'] ?? ''}') : '${e['email'] ?? ''}';
+    // The firm sees which team an engineer is on; a center's manager only sees their own.
+    final team = m.engineer && !d.branchMode && d.branches.isNotEmpty ? ('${e['branchName'] ?? ''}'.isEmpty ? 'Firm team' : '${e['branchName']}') : '';
     final open = (e['activeJobCount'] as num?)?.toInt() ?? 0;
     return ScListRow(
       title: '${e['name'] ?? ''}',
-      sub: [m.engineer ? 'Engineer' : 'Employee', if (detail.trim().isNotEmpty) detail].join(' · '),
+      sub: [m.engineer ? 'Engineer' : 'Employee', if (team.isNotEmpty) team, if (detail.trim().isNotEmpty) detail].join(' · '),
       tag: ScTag(active ? 'Active' : 'Inactive', bg: active ? AppColors.neutral800 : Colors.transparent, fg: active ? AppColors.neutral100 : AppColors.neutral500, small: true),
       icon: m.engineer ? PhosphorIconsRegular.wrench : PhosphorIconsRegular.phone,
       meta: '${e['phone'] ?? ''}',
@@ -134,8 +145,8 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
   // ---- add -----------------------------------------------------------------
 
   Future<void> _add(FirmData d) async {
-    // A role filter already says what's being added; otherwise ask.
-    final kind = _filter == 'Engineers' ? 'engineer' : _filter == 'Employees' ? 'employee' : await _pickKind();
+    // A role filter already says what's being added; otherwise ask. A center only has engineers.
+    final kind = d.branchMode ? 'engineer' : _filter == 'Engineers' ? 'engineer' : _filter == 'Employees' ? 'employee' : await _pickKind();
     if (kind == null || !mounted) return;
     if (kind == 'engineer') {
       await _createEngineer(d);
@@ -174,9 +185,16 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
   }
 
   Future<void> _createEngineer(FirmData d) async {
-    final body = await showDynamicFormSheet(context, title: 'Add engineer', submitLabel: 'Add', fields: _engineerFields(creating: true));
+    final teams = _teamChoices(d, null);
+    final body = await showDynamicFormSheet(
+      context,
+      title: 'Add engineer',
+      submitLabel: 'Add',
+      initial: teams == null ? const {} : {'team': _ownTeam},
+      fields: _engineerFields(creating: true, teams: teams),
+    );
     if (body == null) return;
-    await d.send('POST', '/api/firm-admin/engineers', body: _engineerBody(body), success: 'Engineer added.', reloadKeys: ['engineers']);
+    await d.send('POST', '/api/firm-admin/engineers', body: _engineerBody(body, teams), success: 'Engineer added.', reloadKeys: ['engineers']);
   }
 
   // ---- edit ----------------------------------------------------------------
@@ -297,6 +315,7 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
   Future<void> _editEngineer(FirmData d, Map<String, dynamic> e) async {
     final perms = (e['permissions'] as List?)?.map((p) => '$p').toList() ?? const <String>[];
     final currentStatus = '${e['status'] ?? 'active'}';
+    final teams = _teamChoices(d, e);
     final body = await showDynamicFormSheet(context, title: 'Edit engineer', submitLabel: 'Save', initial: {
       'name': '${e['name'] ?? ''}',
       'phone': '${e['phone'] ?? ''}',
@@ -306,10 +325,11 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
       'pincode': '${e['pincode'] ?? ''}',
       'canCreateOnSite': perms.contains(_onSiteCreate) ? 'Yes' : 'No',
       'status': currentStatus,
-    }, fields: _engineerFields(creating: false));
+      if (teams != null) 'team': teams.firstWhere((t) => t.id == '${e['branchId'] ?? ''}', orElse: () => teams.first).label,
+    }, fields: _engineerFields(creating: false, teams: teams));
     if (body == null) return;
     final id = e['id'] ?? e['_id'];
-    final ok = await d.send('PATCH', '/api/firm-admin/engineers/$id', body: _engineerBody(body), success: null, refresh: false);
+    final ok = await d.send('PATCH', '/api/firm-admin/engineers/$id', body: _engineerBody(body, teams), success: null, refresh: false);
     if (!ok) return;
     // Status has its own endpoint; only call it when it actually changed.
     if ((body['status'] ?? currentStatus) != currentStatus) {
@@ -321,7 +341,22 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
 
   // ---- engineer form -------------------------------------------------------
 
-  List<FieldSpec> _engineerFields({required bool creating}) => [
+  /// The teams the firm admin can put an engineer on (own team first), or null when the firm has no
+  /// service centers or the person isn't the firm admin. A center that has since been switched off
+  /// stays listed for an engineer who is still on it.
+  List<({String id, String label})>? _teamChoices(FirmData d, Map<String, dynamic>? engineer) {
+    if (d.branchMode || d.session.user?.role != 'firmAdmin') return null;
+    final centers = centerOptionsFromResponse({'branches': d.branches});
+    final currentId = '${engineer?['branchId'] ?? ''}';
+    final choices = <({String id, String label})>[
+      (id: '', label: _ownTeam),
+      for (final c in centers) (id: c.id, label: c.name),
+      if (currentId.isNotEmpty && !centers.any((c) => c.id == currentId)) (id: currentId, label: '${engineer?['branchName'] ?? 'Current center'} (inactive)'),
+    ];
+    return choices.length == 1 ? null : choices;
+  }
+
+  List<FieldSpec> _engineerFields({required bool creating, List<({String id, String label})>? teams}) => [
         const FieldSpec('name', 'Name', required: true),
         const FieldSpec('phone', 'Phone', required: true),
         const FieldSpec('email', 'Email (optional)'),
@@ -330,13 +365,16 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
         const FieldSpec('area', 'Area'),
         const FieldSpec('pincode', 'Pincode'),
         const FieldSpec('canCreateOnSite', 'Can create on-site tickets', options: ['No', 'Yes']),
+        if (teams != null) FieldSpec('team', 'Team', options: [for (final t in teams) t.label]),
         if (!creating) const FieldSpec('status', 'Status', options: ['active', 'inactive']),
       ];
 
   /// Maps the form back to the API shape (`permissions` is a list; blanks the
   /// server would treat as "clear this" are left out unless the user typed them).
-  Map<String, dynamic> _engineerBody(Map<String, String> f) {
+  Map<String, dynamic> _engineerBody(Map<String, String> f, List<({String id, String label})>? teams) {
+    final team = teams?.where((t) => t.label == f['team']).firstOrNull;
     return {
+      if (team != null) 'branchId': team.id.isEmpty ? null : team.id,
       'name': f['name'],
       'phone': f['phone'],
       'email': f['email'] ?? '',

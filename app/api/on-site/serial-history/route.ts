@@ -19,4 +19,4 @@ export const GET = withAuth(async (request, token) => {
         console.error("Serial history failed:", error);
         return NextResponse.json({ error: "Could not look up this serial number." }, { status: 500 });
     }
-}, ["firmAdmin", "employee", "engineer"], "on-site");
+}, ["firmAdmin", "employee", "engineer", "branchManager"], "on-site");

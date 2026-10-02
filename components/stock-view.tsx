@@ -45,6 +45,8 @@ interface StockItem {
     usedInRma?: string | null; // RMA for used replacement stock
     usedInOnSite?: string | null; // On-site ticket for a DOA replacement unit
     faultyFromOnSite?: string | null; // On-site ticket whose DOA made this unit faulty stock
+    atBranch?: string | null; // On-site service center this unit was transferred to
+    branchTransferNo?: string | null; // The transfer (BT-...) that moved it there
     usedInDirectBill?: string | null; // Direct stock bill number
     directStockBillId?: string | null;
     directBillInvoiceUrl?: string | null;
@@ -316,8 +318,13 @@ export function StockView() {
                                                     : 'bg-gray-500'
                                             } text-white capitalize w-fit`}
                                         >
-                                            {item.status}
+                                            {item.atBranch ? 'at service center' : item.status}
                                         </Badge>
+                                        {item.atBranch && (
+                                            <Badge variant="outline" className="border-indigo-500 text-indigo-300 w-fit text-[10px]">
+                                                {item.atBranch}
+                                            </Badge>
+                                        )}
                                         {item.outForRepair && (
                                             <Badge variant="outline" className="border-purple-500 text-purple-300 w-fit text-[10px]">
                                                 Out for repair
@@ -342,7 +349,12 @@ export function StockView() {
                             {isReplacementTab && <TableCell className="text-gray-400 text-xs">{item.addedAt ? new Date(item.addedAt).toLocaleString() : 'N/A'}</TableCell>}
                              {isReplacementTab && (
                                  <TableCell className="text-gray-400 text-xs">
-                                     {item.status === 'used' ? (
+                                     {item.atBranch ? (
+                                         <>
+                                             Transferred to {item.atBranch} <br />
+                                             {item.branchTransferNo && <>Transfer: {item.branchTransferNo}</>}
+                                         </>
+                                     ) : item.status === 'used' ? (
                                          <>
                                              RMA: {item.usedInRma || 'N/A'} <br />
                                              {item.usedInOnSite && <>On-site (DOA): {item.usedInOnSite} <br /></>}

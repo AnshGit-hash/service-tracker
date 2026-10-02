@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -9,7 +9,8 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { useToast } from "@/hooks/use-toast"
-import { Loader2 } from "lucide-react"
+import { Loader2, Package } from "lucide-react"
+import { useAuth } from "@/components/auth-provider"
 import { amountToCollect, effectiveWarrantyDecision, WARRANTY_REASON_LABELS, type WarrantyReason } from "@/lib/utils/on-site-warranty"
 
 /**
@@ -60,7 +61,10 @@ function Photos({ items }: { items: { url: string; label: string }[] }) {
 }
 
 export function OnSitePartsPanel({ request, onChanged }: { request: any; onChanged: () => void }) {
+    const { user } = useAuth()
     const [dialogue, setDialogue] = useState<Dialogue | null>(null)
+    // Only the firm can change a warranty decision; a service center works with the one on record.
+    const canOverrideWarranty = user?.role !== "branchManager"
     const warranty = request.warranty
     const parts: any[] = [...(request.partRequests || [])].reverse()
     const finished = request.status === "closed" || request.status === "cancelled"
@@ -93,7 +97,7 @@ export function OnSitePartsPanel({ request, onChanged }: { request: any; onChang
                         </div>
                         {warranty.notes && <div><div className="text-gray-400">Engineer&apos;s notes</div><div>{warranty.notes}</div></div>}
                         <Photos items={[...(warranty.invoiceUrl ? [{ url: warranty.invoiceUrl, label: "Invoice" }] : []), ...((warranty.evidencePhotos || []).map((u: string) => ({ url: u, label: "Damage" })))]} />
-                        {!finished && (
+                        {!finished && canOverrideWarranty && (
                             <Button size="sm" variant="outline" className="border-gray-600 bg-transparent text-white hover:bg-gray-700 mt-2" onClick={() => setDialogue({ kind: "override" })}>
                                 Change warranty decision
                             </Button>
@@ -119,6 +123,15 @@ export function OnSitePartsPanel({ request, onChanged }: { request: any; onChang
                                     </ul>
                                     {p.notes && <div className="text-gray-400">{p.notes}</div>}
                                     <Photos items={(p.photos || []).map((u: string) => ({ url: u, label: "Part" }))} />
+                                    {(p.issuedFromStock || []).length > 0 && (
+                                        <div className="flex items-start gap-2 rounded-md bg-gray-900/60 p-2 text-xs text-gray-300">
+                                            <Package className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-300" />
+                                            <span>
+                                                Issued from {request.branchName ? `${request.branchName} stock` : "service center stock"}:{" "}
+                                                {(p.issuedFromStock as any[]).map((i) => `${i.name} ×${i.quantity}`).join(", ")}
+                                            </span>
+                                        </div>
+                                    )}
                                     {p.quote && p.status !== "cancelled" && (
                                         <div className="grid grid-cols-3 gap-3 rounded-md bg-gray-900/60 p-2">
                                             <div><div className="text-gray-400 text-xs">Part cost</div><div>{rupees(p.quote.partsCost)}</div></div>
@@ -269,20 +282,104 @@ function QuoteDialog({ request, part, onClose, onDone }: { request: any; part: a
     )
 }
 
+interface StockRow {
+    requestedName: string
+    requested: number
+    partId: string
+    quantity: string
+}
+
 function DispatchDialog({ request, part, onClose, onDone }: { request: any; part: any; onClose: () => void; onDone: () => void }) {
+    const { toast } = useToast()
     const [expectedAt, setExpectedAt] = useState("")
     const [notes, setNotes] = useState("")
+    const [stockLoading, setStockLoading] = useState(!!request.branchId)
+    const [branchName, setBranchName] = useState<string | null>(request.branchName ?? null)
+    const [stockParts, setStockParts] = useState<{ id: string; name: string; goodQty: number }[]>([])
+    const [rows, setRows] = useState<StockRow[]>([])
     const { busy, run } = useAction(onDone, "Marked as sent. The engineer has been told.")
+
+    // Tickets handled by a service center can be fulfilled straight from that center's stock.
+    useEffect(() => {
+        if (!request.branchId) return
+        let cancelled = false
+        fetch(`/api/on-site/requests/${request._id}/part-requests/${part._id}/stock-options`)
+            .then((r) => r.json().then((d) => ({ ok: r.ok, d })))
+            .then(({ ok, d }) => {
+                if (cancelled) return
+                if (!ok) throw new Error(d.error || "Could not load the center's stock.")
+                setBranchName(d.branchName ?? request.branchName ?? null)
+                setStockParts(d.parts || [])
+                const suggestions: any[] = d.suggestions || []
+                setRows((part.items || []).map((item: any) => {
+                    const match = suggestions.find((s) => s.requestedName === item.name && s.partId)
+                    const usable = match && match.enough
+                    return {
+                        requestedName: item.name,
+                        requested: Number(item.quantity) || 1,
+                        partId: usable ? String(match.partId) : "",
+                        quantity: String(Number(item.quantity) || 1),
+                    }
+                }))
+            })
+            .catch((e) => {
+                if (!cancelled) toast({ title: "Error", description: e.message, variant: "destructive" })
+            })
+            .finally(() => { if (!cancelled) setStockLoading(false) })
+        return () => { cancelled = true }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [request._id, part._id])
+
+    const setRow = (index: number, patch: Partial<StockRow>) => setRows((prev) => prev.map((r, i) => (i === index ? { ...r, ...patch } : r)))
+    const goodQtyOf = (partId: string) => stockParts.find((p) => p.id === partId)?.goodQty ?? 0
+    const rowError = (r: StockRow) => {
+        if (!r.partId) return null
+        const q = Number(r.quantity)
+        if (!Number.isInteger(q) || q < 1) return "Enter a whole quantity of 1 or more."
+        if (q > goodQtyOf(r.partId)) return `Only ${goodQtyOf(r.partId)} in stock.`
+        return null
+    }
+    const issuing = rows.filter((r) => r.partId)
+    const invalid = rows.some((r) => rowError(r))
+
     return (
         <Dialog open onOpenChange={onClose}>
             <DialogContent className={dialogClass}>
-                <form onSubmit={(e) => { e.preventDefault(); run(`/api/on-site/requests/${request._id}/part-requests/${part._id}/dispatch`, { expectedAt, notes }) }}>
+                <form onSubmit={(e) => {
+                    e.preventDefault()
+                    const issueFromStock = issuing.map((r) => ({ partId: r.partId, quantity: Number(r.quantity) }))
+                    run(`/api/on-site/requests/${request._id}/part-requests/${part._id}/dispatch`, { expectedAt, notes, ...(issueFromStock.length ? { issueFromStock } : {}) })
+                }}>
                     <DialogHeader><DialogTitle>Mark as sent</DialogTitle><DialogDescription className="text-gray-400">The engineer is told the part is on its way.</DialogDescription></DialogHeader>
                     <div className="grid gap-4 py-4">
+                        {request.branchId && (
+                            <div className="grid gap-2 rounded-md border border-indigo-800/60 bg-indigo-950/20 p-3">
+                                <div className="flex items-center gap-2 text-sm text-indigo-200"><Package className="h-4 w-4" /> Issue from {branchName ? `${branchName} stock` : "the center's stock"}</div>
+                                {stockLoading && <div className="flex items-center gap-2 text-xs text-gray-400"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Checking stock…</div>}
+                                {!stockLoading && stockParts.length === 0 && <p className="text-xs text-gray-400">This center has no parts in stock. Add them in the Stock tab, or mark the part as sent without issuing.</p>}
+                                {!stockLoading && stockParts.length > 0 && rows.map((r, index) => {
+                                    const error = rowError(r)
+                                    return (
+                                        <div key={`${r.requestedName}-${index}`} className="grid gap-1.5 rounded-md bg-gray-900/60 p-2">
+                                            <div className="text-xs text-gray-300">Asked for: <span className="text-white">{r.requestedName}</span> ×{r.requested}</div>
+                                            <div className="flex gap-2">
+                                                <select className={`${inputClass} min-w-0 flex-1 rounded-md border px-2 py-1.5 text-sm`} value={r.partId} onChange={(e) => setRow(index, { partId: e.target.value })}>
+                                                    <option value="">Not from stock (sent separately)</option>
+                                                    {stockParts.map((p) => <option key={p.id} value={p.id} disabled={p.goodQty < 1}>{p.name} — {p.goodQty} in stock</option>)}
+                                                </select>
+                                                {r.partId && <Input type="number" min="1" step="1" className={`${inputClass} w-20`} value={r.quantity} onChange={(e) => setRow(index, { quantity: e.target.value })} />}
+                                            </div>
+                                            {error && <p className="text-xs text-red-400">{error}</p>}
+                                        </div>
+                                    )
+                                })}
+                                {issuing.length > 0 && <p className="text-xs text-gray-400">The quantities leave the center&apos;s good stock when you mark this as sent.</p>}
+                            </div>
+                        )}
                         <div className="grid gap-2"><Label className="text-gray-300">Expected on (optional)</Label><Input type="date" className={inputClass} value={expectedAt} onChange={(e) => setExpectedAt(e.target.value)} /></div>
                         <div className="grid gap-2"><Label className="text-gray-300">Courier / notes (optional)</Label><Textarea className={inputClass} value={notes} onChange={(e) => setNotes(e.target.value)} /></div>
                     </div>
-                    <Footer onClose={onClose} busy={busy} label="Mark sent" />
+                    <Footer onClose={onClose} busy={busy} disabled={stockLoading || invalid} label={issuing.length ? "Issue and mark sent" : "Mark sent"} />
                 </form>
             </DialogContent>
         </Dialog>

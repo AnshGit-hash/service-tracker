@@ -12,7 +12,7 @@ type AuthenticatedApiHandler = (
 ) => Promise<NextResponse> | NextResponse;
 
 // Define a type for allowed roles
-type Role = 'masterAdmin' | 'firmAdmin' | 'employee' | 'customer' | "service-center" | "engineer";
+type Role = 'masterAdmin' | 'firmAdmin' | 'employee' | 'customer' | "service-center" | "engineer" | "branchManager";
 
 /**
  * A higher-order function to wrap API route handlers with authentication and role-based authorization.
@@ -69,7 +69,7 @@ export function withAuth(handler: AuthenticatedApiHandler, allowedRoles: Role[],
     const { db } = await connectToDatabase();
     const dbUser = await db.collection("users").findOne(
         { _id: new ObjectId(decodedToken.id) },
-        { projection: { role: 1, status: 1, permissions: 1, firmId: 1 } }
+        { projection: { role: 1, status: 1, permissions: 1, firmId: 1, branchId: 1 } }
     );
     if (!dbUser) {
         return NextResponse.json({ error: "Account no longer exists." }, { status: 401 });
@@ -80,6 +80,7 @@ export function withAuth(handler: AuthenticatedApiHandler, allowedRoles: Role[],
     decodedToken.role = dbUser.role;
     decodedToken.firmId = dbUser.firmId ? dbUser.firmId.toString() : null;
     decodedToken.permissions = Array.isArray(dbUser.permissions) ? dbUser.permissions : undefined;
+    decodedToken.branchId = dbUser.branchId ? dbUser.branchId.toString() : null;
 
     // 5. Check if the user's role is allowed
     if (!allowedRoles.includes(decodedToken.role)) {
