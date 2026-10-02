@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../../core/helpers.dart';
 import '../../core/offline_queue.dart';
+import '../../core/onsite_doa.dart';
 import '../../core/onsite_parts.dart';
 import '../../core/onsite_photos.dart';
 import '../../core/onsite_ticket.dart';
@@ -15,6 +16,8 @@ import '../../widgets/dynamic_form_sheet.dart';
 import '../../widgets/photo_strip.dart';
 import 'onsite_check_in_screen.dart';
 import 'onsite_close_screen.dart';
+import 'onsite_doa_card.dart';
+import 'onsite_doa_request_screen.dart';
 import 'onsite_part_request_screen.dart';
 import 'onsite_parts_cards.dart';
 import 'onsite_ticket_form_screen.dart';
@@ -36,9 +39,9 @@ const _flowIcons = [
 
 /// Where a job sits on the assigned → in progress → closed track. Work starts
 /// with the engineer's check-in photos. `on_hold` is a pause inside "in
-/// progress"; tickets marked "en route" before that step was removed still sit
-/// at "assigned". Unassigned, escalated and cancelled jobs aren't on the
-/// track, so they get no stepper.
+/// progress", and so is `doa` (waiting for a replacement unit); tickets marked
+/// "en route" before that step was removed still sit at "assigned". Unassigned
+/// and cancelled jobs aren't on the track, so they get no stepper.
 int? _flowIndex(String status) {
   switch (status) {
     case 'assigned':
@@ -47,6 +50,7 @@ int? _flowIndex(String status) {
     case 'work_in_progress':
     case 'on_hold':
     case 'awaiting_part':
+    case 'doa':
       return 1;
     case 'closed':
       return 2;
@@ -103,11 +107,17 @@ class OnsiteDetailScreen extends StatelessWidget {
             decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(AppRadius.md), border: Border.all(color: AppColors.neutral800)),
             child: Text('${r['problemDescription'] ?? product['problemDescription'] ?? ''}', style: const TextStyle(fontSize: 13, height: 1.5)),
           ),
+          if (r['warrantyCarryOver'] is Map) ...[
+            const SizedBox(height: 10),
+            InfoBanner(icon: PhosphorIconsRegular.shieldCheck, text: _carryOverText(Map<String, dynamic>.from(r['warrantyCarryOver'] as Map))),
+          ],
           const SizedBox(height: 20),
           if (status != 'cancelled' && status != 'closed') ..._actions(context, session, r, status, isEngineer),
+          if (activeDoaOf(r) != null) OnsiteDoaCard(job: r, isEngineer: isEngineer, onChanged: () => Navigator.of(context).pop(true)),
           ..._visitPhotos(r),
           OnsiteWarrantyCard(job: r, canOverride: !isEngineer && status != 'closed' && status != 'cancelled', onChanged: () => Navigator.of(context).pop(true)),
           OnsitePartsCard(job: r, isEngineer: isEngineer, onChanged: () => Navigator.of(context).pop(true)),
+          if (activeDoaOf(r) == null) OnsiteDoaCard(job: r, isEngineer: isEngineer, onChanged: () => Navigator.of(context).pop(true)),
           OnsiteBillingCard(job: r),
           const SizedBox(height: 24),
           const SectionLabel('Ticket details'),
@@ -173,6 +183,16 @@ class OnsiteDetailScreen extends StatelessWidget {
         ),
       ],
     ];
+  }
+
+  /// "Replacement unit: the warranty counts from the original purchase on 1 Mar 2026 (replaced X, issued under RMA-…)."
+  static String _carryOverText(Map<String, dynamic> c) {
+    final bought = DateTime.tryParse('${c['originalPurchaseDate'] ?? ''}');
+    final day = bought == null ? 'the original purchase' : DateFormat('d MMM yyyy').format(DateTime.utc(bought.year, bought.month, bought.day));
+    final replaced = '${c['replacedSerialNumber'] ?? ''}'.trim();
+    final ref = '${c['reference'] ?? ''}'.trim();
+    final details = [if (replaced.isNotEmpty) 'replaced $replaced', if (ref.isNotEmpty) 'issued under $ref'].join(', ');
+    return 'Replacement unit: the warranty counts from the original purchase on $day${details.isEmpty ? '' : ' ($details)'}.';
   }
 
   /// Why the job is on hold (empty if none was recorded, e.g. holds from before a reason was required).
@@ -246,6 +266,17 @@ class OnsiteDetailScreen extends StatelessWidget {
           // Everything for this state (received / withdraw) is on the part request below.
           actions.add(const InfoBanner(icon: PhosphorIconsRegular.hourglass, text: 'Waiting for the part. Work resumes when you mark it received.'));
           actions.add(const SizedBox(height: 9));
+        case 'doa':
+          final approved = approvedDoaOf(r);
+          if (approved == null) {
+            // Withdrawing is on the DOA request below.
+            actions.add(const InfoBanner(icon: PhosphorIconsRegular.hourglass, text: 'Waiting for the office to approve the DOA. They will choose the new unit and tell you.'));
+          } else {
+            actions.add(InfoBanner(icon: PhosphorIconsRegular.package, text: 'DOA approved. Hand over ${doaReplacementLine(approved['replacement'] is Map ? Map<String, dynamic>.from(approved['replacement'] as Map) : null)}, take the faulty unit back, then close the job with the customer\'s OTP.'));
+            actions.add(const SizedBox(height: 9));
+            actions.add(ScButton(label: 'Hand over & close', icon: PhosphorIconsRegular.password, expand: true, onTap: () => _closeJob(context, session, r)));
+          }
+          actions.add(const SizedBox(height: 9));
         default:
           actions.add(ScButton(label: 'Close job', icon: PhosphorIconsRegular.password, expand: true, onTap: () => _closeJob(context, session, r)));
           actions.add(const SizedBox(height: 9));
@@ -256,13 +287,25 @@ class OnsiteDetailScreen extends StatelessWidget {
       actions.add(ScButton(label: 'Update status', icon: PhosphorIconsRegular.arrowsClockwise, kind: ScButtonKind.secondary, expand: true, onTap: () => _updateStatus(context, session, r)));
       actions.add(const SizedBox(height: 9));
       // Office staff can close a job too, same as the website (firm admins can also
-      // bypass the customer OTP there — see OnsiteCloseScreen).
-      if (status != 'awaiting_part') {
+      // bypass the customer OTP there — see OnsiteCloseScreen). A job waiting on a part or
+      // on the office's DOA decision can't be closed; an approved DOA is closed by the handover.
+      if (status == 'doa') {
+        final doa = activeDoaOf(r);
+        actions.add(InfoBanner(
+          icon: PhosphorIconsRegular.warning,
+          text: doa == null || '${doa['status']}' == 'requested'
+              ? 'The engineer found the unit beyond repair and asked for a DOA. Approve it and choose the new unit, or reject it, below.'
+              : 'DOA approved. The engineer hands over ${doaReplacementLine(doa['replacement'] is Map ? Map<String, dynamic>.from(doa['replacement'] as Map) : null)} and closes the job.',
+        ));
+        actions.add(const SizedBox(height: 9));
+        if (approvedDoaOf(r) != null) {
+          actions.add(ScButton(label: 'Hand over & close', icon: PhosphorIconsRegular.password, kind: ScButtonKind.secondary, expand: true, onTap: () => _closeJob(context, session, r)));
+          actions.add(const SizedBox(height: 9));
+        }
+      } else if (status != 'awaiting_part') {
         actions.add(ScButton(label: 'Close job', icon: PhosphorIconsRegular.password, kind: ScButtonKind.secondary, expand: true, onTap: () => _closeJob(context, session, r)));
         actions.add(const SizedBox(height: 9));
       }
-      // Escalating to an RMA is the office's call; an engineer holds the job or requests a part instead.
-      actions.add(ScButton(label: 'Escalate to RMA', icon: PhosphorIconsRegular.warningOctagon, kind: ScButtonKind.danger, expand: true, onTap: () => _escalate(context, session, r)));
     }
     return actions;
   }
@@ -280,7 +323,24 @@ class OnsiteDetailScreen extends StatelessWidget {
       ],
       ScButton(label: 'Request a part', icon: PhosphorIconsRegular.package, kind: ScButtonKind.secondary, expand: true, onTap: () => _requestPart(context, r)),
       const SizedBox(height: 9),
+      ScButton(label: 'Request DOA (beyond repair)', icon: PhosphorIconsRegular.warning, kind: ScButtonKind.secondary, expand: true, onTap: () => _requestDoa(context, r)),
+      const SizedBox(height: 9),
     ];
+  }
+
+  Future<void> _requestDoa(BuildContext context, Map<String, dynamic> r) async {
+    if (!warrantyCheckedOf(r)) {
+      // Only a product in warranty is replaced, so that comes first.
+      context.read<AppSession>().showToast('Check the warranty first. Then you can request a DOA.');
+      await _checkWarranty(context, r);
+      return;
+    }
+    if (effectiveWarrantyOf(r) == 'out_of_warranty') {
+      context.read<AppSession>().showToast("This product is out of warranty, so it can't be replaced as a DOA. Ask the office to review the warranty decision if that is wrong.", error: true);
+      return;
+    }
+    final requested = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => OnsiteDoaRequestScreen(job: r)));
+    if (requested == true && context.mounted) Navigator.of(context).pop(true);
   }
 
   Future<void> _checkWarranty(BuildContext context, Map<String, dynamic> r) async {
@@ -406,15 +466,5 @@ class OnsiteDetailScreen extends StatelessWidget {
     );
     final reason = body?['reason']?.trim();
     return reason == null || reason.isEmpty ? null : reason;
-  }
-
-  Future<void> _escalate(BuildContext context, AppSession session, Map<String, dynamic> r) async {
-    final body = await showDynamicFormSheet(context, title: 'Escalate to RMA', submitLabel: 'Escalate', fields: const [
-      FieldSpec('reason', 'Reason', required: true, multiline: true),
-      FieldSpec('notes', 'Notes'),
-    ]);
-    if (body == null) return;
-    final ok = await session.send('POST', '/api/on-site/requests/${recordId(r)}/escalate', body: body, success: 'Job escalated.');
-    if (ok && context.mounted) Navigator.of(context).pop(true);
   }
 }

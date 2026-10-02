@@ -18,7 +18,7 @@ import {
  *  - a customer only hears about their own RMAs;
  *  - an engineer only hears about jobs assigned to them;
  *  - a service centre only hears about shipments addressed to it;
- *  - staff hear about what needs them (ready to hand back, closed, escalated),
+ *  - staff hear about what needs them (ready to hand back, closed, DOA requests),
  *    not every step.
  *
  * Everything is best effort and never throws.
@@ -266,6 +266,7 @@ const onsiteStatusLabel: Record<string, string> = {
     engineer_en_route: "engineer is on the way",
     work_in_progress: "work started",
     on_hold: "put on hold",
+    doa: "waiting for a replacement unit",
     cancelled: "cancelled",
 };
 
@@ -311,28 +312,6 @@ export async function notifyOnSiteClosed(t: OnSiteRef, actorId: string, closedBy
         });
     } catch (err) {
         console.error("notifyOnSiteClosed failed:", err);
-    }
-}
-
-/** A ticket was escalated to an RMA: whoever logged it and the firm admin(s), and the customer that their item needs an RMA. */
-export async function notifyOnSiteEscalated(t: OnSiteRef, actorId: string, escalationCode: string) {
-    try {
-        await notifyUsers({
-            ...onsiteBase(t, actorId),
-            recipients: [...(await ticketCreator(t)), ...(await firmAdminIds(t.firmId))],
-            title: "Ticket escalated to an RMA",
-            message: join(t.ticketId, escalationCode, t.customerDetails?.name),
-            dedupeKey: `onsite:${t._id}:escalated:${escalationCode}`,
-        });
-        await notifyUsers({
-            ...onsiteBase(t, actorId),
-            recipients: await onsiteCustomer(t),
-            title: "Your item needs a repair RMA",
-            message: join(t.ticketId, escalationCode),
-            dedupeKey: `onsite:${t._id}:escalated:${escalationCode}:customer`,
-        });
-    } catch (err) {
-        console.error("notifyOnSiteEscalated failed:", err);
     }
 }
 
@@ -422,6 +401,51 @@ export async function notifyWarrantyOverridden(t: OnSiteRef, actorId: string, in
         });
     } catch (err) {
         console.error("notifyWarrantyOverridden failed:", err);
+    }
+}
+
+/* ---- DOA (replacement unit) ---- */
+
+/** The engineer found the product beyond repair and asks for a new unit: the office decides. */
+export async function notifyDoaRequested(t: OnSiteRef, actorId: string, faultySerial: string) {
+    try {
+        await notifyUsers({
+            ...onsiteBase(t, actorId),
+            recipients: [...(await ticketCreator(t)), ...(await firmAdminIds(t.firmId))],
+            title: "DOA: replacement unit requested",
+            message: join(t.ticketId, t.customerDetails?.name, `Serial ${faultySerial}`),
+        });
+    } catch (err) {
+        console.error("notifyDoaRequested failed:", err);
+    }
+}
+
+/** The office approved the DOA: the engineer learns which unit to hand over. */
+export async function notifyDoaApproved(t: OnSiteRef, actorId: string, replacementSerial: string) {
+    try {
+        await notifyUsers({
+            ...onsiteBase(t, actorId),
+            recipients: t.assignedEngineerId ? [t.assignedEngineerId] : [],
+            title: "DOA approved: hand over the new unit",
+            message: join(t.ticketId, t.customerDetails?.name, `New unit ${replacementSerial}`),
+        });
+    } catch (err) {
+        console.error("notifyDoaApproved failed:", err);
+    }
+}
+
+/** The DOA was turned down or called off. Tells the other side: the engineer if the office did, the office if the engineer did. */
+export async function notifyDoaDeclined(t: OnSiteRef, actor: { id: string; role: string }, title: string, reason?: string) {
+    try {
+        const byEngineer = actor.role === "engineer";
+        await notifyUsers({
+            ...onsiteBase(t, actor.id),
+            recipients: byEngineer ? [...(await ticketCreator(t)), ...(await firmAdminIds(t.firmId))] : t.assignedEngineerId ? [t.assignedEngineerId] : [],
+            title,
+            message: join(t.ticketId, reason),
+        });
+    } catch (err) {
+        console.error("notifyDoaDeclined failed:", err);
     }
 }
 

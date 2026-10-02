@@ -7,12 +7,14 @@ import 'package:provider/provider.dart';
 import '../../core/contact_text.dart';
 import '../../core/helpers.dart';
 import '../../core/onsite_ticket.dart';
+import '../../core/serial_history.dart';
 import '../../core/session.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/ph_icons.dart';
 import '../../widgets/common.dart';
 import '../../widgets/sheet_scaffold.dart';
 import 'photo_field.dart';
+import 'serial_history_panel.dart';
 
 /// The whole on-site ticket: customer, product and issue, purchase and warranty,
 /// where to go, and (for a new ticket) who goes when and whether the customer is
@@ -79,6 +81,19 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
   List<Map<String, dynamic>> _duplicates = [];
   Timer? _dupTimer;
 
+  // What the system already knows about the serial typed (earlier jobs, replacement unit, warranty carry-over).
+  SerialHistory? _history;
+  String _historySerial = '';
+  bool _historyLoading = false;
+  Timer? _historyTimer;
+  int _historyCall = 0;
+
+  /// The purchase date the person typed, kept while a carry-over locks the field to the original purchase.
+  DateTime? _typedPurchaseDate;
+
+  /// The original purchase date this unit's warranty counts from, when it replaced the customer's earlier unit.
+  DateTime? get _carryDate => _history?.carryOverDate;
+
   bool get _isOffice {
     final role = context.read<AppSession>().user?.role;
     return role == 'firmAdmin' || role == 'employee';
@@ -103,11 +118,16 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
     _phone.addListener(_scheduleDuplicateCheck);
     _serial.addListener(_scheduleDuplicateCheck);
     _scheduleDuplicateCheck();
+    _typedPurchaseDate = _d.purchaseDate;
+    _phone.addListener(_scheduleHistory);
+    _serial.addListener(_scheduleHistory);
+    _scheduleHistory();
   }
 
   @override
   void dispose() {
     _dupTimer?.cancel();
+    _historyTimer?.cancel();
     _customerQuery.dispose();
     _productQuery.dispose();
     for (final c in [_name, _phone, _altPhone, _address, _pincode, _product, _model, _serial, _problem, _biller, _landmark, _mapLink, _contactName, _contactPhone, _assignNotes]) {
@@ -203,6 +223,60 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
         if (mounted) setState(() => _duplicates = [for (final r in list) Map<String, dynamic>.from(r as Map)]);
       } catch (_) {
         // A warning only; never in the way.
+      }
+    });
+  }
+
+  /// Shows [h] and keeps the purchase date in step: locked to the original purchase while a carry-over applies,
+  /// back to what was typed when it stops applying.
+  void _setHistory(SerialHistory? h) {
+    final before = _carryDate;
+    _history = h;
+    final after = _carryDate;
+    if (after != null) {
+      _d.purchaseDate = after;
+    } else if (before != null) {
+      _d.purchaseDate = _typedPurchaseDate;
+    }
+  }
+
+  void _scheduleHistory() {
+    _historyTimer?.cancel();
+    final serial = _serial.text.trim();
+    if (serial.length < 3) {
+      _historyCall++;
+      _historySerial = '';
+      if (_history != null || _historyLoading) {
+        setState(() {
+          _historyLoading = false;
+          _setHistory(null);
+        });
+      }
+      return;
+    }
+    // A different serial makes what is shown stale at once; a phone change keeps it until the new answer.
+    final serialChanged = serial.toLowerCase() != _historySerial.toLowerCase();
+    if (serialChanged && _history != null) setState(() => _setHistory(null));
+    if (!_historyLoading) setState(() => _historyLoading = true);
+    final phone = isValidPhone10(_phone.text) ? _phone.text.trim() : '';
+    final call = ++_historyCall;
+    _historyTimer = Timer(const Duration(milliseconds: 500), () async {
+      try {
+        final res = await context.read<AppSession>().api.request('GET', '/api/on-site/serial-history', query: {
+          'serial': serial,
+          'phone': phone,
+          if (widget.job != null) 'excludeId': recordId(widget.job!),
+        });
+        if (!mounted || call != _historyCall) return;
+        final h = SerialHistory.fromJson(res.data is Map ? (res.data as Map)['history'] : null);
+        setState(() {
+          _historySerial = serial;
+          _historyLoading = false;
+          _setHistory(h);
+        });
+      } catch (_) {
+        // Only a hint; never in the way.
+        if (mounted && call == _historyCall) setState(() => _historyLoading = false);
       }
     });
   }
@@ -399,6 +473,7 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
           ScField(label: 'Model', controller: _model),
           const SizedBox(height: 12),
           ScField(label: 'Serial number', controller: _serial, monospace: true, scan: true),
+          SerialHistoryPanel(history: _history, loading: _historyLoading, phoneGiven: isValidPhone10(_phone.text)),
           const SizedBox(height: 14),
           _ChoiceGroup(label: 'Type of visit', choices: serviceTypes, value: _d.serviceType, onChanged: (v) => setState(() => _d.serviceType = v)),
           const SizedBox(height: 14),
@@ -416,9 +491,13 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
           _DateTile(
             label: 'Purchase date',
             value: _d.purchaseDate == null ? null : fmt.format(_d.purchaseDate!),
-            onTap: () => _pickDate(current: _d.purchaseDate, first: DateTime(DateTime.now().year - 15), last: DateTime.now(), onPicked: (d) => _d.purchaseDate = d),
-            onClear: _d.purchaseDate == null ? null : () => setState(() => _d.purchaseDate = null),
+            onTap: _carryDate != null ? null : () => _pickDate(current: _d.purchaseDate, first: DateTime(DateTime.now().year - 15), last: DateTime.now(), onPicked: (d) => _d.purchaseDate = _typedPurchaseDate = d),
+            onClear: _d.purchaseDate == null || _carryDate != null ? null : () => setState(() => _d.purchaseDate = _typedPurchaseDate = null),
           ),
+          if (_carryDate != null) ...[
+            const SizedBox(height: 4),
+            Text('Locked: this unit replaced ${_history!.replacedSerial.isEmpty ? 'an earlier unit' : _history!.replacedSerial}, so the warranty counts from the original purchase.', style: const TextStyle(fontSize: 11.5, color: AppColors.accent)),
+          ],
           const SizedBox(height: 12),
           ScField(label: 'Biller name', controller: _biller),
           const SizedBox(height: 12),
@@ -663,12 +742,12 @@ class _ChoiceGroup extends StatelessWidget {
 
 /// A tappable box that shows a picked value (a date, an engineer) with a way to clear it.
 class _DateTile extends StatelessWidget {
-  const _DateTile({required this.label, required this.value, required this.onTap, this.onClear, this.placeholder = 'Select the date', this.icon = PhosphorIconsRegular.calendarBlank});
+  const _DateTile({required this.label, required this.value, this.onTap, this.onClear, this.placeholder = 'Select the date', this.icon = PhosphorIconsRegular.calendarBlank});
   final String label;
   final String? value;
   final String placeholder;
   final IconData icon;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final VoidCallback? onClear;
 
   @override

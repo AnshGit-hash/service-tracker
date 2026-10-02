@@ -22,6 +22,7 @@ const Map<String, String> kRmaStatusLabels = {
   'back_from_service': 'Ready for pickup',
   'same_day_replacement': 'Replaced',
   'rejected_for_service': 'Rejected',
+  'doa': 'DOA',
 };
 
 const Map<String, ({Color bg, Color fg})> _kRmaStatusPalette = {
@@ -31,6 +32,7 @@ const Map<String, ({Color bg, Color fg})> _kRmaStatusPalette = {
   'back_from_service': (bg: AppColors.accent800, fg: AppColors.accent100),
   'same_day_replacement': (bg: Color(0xFF3B1E1B), fg: Color(0xFFF3D3CE)),
   'rejected_for_service': (bg: AppColors.dangerBg, fg: AppColors.dangerFg),
+  'doa': (bg: AppColors.dangerGround, fg: AppColors.dangerText),
 };
 
 /// `closed` is also an on-site and challan status, so "Delivered" (a repair

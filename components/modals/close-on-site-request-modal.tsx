@@ -12,6 +12,7 @@ import { useAuth } from "@/components/auth-provider"
 import { computeOnSiteBilling, PAYMENT_MODE_LABELS, type PaymentMode } from "@/lib/utils/on-site-billing"
 import { ONSITE_UPLOAD_TYPE } from "@/lib/utils/on-site-visit"
 import { shrinkImage } from "@/lib/utils/shrink-image"
+import { approvedDoa } from "@/lib/utils/on-site-doa"
 
 interface CloseOnSiteRequestModalProps {
     request: any;
@@ -37,6 +38,9 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBy
     const { toast } = useToast();
     const { user } = useAuth();
     const isEngineer = user?.role === "engineer";
+    // An approved DOA: the job closes by handing over the new unit, free of charge.
+    const doa = approvedDoa<any>(request);
+    const isDoa = !!doa;
     const [sendingOtp, setSendingOtp] = useState(false);
     const [closing, setClosing] = useState(false);
     const [otpSent, setOtpSent] = useState(false);
@@ -67,7 +71,7 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBy
     let billing: ReturnType<typeof computeOnSiteBilling> | null = null;
     let billingProblem: string | null = null;
     try {
-        billing = computeOnSiteBilling(request, { serviceCharge: formData.serviceCharge, enforceWarranty: isEngineer });
+        if (!isDoa) billing = computeOnSiteBilling(request, { serviceCharge: formData.serviceCharge, enforceWarranty: isEngineer });
     } catch (e: any) {
         billingProblem = e?.message || "Check the service charge.";
     }
@@ -141,7 +145,7 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBy
             toast({ title: "Check the charges", description: billingProblem, variant: "destructive" });
             return;
         }
-        if (isEngineer && !formData.faultyParts.trim()) {
+        if (isEngineer && !isDoa && !formData.faultyParts.trim()) {
             toast({ title: "Validation Error", description: "Record what was damaged.", variant: "destructive" });
             return;
         }
@@ -158,7 +162,7 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBy
                 body: JSON.stringify({
                     ...formData,
                     // On a parts job the office's amounts are used; the server ignores anything typed here.
-                    serviceCharge: showChargeInput && chargeAllowed ? formData.serviceCharge : "",
+                    serviceCharge: !isDoa && showChargeInput && chargeAllowed ? formData.serviceCharge : "",
                     otp: bypassOtp ? "" : formData.otp,
                     bypassOtp,
                     ...(due > 0
@@ -215,7 +219,7 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBy
         <Dialog open={true} onOpenChange={onClose}>
             <DialogContent className="sm:max-w-[560px] max-h-[90vh] overflow-y-auto bg-gray-900 text-white border-gray-800 shadow-2xl">
                 <DialogHeader>
-                    <DialogTitle className="text-xl text-white">Complete Service Job</DialogTitle>
+                    <DialogTitle className="text-xl text-white">{isDoa ? "Hand over the new unit" : "Complete Service Job"}</DialogTitle>
                     <DialogDescription className="text-gray-400">
                         Fill in the service details for ticket <strong className="text-white">{request.ticketId}</strong>.
                         Verify closure via OTP with the customer.
@@ -225,6 +229,13 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBy
 
                 <div className="grid gap-4 py-4">
                     <div className="text-sm font-medium text-gray-200">Service Details</div>
+                    {isDoa && (
+                        <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-100 space-y-1">
+                            <div className="font-medium">DOA: product beyond repair</div>
+                            <div>Take the dead unit (serial {doa.faultySerialNumber}) and hand over {doa.replacement?.productName ?? "the new unit"}{doa.replacement?.modelNo ? ` (${doa.replacement.modelNo})` : ""}, serial <strong>{doa.replacement?.serialNumber}</strong>. No charge. The customer&apos;s OTP confirms the handover and closes the job.</div>
+                        </div>
+                    )}
+                    {!isDoa && (<>
                     <div className="grid gap-2">
                         <Label htmlFor="faultyParts" className="text-gray-300">Damaged / Faulty Items{isEngineer ? " *" : " (Optional)"}</Label>
                         <Textarea id="faultyParts" name="faultyParts" value={formData.faultyParts} onChange={handleChange} className="bg-gray-800 border-gray-700 text-white h-16" placeholder="List what was damaged, one per line..." />
@@ -298,9 +309,10 @@ export function CloseOnSiteRequestModal({ request, onClose, onSubmit, allowOtpBy
                             )}
                         </div>
                     )}
+                    </>)}
                     <div className="grid gap-2">
                         <Label htmlFor="resolutionSummary" className="text-gray-300">Resolution Summary</Label>
-                        <Textarea id="resolutionSummary" name="resolutionSummary" value={formData.resolutionSummary} onChange={handleChange} className="bg-gray-800 border-gray-700 text-white h-16" placeholder="Summarize the work completed on-site..." />
+                        <Textarea id="resolutionSummary" name="resolutionSummary" value={formData.resolutionSummary} onChange={handleChange} className="bg-gray-800 border-gray-700 text-white h-16" placeholder={isDoa ? "Anything to add about the handover (optional)..." : "Summarize the work completed on-site..."} />
                     </div>
                     <div className="flex items-center gap-2">
                         <input

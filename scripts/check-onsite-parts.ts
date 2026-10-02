@@ -221,10 +221,13 @@ async function main() {
     await os.updateOnSiteStatus(job, act(admin), "work_in_progress" as any, "back to work");
     check("status changed by the office cancels the open request", (await get(job)).status === "work_in_progress" && (await get(job)).partRequests[4].status === "cancelled" && (await get(job)).partRequests[4]._id.toString() === r5.id);
 
-    // --- escalating a job that is waiting
+    // --- a DOA requested while a part is awaited
     const r6 = await parts.createPartRequest(job, act(engA), { items: [{ name: "Board", quantity: 1 }] });
-    await os.escalateOnSiteRequestToRma(job, act(engA) as any, { reason: "Needs the workshop" } as any);
-    check("escalating cancels the open request", (await get(job)).partRequests[5].status === "cancelled" && (await get(job)).partRequests[5]._id.toString() === r6.id && (await get(job)).status === "on_hold");
+    const doaSvc = await import("../lib/services/onSiteDoa.service");
+    check("an out-of-warranty job can't be DOA'd", await throwsWith(() => doaSvc.requestOnSiteDoa(job, act(engA), { reason: "Board burnt, unit beyond repair", photos: [good("d")], faultySerialNumber: "SN-DEAD" }), /out of warranty/));
+    await parts.overrideOnSiteWarranty(job, act(admin), { decision: "in_warranty", reason: "Goodwill replacement" });
+    await doaSvc.requestOnSiteDoa(job, act(engA), { reason: "Board burnt, unit beyond repair", photos: [good("d")], faultySerialNumber: "SN-DEAD" });
+    check("a DOA request cancels the open part request", (await get(job)).partRequests[5].status === "cancelled" && (await get(job)).partRequests[5]._id.toString() === r6.id && (await get(job)).status === "doa");
 
     // --- job that never got a warranty check can still be worked (part requests are the only gate)
     const plain = await mkJob("Fridge", "F9", true);

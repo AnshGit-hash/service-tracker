@@ -3,6 +3,7 @@ import { connectToDatabase } from "@/lib/mongodb";
 import type { DecodedToken } from "@/lib/models/user.model";
 import type { OnSiteRequest, OnSiteWarranty, PartRequest, PartRequestItem, PartRequestStatus } from "@/lib/models/onSiteRequest.model";
 import { getAuthorizedOnSiteRequest } from "@/lib/services/onSiteRequest.service";
+import { resolveWarrantyCarryOver } from "@/lib/services/serialHistory.service";
 import { OnSiteFlowError } from "@/lib/services/on-site-flow-error";
 import { PUBLIC_URL_BASE } from "@/lib/services/upload.service";
 import {
@@ -111,10 +112,22 @@ export async function assessOnSiteWarranty(requestId: string, actor: Actor, data
         throw new OnSiteFlowError("The office has already priced a part. Ask them to change the warranty decision.");
     }
 
+    // A replaced unit keeps the warranty of the one it replaced: its sale date is the original purchase,
+    // from our own records, and no invoice has to be shown for it.
+    let carryOver = request.warrantyCarryOver ?? null;
+    const serial = String(request.productDetails?.serialNumber ?? "").trim();
+    if (!carryOver && serial.length >= 3) {
+        try {
+            carryOver = await resolveWarrantyCarryOver(String(request.firmId), serial, request.customerDetails?.phone ?? "");
+        } catch (error) {
+            console.error("Could not look up the warranty carry-over:", error);
+        }
+    }
+
     const exclusions = (Array.isArray(data.exclusions) ? data.exclusions : []) as WarrantyExclusion[];
-    const noInvoice = data.noInvoice === true;
-    const saleDate = parseSaleDate(data.saleDate);
-    if (data.saleDate && !saleDate) throw new OnSiteFlowError("The sale date isn't a valid date.");
+    const noInvoice = carryOver ? false : data.noInvoice === true;
+    const saleDate = carryOver ? parseSaleDate(carryOver.originalPurchaseDate) : parseSaleDate(data.saleDate);
+    if (!carryOver && data.saleDate && !saleDate) throw new OnSiteFlowError("The sale date isn't a valid date.");
     const monthsRaw = data.warrantyMonths;
     const warrantyMonths = monthsRaw === null || monthsRaw === undefined || monthsRaw === "" ? null : Number(monthsRaw);
 
@@ -125,7 +138,7 @@ export async function assessOnSiteWarranty(requestId: string, actor: Actor, data
         throw new OnSiteFlowError(e.message);
     }
 
-    if (!noInvoice && !data.invoiceUrl) {
+    if (!carryOver && !noInvoice && !data.invoiceUrl) {
         throw new OnSiteFlowError("Upload a photo of the invoice, or mark that there is no invoice.");
     }
     const invoiceUrl = data.invoiceUrl ? urlList([data.invoiceUrl], "invoice photos", 1)[0] : null;
@@ -155,14 +168,14 @@ export async function assessOnSiteWarranty(requestId: string, actor: Actor, data
     const res = await db.collection<OnSiteRequest>("onSiteRequests").updateOne(
         { _id: request._id, status: { $in: WORKING_STATUSES as any }, "warranty.override": null },
         {
-            $set: { warranty, updatedAt: now },
+            $set: { warranty, updatedAt: now, ...(carryOver ? { warrantyCarryOver: carryOver } : {}) },
             $push: {
                 logs: {
                     status: request.status,
                     updatedAt: now,
                     updatedByUserId: new ObjectId(actor.id),
-                    notes: `Warranty checked: ${result.decision === "in_warranty" ? "in warranty" : "out of warranty"}.`,
-                    metadata: { warranty: true, reasons: result.reasons },
+                    notes: `Warranty checked: ${result.decision === "in_warranty" ? "in warranty" : "out of warranty"}${carryOver ? ` (counted from the original purchase on ${parseSaleDate(carryOver.originalPurchaseDate)?.toISOString().slice(0, 10)})` : ""}.`,
+                    metadata: { warranty: true, reasons: result.reasons, ...(carryOver ? { carryOverReference: carryOver.reference } : {}) },
                 },
             },
         }

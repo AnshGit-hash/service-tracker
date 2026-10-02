@@ -13,9 +13,11 @@ import {
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { useToast } from "@/hooks/use-toast"
-import { ArrowUpRight, ChevronDown, Edit, FileText, Loader2, MapPin, Phone, RefreshCw, Send, User, UserPlus, Wrench, Pause } from "lucide-react"
+import { AlertTriangle, ChevronDown, Edit, FileText, Loader2, MapPin, Phone, RefreshCw, Send, User, UserPlus, Wrench, Pause } from "lucide-react"
 import { VISIT_PHOTO_LABELS } from "@/lib/utils/on-site-visit"
 import { OnSitePartsPanel } from "@/components/modals/on-site-parts-panel"
+import { OnSiteDoaPanel } from "@/components/modals/on-site-doa-panel"
+import { activeDoa } from "@/lib/utils/on-site-doa"
 import { getOnSiteEditableStatuses } from "@/lib/utils/on-site"
 import { ISSUE_CATEGORIES, PRIORITIES, SERVICE_TYPES, TIME_SLOTS } from "@/lib/utils/on-site-ticket"
 
@@ -24,7 +26,6 @@ interface OnSiteDetailsModalProps {
     onClose: () => void
     onEdit?: (request: any) => void
     onAssign?: (request: any) => void
-    onEscalate?: (request: any) => void
     onClosure?: (request: any) => void
     /** Moves the ticket to another status (never "closed": that is `onClosure`). Going on hold asks for a reason. */
     onStatusChange?: (request: any, status: string) => void
@@ -39,8 +40,15 @@ export const onSiteStatusColors: Record<string, string> = {
     work_in_progress: "bg-purple-600",
     on_hold: "bg-orange-600",
     awaiting_part: "bg-amber-600",
+    doa: "bg-red-600",
     closed: "bg-green-600",
     cancelled: "bg-gray-600",
+}
+
+const VISIT_OUTCOME_LABELS: Record<string, string> = {
+    resolved_on_site: "Resolved on site",
+    doa_replaced: "DOA: new unit handed over",
+    escalated_to_rma: "Escalated to RMA (earlier option)",
 }
 
 function formatStatus(status: string) {
@@ -104,11 +112,12 @@ function MetadataList({ metadata }: { metadata: Record<string, any> }) {
     )
 }
 
-export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onEscalate, onClosure, onStatusChange, onChanged }: OnSiteDetailsModalProps) {
+export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onClosure, onStatusChange, onChanged }: OnSiteDetailsModalProps) {
     const { toast } = useToast()
     const [isResending, setIsResending] = useState(false)
     const isActive = request.status !== "closed" && request.status !== "cancelled"
     const statusOptions = onStatusChange ? getOnSiteEditableStatuses(request.status).filter((s) => s !== "closed") : []
+    const doa = activeDoa<any>(request)
     const holdReason = request.status === "on_hold" ? String(request.closureDetails?.holdReason || "").trim() : ""
     const sortedLogs = [...(request.logs || [])].sort(
         (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
@@ -118,7 +127,6 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onEscal
         { value: "created", label: "Request Created", enabled: true },
         { value: "assigned", label: "Engineer Assigned", enabled: Boolean(request.assignedEngineerId || request.assignmentDetails?.engineerName) },
         { value: "closed", label: "Request Closed", enabled: request.status === "closed" && Boolean(request.fsrUrl) },
-        { value: "escalated", label: "Escalated to RMA", enabled: Boolean(request.escalatedToRma) },
     ]
 
     const handleResendNotification = async (event?: string) => {
@@ -194,7 +202,7 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onEscal
                     <DialogDescription className="text-gray-400">
                         Full lifecycle and service details for ticket {request.ticketId}
                     </DialogDescription>
-                    {isActive && (onEdit || onAssign || onEscalate || onClosure || statusOptions.length > 0) && (
+                    {isActive && (onEdit || onAssign || onClosure || statusOptions.length > 0) && (
                         <div className="flex flex-wrap gap-2 pt-1">
                             {onEdit && (
                                 <Button size="sm" variant="outline" className="border-amber-500 text-amber-400 bg-transparent hover:bg-amber-950/30" onClick={() => onEdit(request)}>
@@ -222,14 +230,9 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onEscal
                                     </DropdownMenuContent>
                                 </DropdownMenu>
                             )}
-                            {onClosure && (
+                            {onClosure && doa?.status !== "requested" && (
                                 <Button size="sm" variant="outline" className="border-green-500 text-green-400 bg-transparent hover:bg-green-950/30" onClick={() => onClosure(request)}>
-                                    <FileText className="h-4 w-4 mr-1" /> Close Job
-                                </Button>
-                            )}
-                            {onEscalate && !request.escalatedToRma && (
-                                <Button size="sm" variant="outline" className="border-red-500 text-red-400 bg-transparent hover:bg-red-950/30" onClick={() => onEscalate(request)}>
-                                    <ArrowUpRight className="h-4 w-4 mr-1" /> Escalate
+                                    <FileText className="h-4 w-4 mr-1" /> {doa?.status === "approved" ? "Hand over & Close" : "Close Job"}
                                 </Button>
                             )}
                         </div>
@@ -240,6 +243,17 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onEscal
                     <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">
                         <Pause className="h-4 w-4 mt-0.5 shrink-0" />
                         <div>{holdReason ? `On hold: ${holdReason}` : "On hold (no reason was recorded)."}</div>
+                    </div>
+                )}
+
+                {doa && (
+                    <div className="flex items-start gap-2 rounded-md border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">
+                        <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
+                        <div>
+                            {doa.status === "requested"
+                                ? `The engineer says this product is beyond repair and asks for a replacement unit (faulty serial ${doa.faultySerialNumber}). Approve it and choose the unit, or reject it, below.`
+                                : `DOA approved: the engineer hands over ${doa.replacement?.serialNumber ?? "the new unit"} and closes the job with the customer's OTP.`}
+                        </div>
                     </div>
                 )}
 
@@ -312,6 +326,12 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onEscal
                                 </div>
                                 {request.billingDetails?.invoiceUrl && (
                                     <a href={request.billingDetails.invoiceUrl} target="_blank" rel="noreferrer" className="text-blue-400 underline text-xs">View invoice</a>
+                                )}
+                                {request.warrantyCarryOver && (
+                                    <div className="mt-1 rounded-md border border-blue-500/30 bg-blue-500/10 p-2 text-xs text-blue-200">
+                                        Replacement unit: warranty counts from the original purchase on {formatDay(request.warrantyCarryOver.originalPurchaseDate)}
+                                        {request.warrantyCarryOver.replacedSerialNumber ? `, when it replaced ${request.warrantyCarryOver.replacedSerialNumber}` : ""} ({request.warrantyCarryOver.reference}).
+                                    </div>
                                 )}
                             </div>
                         </CardContent>
@@ -420,10 +440,12 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onEscal
                                 <div className="text-gray-400">Pending OTP</div>
                                 <div>{request.pendingOtp ? `Yes, expires ${formatDate(request.pendingOtp.expiry)}` : "No"}</div>
                             </div>
-                            <div>
-                                <div className="text-gray-400">Escalated To RMA</div>
-                                <div>{request.escalatedToRma || "No"}</div>
-                            </div>
+                            {request.escalatedToRma && (
+                                <div>
+                                    <div className="text-gray-400">Escalated To RMA (before this option was removed)</div>
+                                    <div>{request.escalatedToRma}</div>
+                                </div>
+                            )}
                             {request.fsrUrl && (
                                 <div className="pt-2">
                                     <Button asChild className="bg-green-600 hover:bg-green-700">
@@ -462,6 +484,7 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onEscal
                 )}
 
                 <OnSitePartsPanel request={request} onChanged={() => onChanged?.()} />
+                <OnSiteDoaPanel request={request} onChanged={() => onChanged?.()} />
 
                 <Card className="bg-gray-800 border-gray-700 mt-4">
                     <CardHeader>
@@ -490,7 +513,7 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onEscal
                         </div>
                         <div>
                             <div className="text-gray-400">Visit Outcome</div>
-                            <div>{request.closureDetails?.visitOutcome || "N/A"}</div>
+                            <div>{VISIT_OUTCOME_LABELS[request.closureDetails?.visitOutcome] || request.closureDetails?.visitOutcome || "N/A"}</div>
                         </div>
                         <div className="md:col-span-2">
                             <div className="text-gray-400">Resolution Summary</div>
@@ -555,7 +578,7 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onEscal
                 {request.escalationDetails && (
                     <Card className="bg-gray-800 border-gray-700 mt-4">
                         <CardHeader>
-                            <CardTitle className="text-white text-base">Escalation Details</CardTitle>
+                            <CardTitle className="text-white text-base">Escalation Details (from before escalation was removed)</CardTitle>
                         </CardHeader>
                         <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm text-gray-300">
                             <div>

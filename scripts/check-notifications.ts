@@ -112,8 +112,14 @@ async function main() {
 
     await events.notifyOnSiteClosed(ticket, engA._id.toString(), "engA");
     check("closed → creator + admin told, engineer (actor) not", (await titles(empA)).includes("Ticket closed by engA") && (await titles(adminA)).includes("Ticket closed by engA") && !(await titles(engA)).includes("Ticket closed by engA"));
-    await events.notifyOnSiteEscalated(ticket, engA._id.toString(), "RMA-2026-AAAAAA");
-    check("escalated → admin told", (await titles(adminA)).includes("Ticket escalated to an RMA"));
+    await events.notifyDoaRequested(ticket, engA._id.toString(), "SN-DEAD");
+    check("DOA requested → admin told, engineer (actor) not", (await titles(adminA)).includes("DOA: replacement unit requested") && !(await titles(engA)).includes("DOA: replacement unit requested"));
+    await events.notifyDoaApproved(ticket, adminA._id.toString(), "SN-NEW");
+    check("DOA approved → the engineer learns which unit to hand over", (await titles(engA)).includes("DOA approved: hand over the new unit"));
+    await events.notifyDoaDeclined(ticket, { id: adminA._id.toString(), role: "firmAdmin" }, "DOA rejected", "Repairable");
+    check("DOA rejected by the office → engineer told", (await titles(engA)).includes("DOA rejected"));
+    await events.notifyDoaDeclined(ticket, { id: engA._id.toString(), role: "engineer" }, "DOA request cancelled");
+    check("DOA withdrawn by the engineer → admin told", (await titles(adminA)).includes("DOA request cancelled"));
 
     // ---- challan → the addressed service centre only
     await events.notifyChallanSent({ _id: id(), firmId: firmA, challanNumber: "TC-1", serviceCenterId: centreContact._id, items: [1, 2] }, adminA._id.toString());

@@ -11,7 +11,7 @@ import '../../shared/onsite_detail_screen.dart';
 import '../../shared/onsite_ticket_form_screen.dart';
 import '../firm_data.dart';
 
-const _kOnSiteFilters = ['all', 'open', 'assigned', 'engineer_en_route', 'work_in_progress', 'on_hold', 'awaiting_part', 'closed', 'cancelled'];
+const _kOnSiteFilters = ['all', 'open', 'assigned', 'engineer_en_route', 'work_in_progress', 'on_hold', 'awaiting_part', 'doa', 'closed', 'cancelled'];
 
 class OnsiteTab extends StatefulWidget {
   const OnsiteTab({super.key});

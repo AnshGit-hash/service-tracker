@@ -230,21 +230,6 @@ export async function notifyOnSiteClosure(phone: string, customerName: string, t
     });
 }
 
-export async function notifyOnSiteEscalatedToRma(phone: string, customerName: string, ticketId: string, escalationCode: string): Promise<boolean> {
-    return await sendWhatsAppMessage({
-        recipient_mobile_number: phone,
-        messages: [{
-            kind: "raw",
-            payload: {
-                type: "text",
-                text: {
-                    body: `Hello ${customerName}, your on-site ticket ${ticketId} needs workshop/service-center follow-up. Reference code: ${escalationCode}. Our team will guide you on the next steps.`
-                }
-            }
-        }]
-    });
-}
-
 export async function notifyDirectStockBill(phone: string, customerName: string, billNumber: string, invoiceUrl: string, firmName: string): Promise<boolean> {
     const templateName = process.env.CHATMITRA_DIRECT_STOCK_BILL_TEMPLATE || "direct_stock_bill";
 

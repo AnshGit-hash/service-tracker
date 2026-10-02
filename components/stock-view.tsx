@@ -43,6 +43,8 @@ interface StockItem {
     addedBy?: string | null; // User for replacement stock
     usedAt?: string | null; // Date for used replacement stock
     usedInRma?: string | null; // RMA for used replacement stock
+    usedInOnSite?: string | null; // On-site ticket for a DOA replacement unit
+    faultyFromOnSite?: string | null; // On-site ticket whose DOA made this unit faulty stock
     usedInDirectBill?: string | null; // Direct stock bill number
     directStockBillId?: string | null;
     directBillInvoiceUrl?: string | null;
@@ -156,6 +158,8 @@ export function StockView() {
                 item.status?.toLowerCase().includes(lowerSearch) ||
                 item.addedBy?.toLowerCase().includes(lowerSearch) ||
                 item.usedInRma?.toLowerCase().includes(lowerSearch) ||
+                item.usedInOnSite?.toLowerCase().includes(lowerSearch) ||
+                item.faultyFromOnSite?.toLowerCase().includes(lowerSearch) ||
                 item.originalSerialNumber?.toLowerCase().includes(lowerSearch)
             );
         }
@@ -341,11 +345,14 @@ export function StockView() {
                                      {item.status === 'used' ? (
                                          <>
                                              RMA: {item.usedInRma || 'N/A'} <br />
+                                             {item.usedInOnSite && <>On-site (DOA): {item.usedInOnSite} <br /></>}
                                              Bill: {item.usedInDirectBill || 'N/A'} <br />
                                              Customer: {item.usedByCustomerName || 'N/A'} <br />
                                              Replaced: {item.originalSerialNumber || 'N/A'} <br />
                                              Date: {item.usedAt ? new Date(item.usedAt).toLocaleDateString() : 'N/A'}
                                          </>
+                                     ) : item.status === 'unrepaired' && item.faultyFromOnSite ? (
+                                         <>Faulty unit taken back on on-site DOA {item.faultyFromOnSite}</>
                                      ) : '-'}
                                  </TableCell>
                              )}

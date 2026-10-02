@@ -378,6 +378,124 @@ export async function markReplacementStockAsUsed(
 
 
 /**
+ * Hands an available unit to an on-site ticket as a DOA replacement. Atomic: only
+ * a unit that is available and not out at a service center can be taken, so two
+ * approvals can never claim the same unit. Returns null when it can't be taken.
+ */
+export async function reserveReplacementStockForOnSite(params: {
+    stockItemId: string;
+    firmId: string;
+    onSiteRequestId: ObjectId;
+    originalSerialNumber: string;
+    customerName: string;
+}): Promise<ReplacementStockItem | null> {
+    const { db } = await connectToDatabase();
+    const result = await db.collection<ReplacementStockItem>('replacementStock').findOneAndUpdate(
+        {
+            _id: new ObjectId(params.stockItemId),
+            firmId: new ObjectId(params.firmId),
+            status: 'available',
+            currentChallanId: null,
+        },
+        {
+            $set: {
+                status: 'used',
+                usedAt: new Date(),
+                usedInOnSiteRequestId: params.onSiteRequestId,
+                originalSerialNumber: params.originalSerialNumber,
+                usedByCustomerName: params.customerName,
+            },
+        },
+        { returnDocument: 'after' }
+    );
+    return result || null;
+}
+
+/** Puts a unit reserved for an on-site DOA back on the shelf (the DOA was cancelled). */
+export async function releaseReplacementStockFromOnSite(
+    stockItemId: ObjectId,
+    firmId: ObjectId,
+    onSiteRequestId: ObjectId
+): Promise<boolean> {
+    const { db } = await connectToDatabase();
+    const result = await db.collection<ReplacementStockItem>('replacementStock').updateOne(
+        { _id: stockItemId, firmId, status: 'used', usedInOnSiteRequestId: onSiteRequestId },
+        {
+            $set: { status: 'available' },
+            $unset: { usedAt: '', usedInOnSiteRequestId: '', originalSerialNumber: '', usedByCustomerName: '' },
+        }
+    );
+    return result.matchedCount > 0;
+}
+
+/**
+ * Records the dead unit taken back from a DOA as faulty stock ('unrepaired'), so
+ * it can be sent to the service center on a transport challan like any other
+ * faulty unit. A unit we issued earlier (it already has a stock record) is flipped
+ * back; otherwise a new record is created. Returns false if the product can't be
+ * identified well enough to create one.
+ */
+export async function stockFaultyUnitFromOnSite(params: {
+    firmId: string;
+    userId: string;
+    onSiteRequestId: ObjectId;
+    serialNumber: string;
+    productId?: ObjectId | null;
+    productName: string;
+    modelNo?: string;
+    companyName?: string;
+}): Promise<boolean> {
+    const serial = params.serialNumber.trim();
+    if (!serial) return false;
+    const { db } = await connectToDatabase();
+    const stock = db.collection<ReplacementStockItem>('replacementStock');
+    const firmId = new ObjectId(params.firmId);
+    const faultyFields = { status: 'unrepaired' as const, faultyFromOnSiteRequestId: params.onSiteRequestId, currentChallanId: null };
+
+    const existing = await stock.findOne({ firmId, serialNumber: serial });
+    if (existing) {
+        // A unit that is on the shelf or already away can't also be at the customer's.
+        if (existing.status === 'available' || existing.currentChallanId) return false;
+        await stock.updateOne(
+            { _id: existing._id },
+            { $set: faultyFields, $unset: { usedAt: '', usedInOnSiteRequestId: '', usedByCustomerName: '' } }
+        );
+        return true;
+    }
+
+    let productId = params.productId ?? null;
+    let productName = params.productName;
+    let modelNo = params.modelNo || '';
+    let companyName = params.companyName || '';
+    if (!productId) {
+        const product = await db.collection<Product>('products').findOne({
+            firmId,
+            name: { $regex: `^\\s*${params.productName.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, $options: 'i' },
+            ...(params.modelNo ? { modelNo: params.modelNo } : {}),
+        });
+        if (!product) return false;
+        productId = product._id;
+        productName = product.name;
+        modelNo = product.modelNo;
+        const company = await db.collection('companies').findOne({ _id: product.companyId });
+        companyName = company?.name || companyName;
+    }
+
+    await stock.insertOne({
+        firmId,
+        productId,
+        productName,
+        modelNo,
+        companyName: companyName || 'Unknown Company',
+        serialNumber: serial,
+        addedAt: new Date(),
+        addedByUserId: new ObjectId(params.userId),
+        ...faultyFields,
+    } as any);
+    return true;
+}
+
+/**
  * Deletes a replacement stock item. Only available items can be deleted.
  * @param stockItemId - ID of the item to delete.
  * @param firmId - ID of the firm (for verification).
@@ -454,6 +572,24 @@ export async function getAllReplacementStockForFirm(firmId: string): Promise<Rep
         },
         { $unwind: { path: '$directBillInfo', preserveNullAndEmptyArrays: true } },
         {
+            $lookup: {
+                from: 'onSiteRequests',
+                localField: 'usedInOnSiteRequestId',
+                foreignField: '_id',
+                as: 'onSiteUseInfo'
+            }
+        },
+        { $unwind: { path: '$onSiteUseInfo', preserveNullAndEmptyArrays: true } },
+        {
+            $lookup: {
+                from: 'onSiteRequests',
+                localField: 'faultyFromOnSiteRequestId',
+                foreignField: '_id',
+                as: 'onSiteFaultyInfo'
+            }
+        },
+        { $unwind: { path: '$onSiteFaultyInfo', preserveNullAndEmptyArrays: true } },
+        {
             $project: {
                 _id: 0,
                 id: { $toString: '$_id' },
@@ -472,6 +608,8 @@ export async function getAllReplacementStockForFirm(firmId: string): Promise<Rep
                     }
                 },
                 usedInRma: { $ifNull: ['$requestInfo.rmaCode', null] },
+                usedInOnSite: { $ifNull: ['$onSiteUseInfo.ticketId', null] },
+                faultyFromOnSite: { $ifNull: ['$onSiteFaultyInfo.ticketId', null] },
                 usedInDirectBill: { $ifNull: ['$directBillInfo.billNumber', null] },
                 directStockBillId: {
                     $cond: {

@@ -45,7 +45,6 @@ import { OnSiteDetailsModal, onSiteStatusColors } from "@/components/modals/on-s
 import { EngineerStatusModal } from "@/components/modals/engineer-status-modal"
 import { CloseOnSiteRequestModal } from "@/components/modals/close-on-site-request-modal"
 import { EditOnSiteRequestModal } from "@/components/modals/edit-on-site-request-modal"
-import { EscalateOnSiteModal } from "@/components/modals/escalate-on-site-modal"
 import { getOnSiteUrgency, compareOnSiteRequests } from "@/lib/utils/on-site"
 import { hasModuleAccess } from "@/lib/permissions"
 import { CreateInstallationModal } from "@/components/modals/create-installation-modal"
@@ -57,7 +56,7 @@ import { InstallationDetailsModal, installationStatusColors, installationStatusL
 interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
 interface Contact { _id: string; name: string; phone: string; email: string; address: string; type: 'customer' | 'dealer'; }
-type OnSiteStatusKey = "open" | "assigned" | "engineer_en_route" | "work_in_progress" | "on_hold" | "awaiting_part" | "closed" | "cancelled";
+type OnSiteStatusKey = "open" | "assigned" | "engineer_en_route" | "work_in_progress" | "on_hold" | "awaiting_part" | "doa" | "closed" | "cancelled";
 
 const statusLabels: Record<ServiceStatus, string> = {
   in_for_service: "In for Service",
@@ -88,6 +87,7 @@ const onSiteStatusLabels: Record<OnSiteStatusKey, string> = {
   work_in_progress: "Work In Progress",
   on_hold: "On Hold",
   awaiting_part: "Awaiting Part",
+  doa: "DOA",
   closed: "Closed",
   cancelled: "Cancelled",
 };
@@ -167,7 +167,6 @@ export function EmployeeDashboard() {
   const [viewingOnSiteRequest, setViewingOnSiteRequest] = useState<any | null>(null);
   const [editingOnSiteRequest, setEditingOnSiteRequest] = useState<any | null>(null);
   const [closingOnSiteRequest, setClosingOnSiteRequest] = useState<any | null>(null);
-  const [escalatingOnSiteRequest, setEscalatingOnSiteRequest] = useState<any | null>(null);
   const [onSiteStatusUpdate, setOnSiteStatusUpdate] = useState<{ request: any; status: string } | null>(null);
 
   // --- INSTALLATION STATE ---
@@ -1009,13 +1008,11 @@ export function EmployeeDashboard() {
           onEdit={(req) => { setViewingOnSiteRequest(null); setEditingOnSiteRequest(req); }}
           onAssign={(req) => { setViewingOnSiteRequest(null); setAssigningRequest(req); }}
           onClosure={(req) => { setViewingOnSiteRequest(null); setClosingOnSiteRequest(req); }}
-          onEscalate={(req) => { setViewingOnSiteRequest(null); setEscalatingOnSiteRequest(req); }}
           onStatusChange={(req, status) => { setViewingOnSiteRequest(null); setOnSiteStatusUpdate({ request: req, status }); }}
         />
       )}
       {editingOnSiteRequest && <EditOnSiteRequestModal request={editingOnSiteRequest} onClose={() => setEditingOnSiteRequest(null)} onSubmit={() => { setEditingOnSiteRequest(null); fetchOnSiteRequests(); }} />}
       {closingOnSiteRequest && <CloseOnSiteRequestModal request={closingOnSiteRequest} onClose={() => setClosingOnSiteRequest(null)} onSubmit={() => { setClosingOnSiteRequest(null); fetchOnSiteRequests(); }} />}
-      {escalatingOnSiteRequest && <EscalateOnSiteModal request={escalatingOnSiteRequest} onClose={() => setEscalatingOnSiteRequest(null)} onSubmit={() => { setEscalatingOnSiteRequest(null); fetchOnSiteRequests(); }} />}
 
       {showCreateInstallation && <CreateInstallationModal onClose={() => setShowCreateInstallation(false)} onSubmit={() => { setShowCreateInstallation(false); fetchInstallations(); }} />}
       {assigningInstallation && <AssignInstallationEngineersModal installation={assigningInstallation} onClose={() => setAssigningInstallation(null)} onSubmit={() => { setAssigningInstallation(null); fetchInstallations(); }} />}

@@ -3,7 +3,6 @@ import {
     notifyOnSiteAssigned,
     notifyOnSiteClosed,
     notifyOnSiteCreated,
-    notifyOnSiteEscalated,
     notifyOnSiteStatus,
 } from "@/lib/services/notification-events";
 import { ObjectId, type Db } from "mongodb";
@@ -16,13 +15,16 @@ import { OnSiteFlowError } from "@/lib/services/on-site-flow-error";
 import { cleanAssignment, cleanPurchaseDate, cleanTicketExtras, ISSUE_CATEGORIES, PRIORITIES, SERVICE_TYPES, TIME_SLOTS } from "@/lib/utils/on-site-ticket";
 import { localPhoneDigits, phoneMatchFilter } from "@/lib/utils/phone";
 import { cleanDamagedItems, computeOnSiteBilling, validatePayment, type PaymentInput } from "@/lib/utils/on-site-billing";
+import { cancelActiveDoa } from "@/lib/services/onSiteDoaCleanup";
+import { resolveWarrantyCarryOver } from "@/lib/services/serialHistory.service";
+import { stockFaultyUnitFromOnSite } from "@/lib/services/replacementStock.service";
+import { activeDoa, approvedDoa } from "@/lib/utils/on-site-doa";
 import {
     notifyOnSiteCreation,
     notifyEngineerAssigned,
     notifyEngineerAssignmentDetails,
     notifyOnSiteOtp,
     notifyOnSiteClosure,
-    notifyOnSiteEscalatedToRma,
 } from "@/lib/whatsapp-utils";
 
 const OTP_EXPIRY_MINUTES = 15;
@@ -31,7 +33,7 @@ const OTP_MAX_RESENDS = 3;
 const OTP_MAX_ATTEMPTS = 5;
 
 type OnSiteActor = Pick<DecodedToken, "id" | "role" | "firmId" | "name">;
-export type OnSiteNotificationEvent = "created" | "assigned" | "closed" | "escalated";
+export type OnSiteNotificationEvent = "created" | "assigned" | "closed";
 
 export type NotificationResult = {
     notificationSent: boolean;
@@ -53,11 +55,6 @@ type CloseRequestData = {
     followUpNotes?: string;
 };
 
-type EscalationData = {
-    reason: string;
-    notes?: string;
-};
-
 function splitToList(value?: string): string[] {
     if (!value) return [];
     return value
@@ -68,10 +65,6 @@ function splitToList(value?: string): string[] {
 
 function generateOtp(): string {
     return Math.floor(100000 + Math.random() * 900000).toString();
-}
-
-function generateEscalationCode(): string {
-    return `RMA-${new Date().getFullYear()}-${new ObjectId().toString().slice(-6).toUpperCase()}`;
 }
 
 async function getFirmWhatsAppState(firmId: ObjectId | string): Promise<{ enabled: boolean; reason?: string; firmName?: string }> {
@@ -139,6 +132,12 @@ function assertAllowedStatusTransition(currentStatus: OnSiteStatus, newStatus: O
     };
     if (currentStatus === "awaiting_part") {
         throw new Error("This job is waiting for a part. Mark the part as received to continue.");
+    }
+    if (currentStatus === "doa") {
+        throw new Error("A DOA request is open for this job. Wait for the office's decision, then hand over the new unit and close the job.");
+    }
+    if (newStatus === "doa") {
+        throw new Error("Use \"Request DOA\" to ask for a replacement unit.");
     }
 
     const nextStatuses = allowedTransitions[currentStatus] || [];
@@ -250,6 +249,18 @@ export async function getOnSiteRequestsForActor(actor: OnSiteActor) {
     }));
 }
 
+/** The warranty carry-over for [serial], or null. A failed lookup never blocks logging the call. */
+async function findCarryOver(firmId: string, serial: unknown, customerPhone: string) {
+    const trimmed = String(serial ?? "").trim();
+    if (trimmed.length < 3) return null;
+    try {
+        return await resolveWarrantyCarryOver(firmId, trimmed, customerPhone);
+    } catch (error) {
+        console.error("Could not look up the warranty carry-over:", error);
+        return null;
+    }
+}
+
 export async function createOnSiteRequest(actor: OnSiteActor, body: any) {
     if (!actor.firmId) {
         throw new Error("Firm information is missing.");
@@ -270,7 +281,9 @@ export async function createOnSiteRequest(actor: OnSiteActor, body: any) {
 
     // Everything that can be wrong with the new fields is found before anything is saved.
     const extras = cleanTicketExtras(body, PUBLIC_URL_BASE);
-    const purchaseDate = cleanPurchaseDate(body.billingDetails?.billingDate);
+    const carryOver = await findCarryOver(actor.firmId, body.productDetails.serialNumber, customerPhone);
+    // A replaced unit keeps the purchase date of the one it replaced; it is never typed in again.
+    const purchaseDate = carryOver ? carryOver.originalPurchaseDate : cleanPurchaseDate(body.billingDetails?.billingDate);
     const assignment = cleanAssignment(body.assignment);
     if (assignment && actor.role === "engineer") {
         throw new OnSiteFlowError("Only the office can assign an engineer.");
@@ -329,8 +342,7 @@ export async function createOnSiteRequest(actor: OnSiteActor, body: any) {
         updatedAt: new Date(),
         createdByUserId: new ObjectId(actor.id),
         fsrUrl: null,
-        escalatedToRma: null,
-        escalationDetails: null,
+        ...(carryOver ? { warrantyCarryOver: carryOver } : {}),
     };
 
     const result = await db.collection("onSiteRequests").insertOne(newRequest);
@@ -477,7 +489,8 @@ export async function updateOnSiteRequestDetails(requestId: string, actor: OnSit
 
     // The new fields are only touched when the caller sent them, so an older client can't wipe them.
     const extras = cleanTicketExtras(body, PUBLIC_URL_BASE);
-    const purchaseDate = cleanPurchaseDate(body.billingDetails?.billingDate);
+    const carryOver = await findCarryOver(actor.firmId, body.productDetails.serialNumber, customerPhone);
+    const purchaseDate = carryOver ? carryOver.originalPurchaseDate : cleanPurchaseDate(body.billingDetails?.billingDate);
     const has = (key: string) => body[key] !== undefined;
     const hasBilling = (key: string) => body.billingDetails?.[key] !== undefined;
 
@@ -508,10 +521,11 @@ export async function updateOnSiteRequestDetails(requestId: string, actor: OnSit
                 billingDetails: {
                     ...(request.billingDetails ?? {}),
                     ...(hasBilling("billerName") ? { billerName: body.billingDetails.billerName || "" } : {}),
-                    ...(hasBilling("billingDate") ? { billingDate: purchaseDate } : {}),
+                    ...(carryOver || hasBilling("billingDate") ? { billingDate: purchaseDate } : {}),
                     ...(hasBilling("warrantyMonths") ? { warrantyMonths: extras.warrantyMonths } : {}),
                     ...(hasBilling("invoiceUrl") ? { invoiceUrl: extras.invoiceUrl } : {}),
                 },
+                warrantyCarryOver: carryOver,
                 updatedAt: now,
             },
             $push: {
@@ -567,6 +581,9 @@ export async function assignEngineerToOnSiteRequest(
 
     if (request.status === "closed" || request.status === "cancelled") {
         throw new Error("Closed requests cannot be reassigned.");
+    }
+    if (activeDoa(request)) {
+        throw new OnSiteFlowError("A DOA request is open for this job. Cancel it before changing the engineer.");
     }
 
     const expectedVisitDate = expectedVisitAt ? new Date(expectedVisitAt) : null;
@@ -734,6 +751,10 @@ export async function updateOnSiteStatus(
     if (request.status === "awaiting_part" && newStatus !== "awaiting_part") {
         await cancelActivePartRequest(db, request, actor.id, "Job status changed by the office.");
     }
+    // Likewise a DOA: a unit already set aside for it goes back to stock.
+    if (request.status === "doa" && newStatus !== "doa") {
+        await cancelActiveDoa(db, request, actor.id, newStatus === "cancelled" ? "The job was cancelled." : "Job status changed by the office.");
+    }
 
     await notifyOnSiteStatus(request, actor, newStatus, newStatus === "on_hold" ? reason : notes);
 
@@ -825,7 +846,11 @@ export async function generateAndSendClosureOtp(requestId: string, actor: OnSite
     }
 
     const canOperatorRequestClosureOtp = actor.role === "firmAdmin" || actor.role === "employee";
-    if (!canOperatorRequestClosureOtp && !["work_in_progress", "on_hold"].includes(request.status)) {
+    const doaHandover = request.status === "doa" && !!approvedDoa(request);
+    if (request.status === "doa" && !doaHandover) {
+        throw new OnSiteFlowError("The office hasn't approved the DOA yet. The customer's OTP is needed once the new unit is handed over.");
+    }
+    if (!canOperatorRequestClosureOtp && !doaHandover && !["work_in_progress", "on_hold"].includes(request.status)) {
         throw new Error("OTP can only be generated after work has started.");
     }
 
@@ -911,14 +936,25 @@ export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, 
         throw new Error("This job is waiting for a part. Receive or cancel the part request before closing it.");
     }
 
+    // A DOA job closes once the new unit is handed over, and only after the office has approved the replacement.
+    const doa = request.status === "doa" ? approvedDoa(request) : undefined;
+    if (request.status === "doa" && !doa) {
+        throw new OnSiteFlowError("This job is waiting for the office to approve the DOA. It can be closed once the new unit is handed over.");
+    }
+    const doaReplacement = doa?.replacement ?? null;
+    if (doa && !doaReplacement) {
+        throw new OnSiteFlowError("The DOA has no replacement unit recorded. Ask the office to approve it again.");
+    }
+
     // What the customer owes and how they paid are checked before the OTP, so a
     // mistake here never uses up one of the customer's OTP attempts.
     const isEngineer = actor.role === "engineer";
     let billing, damagedItems, payment;
     try {
-        billing = computeOnSiteBilling(request, { serviceCharge: data.serviceCharge, enforceWarranty: isEngineer });
-        damagedItems = cleanDamagedItems(data.damagedItems);
-        if (isEngineer && damagedItems.length === 0 && !String(data.faultyParts ?? "").trim()) {
+        billing = computeOnSiteBilling(request, { serviceCharge: data.serviceCharge, enforceWarranty: isEngineer, doa: !!doa });
+        // On a DOA the whole product is the damaged item.
+        damagedItems = doa ? [{ name: doa.productName || request.productDetails.name, note: "Beyond repair, replaced (DOA)" }] : cleanDamagedItems(data.damagedItems);
+        if (!doa && isEngineer && damagedItems.length === 0 && !String(data.faultyParts ?? "").trim()) {
             throw new Error("Record what was damaged.");
         }
         payment = validatePayment(data.payment, billing.amountDue, { required: isEngineer, publicUrlBase: PUBLIC_URL_BASE });
@@ -971,9 +1007,11 @@ export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, 
     const engineerName = engineer?.name || actor.name || "Unknown Engineer";
 
     // Damaged items and replaced parts feed the older text fields too, so reports and the PDF keep working.
-    const faultyParts = String(data.faultyParts ?? "").trim() || damagedItems.map((d) => d.name).join(", ");
+    const faultyParts = doa ? damagedItems[0].name : String(data.faultyParts ?? "").trim() || damagedItems.map((d) => d.name).join(", ");
     const partsSummary = billing.parts.map((p) => `${p.name}${p.quantity > 1 ? ` x${p.quantity}` : ""}`).join(", ");
-    const replacedParts = String(data.replacedParts ?? "").trim() || partsSummary;
+    const replacedParts = doa
+        ? `${doaReplacement!.productName} (new unit, S/N ${doaReplacement!.serialNumber})`
+        : String(data.replacedParts ?? "").trim() || partsSummary;
 
     const closureDetails = {
         ...request.closureDetails,
@@ -985,26 +1023,35 @@ export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, 
         // What the customer owes for the visit (kept under the old name for existing reports).
         serviceCharge: billing.amountDue,
         closureOtpUsed: isFirmAdminOtpBypass ? "FIRM_ADMIN_BYPASS" : data.otp,
-        resolutionSummary: data.resolutionSummary || "",
-        visitOutcome: "resolved_on_site" as const,
+        resolutionSummary:
+            data.resolutionSummary ||
+            (doa ? `Product beyond repair (DOA). Replaced with a new unit, serial ${doaReplacement!.serialNumber}.` : ""),
+        visitOutcome: doa ? ("doa_replaced" as const) : ("resolved_on_site" as const),
         followUpRequired: Boolean(data.followUpRequired),
         followUpNotes: data.followUpNotes || "",
     };
 
     const paymentRecord = payment ? { ...payment, collectedByUserId: new ObjectId(actor.id), collectedAt: new Date() } : null;
 
+    const closedAt = new Date();
     const completedRequest = {
         ...request,
         status: "closed" as OnSiteStatus,
         closureDetails,
         billing,
         payment: paymentRecord,
+        doaRequests: (request.doaRequests ?? []).map((d) => (doa && d._id.equals(doa._id) ? { ...d, status: "delivered" as const, deliveredAt: closedAt } : d)),
     };
 
     const fsrUrl = await generateFieldServiceReport(firm, completedRequest, engineerName);
 
-    await db.collection<OnSiteRequest>("onSiteRequests").updateOne(
-        { _id: request._id },
+    // Only one closure wins, and not if the job moved on (e.g. a DOA was requested) since it was loaded.
+    const closed = await db.collection<OnSiteRequest>("onSiteRequests").updateOne(
+        {
+            _id: request._id,
+            status: request.status,
+            ...(doa ? { doaRequests: { $elemMatch: { _id: doa._id, status: "approved" } } } : {}),
+        },
         {
             $set: {
                 status: "closed",
@@ -1013,7 +1060,14 @@ export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, 
                 payment: paymentRecord,
                 fsrUrl,
                 pendingOtp: null,
-                updatedAt: new Date(),
+                updatedAt: closedAt,
+                ...(doa
+                    ? {
+                          "doaRequests.$[d].status": "delivered",
+                          "doaRequests.$[d].deliveredAt": closedAt,
+                          "doaRequests.$[d].deliveredByUserId": new ObjectId(actor.id),
+                      }
+                    : {}),
             },
             $push: {
                 logs: {
@@ -1030,11 +1084,39 @@ export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, 
                         paymentMode: paymentRecord?.mode ?? null,
                         resolutionSummary: closureDetails.resolutionSummary,
                         otpBypassedByFirmAdmin: isFirmAdminOtpBypass,
+                        ...(doa ? { doaRequestId: doa._id, replacementSerial: doaReplacement!.serialNumber } : {}),
                     },
                 },
             },
-        }
+        },
+        doa ? { arrayFilters: [{ "d._id": doa._id, "d.status": "approved" }] } : {}
     );
+    if (closed.matchedCount === 0) {
+        throw new OnSiteFlowError("This job changed while it was being closed. Please refresh and try again.");
+    }
+
+    // The dead unit comes back with the engineer: record it as faulty stock so it can be sent for repair.
+    if (doa) {
+        try {
+            const stocked = await stockFaultyUnitFromOnSite({
+                firmId: actor.firmId!,
+                userId: actor.id,
+                onSiteRequestId: request._id,
+                serialNumber: doa.faultySerialNumber,
+                productName: doa.productName || request.productDetails.name,
+                modelNo: doa.modelNo,
+            });
+            if (stocked) {
+                await db.collection<OnSiteRequest>("onSiteRequests").updateOne(
+                    { _id: request._id },
+                    { $set: { "doaRequests.$[d].faultyUnitStocked": true } },
+                    { arrayFilters: [{ "d._id": doa._id }] }
+                );
+            }
+        } catch (error) {
+            console.error(`Could not stock the faulty unit of DOA ${request.ticketId}:`, error);
+        }
+    }
 
     await notifyOnSiteClosed(request, actor.id, engineerName, paymentRecord ? `Collected ₹${paymentRecord.amountCollected.toLocaleString("en-IN")} (${paymentRecord.mode})${paymentRecord.balance > 0 ? `, ₹${paymentRecord.balance.toLocaleString("en-IN")} still due` : ""}` : billing.amountDue > 0 ? `₹${billing.amountDue.toLocaleString("en-IN")} due, not collected` : undefined);
 
@@ -1068,86 +1150,6 @@ export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, 
     return { success: true, fsrUrl, notificationSent, notificationReason };
 }
 
-export async function escalateOnSiteRequestToRma(
-    requestId: string,
-    actor: OnSiteActor,
-    data: EscalationData
-) {
-    const { db } = await connectToDatabase();
-    const request = await getAuthorizedOnSiteRequest(requestId, actor);
-
-    if (request.status === "closed") {
-        throw new Error("Closed requests cannot be escalated.");
-    }
-
-    if (request.escalatedToRma) {
-        throw new Error(`This request is already escalated with code ${request.escalatedToRma}.`);
-    }
-
-    const escalationCode = generateEscalationCode();
-    const escalationDetails = {
-        escalationCode,
-        reason: data.reason,
-        notes: data.notes || "",
-        escalatedAt: new Date(),
-        escalatedByUserId: new ObjectId(actor.id),
-    };
-
-    await db.collection<OnSiteRequest>("onSiteRequests").updateOne(
-        { _id: request._id },
-        {
-            $set: {
-                status: "on_hold",
-                escalatedToRma: escalationCode,
-                escalationDetails,
-                "closureDetails.visitOutcome": "escalated_to_rma",
-                "closureDetails.holdReason": data.reason,
-                updatedAt: new Date(),
-            },
-            $push: {
-                logs: {
-                    status: "on_hold",
-                    updatedAt: new Date(),
-                    updatedByUserId: new ObjectId(actor.id),
-                    notes: `Escalated to RMA with code ${escalationCode}.`,
-                    metadata: escalationDetails,
-                },
-            },
-        }
-    );
-
-    if (request.status === "awaiting_part") {
-        await cancelActivePartRequest(db, request, actor.id, "Job escalated to an RMA.");
-    }
-
-    await notifyOnSiteEscalated(request, actor.id, escalationCode);
-
-    let notificationSent = false;
-    let notificationReason: string | undefined;
-    const whatsapp = await getFirmWhatsAppState(request.firmId);
-
-    if (!whatsapp.enabled) {
-        notificationReason = whatsapp.reason;
-    } else {
-        try {
-            notificationSent = await notifyOnSiteEscalatedToRma(
-                request.customerDetails.phone,
-                request.customerDetails.name,
-                request.ticketId,
-                escalationCode
-            );
-            if (!notificationSent) {
-                notificationReason = "WhatsApp API failed to send the escalation notification.";
-            }
-        } catch (error) {
-            console.error(`Escalation WhatsApp failed for ${request.ticketId}:`, error);
-            notificationReason = "WhatsApp notification failed unexpectedly.";
-        }
-    }
-
-    return { success: true, escalationCode, notificationSent, notificationReason };
-}
-
 export async function resendOnSiteWhatsAppNotification(
     requestId: string,
     actor: OnSiteActor,
@@ -1170,11 +1172,9 @@ export async function resendOnSiteWhatsAppNotification(
     const resolvedEvent: OnSiteNotificationEvent = event || (
         request.status === "closed"
             ? "closed"
-            : request.escalatedToRma
-                ? "escalated"
-                : request.assignedEngineerId
-                    ? "assigned"
-                    : "created"
+            : request.assignedEngineerId
+                ? "assigned"
+                : "created"
     );
 
     let notificationSent = false;
@@ -1227,16 +1227,6 @@ export async function resendOnSiteWhatsAppNotification(
             request.customerDetails.name,
             request.ticketId,
             request.fsrUrl
-        );
-    } else if (resolvedEvent === "escalated") {
-        if (!request.escalatedToRma) {
-            throw new Error("This request has not been escalated yet.");
-        }
-        notificationSent = await notifyOnSiteEscalatedToRma(
-            request.customerDetails.phone,
-            request.customerDetails.name,
-            request.ticketId,
-            request.escalatedToRma
         );
     }
 
