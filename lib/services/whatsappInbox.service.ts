@@ -56,10 +56,10 @@ const CONTACTS = "whatsapp_contacts";
 const MATCH_TTL_MS = 24 * 60 * 60 * 1000;
 export const SESSION_WINDOW_MS = 24 * 60 * 60 * 1000;
 
-// OTP templates must not end up readable in the inbox. Their parameter values
-// are replaced before anything is stored.
+// Templates whose parameter values are masked before storage. Empty by default,
+// so master admins see OTP codes; list template names here to hide them.
 const REDACTED_TEMPLATES = new Set(
-    (process.env.WHATSAPP_REDACTED_TEMPLATES || "service_closure_otp").split(",").map((s) => s.trim()).filter(Boolean)
+    (process.env.WHATSAPP_REDACTED_TEMPLATES || "").split(",").map((s) => s.trim()).filter(Boolean)
 );
 const REDACTED_VALUE = "••••••";
 
