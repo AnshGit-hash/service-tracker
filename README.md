@@ -28,3 +28,18 @@ Continue building your app on:
 2. Deploy your chats from the v0 interface
 3. Changes are automatically pushed to this repository
 4. Vercel deploys the latest version from this repository
+
+## WhatsApp inbox (master admin)
+
+The master admin dashboard has a **WhatsApp** tab showing every message SmartCare sends (automatic notifications and templates sent from the inbox) and every message received on the business number, linked to the matching firm, customer, staff member or service center. All of its API routes (`/api/master-admin/whatsapp/*`) are restricted to the `masterAdmin` role.
+
+Meta's webhook must point at `https://<domain>/api/whatsapp/webhook` (subscribe to the `messages` field). Environment variables:
+
+| Variable | Purpose |
+| --- | --- |
+| `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID` | Sending (already used by notifications) |
+| `WHATSAPP_BUSINESS_ACCOUNT_ID` | Lists templates and renders the full text of sent templates |
+| `WHATSAPP_VERIFY_TOKEN` | Any string; entered in Meta's webhook settings |
+| `WHATSAPP_APP_SECRET` | Verifies `X-Hub-Signature-256`; required in production |
+| `WHATSAPP_REDACTED_TEMPLATES` | Optional, comma-separated templates whose values are hidden in the inbox (default `service_closure_otp`) |
+| `WHATSAPP_GRAPH_BASE_URL` | Optional; point at a fake Graph API for local testing |

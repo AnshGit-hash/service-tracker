@@ -1,36 +1,49 @@
-const WHATSAPP_GRAPH_API_VERSION = process.env.WHATSAPP_API_VERSION || "v23.0";
+import { GRAPH_API_VERSION, GRAPH_BASE_URL, normalizeWaId, recordOutgoingMessage } from "@/lib/services/whatsappInbox.service";
+
+export interface WhatsAppSendResult {
+    ok: boolean;
+    wamid: string | null;
+    error: string | null;
+}
+
+export interface WhatsAppSendOptions {
+    /** "inbox" for messages a master admin sends from the WhatsApp inbox; everything else is an automatic notification. */
+    source?: "system" | "inbox";
+    sentBy?: { id: string; name: string } | null;
+}
 
 // Callers still build the ChatMitra-shaped payload ({ recipient_mobile_number, messages: [{ kind, template|payload }] })
 // so none of the ~10 call sites across the codebase needed to change — this function alone translates
 // that shape into a WhatsApp Cloud API request.
 export async function sendWhatsAppMessage(payload: any): Promise<boolean> {
+    return (await sendWhatsAppMessageDetailed(payload)).ok;
+}
+
+/** Same as sendWhatsAppMessage, but returns the wamid / error. Every attempt is saved to the master admin inbox. */
+export async function sendWhatsAppMessageDetailed(payload: any, options: WhatsAppSendOptions = {}): Promise<WhatsAppSendResult> {
+    const fail = (error: string): WhatsAppSendResult => ({ ok: false, wamid: null, error });
     try {
         const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
         const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
         if (!accessToken || !phoneNumberId) {
             console.error("WHATSAPP_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID is not set in environment variables. Cannot send WhatsApp message.");
-            return false;
+            return fail("WhatsApp is not configured on the server.");
         }
 
         const rawPhone = String(payload.phoneNumber || payload.recipient_mobile_number || '').trim();
-
-        let cleanPhone = rawPhone.replace(/\D/g, '');
-
-        if (cleanPhone.startsWith('0')) {
-            cleanPhone = cleanPhone.substring(1);
-        }
-
-        if (cleanPhone.length === 10) {
-            cleanPhone = '91' + cleanPhone;
+        const cleanPhone = normalizeWaId(rawPhone);
+        if (!cleanPhone) {
+            console.error("sendWhatsAppMessage called without a recipient phone number.");
+            return fail("Missing recipient phone number.");
         }
 
         const message = payload.messages?.[0];
         if (!message) {
             console.error("sendWhatsAppMessage called without a message payload.");
-            return false;
+            return fail("Missing message payload.");
         }
 
-        let apiBody: Record<string, unknown>;
+        let apiBody: Record<string, any>;
 
         if (message.kind === "template") {
             apiBody = {
@@ -55,32 +68,50 @@ export async function sendWhatsAppMessage(payload: any): Promise<boolean> {
             };
         } else {
             console.error(`Unsupported WhatsApp message kind: ${message.kind}`);
-            return false;
+            return fail(`Unsupported message kind: ${message.kind}`);
         }
 
-        const response = await fetch(`https://graph.facebook.com/${WHATSAPP_GRAPH_API_VERSION}/${phoneNumberId}/messages`, {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "Authorization": `Bearer ${accessToken}`
-            },
-            body: JSON.stringify(apiBody)
+        let result: WhatsAppSendResult;
+        try {
+            const response = await fetch(`${GRAPH_BASE_URL}/${GRAPH_API_VERSION}/${phoneNumberId}/messages`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Authorization": `Bearer ${accessToken}`
+                },
+                body: JSON.stringify(apiBody)
+            });
+
+            const responseData = await response.json().catch(() => ({}));
+
+            if (!response.ok) {
+                console.error(`Failed to send WhatsApp message. Status: ${response.status}. Body: ${JSON.stringify(responseData)}`);
+                const err = responseData?.error;
+                result = fail(err ? [err.message, err.error_data?.details].filter(Boolean).join(" — ") : `WhatsApp API returned ${response.status}`);
+            } else {
+                const wamid = responseData.messages?.[0]?.id ?? null;
+                const messageType = message.kind === "template" ? message.template.name : "Text/Raw";
+                console.log(`WhatsApp message sent successfully. Type: ${messageType}, wamid: ${wamid}`);
+                result = { ok: true, wamid, error: null };
+            }
+        } catch (error) {
+            console.error("An exception occurred while trying to send a WhatsApp message:", error);
+            result = fail("Could not reach WhatsApp.");
+        }
+
+        await recordOutgoingMessage({
+            to: cleanPhone,
+            apiBody,
+            wamid: result.wamid,
+            ok: result.ok,
+            error: result.error,
+            source: options.source ?? "system",
+            sentBy: options.sentBy ?? null,
         });
-
-        const responseData = await response.json();
-
-        if (!response.ok) {
-            console.error(`Failed to send WhatsApp message. Status: ${response.status}. Body: ${JSON.stringify(responseData)}`);
-            return false;
-        }
-
-        const messageType = message.kind === "template" ? message.template.name : "Text/Raw";
-        console.log(`WhatsApp message sent successfully. Type: ${messageType}, wamid: ${responseData.messages?.[0]?.id}`);
-        return true;
-
+        return result;
     } catch (error) {
         console.error("An exception occurred while trying to send a WhatsApp message:", error);
-        return false;
+        return fail("Unexpected error while sending.");
     }
 }
 

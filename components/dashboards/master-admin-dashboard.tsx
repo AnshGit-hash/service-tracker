@@ -19,6 +19,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useToast } from "@/hooks/use-toast"
 import { ProfileSettingsModal } from "@/components/modals/profile-settings-modal"
 import { ResetUserPasswordModal } from "@/components/modals/reset-user-password-modal"
+import { WhatsAppInboxView } from "@/components/whatsapp-inbox-view"
 
 // --- Interfaces ---
 interface Firm {
@@ -222,6 +223,7 @@ export function MasterAdminDashboard() {
             <TabsTrigger value="service-centers" className="data-[state=active]:bg-red-600">Service Centers</TabsTrigger>
             <TabsTrigger value="firmAdmins" className="data-[state=active]:bg-red-600">Firm Admins</TabsTrigger>
             <TabsTrigger value="customers" className="data-[state=active]:bg-red-600">Customers</TabsTrigger>
+            <TabsTrigger value="whatsapp" className="data-[state=active]:bg-red-600">WhatsApp</TabsTrigger>
           </TabsList>
 
           <TabsContent value="inquiries" className="space-y-6">
@@ -391,6 +393,10 @@ export function MasterAdminDashboard() {
                 </Card>
               ))}
             </div>
+          </TabsContent>
+
+          <TabsContent value="whatsapp">
+            <WhatsAppInboxView />
           </TabsContent>
         </Tabs>
       </main>
