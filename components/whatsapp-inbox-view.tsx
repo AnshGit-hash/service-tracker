@@ -46,6 +46,14 @@ interface Message {
   redacted?: boolean
   createdAt: string
 }
+interface WebhookHealth {
+  configured: boolean
+  lastOkAt: string | null
+  lastRejectedAt: string | null
+  lastRejectedReason: string | null
+  rejectingNow: boolean
+  stuckOutgoing: number
+}
 interface TemplateDef extends TemplateDefLike { id?: string; status: string; category: string }
 interface DirectoryEntry { waId: string; name: string; phone: string; kind: Kind; detail: string }
 
@@ -125,9 +133,9 @@ function KindBadge({ kind }: { kind: Kind }) {
 function StatusTick({ m }: { m: Message }) {
   if (m.direction !== "out") return null
   if (m.status === "failed") return <span title={m.error ?? "Failed"}><AlertTriangle className="h-3.5 w-3.5 text-red-400" /></span>
-  if (m.status === "read") return <span title="Read"><CheckCheck className="h-3.5 w-3.5 text-sky-400" /></span>
-  if (m.status === "delivered") return <span title="Delivered"><CheckCheck className="h-3.5 w-3.5 text-gray-400" /></span>
-  if (m.status === "sent") return <span title="Sent"><Check className="h-3.5 w-3.5 text-gray-400" /></span>
+  if (m.status === "read") return <span title="Read"><CheckCheck className="h-4 w-4 text-[#53bdeb]" /></span>
+  if (m.status === "delivered") return <span title="Delivered"><CheckCheck className="h-4 w-4 text-gray-400" /></span>
+  if (m.status === "sent") return <span title="Sent"><Check className="h-4 w-4 text-gray-400" /></span>
   return <Clock className="h-3.5 w-3.5 text-gray-500" />
 }
 
@@ -390,6 +398,7 @@ export function WhatsAppInboxView() {
   const { toast } = useToast()
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [totals, setTotals] = useState({ conversations: 0, unread: 0 })
+  const [webhook, setWebhook] = useState<WebhookHealth | null>(null)
   const [listLoading, setListLoading] = useState(true)
   const [filter, setFilter] = useState("all")
   const [search, setSearch] = useState("")
@@ -416,6 +425,7 @@ export function WhatsAppInboxView() {
         const data = await res.json()
         setConversations(data.conversations)
         setTotals(data.totals)
+        setWebhook(data.webhook ?? null)
       }
     } catch (e) { console.error(e) } finally { setListLoading(false) }
   }, [filter, search])
@@ -464,6 +474,7 @@ export function WhatsAppInboxView() {
       await Promise.all([loadChat(active.waId, true), loadList(true)])
     } catch (e: any) {
       toast({ title: "Could not send", description: e.message, variant: "destructive" })
+      loadChat(active.waId, true)
     } finally { setSending(false) }
   }
 
@@ -515,6 +526,21 @@ export function WhatsAppInboxView() {
             </div>
           </div>
 
+          {webhook && (webhook.rejectingNow || !webhook.lastOkAt || webhook.stuckOutgoing > 0) && (
+            <div className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-[11px] leading-relaxed text-amber-200">
+              <div className="flex items-center gap-1.5 font-semibold"><AlertTriangle className="h-3.5 w-3.5" />
+                {webhook.rejectingNow ? "Meta's webhook calls are being rejected" : !webhook.lastOkAt ? "No webhook events received from Meta yet" : "Delivery updates are missing"}
+              </div>
+              <div className="mt-0.5 text-amber-200/80">
+                {webhook.rejectingNow
+                  ? `${webhook.lastRejectedReason} (last ${listTime(webhook.lastRejectedAt)}). Incoming messages and ticks won't show until this is fixed.`
+                  : !webhook.lastOkAt
+                    ? "Incoming messages, ticks and the reply window all come from Meta's webhook. Point it at /api/whatsapp/webhook in the Meta App Dashboard."
+                    : `${webhook.stuckOutgoing} sent message(s) never got a delivered/read update. Last webhook event ${listTime(webhook.lastOkAt)}.`}
+              </div>
+            </div>
+          )}
+
           <div className="min-h-0 flex-1 overflow-y-auto">
             {listLoading && !conversations.length && <div className="flex items-center justify-center gap-2 p-8 text-sm text-gray-400"><Loader2 className="h-4 w-4 animate-spin" />Loading…</div>}
             {!listLoading && !conversations.length && (
@@ -565,13 +591,13 @@ export function WhatsAppInboxView() {
                     {active && <KindBadge kind={active.match?.kind ?? "unknown"} />}
                   </div>
                   <div className="truncate text-xs text-gray-400">
-                    {formatPhone(activeId)}
+                    {activeName !== formatPhone(activeId) ? formatPhone(activeId) : "Not in SmartCare records"}
                     {active?.match?.detail && ` · ${active.match.detail}`}
                     {active?.profileName && active.match?.name && active.profileName !== active.match.name && ` · WhatsApp name: ${active.profileName}`}
                   </div>
                 </div>
                 <div className={`hidden sm:flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] ${left ? "bg-emerald-500/10 text-emerald-300" : "bg-gray-700/60 text-gray-400"}`}>
-                  {left ? <><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />Reply window · {left}</> : <><Lock className="h-3 w-3" />Templates only</>}
+                  {left ? <><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />Reply window · {left}</> : <><Lock className="h-3 w-3" />Reply window closed</>}
                 </div>
                 <Button size="sm" variant="outline" onClick={() => active && openTemplate({ waId: active.waId, name: activeName })} className="border-gray-600 bg-transparent text-white hover:bg-gray-700">
                   <FileText className="h-4 w-4 sm:mr-1.5" /><span className="hidden sm:inline">Template</span>
@@ -593,31 +619,30 @@ export function WhatsAppInboxView() {
               </div>
 
               <footer className="border-t border-gray-700 bg-gray-800 p-3">
-                {active?.sessionOpen ? (
-                  <div className="flex items-end gap-2">
-                    <Textarea
-                      value={draft}
-                      onChange={(e) => setDraft(e.target.value)}
-                      onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendText() } }}
-                      placeholder="Type a reply… (Enter to send, Shift+Enter for a new line)"
-                      rows={1}
-                      className="min-h-[42px] max-h-40 resize-none bg-gray-900 border-gray-700 text-white"
-                    />
-                    <Button onClick={sendText} disabled={sending || !draft.trim()} className="h-[42px] bg-red-600 hover:bg-red-700">
-                      {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                    </Button>
-                  </div>
-                ) : (
-                  <div className="flex flex-col items-center justify-between gap-2 rounded-lg bg-gray-900/70 px-4 py-3 sm:flex-row">
-                    <p className="text-xs text-gray-400">
+                {!active?.sessionOpen && (
+                  <div className="mb-2 flex flex-col items-start justify-between gap-2 rounded-lg bg-gray-900/70 px-3 py-2 sm:flex-row sm:items-center">
+                    <p className="text-[11px] text-gray-400">
                       <Lock className="mr-1 inline h-3 w-3" />
-                      Free-form replies open for 24 hours after this contact messages you. Until then, send an approved template.
+                      {active?.lastInboundAt ? "This contact's last message was over 24 hours ago, so WhatsApp will probably reject a free-form reply." : "No message from this contact has reached SmartCare yet, so WhatsApp may reject a free-form reply."} A template always works.
                     </p>
-                    <Button size="sm" onClick={() => active && openTemplate({ waId: active.waId, name: activeName })} className="shrink-0 bg-red-600 hover:bg-red-700">
-                      <FileText className="h-4 w-4 mr-1.5" />Send template
+                    <Button size="sm" onClick={() => active && openTemplate({ waId: active.waId, name: activeName })} className="h-7 shrink-0 bg-red-600 hover:bg-red-700">
+                      <FileText className="h-3.5 w-3.5 mr-1.5" />Send template
                     </Button>
                   </div>
                 )}
+                <div className="flex items-end gap-2">
+                  <Textarea
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendText() } }}
+                    placeholder="Type a message… (Enter to send, Shift+Enter for a new line)"
+                    rows={1}
+                    className="min-h-[42px] max-h-40 resize-none bg-gray-900 border-gray-700 text-white"
+                  />
+                  <Button onClick={sendText} disabled={sending || !draft.trim()} className="h-[42px] bg-red-600 hover:bg-red-700">
+                    {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                  </Button>
+                </div>
               </footer>
             </>
           )}

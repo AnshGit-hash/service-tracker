@@ -53,6 +53,7 @@ export interface WaMessageDoc {
 
 const MESSAGES = "whatsapp_messages";
 const CONTACTS = "whatsapp_contacts";
+const META = "whatsapp_meta";
 const MATCH_TTL_MS = 24 * 60 * 60 * 1000;
 export const SESSION_WINDOW_MS = 24 * 60 * 60 * 1000;
 
@@ -364,6 +365,15 @@ export async function recordOutgoingMessage(rec: OutgoingRecord): Promise<void> 
             error: rec.ok ? null : rec.error ?? "Send failed",
             sentBy: rec.sentBy ?? null,
             contextWamid: rec.apiBody.context?.message_id ?? null,
+            // Explicit defaults so an upsert onto a status-only placeholder leaves no stale fields.
+            templateName: null,
+            templateLanguage: null,
+            templateCategory: null,
+            templateHeader: null,
+            templateFooter: null,
+            templateButtons: [],
+            attachment: null,
+            redacted: false,
             createdAt: now,
             updatedAt: now,
             statusAt: { [rec.ok ? "sent" : "failed"]: now },
@@ -523,7 +533,47 @@ export async function processWebhookPayload(payload: any): Promise<void> {
 function describeStatusError(status: any): string {
     const e = status?.errors?.[0];
     if (!e) return "Delivery failed";
-    return [e.title, e.error_data?.details ?? e.message].filter(Boolean).join(": ");
+    if (Number(e.code) === 131047) return "Not delivered: the 24-hour reply window was closed. Send a template instead.";
+    return [e.title, e.error_data?.details ?? e.message].filter(Boolean).join(": ") + (e.code ? ` (#${e.code})` : "");
+}
+
+// ---------------------------------------------------------------------------
+// Webhook health (shown in the inbox so a broken Meta webhook is visible)
+// ---------------------------------------------------------------------------
+
+/** Notes every webhook call. Never throws. `rejected` = failed signature/config check. */
+export async function recordWebhookCall(result: "ok" | "rejected", reason?: string) {
+    try {
+        const { db } = await connectToDatabase();
+        const now = new Date();
+        const set: Record<string, unknown> = result === "ok"
+            ? { lastOkAt: now }
+            : { lastRejectedAt: now, lastRejectedReason: reason ?? "Rejected" };
+        await db.collection(META).updateOne({ _id: "webhook" as any }, { $set: set, $inc: { [result === "ok" ? "okCount" : "rejectedCount"]: 1 } }, { upsert: true });
+    } catch (err) {
+        console.error("Could not record WhatsApp webhook health:", err);
+    }
+}
+
+export async function getWebhookHealth() {
+    const db = await getDb();
+    const doc: any = await db.collection(META).findOne({ _id: "webhook" as any });
+    const lastOkAt: Date | null = doc?.lastOkAt ?? null;
+    const lastRejectedAt: Date | null = doc?.lastRejectedAt ?? null;
+    // Messages we sent over 15 minutes ago that never got a delivery status back.
+    const stuck = await db.collection(MESSAGES).countDocuments({
+        direction: "out", status: "sent", wamid: { $type: "string" },
+        createdAt: { $lt: new Date(Date.now() - 15 * 60 * 1000), $gt: new Date(Date.now() - 7 * 24 * 3600 * 1000) },
+    });
+    const rejectingNow = !!lastRejectedAt && (!lastOkAt || lastRejectedAt > lastOkAt);
+    return {
+        configured: !!process.env.WHATSAPP_APP_SECRET && !!process.env.WHATSAPP_VERIFY_TOKEN,
+        lastOkAt,
+        lastRejectedAt,
+        lastRejectedReason: doc?.lastRejectedReason ?? null,
+        rejectingNow,
+        stuckOutgoing: stuck,
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -569,6 +619,7 @@ export async function listConversations(q: ConversationQuery) {
     return {
         conversations: contacts.map(serializeContact),
         totals: { conversations: totals?.conversations ?? 0, unread: totals?.unread ?? 0 },
+        webhook: await getWebhookHealth(),
     };
 }
 
