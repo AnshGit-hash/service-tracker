@@ -549,7 +549,17 @@ export async function recordWebhookCall(result: "ok" | "rejected", reason?: stri
         const set: Record<string, unknown> = result === "ok"
             ? { lastOkAt: now }
             : { lastRejectedAt: now, lastRejectedReason: reason ?? "Rejected" };
-        await db.collection(META).updateOne({ _id: "webhook" as any }, { $set: set, $inc: { [result === "ok" ? "okCount" : "rejectedCount"]: 1 } }, { upsert: true });
+        await db.collection(META).updateOne(
+            { _id: "webhook" as any },
+            {
+                $set: set,
+                $inc: { [result === "ok" ? "okCount" : "rejectedCount"]: 1 },
+                // When webhooks started reaching SmartCare. Status updates for messages sent
+                // before this went elsewhere and will never arrive, so they aren't "missing".
+                ...(result === "ok" ? { $min: { firstOkAt: now } } : {}),
+            },
+            { upsert: true }
+        );
     } catch (err) {
         console.error("Could not record WhatsApp webhook health:", err);
     }
@@ -560,13 +570,27 @@ export async function getWebhookHealth() {
     const doc: any = await db.collection(META).findOne({ _id: "webhook" as any });
     const lastOkAt: Date | null = doc?.lastOkAt ?? null;
     const lastRejectedAt: Date | null = doc?.lastRejectedAt ?? null;
-    // Messages we sent over 15 minutes ago that never got a delivery status back.
-    const stuck = await db.collection(MESSAGES).countDocuments({
-        direction: "out", status: "sent", wamid: { $type: "string" },
-        createdAt: { $lt: new Date(Date.now() - 15 * 60 * 1000), $gt: new Date(Date.now() - 7 * 24 * 3600 * 1000) },
-    });
+    const firstOkAt: Date | null = doc?.firstOkAt ?? null;
+    const dismissedAt: Date | null = doc?.dismissedAt ?? null;
+
+    // Messages we sent over 15 minutes ago that never got a delivery status back,
+    // counting only those sent after webhooks started arriving and after the
+    // banner was last dismissed.
+    const since = [firstOkAt, dismissedAt, new Date(Date.now() - 7 * 24 * 3600 * 1000)]
+        .filter((d): d is Date => !!d)
+        .reduce((a, b) => (a > b ? a : b));
+    const stuck = firstOkAt
+        ? await db.collection(MESSAGES).countDocuments({
+            direction: "out", status: "sent", wamid: { $type: "string" },
+            createdAt: { $lt: new Date(Date.now() - 15 * 60 * 1000), $gt: since },
+        })
+        : 0;
     const rejectingNow = !!lastRejectedAt && (!lastOkAt || lastRejectedAt > lastOkAt);
+    // Dismissing hides the current warning; a rejection after that shows again.
+    const dismissedRejection = rejectingNow && !!dismissedAt && dismissedAt > lastRejectedAt!;
     return {
+        dismissedAt,
+        hidden: dismissedRejection || (!rejectingNow && !lastOkAt && !!dismissedAt),
         configured: !!process.env.WHATSAPP_APP_SECRET && !!process.env.WHATSAPP_VERIFY_TOKEN,
         lastOkAt,
         lastRejectedAt,
@@ -574,6 +598,11 @@ export async function getWebhookHealth() {
         rejectingNow,
         stuckOutgoing: stuck,
     };
+}
+
+export async function dismissWebhookWarning() {
+    const db = await getDb();
+    await db.collection(META).updateOne({ _id: "webhook" as any }, { $set: { dismissedAt: new Date() } }, { upsert: true });
 }
 
 // ---------------------------------------------------------------------------
