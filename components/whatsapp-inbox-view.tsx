@@ -53,6 +53,7 @@ interface WebhookHealth {
   lastRejectedReason: string | null
   rejectingNow: boolean
   stuckOutgoing: number
+  hidden: boolean
 }
 interface TemplateDef extends TemplateDefLike { id?: string; status: string; category: string }
 interface DirectoryEntry { waId: string; name: string; phone: string; kind: Kind; detail: string }
@@ -478,6 +479,12 @@ export function WhatsAppInboxView() {
     } finally { setSending(false) }
   }
 
+  const dismissWebhook = async () => {
+    setWebhook((w) => (w ? { ...w, hidden: true } : w))
+    try { await fetch("/api/master-admin/whatsapp/webhook-health", { method: "POST" }) } catch (e) { console.error(e) }
+    loadList(true)
+  }
+
   const openTemplate = (recipient: { waId: string; name: string } | null) => { setTemplateRecipient(recipient); setTemplateOpen(true) }
 
   const grouped = useMemo(() => {
@@ -526,10 +533,11 @@ export function WhatsAppInboxView() {
             </div>
           </div>
 
-          {webhook && (webhook.rejectingNow || !webhook.lastOkAt || webhook.stuckOutgoing > 0) && (
+          {webhook && !webhook.hidden && (webhook.rejectingNow || !webhook.lastOkAt || webhook.stuckOutgoing > 0) && (
             <div className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-[11px] leading-relaxed text-amber-200">
-              <div className="flex items-center gap-1.5 font-semibold"><AlertTriangle className="h-3.5 w-3.5" />
+              <div className="flex items-center gap-1.5 font-semibold"><AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                 {webhook.rejectingNow ? "Meta's webhook calls are being rejected" : !webhook.lastOkAt ? "No webhook events received from Meta yet" : "Delivery updates are missing"}
+                <button onClick={dismissWebhook} title="Dismiss" className="ml-auto rounded p-0.5 text-amber-200/70 hover:bg-amber-500/20 hover:text-amber-100"><X className="h-3.5 w-3.5" /></button>
               </div>
               <div className="mt-0.5 text-amber-200/80">
                 {webhook.rejectingNow
