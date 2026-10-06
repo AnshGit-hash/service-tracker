@@ -41,5 +41,5 @@ Meta's webhook must point at `https://<domain>/api/whatsapp/webhook` (subscribe 
 | `WHATSAPP_BUSINESS_ACCOUNT_ID` | Lists templates and renders the full text of sent templates |
 | `WHATSAPP_VERIFY_TOKEN` | Any string; entered in Meta's webhook settings |
 | `WHATSAPP_APP_SECRET` | Verifies `X-Hub-Signature-256`; required in production |
-| `WHATSAPP_REDACTED_TEMPLATES` | Optional, comma-separated templates whose values are hidden in the inbox (default `service_closure_otp`) |
+| `WHATSAPP_REDACTED_TEMPLATES` | Optional, comma-separated templates whose values are hidden in the inbox (default: none, so OTP codes are visible) |
 | `WHATSAPP_GRAPH_BASE_URL` | Optional; point at a fake Graph API for local testing |
