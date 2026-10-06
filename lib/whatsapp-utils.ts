@@ -87,7 +87,7 @@ export async function sendWhatsAppMessageDetailed(payload: any, options: WhatsAp
             if (!response.ok) {
                 console.error(`Failed to send WhatsApp message. Status: ${response.status}. Body: ${JSON.stringify(responseData)}`);
                 const err = responseData?.error;
-                result = fail(err ? [err.message, err.error_data?.details].filter(Boolean).join(" — ") : `WhatsApp API returned ${response.status}`);
+                result = fail(err ? [err.message, err.error_data?.details].filter(Boolean).join(" — ") + (err.code ? ` (#${err.code})` : "") : `WhatsApp API returned ${response.status}`);
             } else {
                 const wamid = responseData.messages?.[0]?.id ?? null;
                 const messageType = message.kind === "template" ? message.template.name : "Text/Raw";
