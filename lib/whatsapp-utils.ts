@@ -1,4 +1,5 @@
 import { GRAPH_API_VERSION, GRAPH_BASE_URL, normalizeWaId, recordOutgoingMessage } from "@/lib/services/whatsappInbox.service";
+import { getWhatsAppProvider } from "@/lib/services/settings.service";
 
 export interface WhatsAppSendResult {
     ok: boolean;
@@ -12,16 +13,91 @@ export interface WhatsAppSendOptions {
     sentBy?: { id: string; name: string } | null;
 }
 
-// Callers still build the ChatMitra-shaped payload ({ recipient_mobile_number, messages: [{ kind, template|payload }] })
-// so none of the ~10 call sites across the codebase needed to change — this function alone translates
-// that shape into a WhatsApp Cloud API request.
+function cleanPhoneNumber(payload: any): string {
+    const rawPhone = String(payload.phoneNumber || payload.recipient_mobile_number || '').trim();
+    let cleanPhone = rawPhone.replace(/\D/g, '');
+    if (cleanPhone.startsWith('0')) {
+        cleanPhone = cleanPhone.substring(1);
+    }
+    if (cleanPhone.length === 10) {
+        cleanPhone = '91' + cleanPhone;
+    }
+    return cleanPhone;
+}
+
+/** ChatMitra's approved templates predate the Meta Cloud API migration and don't carry the
+ *  text-only "firm name" header that was added for Meta (see commit 910ed84) — only the
+ *  pre-existing document headers (RMA slip, delivery challan, invoice, FSR) are shared by both
+ *  providers. Stripping just the text headers here reproduces the legacy ChatMitra template
+ *  shape for every call site without each one needing to know which provider is active. */
+function stripMetaOnlyTextHeader(components: any[] | undefined): any[] | undefined {
+    if (!components?.length) return components;
+    return components.filter((c) => !(c.type === "header" && c.parameters?.[0]?.type === "text"));
+}
+
+async function sendViaChatMitra(payload: any): Promise<boolean> {
+    const authToken = process.env.CHATMITRA_AUTH_TOKEN;
+    if (!authToken) {
+        console.error("CHATMITRA_AUTH_TOKEN is not set in environment variables. Cannot send WhatsApp message.");
+        return false;
+    }
+
+    const message = payload.messages?.[0];
+    if (!message) {
+        console.error("sendWhatsAppMessage called without a message payload.");
+        return false;
+    }
+    if (message.kind === "template") {
+        message.template.components = stripMetaOnlyTextHeader(message.template.components);
+    }
+
+    const apiBody = {
+        ...payload,
+        recipient_mobile_number: cleanPhoneNumber(payload),
+    };
+    delete apiBody.phoneNumber;
+
+    try {
+        const response = await fetch("https://backend.chatmitra.com/developer/api/send_message", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "Authorization": `Bearer ${authToken}`
+            },
+            body: JSON.stringify(apiBody)
+        });
+
+        if (!response.ok) {
+            const errorBody = await response.text();
+            console.error(`Failed to send WhatsApp message via ChatMitra. Status: ${response.status}. Body: ${errorBody}`);
+            return false;
+        }
+
+        const responseData = await response.json();
+        const messageType = message.templateName || message.template?.name || "Text/Raw";
+        console.log(`WhatsApp message sent successfully via ChatMitra. Type: ${messageType}, JobID: ${responseData.jobId}`);
+        return true;
+    } catch (error) {
+        console.error("An exception occurred while trying to send a WhatsApp message via ChatMitra:", error);
+        return false;
+    }
+}
+
+// Callers build a single ChatMitra-shaped payload ({ recipient_mobile_number, messages: [{ kind, template|payload }] });
+// the master admin's WhatsApp provider setting decides whether it goes to ChatMitra as-is or is translated into a
+// WhatsApp Cloud API request below.
 export async function sendWhatsAppMessage(payload: any): Promise<boolean> {
     return (await sendWhatsAppMessageDetailed(payload)).ok;
 }
 
-/** Same as sendWhatsAppMessage, but returns the wamid / error. Every attempt is saved to the master admin inbox. */
+/** Same as sendWhatsAppMessage, but returns the wamid / error. Cloud API attempts are saved to the master admin inbox;
+ *  ChatMitra sends are not (the inbox only tracks the Meta business number). Inbox replies always use the Cloud API. */
 export async function sendWhatsAppMessageDetailed(payload: any, options: WhatsAppSendOptions = {}): Promise<WhatsAppSendResult> {
     const fail = (error: string): WhatsAppSendResult => ({ ok: false, wamid: null, error });
+    if ((options.source ?? "system") !== "inbox" && (await getWhatsAppProvider()) === "chatmitra") {
+        const ok = await sendViaChatMitra(payload);
+        return ok ? { ok: true, wamid: null, error: null } : fail("ChatMitra did not accept the message.");
+    }
     try {
         const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
         const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
@@ -262,7 +338,13 @@ export async function notifyOnSiteClosure(phone: string, customerName: string, t
 }
 
 export async function notifyDirectStockBill(phone: string, customerName: string, billNumber: string, invoiceUrl: string, firmName: string): Promise<boolean> {
-    const templateName = process.env.CHATMITRA_DIRECT_STOCK_BILL_TEMPLATE || "direct_stock_bill";
+    // Unlike the other templates touched by the Meta migration, this one didn't just gain a
+    // header — the template name, language and body params all changed, so it needs its own
+    // branch rather than relying on the generic header-strip in sendWhatsAppMessage.
+    const provider = await getWhatsAppProvider();
+    const isChatMitra = provider === "chatmitra";
+    const defaultTemplateName = isChatMitra ? "direct_stock_bill_20260603002503" : "direct_stock_bill";
+    const templateName = process.env.CHATMITRA_DIRECT_STOCK_BILL_TEMPLATE || defaultTemplateName;
 
     return await sendWhatsAppMessage({
         recipient_mobile_number: phone,
@@ -270,7 +352,7 @@ export async function notifyDirectStockBill(phone: string, customerName: string,
             kind: "template",
             template: {
                 name: templateName,
-                language: "en",
+                language: isChatMitra ? "en_US" : "en",
                 components: [
                     {
                         type: "header",
@@ -286,11 +368,16 @@ export async function notifyDirectStockBill(phone: string, customerName: string,
                     },
                     {
                         type: "body",
-                        parameters: [
-                            { type: "text", text: customerName },
-                            { type: "text", text: firmName },
-                            { type: "text", text: billNumber }
-                        ]
+                        parameters: isChatMitra
+                            ? [
+                                { type: "text", text: customerName },
+                                { type: "text", text: billNumber }
+                            ]
+                            : [
+                                { type: "text", text: customerName },
+                                { type: "text", text: firmName },
+                                { type: "text", text: billNumber }
+                            ]
                     }
                 ]
             }

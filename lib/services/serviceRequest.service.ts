@@ -1950,7 +1950,7 @@ export async function getServiceChargeCollectionsReport(
     const userIds = [
         ...new Set(
             requests.flatMap((r) =>
-                (r.payments || []).map((p) => p.collectedByUserId?.toString())
+                (r.payments || []).map((p: { collectedByUserId: { toString: () => any; }; }) => p.collectedByUserId?.toString())
             ).filter(Boolean)
         ),
     ].map((id) => new ObjectId(id!));

@@ -63,7 +63,7 @@ export function Footer() {
                             </div>
                             <div className="flex items-center">
                                 <Phone className="h-4 w-4 mr-3" />
-                                <a href="tel:+919598412412" className="hover:text-white transition-colors">+91-9598412412</a>
+                                <a href="tel:+919598640640" className="hover:text-white transition-colors">+91-9598640640</a>
                             </div>
                             <div className="flex items-center">
                                 <Mail className="h-4 w-4 mr-3" />
