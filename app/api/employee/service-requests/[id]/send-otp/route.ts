@@ -27,6 +27,9 @@ const postHandler = async (request: NextRequest, token: DecodedToken, { params }
         if (errorMessage.includes("does not have a phone number") || errorMessage.includes("Contact not found")) {
              return NextResponse.json({ error: errorMessage }, { status: 400 });
         }
+        if (errorMessage.includes("via WhatsApp")) {
+            return NextResponse.json({ error: errorMessage }, { status: 502 });
+        }
         return NextResponse.json({ error: "Failed to send OTP.", details: errorMessage }, { status: 500 });
     }
 };

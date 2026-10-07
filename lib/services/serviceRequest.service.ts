@@ -879,13 +879,9 @@ export async function generateAndSendOtp(
         serialNumbers: serialNumbers.slice().sort()
     };
 
-    await serviceRequestCollection.updateOne(
-        { _id: new ObjectId(serviceId) },
-        { $set: { pendingOtp: pendingOtp } }
-    );
-
+    let sent = false;
     try {
-        await sendWhatsAppMessage({
+        sent = await sendWhatsAppMessage({
             recipient_mobile_number: contact.phone,
             customer_name: contact.name || "Customer",
             messages: [
@@ -916,8 +912,18 @@ export async function generateAndSendOtp(
         });
     } catch (notificationError) {
         console.error(`Failed to send OTP for RMA ${request.rmaCode}. Error:`, notificationError);
-        throw new Error("Failed to send OTP via WhatsApp.");
     }
+    // sendWhatsAppMessage reports a rejected or failed send by returning false, not by throwing.
+    if (!sent) {
+        throw new Error("Failed to send OTP via WhatsApp. Please try again.");
+    }
+
+    // Saved only once the OTP has actually gone out, so a failed resend doesn't
+    // invalidate a code the customer already received (same order as on-site closure OTP).
+    await serviceRequestCollection.updateOne(
+        { _id: new ObjectId(serviceId) },
+        { $set: { pendingOtp: pendingOtp } }
+    );
 
     return true;
 }
