@@ -10,9 +10,9 @@ export function Header() {
                 {/* Top Bar */}
                 <div className="flex flex-col md:flex-row justify-between items-center py-2 text-sm border-b border-gray-800">
                     <div className="flex items-center space-x-6 text-gray-400">
-                        <a href="tel:+919598412412" className="flex items-center space-x-2 hover:text-red-500 transition-colors">
+                        <a href="tel:+919598640640" className="flex items-center space-x-2 hover:text-red-500 transition-colors">
                             <Phone className="h-4 w-4" />
-                            <span>+91-9598412412</span>
+                            <span>+91-9598640640</span>
                         </a>
                         <a href="mailto:smartcare471@gmail.com" className="flex items-center space-x-2 hover:text-red-500 transition-colors">
                             <Mail className="h-4 w-4" />
@@ -23,7 +23,7 @@ export function Header() {
                             <span>Mon-Sat: 10AM-7PM</span>
                         </div>
                     </div>
-                    <div className="text-red-500 font-semibold mt-2 md:mt-0">WhatsApp Support: +91-9598412412</div>
+                    <div className="text-red-500 font-semibold mt-2 md:mt-0">WhatsApp Support: +91-9598640640</div>
                 </div>
 
                 {/* Main Header */}

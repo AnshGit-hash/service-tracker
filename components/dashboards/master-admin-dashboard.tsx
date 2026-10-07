@@ -4,6 +4,7 @@ import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Plus, LogOut, Building2, Users, Wrench, Calendar as CalendarIcon, MessageCircle, CheckCircle, Edit, UserCog, RefreshCw, History, BellRing, UserPlus, Settings, KeyRound } from "lucide-react"
+import { WhatsAppSettingsModal } from "@/components/modals/whatsapp-settings-modal"
 import { useAuth } from "@/components/auth-provider"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { EditFirmModal } from "@/components/modals/edit-firm-modal"
@@ -107,6 +108,7 @@ export function MasterAdminDashboard() {
   const [showCreateServiceCenter, setShowCreateServiceCenter] = useState(false)
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false)
   const [showResetPassword, setShowResetPassword] = useState(false)
+  const [showWhatsAppSettings, setShowWhatsAppSettings] = useState(false)
   
   const [editingFirm, setEditingFirm] = useState<Firm | null>(null)
   const [managingSubscriptionFirm, setManagingSubscriptionFirm] = useState<Firm | ServiceCenter | null>(null)
@@ -193,6 +195,10 @@ export function MasterAdminDashboard() {
                 <Button onClick={() => setShowResetPassword(true)} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">
                     <KeyRound className="h-4 w-4 mr-2" />
                     Reset Password
+                </Button>
+                <Button onClick={() => setShowWhatsAppSettings(true)} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">
+                    <MessageCircle className="h-4 w-4 mr-2" />
+                    WhatsApp
                 </Button>
                 <Button onClick={() => setIsProfileModalOpen(true)} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">
                     <Settings className="h-4 w-4 mr-2" />
@@ -447,6 +453,10 @@ export function MasterAdminDashboard() {
 
       {showResetPassword && (
         <ResetUserPasswordModal onClose={() => setShowResetPassword(false)} />
+      )}
+
+      {showWhatsAppSettings && (
+        <WhatsAppSettingsModal onClose={() => setShowWhatsAppSettings(false)} />
       )}
     </div>
   )

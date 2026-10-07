@@ -75,7 +75,7 @@ export function ContactSection() {
         {
             icon: Phone,
             title: "Phone Numbers",
-            lines: ["Support: +91-9598413413", "WhatsApp: +91-9598412412"],
+            lines: ["Support: +91-9598413413", "WhatsApp: +91-9598640640"],
         },
         {
             icon: Mail,
