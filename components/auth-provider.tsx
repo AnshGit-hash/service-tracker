@@ -140,6 +140,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = () => {
+    // The session cookie is httpOnly, so only the server can expire it.
+    fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
     setUser(null);
     localStorage.removeItem("auth_token");
     localStorage.removeItem("user_data");

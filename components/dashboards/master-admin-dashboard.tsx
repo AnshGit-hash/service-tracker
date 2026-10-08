@@ -21,6 +21,10 @@ import { useToast } from "@/hooks/use-toast"
 import { ProfileSettingsModal } from "@/components/modals/profile-settings-modal"
 import { ResetUserPasswordModal } from "@/components/modals/reset-user-password-modal"
 import { WhatsAppInboxView } from "@/components/whatsapp-inbox-view"
+import { PendingSignupsView } from "@/components/pending-signups-view"
+
+const statusBadgeClass = (status?: string) =>
+  status === "active" ? "bg-green-600" : status === "pending" ? "bg-yellow-600" : status === "rejected" ? "bg-red-600" : "bg-gray-600"
 
 // --- Interfaces ---
 interface Firm {
@@ -35,7 +39,7 @@ interface Firm {
   employeeCount: number;
   adminName: string;
   subscriptionTier: 'basic' | 'advanced';
-  subscriptionStatus: 'active' | 'inactive' | 'trialing' | 'past_due';
+  subscriptionStatus: 'active' | 'inactive' | 'trialing' | 'past_due' | 'pending';
   subscriptionExpiryDate?: string;
 }
 
@@ -48,10 +52,10 @@ interface ServiceCenter {
   website?: string;
   type: string;
   registrationDate: string;
-  status: "active" | "inactive";
+  status: "active" | "inactive" | "pending" | "rejected";
   adminName: string;
   subscriptionTier: 'basic' | 'advanced';
-  subscriptionStatus: 'active' | 'inactive' | 'trialing' | 'past_due';
+  subscriptionStatus: 'active' | 'inactive' | 'trialing' | 'past_due' | 'pending';
   subscriptionExpiryDate?: string;
 }
 
@@ -102,6 +106,7 @@ export function MasterAdminDashboard() {
   const [firmAdmins, setFirmAdmins] = useState<FirmAdmin[]>([])
   const [customers, setCustomers] = useState<Customer[]>([])
   const [inquiries, setInquiries] = useState<Inquiry[]>([])
+  const [pendingCount, setPendingCount] = useState(0)
 
   // Modal States
   const [showCreateFirmAdmin, setShowCreateFirmAdmin] = useState(false)
@@ -222,8 +227,9 @@ export function MasterAdminDashboard() {
           <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Pending Inquiries</CardTitle><MessageCircle className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{inquiries.filter(i => i.status === 'pending').length}</div></CardContent></Card>
         </div>
 
-        <Tabs defaultValue="inquiries" className="space-y-6">
+        <Tabs defaultValue="pending-signups" className="space-y-6">
           <TabsList className="bg-gray-800 border-gray-700">
+            <TabsTrigger value="pending-signups" className="data-[state=active]:bg-red-600">Pending Sign-ups{pendingCount > 0 && <Badge className="ml-2 bg-yellow-600 text-white">{pendingCount}</Badge>}</TabsTrigger>
             <TabsTrigger value="inquiries" className="data-[state=active]:bg-red-600">Inquiries</TabsTrigger>
             <TabsTrigger value="firms" className="data-[state=active]:bg-red-600">Firms</TabsTrigger>
             <TabsTrigger value="service-centers" className="data-[state=active]:bg-red-600">Service Centers</TabsTrigger>
@@ -231,6 +237,10 @@ export function MasterAdminDashboard() {
             <TabsTrigger value="customers" className="data-[state=active]:bg-red-600">Customers</TabsTrigger>
             <TabsTrigger value="whatsapp" className="data-[state=active]:bg-red-600">WhatsApp</TabsTrigger>
           </TabsList>
+
+          <TabsContent value="pending-signups" className="space-y-6">
+            <PendingSignupsView onCountChange={setPendingCount} onApproved={fetchAllData} />
+          </TabsContent>
 
           <TabsContent value="inquiries" className="space-y-6">
             <Card className="bg-gray-800 border-gray-700">
@@ -319,7 +329,7 @@ export function MasterAdminDashboard() {
                         <CardTitle className="text-white">{sc.name}</CardTitle>
                         <CardDescription className="text-gray-400">{sc.email}</CardDescription>
                       </div>
-                      <Badge variant={sc.status === "active" ? "default" : "secondary"} className={sc.status === "active" ? "bg-green-600" : "bg-gray-600"}>{sc.status}</Badge>
+                      <Badge variant={sc.status === "active" ? "default" : "secondary"} className={statusBadgeClass(sc.status)}>{sc.status}</Badge>
                     </div>
                   </CardHeader>
                   <CardContent className="flex-grow space-y-2">
@@ -358,7 +368,7 @@ export function MasterAdminDashboard() {
                         <CardTitle className="text-white">{admin.name}</CardTitle>
                         <CardDescription className="text-gray-400">{admin.email}</CardDescription>
                       </div>
-                      <Badge variant={admin.status === "active" ? "default" : "secondary"} className={admin.status === "active" ? "bg-green-600" : "bg-gray-600"}>{admin.status}</Badge>
+                      <Badge variant={admin.status === "active" ? "default" : "secondary"} className={statusBadgeClass(admin.status)}>{admin.status}</Badge>
                     </div>
                   </CardHeader>
                   <CardContent className="flex-grow space-y-1">
@@ -367,7 +377,7 @@ export function MasterAdminDashboard() {
                     <p className="text-sm text-gray-300"><strong>Phone:</strong> {admin.phone}</p>
                   </CardContent>
                   <div className="p-4 pt-0">
-                    <Button onClick={() => setEditingFirmAdmin(admin)} variant="outline" className="w-full border-gray-600 text-white hover:bg-gray-700 bg-transparent"><UserCog className="h-4 w-4 mr-2" />Edit Admin</Button>
+                    <Button onClick={() => setEditingFirmAdmin(admin)} disabled={(admin.status as string) === "pending" || (admin.status as string) === "rejected"} title={(admin.status as string) === "pending" ? "Use Pending Sign-ups to approve or reject" : undefined} variant="outline" className="w-full border-gray-600 text-white hover:bg-gray-700 bg-transparent"><UserCog className="h-4 w-4 mr-2" />Edit Admin</Button>
                   </div>
                 </Card>
               ))}
@@ -387,7 +397,7 @@ export function MasterAdminDashboard() {
                         <CardTitle className="text-white">{customer.name}</CardTitle>
                         <CardDescription className="text-gray-400">{customer.email}</CardDescription>
                       </div>
-                      <Badge variant={customer.status === "active" ? "default" : "secondary"} className={customer.status === "active" ? "bg-green-600" : "bg-gray-600"}>{customer.status}</Badge>
+                      <Badge variant={customer.status === "active" ? "default" : "secondary"} className={statusBadgeClass(customer.status)}>{customer.status}</Badge>
                     </div>
                   </CardHeader>
                   <CardContent className="flex-grow space-y-1">
