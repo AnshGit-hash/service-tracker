@@ -1,21 +1,18 @@
 import { NextResponse } from "next/server";
 import { sendPasswordResetOtp } from "@/lib/services/passwordReset.service";
+import { getClientIp } from "@/lib/security/client-ip";
+import { errorResponse } from "@/lib/security/http";
+import { optionalString, readJsonObject, requireString } from "@/lib/security/validation";
 
 export async function POST(request: Request) {
     try {
-        const { identifier, selectedUserId } = await request.json();
-        if (!identifier || typeof identifier !== "string") {
-            return NextResponse.json({ error: "Identifier is required." }, { status: 400 });
-        }
+        const body = await readJsonObject(request);
+        const identifier = requireString(body.identifier, "Identifier", 254).trim();
+        const selectedUserId = optionalString(body.selectedUserId, "selectedUserId", 300);
 
-        const result = await sendPasswordResetOtp(
-            identifier.trim(),
-            typeof selectedUserId === "string" ? selectedUserId : undefined
-        );
+        const result = await sendPasswordResetOtp(identifier, selectedUserId, getClientIp(request));
         return NextResponse.json(result);
     } catch (error) {
-        const message = error instanceof Error ? error.message : "Failed to send OTP.";
-        const status = message.includes("inactive") ? 403 : 400;
-        return NextResponse.json({ error: message }, { status });
+        return errorResponse(error, "Failed to send OTP.");
     }
 }

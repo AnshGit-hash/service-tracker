@@ -1,26 +1,21 @@
 import { NextResponse } from "next/server";
 import { resetPasswordWithOtp } from "@/lib/services/passwordReset.service";
+import { getClientIp } from "@/lib/security/client-ip";
+import { errorResponse } from "@/lib/security/http";
+import { readJsonObject } from "@/lib/security/validation";
 
 export async function POST(request: Request) {
     try {
-        const { selectedUserId, phone, otp, newPassword } = await request.json();
-
+        // `phone` may still be sent by older clients; the code is bound to the account, so it is ignored.
+        const body = await readJsonObject(request);
         const result = await resetPasswordWithOtp({
-            selectedUserId,
-            phone,
-            otp,
-            newPassword,
+            selectedUserId: body.selectedUserId,
+            otp: body.otp,
+            newPassword: body.newPassword,
+            ip: getClientIp(request),
         });
-
         return NextResponse.json(result);
     } catch (error) {
-        const message = error instanceof Error ? error.message : "Password reset failed.";
-        const status =
-            message.includes("Invalid OTP") || message.includes("expired")
-                ? 400
-                : message.includes("inactive")
-                  ? 403
-                  : 400;
-        return NextResponse.json({ error: message }, { status });
+        return errorResponse(error, "Password reset failed.");
     }
 }

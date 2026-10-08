@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
+import { onSiteErrorResponse } from "@/lib/handlers/on-site-flow";
 import { generateAndSendClosureOtp } from "@/lib/services/onSiteRequest.service";
 
 export const POST = withAuth(async (request, token, { params }) => {
@@ -12,6 +13,6 @@ export const POST = withAuth(async (request, token, { params }) => {
             notificationSent: result.notificationSent,
         });
     } catch (error: any) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
+        return onSiteErrorResponse(error);
     }
 }, ['engineer', 'firmAdmin', 'employee', 'branchManager'], 'on-site');

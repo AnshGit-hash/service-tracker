@@ -4,14 +4,25 @@ import { withAuth } from "@/lib/handlers/api-handler";
 import { DecodedToken } from "@/lib/models/user.model";
 import { ObjectId } from "mongodb";
 import bcrypt from "bcryptjs";
+import { errorResponse } from "@/lib/security/http";
+import { enforceRateLimits } from "@/lib/security/rate-limit";
+import { HttpError, optionalString, readJsonObject } from "@/lib/security/validation";
+import { samePhone, verifyPhoneChangeOtp } from "@/lib/services/phoneChange.service";
 
 const updateHandler = async (request: NextRequest, token: DecodedToken) => {
     try {
-        const body = await request.json();
-        const {
-            name, email, phone, password, address,
-            firmName, firmAddress, firmPhone, firmWebsite
-        } = body;
+        const body = await readJsonObject(request);
+        const name = optionalString(body.name, "Name", 120);
+        const email = optionalString(body.email, "Email", 254);
+        const phone = optionalString(body.phone, "Phone", 32);
+        const password = optionalString(body.password, "Password", 200);
+        const currentPassword = optionalString(body.currentPassword, "Current password", 200);
+        const phoneOtp = optionalString(body.phoneOtp, "OTP", 12);
+        const address = typeof body.address === "string" ? optionalString(body.address, "Address", 500) ?? "" : undefined;
+        const firmName = optionalString(body.firmName, "Firm name", 160);
+        const firmAddress = optionalString(body.firmAddress, "Firm address", 500);
+        const firmPhone = optionalString(body.firmPhone, "Firm phone", 32);
+        const firmWebsite = optionalString(body.firmWebsite, "Firm website", 200);
 
         const { db } = await connectToDatabase();
         const userId = new ObjectId(token.id);
@@ -39,7 +50,12 @@ const updateHandler = async (request: NextRequest, token: DecodedToken) => {
         const phoneChanged =
             typeof phone === "string" &&
             phone.trim() !== "" &&
-            phone.trim() !== String(currentUser.phone || "");
+            !samePhone(phone, String(currentUser.phone || ""));
+
+        // A master admin signed in "as" someone must not re-point that person's phone or lock them out with a new password.
+        if (token.masterOverride && (phoneChanged || (typeof password === "string" && password.trim() !== ""))) {
+            throw new HttpError("The phone number and password can't be changed from a master-override session.", 403);
+        }
 
         if (emailChanged) {
             const emailInUse = await db.collection("users").findOne({
@@ -58,10 +74,27 @@ const updateHandler = async (request: NextRequest, token: DecodedToken) => {
         // Phone sharing across accounts is allowed (login supports it).
         // Only update the field when it actually changed; no uniqueness block.
         if (phoneChanged) {
+            // The new number must belong to the person asking: the code goes to it (POST /api/profile/phone-otp).
+            if (!phoneOtp) {
+                throw new HttpError("Verify the new phone number first: request an OTP and send it as phoneOtp.", 400, { code: "PHONE_OTP_REQUIRED" });
+            }
+            await verifyPhoneChangeOtp(userId, phone.trim(), phoneOtp);
             userUpdate.phone = phone.trim();
         }
 
         if (typeof password === "string" && password.trim() !== "") {
+            // A stolen session or an unlocked phone must not be enough to take the account over.
+            if (!currentPassword) {
+                throw new HttpError("Enter your current password to set a new one.", 400, { code: "CURRENT_PASSWORD_REQUIRED" });
+            }
+            await enforceRateLimits(
+                [{ scope: "profile-password:user", subject: token.id, limit: 10, windowSeconds: 900 }],
+                "Too many attempts. Please try again later."
+            );
+            const currentOk = currentUser.password ? await bcrypt.compare(currentPassword, currentUser.password) : false;
+            if (!currentOk) {
+                throw new HttpError("Your current password is incorrect.", 400, { code: "CURRENT_PASSWORD_INVALID" });
+            }
             if (password.trim().length < 6) {
                 return NextResponse.json(
                     { error: "Password must be at least 6 characters." },
@@ -95,11 +128,8 @@ const updateHandler = async (request: NextRequest, token: DecodedToken) => {
         }
 
         return NextResponse.json({ message: "Profile updated successfully." });
-    } catch (error: any) {
-        return NextResponse.json(
-            { error: error.message || "Failed to update profile." },
-            { status: 500 }
-        );
+    } catch (error) {
+        return errorResponse(error, "Failed to update profile.");
     }
 };
 

@@ -9,7 +9,8 @@ export interface User {
     password?: string; // Password is not always present in data sent to client
     // Added 'engineer' role
     role: 'masterAdmin' | 'firmAdmin' | 'employee' | 'customer' | 'service-center' | 'engineer' | 'branchManager';
-    status: 'active' | 'inactive';
+    /** 'pending': self-registered firm / service-center admin awaiting master-admin approval. 'rejected': that request was declined. */
+    status: 'active' | 'inactive' | 'pending' | 'rejected';
     firmId: ObjectId | null;
     // The on-site service center (branch) an engineer works for, or a branch manager runs.
     // Absent/null = the firm's own staff. See lib/models/onSiteBranch.model.ts.

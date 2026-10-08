@@ -1,29 +1,101 @@
 import { connectToDatabase } from "@/lib/mongodb";
 import bcrypt from "bcrypt";
-import { ObjectId } from "mongodb";
+import type { Db, ObjectId } from "mongodb";
+import { phoneMatchFilter } from "@/lib/utils/phone";
+import { HttpError, isPlausiblePhone, optionalString, requireString } from "@/lib/security/validation";
 
-export async function handleRegistration(registrationData: any) {
-    const {
-        adminName, adminEmail, adminPhone, password, role,
-        firmName, firmEmail, firmPhone, address, website,
-        name, email, phone,
-        // New fields for payment and validity
-        initialPayment, subscriptionValidity
-    } = registrationData;
+const MIN_PASSWORD_LENGTH = 6;
+const MAX_PASSWORD_LENGTH = 200;
+const MAX_SUBSCRIPTION_MONTHS = 120;
+const DEFAULT_TRIAL_DAYS = 30;
 
-    if (!role || !['firmAdmin', 'customer', 'service-center'].includes(role)) {
-        throw new Error("Invalid role specified. Only 'firmAdmin', 'customer', or 'service-center' are allowed.");
+type RegistrationOptions = {
+    /**
+     * True only when the caller is a signed-in master admin (the "create firm / service center" screens and the
+     * inquiry-approval flow). Only then are the account activated immediately and the subscription length and
+     * initial payment in the body honoured. A public sign-up is always created 'pending' and those fields are ignored.
+     */
+    privileged: boolean;
+};
+
+export function parsePositiveMonths(value: unknown): number | null {
+    if (value === undefined || value === null || value === "") return null;
+    const months = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
+    if (!Number.isInteger(months) || months < 1 || months > MAX_SUBSCRIPTION_MONTHS) {
+        throw new HttpError(`Subscription validity must be a whole number of months between 1 and ${MAX_SUBSCRIPTION_MONTHS}.`, 400);
     }
-    
+    return months;
+}
+
+export function parseInitialPayment(value: unknown) {
+    if (value === undefined || value === null) return null;
+    if (typeof value !== "object" || Array.isArray(value)) throw new HttpError("initialPayment must be an object.", 400);
+    const payment = value as Record<string, unknown>;
+    const amount = typeof payment.amount === "number" ? payment.amount : typeof payment.amount === "string" ? Number(payment.amount) : NaN;
+    if (!Number.isFinite(amount) || amount < 0) throw new HttpError("Initial payment amount must be a non-negative number.", 400);
+    if (amount === 0) return null;
+    return {
+        amount,
+        mode: optionalString(payment.mode, "Payment mode", 40) ?? "cash",
+        referenceId: optionalString(payment.referenceId, "Payment reference", 120) ?? null,
+    };
+}
+
+export async function recordInitialPayment(
+    db: Db,
+    firmId: ObjectId,
+    performedByUserId: ObjectId,
+    payment: NonNullable<ReturnType<typeof parseInitialPayment>>,
+    now: Date
+) {
+    await db.collection('transactions').insertOne({
+        firmId,
+        amount: payment.amount,
+        type: 'credit',
+        category: 'subscription_fee',
+        description: 'Initial Subscription Payment via Registration Approval',
+        paymentMode: payment.mode,
+        referenceId: payment.referenceId,
+        date: now,
+        performedByUserId,
+        createdAt: now,
+    });
+}
+
+export function subscriptionExpiryFrom(start: Date, months: number | null): Date {
+    const expiry = new Date(start);
+    if (months) expiry.setMonth(expiry.getMonth() + months);
+    else expiry.setDate(expiry.getDate() + DEFAULT_TRIAL_DAYS);
+    return expiry;
+}
+
+export async function handleRegistration(registrationData: Record<string, unknown>, options: RegistrationOptions) {
+    const role = optionalString(registrationData.role, "Role", 40);
+    if (!role || !['firmAdmin', 'customer', 'service-center'].includes(role)) {
+        throw new HttpError("Invalid role specified. Only 'firmAdmin', 'customer', or 'service-center' are allowed.", 400);
+    }
+
+    const password = requireString(registrationData.password, "Password", MAX_PASSWORD_LENGTH);
+    if (password.length < MIN_PASSWORD_LENGTH) {
+        throw new HttpError(`Password must be at least ${MIN_PASSWORD_LENGTH} characters.`, 400);
+    }
+
     const { db } = await connectToDatabase();
-    const hashedPassword = await bcrypt.hash(password, 10);
 
     if (role === 'firmAdmin' || role === 'service-center') {
         const firmType = role === 'firmAdmin' ? 'distributor' : 'service-center';
-        // Validate required fields
-        if (!adminName || !adminEmail || !password || !adminPhone || !firmName || !firmEmail || !firmPhone) {
-            throw new Error("Admin details (name, email, phone, password) and Firm details (name, email, phone) are required.");
-        }
+        const adminName = requireString(registrationData.adminName, "Admin name", 120);
+        const adminEmail = requireString(registrationData.adminEmail, "Admin email", 254);
+        const adminPhone = requireString(registrationData.adminPhone, "Admin phone", 32);
+        const firmName = requireString(registrationData.firmName, "Firm name", 160);
+        const firmEmail = requireString(registrationData.firmEmail, "Firm email", 254);
+        const firmPhone = requireString(registrationData.firmPhone, "Firm phone", 32);
+        const address = optionalString(registrationData.address, "Address", 500) ?? "";
+        const website = optionalString(registrationData.website, "Website", 200) ?? "";
+        if (!options.privileged && !isPlausiblePhone(adminPhone)) throw new HttpError("Enter a valid admin phone number.", 400);
+
+        const months = options.privileged ? parsePositiveMonths(registrationData.subscriptionValidity) : null;
+        const initialPayment = options.privileged ? parseInitialPayment(registrationData.initialPayment) : null;
 
         // Check for existing user
         const existingUser = await db.collection('users').findOne({
@@ -31,76 +103,85 @@ export async function handleRegistration(registrationData: any) {
         });
 
         if (existingUser) {
-            if (existingUser.email === adminEmail) throw new Error("A user with this admin email already exists.");
-            if (existingUser.phone === adminPhone) throw new Error("A user with this admin phone number already exists.");
+            if (existingUser.email === adminEmail) throw new HttpError("A user with this admin email already exists.", 409);
+            if (existingUser.phone === adminPhone) throw new HttpError("A user with this admin phone number already exists.", 409);
         }
+
+        const hashedPassword = await bcrypt.hash(password, 10);
+        const now = new Date();
+        // A public sign-up cannot sign in until a master admin approves it (see master-admin/pending-registrations).
+        const accountStatus = options.privileged ? 'active' : 'pending';
 
         // 1. Create User
         const userResult = await db.collection('users').insertOne({
             name: adminName, email: adminEmail, password: hashedPassword,
-            phone: adminPhone, role: role, status: 'active',
-            firmId: null, createdAt: new Date(),
+            phone: adminPhone, role: role, status: accountStatus,
+            firmId: null, createdAt: now,
         });
         const newUserId = userResult.insertedId;
-        
-        // 2. Calculate Expiry Date
-        const expiryDate = new Date();
-        if (subscriptionValidity && !isNaN(parseInt(subscriptionValidity))) {
-            // Add months if validity is provided (e.g., from Admin approval)
-            expiryDate.setMonth(expiryDate.getMonth() + parseInt(subscriptionValidity));
-        } else {
-            // Default 30 days trial
-            expiryDate.setDate(expiryDate.getDate() + 30);
-        }
 
-        // 3. Create Firm
+        // 2. Create Firm. A pending firm has no expiry yet: the clock starts when it is approved.
         const firmResult = await db.collection('firms').insertOne({
-            name: firmName, address: address || "", phone: firmPhone,
-            email: firmEmail, website: website || "", type: firmType,
-            adminId: newUserId, createdAt: new Date(),
-            subscriptionTier: 'basic', 
-            subscriptionStatus: 'active', 
-            subscriptionExpiryDate: expiryDate,
+            name: firmName, address, phone: firmPhone,
+            email: firmEmail, website, type: firmType,
+            adminId: newUserId, createdAt: now,
+            subscriptionTier: 'basic',
+            subscriptionStatus: options.privileged ? 'active' : 'pending',
+            ...(options.privileged ? { subscriptionExpiryDate: subscriptionExpiryFrom(now, months) } : {}),
             monthlyRequestCount: 0,
             enableWhatsApp: false,
         });
         const newFirmId = firmResult.insertedId;
 
-        // 4. Link Firm to User
+        // 3. Link Firm to User
         await db.collection('users').updateOne({ _id: newUserId }, { $set: { firmId: newFirmId } });
 
-        // 5. Handle Initial Payment (If provided)
-        if (initialPayment && initialPayment.amount > 0) {
-            await db.collection('transactions').insertOne({
-                firmId: newFirmId,
-                amount: parseFloat(initialPayment.amount),
-                type: 'credit',
-                category: 'subscription_fee',
-                description: 'Initial Subscription Payment via Registration Approval',
-                paymentMode: initialPayment.mode || 'cash',
-                referenceId: initialPayment.referenceId || null,
-                date: new Date(),
-                performedByUserId: newUserId, // Or the admin ID if we tracked who approved it, but linking to the firm admin is safe for ownership
-                createdAt: new Date()
-            });
+        // 4. Initial payment, recorded only for a master admin's own creation of the account.
+        if (initialPayment) {
+            await recordInitialPayment(db, newFirmId, newUserId, initialPayment, now);
         }
 
-        return { message: `${firmType.charAt(0).toUpperCase() + firmType.slice(1)} account and firm created successfully!` };
-    } else { // customer
-        if (!name || !email || !password || !phone) {
-            throw new Error("Name, email, phone, and password are required for customers.");
-        }
-        const existingUser = await db.collection('users').findOne({ $or: [{ email }, { phone }] });
-        if (existingUser) {
-            throw new Error("A user with this email or phone number already exists.");
-        }
-
-        await db.collection('users').insertOne({
-            name, email, password: hashedPassword, phone,
-            role: 'customer', status: 'active', firmId: null,
-            createdAt: new Date(),
-        });
-
-        return { message: "Customer account created successfully!" };
+        const label = firmType.charAt(0).toUpperCase() + firmType.slice(1);
+        return {
+            message: options.privileged
+                ? `${label} account and firm created successfully!`
+                : `${label} registration received. You will be able to sign in once it has been approved.`,
+        };
     }
+
+    // customer
+    const customer = await prepareCustomer(db, registrationData);
+    await db.collection('users').insertOne({
+        ...customer, password: await bcrypt.hash(password, 10),
+        role: 'customer', status: 'active', firmId: null,
+        createdAt: new Date(),
+    });
+
+    return { message: "Customer account created successfully!" };
+}
+
+async function prepareCustomer(db: Db, data: Record<string, unknown>) {
+    const password = requireString(data.password, "Password", MAX_PASSWORD_LENGTH);
+    if (password.length < MIN_PASSWORD_LENGTH) {
+        throw new HttpError(`Password must be at least ${MIN_PASSWORD_LENGTH} characters.`, 400);
+    }
+    const name = requireString(data.name, "Name", 120);
+    const email = requireString(data.email, "Email", 254);
+    const phone = requireString(data.phone, "Phone", 32);
+    if (!isPlausiblePhone(phone)) throw new HttpError("Enter a valid phone number.", 400);
+
+    const existingUser = await db.collection('users').findOne({ $or: [{ email }, phoneMatchFilter(phone)] });
+    if (existingUser) {
+        throw new HttpError("A user with this email or phone number already exists.", 409);
+    }
+    return { name, email, phone };
+}
+
+/**
+ * Everything that can reject a customer sign-up (fields, password length, duplicate email / phone), checked WITHOUT
+ * creating anything. The route runs it before it uses up the phone's OTP, so a typo or duplicate doesn't cost a new code.
+ */
+export async function assertCustomerRegistrationAllowed(data: Record<string, unknown>) {
+    const { db } = await connectToDatabase();
+    await prepareCustomer(db, data);
 }

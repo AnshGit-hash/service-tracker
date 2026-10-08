@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
+import { onSiteErrorResponse } from "@/lib/handlers/on-site-flow";
 import { updateOnSiteRequestDetails } from "@/lib/services/onSiteRequest.service";
 
 export const PATCH = withAuth(async (request, token, { params }) => {
@@ -12,6 +13,6 @@ export const PATCH = withAuth(async (request, token, { params }) => {
             message: "On-site request updated successfully.",
         });
     } catch (error: any) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
+        return onSiteErrorResponse(error);
     }
 }, ["firmAdmin", "employee", "branchManager"], 'on-site');

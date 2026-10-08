@@ -15,7 +15,7 @@ export interface Firm {
     
     // --- FIELDS FOR SUBSCRIPTION MODEL ---
     subscriptionTier: 'basic' | 'advanced';
-    subscriptionStatus: 'active' | 'inactive' | 'trialing' | 'past_due';
+    subscriptionStatus: 'active' | 'inactive' | 'trialing' | 'past_due' | 'pending';
     subscriptionExpiryDate?: Date;
     monthlyRequestCount?: number;
 

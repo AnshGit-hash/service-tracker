@@ -1,13 +1,16 @@
 // lib/services/serviceRequest.service.ts
 import { connectToDatabase } from "@/lib/mongodb";
-import { ObjectId } from "mongodb";
+import { ObjectId, type Db } from "mongodb";
+import { HttpError, optionalString, requireObjectId, requireString } from "@/lib/security/validation";
+import { generateOtp, otpMatches } from "@/lib/security/otp";
 import { type ServiceRequest, type ServiceStatus, type StatusUpdate, type ServicedProduct, type ServicedItem, type PendingOtp, type ServicePayment } from "@/lib/models/serviceRequest.model";
-import { generateRmaSlip, generateDeliveryChallan, regeneratePdfsForRequest, deletePdfFromMinio } from "@/lib/pdf-utils";
+import { generateRmaSlip, generateDeliveryChallan, regeneratePdfsForRequest, deletePdfByUrl } from "@/lib/pdf-utils";
 import { sendWhatsAppMessage } from "@/lib/whatsapp-utils";
 import { markReplacementStockAsUsed } from "./replacementStock.service";
 import { deletePreServiceRequest } from "./preServiceRequest.service";
 import { getCollectibleBreakdown, type PaymentMode } from "@/lib/utils/service-charges";
 import { normalizeSerial } from "@/lib/utils";
+import { generateRmaCode } from "@/lib/utils/rma-code";
 import { localPhoneDigits } from "@/lib/utils/phone";
 import type { DoaRequest, OnSiteRequest } from "@/lib/models/onSiteRequest.model";
 import { notifyRmaCreated, notifyRmaStatusChange, notifyRmaInfoUpdated } from "./notification-events";
@@ -289,7 +292,7 @@ export async function createServiceRequest(
         throw new Error("You have reached the 200 service requests limit for the Advanced plan this month.");
     }
 
-    const rmaCode = `${new Date().getFullYear()}-${new ObjectId().toString().slice(-6).toUpperCase()}`;
+    const rmaCode = await generateRmaCode(db);
 
     const newServiceRequest: Omit<ServiceRequest, '_id'> = {
         firmId: new ObjectId(firmId),
@@ -401,22 +404,57 @@ export async function createServiceRequest(
     return { ...finalRequestDoc, _id: result.insertedId };
 }
 
+const RMA_OTP_MAX_ATTEMPTS = 5;
+const RMA_OTP_RESEND_COOLDOWN_SECONDS = 30;
+const RMA_OTP_MAX_RESENDS = 5;
+
 async function verifyOtpForRequest(
+    db: Db,
     request: ServiceRequest,
     otp: string | undefined,
     serialNumbers: string[]
 ) {
-    if (!otp) throw new Error("An OTP is required to set a final status.");
-    const { pendingOtp } = request;
-    if (!pendingOtp) throw new Error("No OTP was found for this request. Please send one first.");
-    if (pendingOtp.code !== otp) throw new Error("Invalid OTP.");
-    if (new Date() > new Date(pendingOtp.expiry)) throw new Error("The OTP has expired. Please send a new one.");
+    if (typeof otp !== "string" || !otp) throw new HttpError("An OTP is required to set a final status.", 400);
+    if (!request.pendingOtp) throw new HttpError("No OTP was found for this request. Please send one first.", 400);
+
+    // Count the attempt atomically BEFORE comparing, so parallel guesses cannot get more than the cap between them.
+    const counted = await db.collection<ServiceRequest>("serviceRequests").findOneAndUpdate(
+        { _id: request._id, pendingOtp: { $ne: null } },
+        { $inc: { "pendingOtp.attempts": 1 } },
+        { returnDocument: "after", projection: { pendingOtp: 1 } }
+    );
+    const pendingOtp = counted?.pendingOtp;
+    if (!pendingOtp) throw new HttpError("No OTP was found for this request. Please send one first.", 400);
+
+    if ((pendingOtp.attempts ?? 0) > RMA_OTP_MAX_ATTEMPTS) {
+        await db.collection<ServiceRequest>("serviceRequests").updateOne({ _id: request._id }, { $set: { pendingOtp: null } });
+        throw new HttpError("Too many incorrect attempts. Please send a new OTP.", 429);
+    }
+    if (new Date() > new Date(pendingOtp.expiry)) throw new HttpError("The OTP has expired. Please send a new one.", 400);
+
+    if (!otpMatches(pendingOtp.code, otp)) {
+        if ((pendingOtp.attempts ?? 0) >= RMA_OTP_MAX_ATTEMPTS) {
+            await db.collection<ServiceRequest>("serviceRequests").updateOne({ _id: request._id }, { $set: { pendingOtp: null } });
+            throw new HttpError("Too many incorrect attempts. Please send a new OTP.", 429);
+        }
+        throw new HttpError("Invalid OTP.", 400);
+    }
 
     const otpSerials = pendingOtp.serialNumbers.slice().sort();
     const providedSerials = serialNumbers.slice().sort();
 
     if (JSON.stringify(otpSerials) !== JSON.stringify(providedSerials)) {
-        throw new Error("OTP mismatch. This OTP was intended for a different set of items.");
+        throw new HttpError("OTP mismatch. This OTP was intended for a different set of items.", 400);
+    }
+
+    // Consume the code atomically before anything is applied: of several parallel submissions of the right code,
+    // exactly one proceeds; the others stop here and trigger no second close, PDF or WhatsApp.
+    const consumed = await db.collection<ServiceRequest>("serviceRequests").updateOne(
+        { _id: request._id, "pendingOtp.code": pendingOtp.code },
+        { $set: { pendingOtp: null } }
+    );
+    if (consumed.modifiedCount !== 1) {
+        throw new HttpError("This OTP was already used. Refresh the request to see its current status.", 409);
     }
 }
 
@@ -437,10 +475,10 @@ export async function updateServiceRequestItemStatus(
         _id: new ObjectId(serviceId),
         firmId: new ObjectId(firmId)
     });
-    if (!existingRequest) throw new Error("Service request not found or access denied.");
+    if (!existingRequest) throw new HttpError("Service request not found or access denied.", 404);
 
     if (OTP_TERMINAL_STATUSES.includes(newStatus)) {
-        await verifyOtpForRequest(existingRequest, otp, [serialNumber]);
+        await verifyOtpForRequest(db, existingRequest, otp, [serialNumber]);
     }
 
     const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
@@ -487,7 +525,7 @@ export async function updateServiceRequestItemStatus(
         return { ...product, items: updatedItems };
     });
 
-    if (!itemUpdated) throw new Error("Item with the specified serial number not found in this service request.");
+    if (!itemUpdated) throw new HttpError("Item with the specified serial number not found in this service request.", 404);
 
     const overallStatus = calculateOverallStatus(updatedServicedProducts);
 
@@ -647,14 +685,14 @@ export async function batchUpdateServiceRequestItemStatus(
         _id: new ObjectId(serviceId),
         firmId: new ObjectId(firmId)
     });
-    if (!existingRequest) throw new Error("Service request not found or access denied.");
+    if (!existingRequest) throw new HttpError("Service request not found or access denied.", 404);
 
     const hasTerminalUpdate = updates.some(upd => OTP_TERMINAL_STATUSES.includes(upd.newStatus));
     if (hasTerminalUpdate) {
         const terminalSerialNumbers = updates
             .filter(upd => OTP_TERMINAL_STATUSES.includes(upd.newStatus))
             .map(upd => upd.serialNumber);
-        await verifyOtpForRequest(existingRequest, otp, terminalSerialNumbers);
+        await verifyOtpForRequest(db, existingRequest, otp, terminalSerialNumbers);
     }
 
     const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
@@ -722,7 +760,7 @@ export async function batchUpdateServiceRequestItemStatus(
             return { ...product, items: updatedItems };
         });
 
-        if (!itemUpdated) throw new Error(`Item with serial number ${serialNumber} not found.`);
+        if (!itemUpdated) throw new HttpError(`Item with serial number ${serialNumber} not found.`, 404);
         if (OTP_TERMINAL_STATUSES.includes(newStatus) || OTP_TERMINAL_STATUSES.includes(resolveEffectiveItemStatus(newStatus, details))) {
             anyTerminal = true;
         }
@@ -864,18 +902,33 @@ export async function generateAndSendOtp(
         _id: new ObjectId(serviceId),
         firmId: new ObjectId(firmId)
     });
-    if (!request) throw new Error("Service request not found or access denied.");
+    if (!request) throw new HttpError("Service request not found or access denied.", 404);
+
+    const lastSentAt = request.pendingOtp?.generatedAt;
+    if (lastSentAt && Date.now() - new Date(lastSentAt).getTime() < RMA_OTP_RESEND_COOLDOWN_SECONDS * 1000) {
+        throw new HttpError("Please wait a moment before sending another OTP.", 429);
+    }
+
+    // Resends are capped while the previous code is still live, so a code can't be refreshed forever to reset its guess counter.
+    const previous = request.pendingOtp && new Date(request.pendingOtp.expiry) > new Date() ? request.pendingOtp : null;
+    const resendCount = (previous?.resendCount ?? 0) + 1;
+    if (resendCount > RMA_OTP_MAX_RESENDS) {
+        throw new HttpError("OTP resend limit reached. Wait a few minutes before sending another.", 429);
+    }
 
     const contact = await db.collection('contacts').findOne({ _id: request.contactId });
-    if (!contact) throw new Error("Contact not found.");
-    if (!contact.phone) throw new Error("This contact does not have a phone number to send an OTP to.");
+    if (!contact) throw new HttpError("Contact not found.", 400);
+    if (!contact.phone) throw new HttpError("This contact does not have a phone number to send an OTP to.", 400);
 
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const otp = generateOtp();
     const expiry = new Date(Date.now() + 5 * 60 * 1000); 
 
     const pendingOtp: PendingOtp = {
         code: otp,
         expiry,
+        generatedAt: new Date(),
+        attempts: 0,
+        resendCount,
         serialNumbers: serialNumbers.slice().sort()
     };
 
@@ -915,7 +968,7 @@ export async function generateAndSendOtp(
     }
     // sendWhatsAppMessage reports a rejected or failed send by returning false, not by throwing.
     if (!sent) {
-        throw new Error("Failed to send OTP via WhatsApp. Please try again.");
+        throw new HttpError("Failed to send OTP via WhatsApp. Please try again.", 502);
     }
 
     // Saved only once the OTP has actually gone out, so a failed resend doesn't
@@ -1154,6 +1207,75 @@ export async function getServiceRequestById(serviceId: string, firmId: string): 
     return requests.length > 0 ? requests[0] : null;
 }
 
+/**
+ * The products / items of an RMA after the "edit details" form, built from an allow-list of editable fields.
+ *
+ * The form posts the whole list back, but an item's progress (status, closedAt, which service center took it, ...)
+ * is changed only by the status routes, which check the customer's OTP. So those fields are carried over from the stored
+ * item, never read from the request body; a new item always starts as 'in_for_service'. Items are matched to the stored
+ * ones by serial number only.
+ * Catalogue ids must belong to the caller's firm.
+ */
+async function sanitizeEditedProducts(db: Db, firmId: string, existingRequest: ServiceRequest, submitted: unknown): Promise<ServicedProduct[]> {
+    if (!Array.isArray(submitted) || submitted.length === 0 || submitted.length > 100) {
+        throw new HttpError("At least one product is required.", 400);
+    }
+    const text = (value: unknown, field: string, max = 200) => optionalString(value, field, max) ?? "";
+
+    const productIds = new Set<string>();
+    const companyIds = new Set<string>();
+    const products = submitted.map((raw: any) => {
+        if (!raw || typeof raw !== "object" || !Array.isArray(raw.items) || raw.items.length === 0 || raw.items.length > 500) {
+            throw new HttpError("Each product needs at least one item.", 400);
+        }
+        productIds.add(requireObjectId(raw.productId, "productId").toString());
+        companyIds.add(requireObjectId(raw.companyId, "companyId").toString());
+        return raw;
+    });
+
+    const firmObjectId = new ObjectId(firmId);
+    const [ownedProducts, ownedCompanies] = await Promise.all([
+        db.collection("products").countDocuments({ _id: { $in: [...productIds].map((id) => new ObjectId(id)) }, firmId: firmObjectId }),
+        db.collection("companies").countDocuments({ _id: { $in: [...companyIds].map((id) => new ObjectId(id)) }, firmId: firmObjectId }),
+    ]);
+    if (ownedProducts !== productIds.size || ownedCompanies !== companyIds.size) {
+        throw new HttpError("A selected product or company does not belong to this firm.", 400);
+    }
+
+    // Progress is carried over only for an item whose serial number matches a stored one (each stored item once, so
+    // duplicate placeholder serials still pair up one-to-one). A new or renamed serial starts fresh as 'in_for_service';
+    // status / closedAt are never moved from one serial to another by position.
+    const unmatched = [...existingRequest.servicedProducts.flatMap((p) => p.items)];
+    const takeStored = (serial: string): ServicedItem | undefined => {
+        const index = unmatched.findIndex((i) => normalizeSerial(i.serialNumber) === serial);
+        return index === -1 ? undefined : unmatched.splice(index, 1)[0];
+    };
+
+    return products.map((product): ServicedProduct => ({
+        productId: new ObjectId(product.productId),
+        productName: text(product.productName, "Product name"),
+        model: text(product.model ?? product.modelNo, "Model"),
+        modelNo: text(product.modelNo ?? product.model, "Model"),
+        companyId: new ObjectId(product.companyId),
+        companyName: text(product.companyName, "Company name"),
+        quantity: product.items.length,
+        items: product.items.map((rawItem: any): ServicedItem => {
+            const serialNumber = normalizeSerial(requireString(rawItem?.serialNumber, "Serial number", 120));
+            const stored = takeStored(serialNumber);
+            const serviceCharge = Number(rawItem.serviceCharge);
+            return {
+                // Progress fields (status, closedAt, acceptedByServiceCenterId, ...) come only from the stored item.
+                ...(stored ?? { status: "in_for_service" as ServiceStatus }),
+                serialNumber,
+                problemDescription: text(rawItem.problemDescription, "Problem description", 1000),
+                purchaseDate: rawItem.purchaseDate ? new Date(rawItem.purchaseDate) : null,
+                inWarranty: Boolean(rawItem.inWarranty),
+                serviceCharge: Number.isFinite(serviceCharge) && serviceCharge >= 0 ? serviceCharge : 0,
+            };
+        }),
+    }));
+}
+
 export async function updateServiceRequestInfo(
     serviceId: string, firmId: string, userId: string, updateData: any
 ) {
@@ -1164,9 +1286,11 @@ export async function updateServiceRequestInfo(
         _id: new ObjectId(serviceId),
         firmId: new ObjectId(firmId)
     });
-    if (!existingRequest) throw new Error("Service request not found or access denied.");
+    if (!existingRequest) throw new HttpError("Service request not found or access denied.", 404);
 
-    const { contactId, servicedProducts, billReferenceNo, overallServiceCharge } = updateData;
+    const { billReferenceNo, overallServiceCharge } = updateData;
+    const contactObjectId = requireObjectId(updateData.contactId, "contactId");
+    const servicedProducts = await sanitizeEditedProducts(db, firmId, existingRequest, updateData.servicedProducts);
     const updateTime = new Date();
 
     // Detect item serial renames so status-update / replacement history stays searchable.
@@ -1220,7 +1344,7 @@ export async function updateServiceRequestInfo(
     };
 
     const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
-    const contactDetails = await db.collection('contacts').findOne({ _id: new ObjectId(contactId), firmId: new ObjectId(firmId) });
+    const contactDetails = await db.collection('contacts').findOne({ _id: contactObjectId, firmId: new ObjectId(firmId) });
     const userDetails = await db.collection('users').findOne({ _id: existingRequest.createdByUserId });
 
     if (!firmDetails || !contactDetails || !userDetails) {
@@ -1237,15 +1361,10 @@ export async function updateServiceRequestInfo(
 
     const updateOperation = {
         $set: {
-            contactId: new ObjectId(contactId),
+            contactId: contactObjectId,
             billReferenceNo,
             overallServiceCharge: Number(overallServiceCharge) || 0,
-            servicedProducts: servicedProducts.map((product: ServicedProduct) => ({
-                ...product,
-                productId: new ObjectId(product.productId),
-                companyId: new ObjectId(product.companyId),
-                items: product.items.map(item => ({ ...item, serialNumber: normalizeSerial(item.serialNumber), purchaseDate: item.purchaseDate ? new Date(item.purchaseDate) : null }))
-            })),
+            servicedProducts,
             statusUpdates: [...statusUpdates, newLogEntry],
             rmaSlipUrl: newRmaSlipUrl,
             updatedAt: updateTime,
@@ -1539,12 +1658,9 @@ export async function deleteServiceRequest(serviceId: string, firmId: string, us
         throw new Error("Service request not found or you do not have permission to delete it.");
     }
 
-    if (requestToDelete.rmaSlipUrl) {
-        await deletePdfFromMinio('slips', requestToDelete.rmaCode);
-    }
-    if (requestToDelete.finalChallanUrl) {
-        await deletePdfFromMinio('delivery-challans', requestToDelete.rmaCode);
-    }
+    // Files are named with a random token, so they're removed by the link saved on the request.
+    await deletePdfByUrl(requestToDelete.rmaSlipUrl);
+    await deletePdfByUrl(requestToDelete.finalChallanUrl);
 
     const deletedLog = {
         ...requestToDelete,

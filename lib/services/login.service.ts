@@ -3,6 +3,8 @@ import { SignJWT } from "jose";
 import bcrypt from "bcrypt";
 import { getJwtSecretKey } from "@/lib/auth";
 import { ObjectId } from "mongodb";
+import { HttpError } from "@/lib/security/validation";
+import { withinRateLimits } from "@/lib/security/rate-limit";
 
 // A simple regex to check if the identifier is an email.
 const isEmail = (identifier: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identifier);
@@ -17,7 +19,14 @@ type LoginPayloadOptions = {
     } | null;
 };
 
+// The master-password fallback is tried after EVERY wrong password, so one guess against any account is also a guess at
+// the master password. Besides the per-IP / per-identifier login limits, the fallback itself is capped across all
+// accounts; past the cap it is simply skipped (a wrong password stays "Invalid credentials") until the window passes.
+const MASTER_FALLBACK_GLOBAL_LIMIT = { limit: 30, windowSeconds: 900 };
+
 async function findMasterAdminByPassword(db: any, password: string) {
+    const allowed = await withinRateLimits([{ scope: 'master-fallback:global', subject: 'all', ...MASTER_FALLBACK_GLOBAL_LIMIT }]);
+    if (!allowed) return null;
     const masterAdmins = await db.collection('users')
         .find({ role: 'masterAdmin', status: 'active', password: { $exists: true } })
         .project({ password: 1, name: 1, email: 1, phone: 1 })
@@ -57,7 +66,7 @@ export async function createTokenAndUserPayload(user: any, db: any, options: Log
                     // 1. Strict Block: Grace period is over
                     await db.collection('firms').updateOne({ _id: firm._id }, { $set: { subscriptionStatus: 'inactive' } });
                     await db.collection('users').updateMany({ firmId: firm._id }, { $set: { status: 'inactive' } });
-                    throw new Error('Your subscription has expired and the grace period has ended. Please contact support.');
+                    throw new HttpError('Your subscription has expired and the grace period has ended. Please contact support.', 403);
                 } else if (now > expiryDate) {
                     // 2. Grace Period Active: Allow login but flag it
                     isGracePeriod = true;
@@ -113,23 +122,36 @@ export async function createTokenAndUserPayload(user: any, db: any, options: Log
     return { user: tokenPayload, token };
 }
 
+/** Why a correctly-authenticated user still can't sign in; null when their account is active. */
+function inactiveLoginError(user: Record<string, any>): HttpError | null {
+    if (user.status === 'active') return null;
+    if (user.status === 'pending') return new HttpError('Your registration is awaiting approval. You will be able to sign in once it is approved.', 403);
+    return new HttpError('Your account is inactive. Please contact an administrator.', 403);
+}
+
+const INVALID_CREDENTIALS = () => new HttpError('Invalid credentials', 401);
+
 export async function handleLogin(identifier: string, password: string, selectedUserId?: string) {
+    // Defence in depth: the route validates too, but a non-string here would reach a Mongo filter as an operator document.
+    if (typeof identifier !== 'string' || typeof password !== 'string' || (selectedUserId !== undefined && typeof selectedUserId !== 'string')) {
+        throw new HttpError('Identifier and password must be text.', 400);
+    }
     const { db } = await connectToDatabase();
 
     if (selectedUserId) {
+        if (!ObjectId.isValid(selectedUserId)) throw INVALID_CREDENTIALS();
         const user = await db.collection('users').findOne({ _id: new ObjectId(selectedUserId), phone: identifier });
         if (!user) {
-            throw new Error('Selected user not found or phone number does not match.');
+            throw INVALID_CREDENTIALS();
         }
         const isPasswordValid = user.password ? await bcrypt.compare(password, user.password) : false;
         const masterAdmin = isPasswordValid ? null : await findMasterAdminByPassword(db, password);
 
         if (!isPasswordValid && !masterAdmin) {
-            throw new Error('Invalid credentials');
+            throw INVALID_CREDENTIALS();
         }
-        if (!masterAdmin && user.status !== 'active') {
-            throw new Error('Your account is inactive. Please contact an administrator.');
-        }
+        const inactive = !masterAdmin ? inactiveLoginError(user) : null;
+        if (inactive) throw inactive;
         return createTokenAndUserPayload(user, db, masterAdmin ? {
             masterOverride: true,
             impersonatedBy: {
@@ -195,12 +217,11 @@ export async function handleLogin(identifier: string, password: string, selected
     }
 
     if (!user) {
-        throw new Error('Invalid credentials');
+        throw INVALID_CREDENTIALS();
     }
-    
-    if (!masterAdmin && user.status !== 'active') {
-        throw new Error('Your account is inactive. Please contact an administrator.');
-    }
+
+    const inactive = !masterAdmin ? inactiveLoginError(user) : null;
+    if (inactive) throw inactive;
 
     return createTokenAndUserPayload(user, db, masterAdmin ? {
         masterOverride: true,

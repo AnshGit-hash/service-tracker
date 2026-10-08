@@ -4,6 +4,7 @@ import autoTable from 'jspdf-autotable';
 import JsBarcode from 'jsbarcode';
 import { createCanvas } from 'canvas';
 import * as Minio from "minio";
+import crypto from "crypto";
 import { ObjectId } from "mongodb";
 import { ServiceRequest } from "@/lib/models/serviceRequest.model";
 import { Transaction } from "@/lib/models/transaction.model";
@@ -31,20 +32,38 @@ const minioClient = new Minio.Client({
 const BUCKET_NAME = 'smart-care';
 const MINIO_PUBLIC_URL = process.env.MINIO_PUBLIC_URL || `https://storage.smarttcare.com`;
 
-async function uploadPdfToMinio(buffer: Buffer, type: 'slips' | 'delivery-challans' | 'transport-challans' | 'receipts' | 'fsr' | 'direct-stock-bills', fileName: string): Promise<string> {
-    const objectName = `${type}/${fileName}.pdf`;
+type PdfFolder = 'slips' | 'delivery-challans' | 'transport-challans' | 'receipts' | 'fsr' | 'direct-stock-bills';
+
+/** Keeps a document reference usable inside an object name: letters, digits, dot, dash and underscore only. */
+function safeObjectPart(value: string): string {
+    return String(value).replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 80) || 'document';
+}
+
+/**
+ * Stores a PDF and returns its public link (WhatsApp has to fetch it by URL, so the object stays anonymously readable).
+ * The object name is `<folder>/<firmId>/<reference>-<random>.pdf`:
+ *  - the firm id keeps firms apart, so two firms with the same ticket / bill number no longer overwrite each other;
+ *  - 128 random bits make the link unguessable, so documents can't be enumerated from sequential RMA codes,
+ *    ticket numbers or bill numbers the way the old `<folder>/<reference>.pdf` names could.
+ * Every upload gets a fresh name, so regenerating a document yields a new link and never replaces an old one in place.
+ */
+async function uploadPdfToMinio(buffer: Buffer, type: PdfFolder, fileName: string, firmId: unknown): Promise<string> {
+    const scope = firmId ? safeObjectPart(String(firmId)) : 'unscoped';
+    const token = crypto.randomBytes(16).toString('hex');
+    const objectName = `${type}/${scope}/${safeObjectPart(fileName)}-${token}.pdf`;
     await minioClient.putObject(BUCKET_NAME, objectName, buffer, buffer.length, { 'Content-Type': 'application/pdf' });
     return `${MINIO_PUBLIC_URL}/${BUCKET_NAME}/${objectName}`;
 }
 
-export async function deletePdfFromMinio(type: 'slips' | 'delivery-challans', rmaCode: string): Promise<void> {
-    if (!rmaCode || !type) return;
+/** Removes a PDF this app stored, given the link saved on the record. Links that aren't ours are ignored. */
+export async function deletePdfByUrl(url: string | null | undefined): Promise<void> {
+    const prefix = `${MINIO_PUBLIC_URL}/${BUCKET_NAME}/`;
+    if (!url || !url.startsWith(prefix)) return;
+    const objectName = url.slice(prefix.length);
     try {
-        const objectName = `${type}/${rmaCode}.pdf`;
         await minioClient.removeObject(BUCKET_NAME, objectName);
-        console.log(`Successfully deleted ${objectName} from MinIO.`);
     } catch (error) {
-        console.error(`Failed to delete file ${type}/${rmaCode}.pdf from MinIO:`, error);
+        console.error(`Failed to delete file ${objectName} from MinIO:`, error);
     }
 }
 
@@ -292,7 +311,8 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
     return await uploadPdfToMinio(
         pdfBuffer,
         'transport-challans',
-        `${firmDetails.name}-${challanData.challanNumber}-${challanId}`
+        `${challanData.challanNumber}-${challanId}`,
+        firmDetails._id
     );
 };
 
@@ -378,7 +398,7 @@ export const generateRmaSlip = async (db: any, firmDetails: any, contactDetails:
     doc.text("Powered by Smart Care", pageWidth / 2, pageHeight - 10, { align: 'center' });
 
     const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
-    return await uploadPdfToMinio(pdfBuffer, 'slips', serviceRequest.rmaCode);
+    return await uploadPdfToMinio(pdfBuffer, 'slips', serviceRequest.rmaCode, firmDetails._id);
 };
 
 export const generateDeliveryChallan = async (db: any, firmDetails: any, contactDetails: any, serviceRequest: any, updaterName: string, itemsToInclude?: string[]) => {
@@ -616,7 +636,7 @@ export const generateDeliveryChallan = async (db: any, firmDetails: any, contact
     doc.text("Powered by Smart Care", pageWidth / 2, pageHeight - 10, { align: 'center' });
 
     const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
-    return await uploadPdfToMinio(pdfBuffer, 'delivery-challans', serviceRequest.rmaCode);
+    return await uploadPdfToMinio(pdfBuffer, 'delivery-challans', serviceRequest.rmaCode, firmDetails._id);
 };
 
 export const generateSubscriptionReceipt = async (transaction: Transaction, firmDetails: any, adminName: string) => {
@@ -687,7 +707,7 @@ export const generateSubscriptionReceipt = async (transaction: Transaction, firm
     doc.text("This is a system generated receipt.", pageWidth / 2, 280, { align: 'center' });
 
     const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
-    return await uploadPdfToMinio(pdfBuffer, 'receipts', transaction.systemTransactionId);
+    return await uploadPdfToMinio(pdfBuffer, 'receipts', transaction.systemTransactionId, firmDetails._id);
 };
 
 export async function regeneratePdfsForRequest(
@@ -900,7 +920,7 @@ export const buildFieldServiceReport = (firmDetails: any, onSiteRequest: any, en
 export const generateFieldServiceReport = async (firmDetails: any, onSiteRequest: any, engineerName: string) => {
     const doc = buildFieldServiceReport(firmDetails, onSiteRequest, engineerName);
     const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
-    return await uploadPdfToMinio(pdfBuffer, 'fsr', onSiteRequest.ticketId);
+    return await uploadPdfToMinio(pdfBuffer, 'fsr', onSiteRequest.ticketId, firmDetails._id);
 };
 
 export const generateDirectStockBillInvoice = async (firmDetails: any, bill: DirectStockBill) => {
@@ -1007,5 +1027,5 @@ export const generateDirectStockBillInvoice = async (firmDetails: any, bill: Dir
     doc.text("This is a system generated invoice for direct service-stock billing.", pageWidth / 2, pageHeight - 14, { align: 'center' });
 
     const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
-    return await uploadPdfToMinio(pdfBuffer, 'direct-stock-bills', bill.billNumber);
+    return await uploadPdfToMinio(pdfBuffer, 'direct-stock-bills', bill.billNumber, firmDetails._id);
 };

@@ -2,44 +2,139 @@ import { connectToDatabase } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
 import { ServiceRequest, StatusUpdate, ServiceStatus } from "@/lib/models/serviceRequest.model";
 import { notifyServiceCentreActivity } from "@/lib/services/notification-events";
+import { phoneMatchFilter } from "@/lib/utils/phone";
+import { HttpError } from "@/lib/security/validation";
+
+type Database = Awaited<ReturnType<typeof connectToDatabase>>["db"];
 
 /**
- * Finds a service request item by its serial number.
- * @param serialNumber - The serial number of the item to find.
- * @returns The service request containing the item, or null if not found.
+ * The address-book rows (new `service_contacts` and legacy `contacts`) that stand for this service-center user.
+ * There is no stored link between a login and these rows, so, as in notifyChallanSent (notification-events.ts)
+ * and getIncomingChallans, the join is by phone number.
  */
-export async function findServiceRequestBySerialNumber(serialNumber: string) {
-    const { db } = await connectToDatabase();
-    const serviceRequests = db.collection<ServiceRequest>('serviceRequests');
+async function serviceCenterContactIds(db: Database, userId: string): Promise<ObjectId[]> {
+    const user = await db.collection("users").findOne({ _id: new ObjectId(userId) }, { projection: { phone: 1 } });
+    if (!user?.phone) return [];
+    const [contactMatches, legacyMatches] = await Promise.all([
+        db.collection("service_contacts").find(phoneMatchFilter(user.phone), { projection: { _id: 1 } }).toArray(),
+        db.collection("contacts").find({ $and: [phoneMatchFilter(user.phone), { type: "service_center" }] }, { projection: { _id: 1 } }).toArray(),
+    ]);
+    return [...contactMatches, ...legacyMatches].map((c) => c._id);
+}
 
-    const request = await serviceRequests.findOne({ "servicedProducts.items.serialNumber": serialNumber });
+function parseRequestId(serviceId: string): ObjectId {
+    if (!ObjectId.isValid(serviceId)) throw new HttpError("Service request not found.", 404);
+    return new ObjectId(serviceId);
+}
 
-    if (!request) {
-        return null;
-    }
+/**
+ * Does this service center have a claim on [serialNumber] of RMA [requestId]? Yes when a challan addressed to it
+ * carries that item, or when it has already accepted the item. Nothing else: the RMA belongs to another firm's customer.
+ */
+async function canAccessItem(db: Database, userId: string, requestId: ObjectId, serialNumber: string): Promise<boolean> {
+    const accepted = await db.collection("serviceRequests").findOne(
+        {
+            _id: requestId,
+            servicedProducts: { $elemMatch: { items: { $elemMatch: { serialNumber, acceptedByServiceCenterId: new ObjectId(userId) } } } },
+        },
+        { projection: { _id: 1 } }
+    );
+    if (accepted) return true;
 
-    // Find the specific item to return its details as well
-    let foundItem = null;
-    for (const product of request.servicedProducts) {
-        const item = product.items.find(i => i.serialNumber === serialNumber);
-        if (item) {
-            foundItem = item;
-            break;
-        }
-    }
-    
-    // FIX: Convert the BSON ObjectId to a string before sending to the client
-    const { _id, ...restOfRequest } = request;
+    const contactIds = await serviceCenterContactIds(db, userId);
+    if (contactIds.length === 0) return false;
+    const challan = await db.collection("transportChallans").findOne(
+        { serviceCenterId: { $in: contactIds }, items: { $elemMatch: { serviceRequestId: requestId, serialNumber } } },
+        { projection: { _id: 1 } }
+    );
+    return challan !== null;
+}
 
+type ServiceCenterItem = {
+    serialNumber: string;
+    problemDescription?: string;
+    status?: string;
+    inWarranty?: boolean;
+    purchaseDate?: Date | null;
+    acceptedByServiceCenterId?: ObjectId | null;
+};
+
+/** The item as a service center may see it: what is wrong with the unit, not what the customer is being charged. */
+function publicItem(item: ServiceCenterItem) {
     return {
-        id: _id.toString(),
-        ...restOfRequest,
-        item: foundItem
+        serialNumber: item.serialNumber,
+        problemDescription: item.problemDescription ?? "",
+        status: item.status,
+        inWarranty: item.inWarranty,
+        purchaseDate: item.purchaseDate ?? null,
+        acceptedByServiceCenterId: item.acceptedByServiceCenterId ? item.acceptedByServiceCenterId.toString() : null,
     };
 }
 
 /**
+ * The RMA as a service center may see it. An allow-list, never the raw document: no firm, customer, payment,
+ * internal note or OTP fields, and only the items this service center has a claim on.
+ */
+function publicRequest(request: ServiceRequest, userId: string, keepItem: (item: ServiceCenterItem) => boolean) {
+    const servicedProducts = request.servicedProducts
+        .map((product: any) => ({
+            productName: product.productName,
+            model: product.model ?? product.modelNo,
+            modelNo: product.modelNo ?? product.model,
+            items: (product.items as ServiceCenterItem[]).filter(keepItem).map(publicItem),
+        }))
+        .filter((product) => product.items.length > 0);
+
+    return {
+        id: request._id.toString(),
+        rmaCode: request.rmaCode,
+        status: request.status,
+        createdAt: request.createdAt,
+        updatedAt: request.updatedAt,
+        servicedProducts,
+        serviceCenterStatusUpdates: (request.serviceCenterStatusUpdates ?? [])
+            .filter((update) => update.updatedByUserId?.toString() === userId)
+            .map((update) => ({ id: update._id.toString(), status: update.status, updatedAt: update.updatedAt, details: update.details })),
+    };
+}
+
+/**
+ * Finds the RMA item with this serial number among the items sent to (or already accepted by) this service center.
+ * @returns The service request (limited view) with the matching `item`, or null if none of its items match.
+ */
+export async function findServiceRequestBySerialNumber(serialNumber: string, userId: string) {
+    const { db } = await connectToDatabase();
+    const serviceRequests = db.collection<ServiceRequest>('serviceRequests');
+    const contactIds = await serviceCenterContactIds(db, userId);
+
+    const challans = contactIds.length
+        ? await db
+              .collection("transportChallans")
+              .find({ serviceCenterId: { $in: contactIds }, "items.serialNumber": serialNumber }, { projection: { items: 1 } })
+              .toArray()
+        : [];
+    const sentIds = challans.flatMap((c) => (c.items as any[]).filter((i) => i.serialNumber === serialNumber && i.serviceRequestId).map((i) => i.serviceRequestId as ObjectId));
+
+    const request = await serviceRequests
+        .find({
+            $or: [
+                { _id: { $in: sentIds } },
+                { servicedProducts: { $elemMatch: { items: { $elemMatch: { serialNumber, acceptedByServiceCenterId: new ObjectId(userId) } } } } },
+            ],
+            "servicedProducts.items.serialNumber": serialNumber,
+        })
+        .sort({ createdAt: -1 })
+        .limit(1)
+        .next();
+    if (!request) return null;
+
+    const view = publicRequest(request, userId, (item) => item.serialNumber === serialNumber);
+    return { ...view, item: view.servicedProducts[0]?.items[0] ?? null };
+}
+
+/**
  * Marks a product as accepted by a service center and adds an initial status update.
+ * Only for an item on a challan addressed to this center that no other center has taken.
  * @param serviceId - The ID of the service request.
  * @param serialNumber - The serial number of the item to accept.
  * @param serviceCenterUserId - The ID of the service center user accepting the product.
@@ -48,27 +143,42 @@ export async function findServiceRequestBySerialNumber(serialNumber: string) {
 export async function acceptProductForService(serviceId: string, serialNumber: string, serviceCenterUserId: string) {
     const { db } = await connectToDatabase();
     const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
+    const requestId = parseRequestId(serviceId);
+    const me = new ObjectId(serviceCenterUserId);
+
+    if (!(await canAccessItem(db, serviceCenterUserId, requestId, serialNumber))) {
+        throw new HttpError("Service request or item not found.", 404);
+    }
 
     const newLogEntry: StatusUpdate = {
         _id: new ObjectId(),
         status: 'in_for_service',
         updatedAt: new Date(),
-        updatedByUserId: new ObjectId(serviceCenterUserId),
+        updatedByUserId: me,
         details: { note: "Product accepted by service center." },
     };
 
     const result = await serviceRequestCollection.updateOne(
-        { 
-            _id: new ObjectId(serviceId),
-            "servicedProducts.items.serialNumber": serialNumber 
+        {
+            _id: requestId,
+            servicedProducts: {
+                $elemMatch: {
+                    items: {
+                        $elemMatch: {
+                            serialNumber,
+                            $or: [{ acceptedByServiceCenterId: { $exists: false } }, { acceptedByServiceCenterId: null }, { acceptedByServiceCenterId: me }],
+                        },
+                    },
+                },
+            },
         },
         {
-            $set: { 
-                "servicedProducts.$[].items.$[elem].acceptedByServiceCenterId": new ObjectId(serviceCenterUserId),
-                updatedAt: new Date() 
+            $set: {
+                "servicedProducts.$[].items.$[elem].acceptedByServiceCenterId": me,
+                updatedAt: new Date()
             },
-            $push: { 
-                serviceCenterStatusUpdates: newLogEntry 
+            $push: {
+                serviceCenterStatusUpdates: newLogEntry
             }
         },
         {
@@ -77,10 +187,10 @@ export async function acceptProductForService(serviceId: string, serialNumber: s
     );
 
     if (result.matchedCount === 0) {
-        throw new Error("Service request or item not found.");
+        throw new HttpError("This item has already been accepted by another service center.", 409);
     }
 
-    const request = await serviceRequestCollection.findOne({ _id: new ObjectId(serviceId) }, { projection: { rmaCode: 1, firmId: 1, createdByUserId: 1, contactId: 1 } });
+    const request = await serviceRequestCollection.findOne({ _id: requestId }, { projection: { rmaCode: 1, firmId: 1, createdByUserId: 1, contactId: 1 } });
     if (request) await notifyServiceCentreActivity(request as any, serviceCenterUserId, "Service centre accepted an item", serialNumber);
 
     return result.modifiedCount > 0;
@@ -89,6 +199,7 @@ export async function acceptProductForService(serviceId: string, serialNumber: s
 
 /**
  * Updates the status of a service request item from the service center.
+ * Only for an item sent to, or accepted by, this service center.
  * @param serviceId - The ID of the service request.
  * @param serialNumber - The serial number of the item to update.
  * @param userId - The ID of the service center user performing the update.
@@ -105,6 +216,11 @@ export async function updateServiceCenterItemStatus(
 ) {
     const { db } = await connectToDatabase();
     const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
+    const requestId = parseRequestId(serviceId);
+
+    if (!(await canAccessItem(db, userId, requestId, serialNumber))) {
+        throw new HttpError("Service request or item not found.", 404);
+    }
 
     const newLogEntry: StatusUpdate = {
         _id: new ObjectId(),
@@ -119,7 +235,7 @@ export async function updateServiceCenterItemStatus(
     };
 
     const result = await serviceRequestCollection.updateOne(
-        { _id: new ObjectId(serviceId) },
+        { _id: requestId },
         {
             $push: { serviceCenterStatusUpdates: newLogEntry },
             $set: { updatedAt: new Date() }
@@ -127,10 +243,10 @@ export async function updateServiceCenterItemStatus(
     );
 
     if (result.matchedCount === 0) {
-        throw new Error("Service request not found.");
+        throw new HttpError("Service request not found.", 404);
     }
 
-    const request = await serviceRequestCollection.findOne({ _id: new ObjectId(serviceId) }, { projection: { rmaCode: 1, firmId: 1, createdByUserId: 1, contactId: 1 } });
+    const request = await serviceRequestCollection.findOne({ _id: requestId }, { projection: { rmaCode: 1, firmId: 1, createdByUserId: 1, contactId: 1 } });
     if (request) {
         const label = newStatus.replace(/_/g, " ");
         await notifyServiceCentreActivity(request as any, userId, `Service centre update: ${label}`, serialNumber);
@@ -154,17 +270,7 @@ export async function updateServiceCenterItemStatus(
 export async function getIncomingChallans(serviceCenterUserId: string) {
     const { db } = await connectToDatabase();
 
-    const user = await db.collection('users').findOne(
-        { _id: new ObjectId(serviceCenterUserId) },
-        { projection: { phone: 1 } }
-    );
-    if (!user?.phone) return [];
-
-    const [contactMatches, legacyMatches] = await Promise.all([
-        db.collection('service_contacts').find({ phone: user.phone }, { projection: { _id: 1 } }).toArray(),
-        db.collection('contacts').find({ phone: user.phone, type: 'service_center' }, { projection: { _id: 1 } }).toArray(),
-    ]);
-    const contactIds = [...contactMatches, ...legacyMatches].map(c => c._id);
+    const contactIds = await serviceCenterContactIds(db, serviceCenterUserId);
     if (contactIds.length === 0) return [];
 
     const challans = await db.collection('transportChallans').aggregate([
@@ -201,26 +307,18 @@ export async function getIncomingChallans(serviceCenterUserId: string) {
 /**
  * Fetches all service requests that have items accepted by a specific service center user.
  * @param serviceCenterUserId - The ID of the service center user.
- * @returns A list of service requests relevant to the service center.
+ * @returns A list of service requests relevant to the service center (limited view, only its own items).
  */
 export async function getServiceCenterRequests(serviceCenterUserId: string) {
     const { db } = await connectToDatabase();
     const serviceRequestsCollection = db.collection<ServiceRequest>('serviceRequests');
-    
+    const me = new ObjectId(serviceCenterUserId);
+
     const requests = await serviceRequestsCollection.find({
-        "servicedProducts.items.acceptedByServiceCenterId": new ObjectId(serviceCenterUserId)
+        "servicedProducts.items.acceptedByServiceCenterId": me
     }).toArray();
 
-    // Filter the items in each request to only show those accepted by the current service center
-    return requests.map(request => {
-        const filteredProducts = request.servicedProducts.map(product => {
-            const acceptedItems = product.items.filter(item => 
-                item.acceptedByServiceCenterId?.toString() === serviceCenterUserId
-            );
-            return { ...product, items: acceptedItems };
-        }).filter(product => product.items.length > 0);
-        
-        const { _id, ...rest } = request;
-        return { id: _id.toString(), ...rest, servicedProducts: filteredProducts };
-    });
+    return requests.map(request =>
+        publicRequest(request, serviceCenterUserId, (item) => item.acceptedByServiceCenterId?.toString() === serviceCenterUserId)
+    );
 }

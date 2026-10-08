@@ -2,6 +2,7 @@ import { connectToDatabase } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
 import bcrypt from "bcrypt";
 import crypto from "crypto";
+import { enforceRateLimits } from "@/lib/security/rate-limit";
 import { notifyInquiryReceived } from "@/lib/services/notification-events";
 
 export type AccountDeletionResult = { status: "deleted" } | { status: "requested" };
@@ -33,8 +34,13 @@ export async function deleteOwnAccount(userId: string, password: string): Promis
         throw new AccountDeletionError("This account type can't be deleted from the app.", 403);
     }
 
+    // A wrong password is a 400 (401 would make the apps think the session expired), and guesses are limited.
+    await enforceRateLimits(
+        [{ scope: "delete-account:user", subject: userId, limit: 10, windowSeconds: 900 }],
+        "Too many attempts. Please try again later."
+    );
     const passwordOk = user.password ? await bcrypt.compare(password, user.password) : false;
-    if (!passwordOk) throw new AccountDeletionError("That password is incorrect.", 401);
+    if (!passwordOk) throw new AccountDeletionError("That password is incorrect.", 400);
 
     if (REQUEST_ROLES.includes(user.role)) {
         const firm = user.firmId ? await db.collection("firms").findOne({ _id: user.firmId }, { projection: { name: 1 } }) : null;

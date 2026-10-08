@@ -57,6 +57,18 @@ From `lib/models/user.model.ts` `User.role` / `DecodedToken.role`:
 
 Also note `Firm.type: 'distributor' | 'service-center'` and `firm-admin` route group actually serves BOTH `firmAdmin` and `employee` roles for most endpoints (see per-route tables below — role checks are exact, not guessed).
 
+### Security hardening (branch `security/urgent-fixes`) - read this first
+Behaviour changes that clients must know about (details in each route below):
+- **Errors**: unchanged shape `{ error: string }`, now with correct statuses. A wrong or expired OTP, and a wrong current/delete password, are **400** (not 401: 401 is reserved for a missing/invalid/expired session). Too many attempts is **429** with a `Retry-After` header and `retryAfterSeconds`. Routine rejections (closed job, invalid step, not found, not assigned) are 400/403/404, never 500.
+- **Rate limits** (Mongo-backed, per IP and per account/phone): login, login-OTP send/verify, forgot-password lookup/send/reset, registration + registration OTP, public RMA tracking, phone-change OTP, inquiries. Exceeding returns 429.
+- **Client IP / `CLIENT_IP_HEADER` (deployment setting)**: per-IP limits read the client address from the header named by the `CLIENT_IP_HEADER` env var (e.g. `x-real-ip` for nginx, `cf-connecting-ip` for Cloudflare). It MUST be a header your reverse proxy overwrites, otherwise clients can spoof it and skip every per-IP limit. If unset, `x-real-ip` and then the last `x-forwarded-for` entry are used and a one-time warning is logged in production. Per-account / per-phone limits never depend on it. Phone numbers are normalised (`+91`, spaces, dashes, leading 0 removed) before they are used as limit keys or OTP keys.
+- **Master-password fallback** is additionally capped globally (30 per 15 min across all accounts); past the cap it is skipped and a wrong password simply returns "Invalid credentials".
+- **Input types**: auth routes reject non-string values (`{ "$ne": null }`, arrays, numbers) with 400.
+- **Public firm / service-center sign-up is `pending`** until a master admin approves it (see `master-admin/pending-registrations`).
+- **OTP codes are never returned** by any API response (on-site `pendingOtp` keeps only `expiry`, `generatedAt`, `resendCount`, `attempts`).
+- **PDFs**: generated documents are stored at `<folder>/<firmId>/<reference>-<128-bit random>.pdf` and every (re)generation gets a new link; the old file is not replaced. Links already saved on records keep working.
+- **Forgot-password / login-OTP** return masked data and opaque, 30-minute `id` tokens instead of database ids and phone numbers.
+
 ### "select_user" duplicate-account flow (login)
 `POST /api/auth/login` body: `{ identifier: string, password: string, selectedUserId?: string }` (`identifier` can be an email or a phone number).
 
@@ -77,20 +89,21 @@ Note: a **masterAdmin** password also matches any account (impersonation/"master
 ### Registration flow
 1. `POST /api/auth/send-otp` — `{ phone: string }` → generates 6-digit OTP, stores in `registrationOtps` collection (TTL 600s), sends via WhatsApp template `service_closure_otp`. Fails 409 if phone already registered. Response: `{ "message": "OTP sent successfully." }`.
 2. `POST /api/auth/register` — body depends on role (see §2 auth group). If `body.role === 'customer'`, the route additionally requires `otp` in the body and verifies it against `registrationOtps` (by `phone`) before calling `handleRegistration`; the OTP doc is deleted after a successful check. `firmAdmin`/`service-center` registrations do NOT go through this OTP route-level check (though nothing stops the client from calling send-otp anyway; the service itself doesn't require it for those roles).
-3. On success: `201 { "message": "<Role> account and firm created successfully!" }` (firmAdmin/service-center) or `201 { "message": "Customer account created successfully!" }`.
+3. On success: `201 { "message": "..." }`. A **public** firmAdmin/service-center registration is stored with `status: 'pending'` (user) and `subscriptionStatus: 'pending'` (firm) and cannot sign in until a master admin approves it; `subscriptionValidity` and `initialPayment` are ignored and nothing is written to the ledger. Only a signed-in **masterAdmin** calling this route (the "create firm / service center" screens) gets an immediately active account with the requested validity and initial payment.
 4. Login is a separate subsequent call — registration does NOT return a token.
 
 ### Forgot-password flow (3 routes)
 1. `POST /api/auth/forgot-password/lookup` — `{ identifier: string }` → looks up accounts by phone or email. Returns either:
-   - `{ "action": "single_user", "user": { id, name, email, firmName, role, phone } }`, or
+   - `{ "action": "single_user", "user": { id, name, email, firmName } }`, or
    - `{ "action": "select_user", "choices": [ {...same shape...}, ... ] }` (multiple accounts share the phone/identifier).
-   - 400 if no account found or account has no phone.
+   - `id` is an opaque, encrypted, 30-minute token (not the database id); `name` and `email` are masked (`A*** K***`, `a***@x.com`); there is no `role` or `phone`.
+   - 404 if no account found, 400 if the account has no phone. Rate limited.
 2. `POST /api/auth/forgot-password/send-otp` — `{ identifier: string, selectedUserId?: string }` → generates 6-digit OTP, stores in `passwordResetOtps` (TTL 600s), sends via WhatsApp (`service_closure_otp` template). If `identifier` alone is ambiguous, returns the same `{ action: "select_user", choices }` shape instead of sending — caller should re-call with `selectedUserId`. Success response:
    ```json
-   { "action": "otp_sent", "message": "OTP sent successfully to your WhatsApp.", "userId": "...", "phone": "...", "maskedPhone": "******1234" }
+   { "action": "otp_sent", "message": "OTP sent successfully to your WhatsApp.", "userId": "<opaque token>", "maskedPhone": "******1234" }
    ```
-   403 if account inactive.
-3. `POST /api/auth/forgot-password/reset` — `{ selectedUserId: string, phone: string, otp: string, newPassword: string }` → verifies OTP matches `passwordResetOtps` doc for that user and phone matches, then hashes and sets new password, deletes the OTP doc. Response: `{ "message": "Password updated successfully. You can now sign in." }`. 400 for invalid/expired OTP or phone mismatch, 403 if inactive.
+   `selectedUserId` must be a token from lookup/choices AND belong to an account the typed `identifier` matches, otherwise 400. 403 if account inactive or pending approval, 429 on the resend cooldown (60s) or rate limit, 502 if WhatsApp refused. The unmasked `phone` is no longer returned.
+3. `POST /api/auth/forgot-password/reset` — `{ selectedUserId: string (token), otp: string, newPassword: string }` (`phone` is no longer needed; it is ignored if sent) → verifies the OTP stored for that account (max 5 wrong guesses, then the code is destroyed), then hashes and sets the new password and deletes the OTP doc. Response: `{ "message": "Password updated successfully. You can now sign in." }`. 400 for invalid/expired OTP, 429 after too many wrong guesses, 403 if inactive.
 
 ### Standard error shape
 Overwhelmingly `{ "error": "<message>" }`, sometimes with an extra `"details": "<message>"` field on 500s (e.g. `{ "error": "Failed to fetch X.", "details": "<raw error message>" }`). Status codes vary by route (400 validation, 401 auth, 403 role/ownership, 404 not found, 409 conflict, 500 generic) — see per-route notes below for anything non-default.
@@ -147,7 +160,8 @@ Delivery is best effort and never fails the action that caused it. Recipient rul
 - Role check: none (public/unauthenticated route).
 - Body: `{ identifier: string (required, email or phone), password: string (required), selectedUserId?: string }`
 - Response 200: `{ user: DecodedToken, token: string }` (cookie `token` also set), or the `select_user` shape (see §1).
-- Response 401: `{ error: string }` on any failure (invalid credentials, inactive account, expired subscription/grace period, etc.).
+- Response 400: `identifier`/`password`/`selectedUserId` missing or not a string. 401: `{ error: "Invalid credentials" }`. 403: inactive / pending-approval account, or subscription and grace period over. 429: too many attempts (per IP and per identifier; every attempt counts, including those that fall through to the master-password check).
+- The `token` cookie is now `HttpOnly; SameSite=Lax` (and `Secure` in production). `POST /api/auth/logout` expires it.
 - Side effects: none beyond auth; on masterOverride login writes a `loginAuditLogs` entry.
 
 #### `POST /api/auth/register`
@@ -157,15 +171,16 @@ Delivery is best effort and never fails the action that caused it. Recipient rul
   - firmAdmin/service-center: `adminName, adminEmail, adminPhone, password, firmName, firmEmail, firmPhone, address?, website?, initialPayment? { amount, mode?, referenceId? }, subscriptionValidity?` (months; defaults to 30-day trial if omitted).
   - customer: `name, email, phone, password, otp` (otp required and checked against `registrationOtps` before creation).
 - Response 201: `{ message: string }`.
-- Response 409: `{ error: string }` on validation/duplicate-user failures.
-- Side effects: creates `users` doc (+ `firms` doc for firmAdmin/service-center, + `transactions` doc if `initialPayment.amount>0`). No WhatsApp.
+- Response 400 (validation, bad OTP), 409 (duplicate user), 429 (rate limit / OTP attempts exhausted).
+- Public callers: `subscriptionValidity` and `initialPayment` are ignored; firmAdmin/service-center are created `pending` (see Registration flow). Master-admin callers (valid masterAdmin session) get active accounts, validity (whole months 1-120) and the optional `transactions` credit.
+- Side effects: creates `users` doc (+ `firms` doc for firmAdmin/service-center). No WhatsApp.
 
 #### `POST /api/auth/send-otp`
 - Purpose: send registration OTP (customer signup flow) to a phone via WhatsApp.
 - Role check: none (public).
 - Body: `{ phone: string (required) }`.
 - Response 200: `{ message: "OTP sent successfully." }`.
-- Response 409: `{ error: "This phone number is already registered. Please login." }` if phone already a user.
+- Response 400 invalid phone, 409 `{ error: "This phone number is already registered. Please login." }`, 429 (max 3 per phone and 10 per IP per hour, 60s between sends), 502 WhatsApp refused.
 - Side effects: writes `registrationOtps` (TTL 600s), sends WhatsApp `service_closure_otp` template.
 
 #### `POST /api/auth/forgot-password/lookup`
@@ -179,13 +194,20 @@ Delivery is best effort and never fails the action that caused it. Recipient rul
 - Purpose: send password-reset OTP via WhatsApp.
 - Role check: none (public).
 - Body: `{ identifier: string (required), selectedUserId?: string }`.
-- Response 200: `{ action: "otp_sent", message, userId, phone, maskedPhone }` or `{ action: "select_user", choices }`.
-- Response 400/403: `{ error }`.
+- Response 200: `{ action: "otp_sent", message, userId (opaque token), maskedPhone }` or `{ action: "select_user", choices }`.
+- Response 400/403/429/502: `{ error }`.
+
+#### `POST /api/auth/login-otp/send` / `POST /api/auth/login-otp/verify`
+- `send` body `{ identifier, selectedUserId? }`; success `{ action: "otp_sent", message, userId: "<opaque token>", maskedPhone }` or `{ action: "select_user", choices: [{ id: "<token>", name (masked), email (masked), firmName }] }`. Same limits and binding rules as forgot-password/send-otp.
+- `verify` body `{ selectedUserId: "<token>", otp }` (`phone` ignored). Success `{ user, token }` + cookie. Wrong/expired OTP is **400** (was 401), too many wrong guesses **429**.
+
+#### `POST /api/auth/logout`
+- Public. Expires the `token` cookie. `{ message: "Logged out." }`. (Bearer tokens are stateless and stay valid until their 1-day expiry.)
 
 #### `POST /api/auth/forgot-password/reset`
 - Purpose: complete password reset with OTP.
 - Role check: none (public).
-- Body: `{ selectedUserId: string, phone: string, otp: string, newPassword: string }` (all required; newPassword ≥ 6 chars).
+- Body: `{ selectedUserId: string (opaque token), otp: string, newPassword: string }` (all required; newPassword ≥ 6 chars; `phone` ignored).
 - Response 200: `{ message: "Password updated successfully. You can now sign in." }`.
 - Response 400/403: `{ error }`.
 
@@ -260,16 +282,16 @@ Delivery is best effort and never fails the action that caused it. Recipient rul
 #### `PUT /api/employee/service-requests/{id}`
 - Purpose: edit RMA header info (contact, products list, bill ref, overall charge) — NOT status.
 - Role: `['firmAdmin', 'employee']`.
-- Body: `{ contactId, servicedProducts, billReferenceNo, overallServiceCharge }` (same product/item shape as create; item serial renames are detected and back-filled into status-update history).
+- Body: `{ contactId, servicedProducts, billReferenceNo, overallServiceCharge }` (same product/item shape as create; item serial renames are detected and back-filled into status-update history). Only `serialNumber, problemDescription, purchaseDate, inWarranty, serviceCharge` of an item (and the product's names / ids, which must belong to the caller's firm) are editable here. An item's `status`, `closedAt` and service-center fields in the body are ignored and kept from the stored item; closing needs the customer's OTP via the status routes. 400 for a product/company of another firm.
 - Response 200: `{ message: "Update successful" }`.
-- Side effects: regenerates RMA slip PDF, appends an `informationUpdated` status-update log entry, sends WhatsApp `service_request_info_update_rma` template (if enabled).
+- Side effects: regenerates RMA slip PDF (a new file with a new link, see PDF note below), appends an `informationUpdated` status-update log entry, sends WhatsApp `service_request_info_update_rma` template (if enabled).
 
 #### `PUT /api/employee/service-requests/{id}/batch-status-update`
 - Purpose: update status of multiple items on one RMA at once (e.g. bulk closing).
 - Role: `['firmAdmin', 'employee']`.
 - Body: `{ updates: [{ serialNumber, newStatus, details }] (required, non-empty), otp?: string }`. `otp` required if any `newStatus` is terminal (`closed`, `rejected_for_service`, `same_day_replacement`).
 - Response 200: `{ message: "Batch status update successful." }`.
-- Response 401 if OTP invalid/missing/expired (error text contains "OTP").
+- Response 400 if the OTP is missing/invalid/expired/for other items (**was 401**), 429 after 5 wrong guesses (the code is then discarded and a new one must be sent), 404 request or item not found.
 - Side effects: same as single-item update (see below) but batched; regenerates delivery challan PDF and sends WhatsApp `delivery` template if any item reaches terminal status; otherwise sends combined `service_request_item_update` message.
 
 #### `PUT /api/employee/service-requests/{id}/items/{serialNumber}/status`
@@ -279,7 +301,7 @@ Delivery is best effort and never fails the action that caused it. Recipient rul
 - Path params: `id`, `serialNumber`.
 - Body: `{ status: string (required), details: object (required), otp?: string, repairCost?: number, replacementDetails?: { newSerial: string }, challanId?: string }`. `otp` required for terminal statuses. `details.replacementStockId` (optional, inside `details`) auto-consumes a replacement-stock item and records `details.replacements`.
 - Response 200: `{ message: "Item status and details updated successfully." }`.
-- Response 401 on bad/missing OTP.
+- Response 400 on bad/missing/expired OTP (**was 401**), 429 after 5 wrong guesses, 404 not found. `challanId` must be a challan of the caller's own firm (other firms' challans are no longer touched); `repairCost` must be a non-negative number.
 - Side effects: closing with `resolution: 'replaced'` (or non-empty `details.replacements`) is auto-remapped to `same_day_replacement` status internally (so the defective unit stays challan-eligible); optionally marks a `transportChallans` item `received: true` if `challanId` passed; regenerates delivery-challan PDF and sends WhatsApp `delivery` template on terminal status, or `service_request_item_update` template on non-terminal status (both gated by `firm.enableWhatsApp`); auto-records a payment row if `details.amountCollectedNow > 0`.
 
 #### `POST /api/employee/service-requests/{id}/payment`
@@ -432,7 +454,9 @@ All routes below require role `['masterAdmin']` via `withAuth` **except** `appro
 - `PUT /api/master-admin/admins/{id}/status` — Body: `{ status: 'active'|'inactive' (required) }`. Response: `{ message: "Admin status updated to <status>." }`. Side effects: cascades to the admin's firm and all its employees' status.
 
 #### Approve registration
-- `POST /api/master-admin/approve-registration` — **No `withAuth` wrapper** (no role check found in code at all — any caller, even unauthenticated, could hit this; flagged as an auth quirk). Body: `{ inquiryId: string (required), ...same fields as /api/auth/register body }`. Response 201: `{ message: "Registration approved and account created successfully." }`. Side effects: creates the account via `handleRegistration`, marks the `inquiries` doc `status: 'resolved'`.
+- `GET /api/master-admin/pending-registrations` — `['masterAdmin']`. Public firm / service-center sign-ups waiting for approval: `[{ userId, firmId, role, adminName, adminEmail, adminPhone, firmName, firmEmail, firmPhone, address, website, createdAt }]`.
+- `POST /api/master-admin/pending-registrations/{userId}` — `['masterAdmin']`. Body `{ action: 'approve', subscriptionValidity?: months (1-120, default 30-day trial), initialPayment?: { amount, mode?, referenceId? } }` activates the user and firm and starts the subscription clock now; `{ action: 'reject', reason? }` keeps the records but the account can never sign in. 404 if the user is not pending.
+- `POST /api/master-admin/approve-registration` — `['masterAdmin']` (the earlier "no auth" note is obsolete). Body: `{ inquiryId: string (required), ...same fields as /api/auth/register body }`. Response 201: `{ message: "Registration approved and account created successfully." }`. Side effects: creates the account via `handleRegistration`, marks the `inquiries` doc `status: 'resolved'`.
 
 #### Customers
 - `GET /api/master-admin/customers` — list all `customer` users (password excluded). Response: `User[]` with `id`.
@@ -576,10 +600,13 @@ Warranty rules (server-side, `lib/utils/on-site-warranty.ts`): out of warranty i
 #### `PUT /api/profile/update`
 - Purpose: self-service profile edit for the logged-in user (any role).
 - Role: `['firmAdmin', 'employee', 'customer', 'service-center', 'masterAdmin', 'engineer']` (all roles).
-- Body: `{ name?, email?, phone?, password?, address?, firmName?, firmAddress?, firmPhone?, firmWebsite? }` — all optional, only changed fields are written. `firmName`/`firmAddress`/`firmPhone`/`firmWebsite` only apply if caller is `firmAdmin` and update the linked `firms` doc.
+- Body: `{ name?, email?, phone?, phoneOtp?, password?, currentPassword?, address?, firmName?, firmAddress?, firmPhone?, firmWebsite? }` — all optional, only changed fields are written, all must be strings. **Changing `phone` requires `phoneOtp`** (the code sent to the new number by `POST /api/profile/phone-otp`): 400 `{ code: "PHONE_OTP_REQUIRED" | "PHONE_OTP_INVALID" }`. **Setting `password` requires `currentPassword`**: 400 `{ code: "CURRENT_PASSWORD_REQUIRED" | "CURRENT_PASSWORD_INVALID" }`. Neither can be changed in a master-override session (403). `firmName`/`firmAddress`/`firmPhone`/`firmWebsite` only apply if caller is `firmAdmin` and update the linked `firms` doc.
 - Response 200: `{ message: "Profile updated successfully." }`.
 - Response 409: `{ error: "Email already in use by another account." }`. Response 400: password too short.
-- Note: phone is NOT required to be unique (system supports shared phones across accounts for the login `select_user` flow).
+- Note: sending the phone unchanged (same digits, any formatting) needs no OTP. Phone is NOT required to be unique (system supports shared phones across accounts for the login `select_user` flow).
+
+#### `POST /api/profile/phone-otp`
+- Purpose: step 1 of changing the phone number. Body `{ phone: <new number> }`. Sends a WhatsApp code to the NEW number (max 5/hour per user, 3/hour per number, 60s between sends). Response `{ message, maskedPhone }`. Step 2 is `PUT /api/profile/update` with `phone` and `phoneOtp`. All roles; 403 in master-override sessions.
 
 ---
 
@@ -597,7 +624,8 @@ Warranty rules (server-side, `lib/utils/on-site-warranty.ts`): out of warranty i
 - Response 201: `{ message: "Inquiry submitted successfully", id }`.
 
 #### `GET /api/public/service-requests`
-- Purpose: customer-facing "track by phone" lookup (no login).
+- **Now requires a signed-in `customer`** (it used to answer for any phone number, unauthenticated). Returns the same list as `GET /api/customer/service-requests` for the caller's own phone; a `phone` query that is not the caller's own number is 403. Anonymous tracking is by RMA code only.
+- (Old description) Purpose: customer-facing "track by phone" lookup (no login).
 - Role: none (public).
 - Query: `phone` (required) → 400 if missing.
 - Response: array of `{ id, rmaCode, status, createdAt, updatedAt, servicedProducts: [{productName, model, items}], requesterInfo: {name, phone}, firmInfo: {name, address, phone} }`.
@@ -605,8 +633,9 @@ Warranty rules (server-side, `lib/utils/on-site-warranty.ts`): out of warranty i
 #### `GET /api/public/service-requests/{rma}`
 - Purpose: customer-facing "track by RMA code" lookup.
 - Role: none (public).
-- Path param: `rma` (matched case-insensitively via `.toUpperCase()`).
-- Response: same object shape as above (single object, not array). 404 if not found.
+- Path param: `rma` (matched case-insensitively via `.toUpperCase()`). Rate limited per IP (429).
+- Response (minimal on purpose): `{ rmaCode, status, createdAt, updatedAt, servicedProducts: [{ productName, model, items: [{ serialNumber (masked, last 4 shown), status }] }], firmInfo: { name } }`. No customer name/phone, problem text, charges, documents or firm contact details. 404 if not found (or malformed).
+- New RMA codes are random (`YYYY-` + 6 characters from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`), not derived from an ObjectId; existing codes are unchanged.
 
 ---
 
@@ -616,25 +645,25 @@ Warranty rules (server-side, `lib/utils/on-site-warranty.ts`): out of warranty i
 - Purpose: service-center staff look up which RMA a physical unit belongs to.
 - Role: `['service-center']`.
 - Query: `serialNumber` (required) → 400 if missing.
-- Response: `{ id, ...serviceRequest fields (Mongo doc minus _id, ObjectIds NOT stringified except id), item: <the matched ServicedItem or null> }`. 404 if not found.
-- Caution: nested ObjectId fields (firmId, contactId, etc.) are returned as raw BSON-shaped objects, not plain strings — client should be defensive here (this is an inconsistency vs. other endpoints).
+- Scope: only items on a transport challan addressed to this service center (matched by phone, as for `/challans`) or already accepted by it. Anything else is 404.
+- Response: `{ id, rmaCode, status, createdAt, updatedAt, servicedProducts: [{ productName, model, modelNo, items: [{ serialNumber, problemDescription, status, inWarranty, purchaseDate, acceptedByServiceCenterId (string|null) }] }], serviceCenterStatusUpdates: [{ id, status, updatedAt, details }], item }`. No firm, customer, payment, internal-note or OTP fields.
 
 #### `GET /api/service-center/requests`
 - Purpose: list all RMAs/items this service-center user has accepted.
 - Role: `['service-center']`.
-- Response: array of service-request docs, each with `servicedProducts[].items` filtered to only items where `acceptedByServiceCenterId === caller's user id`; products with zero matching items are dropped entirely. `id` field present, `_id` removed.
+- Response: array in the same limited shape as `find-by-serial` (without `item`), `servicedProducts[].items` filtered to items where `acceptedByServiceCenterId === caller's user id`; `serviceCenterStatusUpdates` only this center's own entries.
 
 #### `PUT /api/service-center/requests/{id}/items/{serialNumber}/accept`
 - Purpose: service-center accepts custody of an item.
 - Role: `['service-center']`.
-- No body.
+- No body. 404 if the item was not sent to this center, 409 if another center already accepted it.
 - Response: `{ message: "Product accepted successfully." }`.
 - Side effects: sets `servicedProducts[].items[].acceptedByServiceCenterId` = caller id; appends a `serviceCenterStatusUpdates` log entry with status `in_for_service`.
 
 #### `PUT /api/service-center/requests/{id}/items/{serialNumber}/status`
 - Purpose: service-center updates their own status track for an item (separate log from the firm's own `statusUpdates`).
 - Role: `['service-center']`.
-- Body: `{ status: string (required), details: object (required) }`.
+- Body: `{ status: string (required, lowercase letters/underscore), details: object of short strings (required) }`. 404 if the item was not sent to / accepted by this center.
 - Response: `{ message: "Item status updated successfully." }`.
 - Side effects: pushes to `serviceCenterStatusUpdates` (does NOT touch the item's main `status` field or `statusUpdates` — this is a parallel/independent tracking log visible back to the firm via `serviceRequest.serviceCenterStatusUpdates` and per-item `serviceCenterStatus`).
 
