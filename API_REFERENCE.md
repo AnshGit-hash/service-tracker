@@ -610,6 +610,17 @@ Warranty rules (server-side, `lib/utils/on-site-warranty.ts`): out of warranty i
 
 ---
 
+### `whatsapp` (Meta webhook, signature-authenticated)
+
+#### `GET /api/whatsapp/webhook`
+- Meta's one-time verification. `hub.mode=subscribe` + `hub.verify_token` == `WHATSAPP_VERIFY_TOKEN` → 200 echoing `hub.challenge`; otherwise 403.
+
+#### `POST /api/whatsapp/webhook`
+- Purpose: Meta Cloud API events (incoming messages, delivery statuses). No login; authenticated by the `X-Hub-Signature-256` HMAC-SHA256 of the raw body keyed with `WHATSAPP_APP_SECRET` (timing-safe compare).
+- Response: 200 `{ status: "ok" }` (even if storing fails, so Meta does not retry); 401 `Invalid signature` for a missing/invalid signature or unset secret in production; 400 if the signed body is not JSON.
+- Health/diagnostics (collection `whatsapp_meta`, doc `_id: "webhook"`): OK calls set `lastOkAt`. Each rejected call increments `rejectedCount` (and `rejectedOtherCount` when it does not look like Meta) and pushes `{ at, reason, code (no_signature|bad_signature|no_secret), ip (getClientIp), userAgent (120 chars), contentType, bodyBytes, wabaShaped, looksLikeMeta }` onto `recentRejected`, capped at the last 20. `looksLikeMeta` = User-Agent contains `facebookexternalua` OR body is a `whatsapp_business_account` payload. Raw bodies and headers are never stored. Recording is capped per server process (30/min Meta-looking, 10/min other); beyond that a call only increments the counters (no list entry).
+- The inbox banner (`GET /api/master-admin/whatsapp/conversations` → `webhook`, masterAdmin only) shows "being rejected" (`rejectingNow`) only if a Meta-looking rejection is newer than `lastOkAt`, or there was a rejection in the last 24h and no OK call in the last 24h. Extra fields: `diagnosis`, `ignoredUnknownCount`, `recentRejected` (newest first).
+
 ### `public` (no authentication)
 
 #### `GET /api/public/firms`
