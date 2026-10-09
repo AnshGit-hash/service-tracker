@@ -23,6 +23,7 @@ import 'installations_tab.dart';
 import 'tabs/onsite_tab.dart';
 import 'tabs/products_tab.dart';
 import 'tabs/tally_tab.dart';
+import '../shared/sign_out.dart';
 
 /// Overflow menu for everything that doesn't fit in the bottom nav's five
 /// slots — mirrors the original design's `MoreScreen` (a plain `MenuRow`
@@ -105,7 +106,7 @@ class MoreScreen extends StatelessWidget {
           const SizedBox(height: 20),
           const FadeRule(alpha: 0.16),
           const SizedBox(height: 20),
-          MenuRow(icon: PhosphorIconsRegular.signOut, label: 'Sign out', sub: 'End this session', filled: false, onTap: () => context.read<AppSession>().logout()),
+          MenuRow(icon: PhosphorIconsRegular.signOut, label: 'Sign out', sub: 'End this session', filled: false, onTap: () => confirmSignOut(context, context.read<AppSession>())),
         ],
       ),
     );

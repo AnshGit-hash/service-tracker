@@ -52,7 +52,7 @@ class _ReceivedHistoryScreenState extends State<ReceivedHistoryScreen> {
       _challans = normalizeItems(res.data);
       _error = null;
     } catch (e) {
-      _error = e.toString();
+      _error = friendlyError(e);
     }
     if (mounted) setState(() => _loading = false);
   }

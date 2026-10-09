@@ -41,7 +41,7 @@ Future<UploadedPhoto?> pickAndUploadPhoto(BuildContext context, {void Function(b
 
   XFile? picked;
   try {
-    picked = await ImagePicker().pickImage(source: source, imageQuality: 75, maxWidth: 1600, maxHeight: 1600);
+    picked = await ImagePicker().pickImage(source: source, imageQuality: 75, maxWidth: 1600, maxHeight: 1600, requestFullMetadata: false);
   } on PlatformException {
     session.showToast(source == ImageSource.camera ? "The camera isn't available. Choose from the library instead." : "Couldn't open the photo library.", error: true);
     return null;

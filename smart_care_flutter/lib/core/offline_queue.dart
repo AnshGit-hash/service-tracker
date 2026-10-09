@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api_client.dart';
+import 'helpers.dart';
 import 'session.dart';
 
 enum QueuedState { pending, failed }
@@ -23,8 +25,12 @@ class QueuedAction {
     this.key,
     this.state = QueuedState.pending,
     this.error,
+    this.attempts = 0,
+    this.nextAttemptAt,
   });
 
+  /// Also sent as the `Idempotency-Key` header on every attempt, so a server
+  /// that supports it can recognise a replay of a request that already landed.
   final String id;
 
   /// Human description for the queue screen ("Ticket OS-2026-0005 · Start work").
@@ -40,6 +46,12 @@ class QueuedAction {
   QueuedState state;
   String? error;
 
+  /// How many times the server answered "try later" (5xx / 429) for this action.
+  int attempts;
+
+  /// Do not retry before this moment (exponential backoff / Retry-After).
+  DateTime? nextAttemptAt;
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'label': label,
@@ -50,6 +62,8 @@ class QueuedAction {
         'createdAt': createdAt.toIso8601String(),
         'state': state.name,
         'error': error,
+        'attempts': attempts,
+        'nextAttemptAt': nextAttemptAt?.toIso8601String(),
       };
 
   factory QueuedAction.fromJson(Map<String, dynamic> j) => QueuedAction(
@@ -62,6 +76,8 @@ class QueuedAction {
         createdAt: DateTime.tryParse('${j['createdAt']}') ?? DateTime.now(),
         state: j['state'] == 'failed' ? QueuedState.failed : QueuedState.pending,
         error: j['error'] as String?,
+        attempts: (j['attempts'] as num?)?.toInt() ?? 0,
+        nextAttemptAt: DateTime.tryParse('${j['nextAttemptAt']}'),
       );
 }
 
@@ -77,10 +93,32 @@ class QueueResult {
   bool get ok => outcome != QueueOutcome.rejected;
 }
 
+/// Backoff before the next try after [attempts] "try later" answers:
+/// 30 s, 1 min, 2 min, 4 min ... capped at [cap]. A server `Retry-After`
+/// wins when it is longer.
+Duration queueBackoff(int attempts, {int? retryAfterSeconds, Duration base = const Duration(seconds: 30), Duration cap = const Duration(minutes: 15)}) {
+  final exp = base * pow(2, min(max(0, attempts - 1), 20)).toInt(); // clamp: no overflow for huge counts
+  var d = exp > cap ? cap : exp;
+  if (retryAfterSeconds != null && retryAfterSeconds > 0) {
+    final ra = Duration(seconds: retryAfterSeconds);
+    if (ra > d) d = ra > const Duration(hours: 1) ? const Duration(hours: 1) : ra;
+  }
+  return d;
+}
+
+/// True when a rejection only says the record is already where this step
+/// would have put it (a replay of a step that did land), e.g.
+/// "Invalid status transition from on_hold to on_hold." Safe to treat as done.
+bool isAlreadyInRequestedState(String message) {
+  final m = RegExp(r'status transition from (\w+) to (\w+)', caseSensitive: false).firstMatch(message);
+  return m != null && m.group(1)!.toLowerCase() == m.group(2)!.toLowerCase();
+}
+
 /// Offline write queue. Actions that fail only because there's no connection
-/// are stored (per signed-in user, on the device) and replayed in order when
-/// the connection returns. A reply from the server — even an error — is never
-/// queued: that's a real answer the user needs to see.
+/// (or the server/proxy is briefly down) are stored per signed-in user, on the
+/// device, and replayed in order when the connection returns. A real answer
+/// from the server (4xx) is never retried: it goes to the visible "failed"
+/// list with the server's message and does not hold up anything else.
 class OfflineQueue extends ChangeNotifier {
   OfflineQueue(this._session);
   final AppSession _session;
@@ -88,10 +126,19 @@ class OfflineQueue extends ChangeNotifier {
   static const _timeout = Duration(seconds: 15);
   static const _syncEvery = Duration(seconds: 30);
 
+  /// After this many "server trouble" answers in a row an action stops
+  /// retrying on its own and waits in the failed list (retry/discard by hand).
+  static const maxServerAttempts = 8;
+
+  /// Injectable for tests.
+  @visibleForTesting
+  DateTime Function() clock = DateTime.now;
+
   final List<QueuedAction> _items = [];
   String? _userId;
   Timer? _timer;
   bool syncing = false;
+  Completer<void>? _syncDone;
 
   /// Bumped after any replay that changed server state, so screens showing
   /// server data know to refresh.
@@ -104,7 +151,8 @@ class OfflineQueue extends ChangeNotifier {
 
   static bool isNetworkError(Object e) => e is SocketException || e is TimeoutException || e is http.ClientException || e is HandshakeException;
 
-  String get _prefsKey => 'offline_queue_$_userId';
+  static const _prefsPrefix = 'offline_queue_';
+  String get _prefsKey => '$_prefsPrefix$_userId';
 
   Future<void> load(String userId) async {
     _userId = userId;
@@ -123,13 +171,23 @@ class OfflineQueue extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Signed out: drop the in-memory copy (the stored copy stays for next sign-in).
+  /// Signed out: drop the in-memory copy (the stored copy stays unless [wipe]d).
   void reset() {
     _timer?.cancel();
     _timer = null;
     _items.clear();
     _userId = null;
     notifyListeners();
+  }
+
+  /// Deletes every stored queue (this user's and any other user's left over
+  /// from a previous sign-in) from the device.
+  static Future<void> wipeStored({String? exceptUserId}) async {
+    final prefs = await SharedPreferences.getInstance();
+    for (final k in prefs.getKeys().where((k) => k.startsWith(_prefsPrefix)).toList()) {
+      if (exceptUserId != null && k == '$_prefsPrefix$exceptUserId') continue;
+      await prefs.remove(k);
+    }
   }
 
   Future<void> _save() async {
@@ -150,19 +208,33 @@ class OfflineQueue extends ChangeNotifier {
 
   /// Send now if possible; otherwise store for later.
   Future<QueueResult> perform({required String label, required String method, required String path, Object? body, String? key}) async {
-    // Stay behind anything already waiting on the same record so order holds.
-    final blocked = key != null && _items.any((a) => a.key == key);
+    // Stay behind anything still waiting to be sent on the same record so order
+    // holds. (A step that already failed for good does not hold later ones.)
+    final blocked = hasPending(key);
+    // One id for the first attempt and every replay: used as the idempotency key.
+    final id = '${DateTime.now().microsecondsSinceEpoch}';
+    int attempts = 0;
+    DateTime? nextAttemptAt;
     if (!blocked) {
       try {
-        await _session.api.request(method, path, body: body).timeout(_timeout);
+        await _session.api.request(method, path, body: body, timeout: _timeout, idempotencyKey: id, guard: false);
         return const QueueResult(QueueOutcome.sent);
       } on ApiException catch (e) {
-        return QueueResult(QueueOutcome.rejected, e.message);
+        if (isAlreadyInRequestedState(e.message)) return const QueueResult(QueueOutcome.sent);
+        // Server trouble (bad gateway, 503, 429 ...) is not a real answer about
+        // this step: keep it and try again later instead of making the user redo it.
+        if (e.accountInactive || (!e.isRetryable && !e.sessionExpired)) return QueueResult(QueueOutcome.rejected, friendlyError(e));
+        // A dead session (the user is being signed out) keeps the step instead of losing it:
+        // it replays after the same user signs in again.
+        if (!e.sessionExpired) {
+          attempts = 1;
+          nextAttemptAt = clock().add(queueBackoff(1, retryAfterSeconds: e.retryAfterSeconds));
+        }
       } catch (e) {
         if (!isNetworkError(e)) return QueueResult(QueueOutcome.rejected, e.toString());
       }
     }
-    _items.add(QueuedAction(id: '${DateTime.now().microsecondsSinceEpoch}', label: label, method: method, path: path, body: body, key: key, createdAt: DateTime.now()));
+    _items.add(QueuedAction(id: id, label: label, method: method, path: path, body: body, key: key, createdAt: DateTime.now(), attempts: attempts, nextAttemptAt: nextAttemptAt));
     await _save();
     _schedule();
     notifyListeners();
@@ -182,36 +254,89 @@ class OfflineQueue extends ChangeNotifier {
 
   bool hasPending(String? key) => key != null && _items.any((a) => a.key == key && a.state == QueuedState.pending);
 
-  /// Replays pending actions in order. Stops at the first sign we're still
-  /// offline (or the server is down); a 4xx marks that one action failed and
-  /// moves on, so one stale step can't wedge the rest.
-  Future<void> sync() async {
-    if (syncing || pendingCount == 0) return;
+  /// Before a direct (non-queued) action on a record: if steps are still
+  /// waiting for it, try to send them now and wait. Returns true when nothing
+  /// is left pending for [key], i.e. it is safe to go ahead.
+  Future<bool> flushFor(String? key) async {
+    if (!hasPending(key)) return true;
+    await sync(force: true);
+    return !hasPending(key);
+  }
+
+  /// Replays pending actions in order. Offline stops the pass (everything
+  /// stays pending). "Server trouble" (5xx, 429, non-JSON proxy pages) backs
+  /// that one action off exponentially and holds back only later steps on the
+  /// same record. Any other 4xx marks that one action failed and moves on.
+  /// [force] ignores backoff timers (user tapped "Sync now").
+  Future<void> sync({bool force = false}) async {
+    if (syncing) {
+      await _syncDone?.future;
+      if (force) return sync(force: true); // the pass we waited for may have skipped steps in backoff
+      return;
+    }
+    if (pendingCount == 0) return;
     syncing = true;
+    _syncDone = Completer<void>();
     notifyListeners();
     var changed = false;
+    final heldKeys = <String>{};
     try {
       for (final a in List<QueuedAction>.from(_items)) {
         if (a.state != QueuedState.pending) continue;
+        if (a.key != null && heldKeys.contains(a.key)) continue;
+        if (!force && a.nextAttemptAt != null && clock().isBefore(a.nextAttemptAt!)) {
+          if (a.key != null) heldKeys.add(a.key!);
+          continue;
+        }
         try {
-          await _session.api.request(a.method, a.path, body: a.body).timeout(_timeout);
+          await _session.api.request(a.method, a.path, body: a.body, timeout: _timeout, idempotencyKey: a.id, guard: false);
           _items.remove(a);
           changed = true;
         } on ApiException catch (e) {
-          if (e.statusCode == 401) {
-            await _session.logout();
-            break;
+          if (e.sessionExpired || e.accountInactive) break; // the client is signing out; keep the work
+          if (isAlreadyInRequestedState(e.message)) {
+            _items.remove(a); // it did land the first time
+            changed = true;
+          } else if (e.isRetryable) {
+            a.attempts++;
+            if (a.attempts >= maxServerAttempts && !e.isRateLimited) {
+              a.state = QueuedState.failed;
+              a.error = '${friendlyError(e)} (gave up after ${a.attempts} tries)';
+              a.nextAttemptAt = null;
+              changed = true;
+            } else {
+              a.nextAttemptAt = clock().add(queueBackoff(a.attempts, retryAfterSeconds: e.retryAfterSeconds));
+              a.error = friendlyError(e);
+              if (a.key != null) heldKeys.add(a.key!);
+            }
+          } else {
+            a.state = QueuedState.failed;
+            a.error = friendlyError(e);
+            a.nextAttemptAt = null;
+            changed = true;
           }
-          if (e.statusCode >= 500) break; // server trouble: try again later
-          a.state = QueuedState.failed;
-          a.error = e.message;
-          changed = true;
+        } on TimeoutException {
+          // The request may well have landed. Count it so a step that always times out
+          // does not stop every other job forever; the replay is a no-op if it did land.
+          a.attempts++;
+          if (a.attempts >= maxServerAttempts) {
+            a.state = QueuedState.failed;
+            a.error = 'The server kept timing out (gave up after ${a.attempts} tries). It may have been applied: check the job, then retry or discard.';
+            a.nextAttemptAt = null;
+            changed = true;
+          } else {
+            a.nextAttemptAt = clock().add(queueBackoff(a.attempts));
+            a.error = kTimeoutMessage;
+            if (a.key != null) heldKeys.add(a.key!);
+          }
         } catch (e) {
-          if (isNetworkError(e)) break; // still offline
+          if (isNetworkError(e)) break; // still offline: nothing else will get through either
           a.state = QueuedState.failed;
           a.error = e.toString();
           changed = true;
         }
+        // Persist after EVERY step so killing the app mid-sync cannot replay steps that already landed.
+        await _save();
       }
     } finally {
       syncing = false;
@@ -219,6 +344,8 @@ class OfflineQueue extends ChangeNotifier {
       _schedule();
       if (changed) syncedTick++;
       notifyListeners();
+      _syncDone?.complete();
+      _syncDone = null;
     }
   }
 
@@ -228,10 +355,12 @@ class OfflineQueue extends ChangeNotifier {
     if (a == null) return;
     a.state = QueuedState.pending;
     a.error = null;
+    a.attempts = 0;
+    a.nextAttemptAt = null;
     await _save();
     _schedule();
     notifyListeners();
-    await sync();
+    await sync(force: true);
   }
 
   Future<void> discard(String id) async {

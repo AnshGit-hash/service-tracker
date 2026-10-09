@@ -484,6 +484,9 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
       session.showToast(friendlyError(e), error: true);
+      // A timed-out create may have been saved: go back to the (refreshed) list instead of leaving
+      // the form ready to submit a duplicate.
+      if (e is TimeoutException && !_editing && mounted) Navigator.of(context).pop(true);
     } finally {
       if (mounted) setState(() => _saving = false);
     }

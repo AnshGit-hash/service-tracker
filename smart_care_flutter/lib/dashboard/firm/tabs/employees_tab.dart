@@ -219,11 +219,19 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
     final permissions = await _pickPermissions(initial: existing ?? _kAllModulePermissionKeys);
     if (permissions == null) return;
     final id = e['id'] ?? e['_id'];
-    await d.send('PUT', '/api/firm-admin/employees/$id', body: {'name': body['name'], 'email': body['email'], 'phone': body['phone'], 'permissions': permissions}, success: null, refresh: false);
+    // Stop at the first failed step so its real error stays on screen and
+    // "Employee updated." is only shown when every step actually saved.
+    final saved = await d.send('PUT', '/api/firm-admin/employees/$id', body: {'name': body['name'], 'email': body['email'], 'phone': body['phone'], 'permissions': permissions}, success: null, refresh: false);
+    if (!saved) return;
     if ((body['password'] ?? '').isNotEmpty) {
-      await d.send('PUT', '/api/firm-admin/employees/$id/password', body: {'password': body['password']}, success: null, refresh: false);
+      final pwOk = await d.send('PUT', '/api/firm-admin/employees/$id/password', body: {'password': body['password']}, success: null, refresh: false);
+      if (!pwOk) {
+        await d.reload(['employees']); // the details above did save
+        return;
+      }
     }
-    await d.send('PUT', '/api/firm-admin/employees/$id/status', body: {'status': body['status']}, success: 'Employee updated.', reloadKeys: ['employees']);
+    final statusOk = await d.send('PUT', '/api/firm-admin/employees/$id/status', body: {'status': body['status']}, success: 'Employee updated.', reloadKeys: ['employees']);
+    if (!statusOk) await d.reload(['employees']);
   }
 
   /// Module-access checklist, chip-toggle style like every other multi-select

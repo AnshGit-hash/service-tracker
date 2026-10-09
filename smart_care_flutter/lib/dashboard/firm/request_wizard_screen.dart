@@ -359,7 +359,7 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
       });
       d.session.showToast('$productName added.');
     } catch (e) {
-      d.session.showToast(e.toString(), error: true);
+      d.session.showToast(friendlyError(e), error: true);
     } finally {
       if (mounted) setState(() => _addBusy = false);
     }
@@ -410,7 +410,7 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
       });
       d.session.showToast('Imported $code.');
     } catch (e) {
-      d.session.showToast(e.toString(), error: true);
+      d.session.showToast(friendlyError(e), error: true);
     } finally {
       if (mounted) setState(() => _importing = false);
     }
@@ -420,7 +420,7 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
     final d = context.read<FirmData>();
     final api = d.session.api;
     final picker = ImagePicker();
-    final file = await picker.pickImage(source: ImageSource.gallery, imageQuality: 88);
+    final file = await picker.pickImage(source: ImageSource.gallery, imageQuality: 88, maxWidth: 2000, maxHeight: 2000, requestFullMetadata: false);
     if (file == null) return;
     setState(() => _uploadingBill = true);
     try {
@@ -429,7 +429,7 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
       final url = (res.data as Map)['fileUrl']?.toString() ?? '';
       setState(() => _billImageUrl.text = url);
     } catch (e) {
-      d.session.showToast(e.toString(), error: true);
+      d.session.showToast(friendlyError(e), error: true);
     } finally {
       if (mounted) setState(() => _uploadingBill = false);
     }
@@ -491,8 +491,18 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
     final ok = widget.isEdit
         ? await d.send('PUT', '/api/employee/service-requests/${recordId(widget.initial!)}', body: body, success: 'Request updated.', refresh: false)
         : await d.send('POST', '/api/employee/service-requests', body: body, success: 'Request created.');
+    if (!ok && !widget.isEdit && d.lastSendTimedOut) {
+      // The request may have been created. Refresh the list and leave this screen so the same
+      // form cannot be submitted a second time before the user has checked.
+      await d.fetchAll();
+      if (!mounted) return;
+      setState(() => _submitting = false);
+      Navigator.of(context).pop(true);
+      return;
+    }
+    if (!mounted) return;
     setState(() => _submitting = false);
-    if (ok && mounted) Navigator.of(context).pop(true);
+    if (ok) Navigator.of(context).pop(true);
   }
 
   @override

@@ -58,7 +58,7 @@ class _StockTabState extends State<StockTab> with AutomaticKeepAliveClientMixin 
           _sentForService = normalizeItems(stock['sentForServiceItems']);
           _stockError = null;
         } catch (e) {
-          _stockError = e.toString();
+          _stockError = friendlyError(e);
         }
       }(),
       () async {
@@ -67,7 +67,7 @@ class _StockTabState extends State<StockTab> with AutomaticKeepAliveClientMixin 
           _replacement = normalizeItems(res.data);
           _replacementError = null;
         } catch (e) {
-          _replacementError = e.toString();
+          _replacementError = friendlyError(e);
         }
       }(),
     ]);
@@ -308,7 +308,7 @@ class _StockTabState extends State<StockTab> with AutomaticKeepAliveClientMixin 
       final res = await d.session.api.request('GET', '/api/firm-admin/direct-stock-bills/$billId');
       bill = Map<String, dynamic>.from(res.data as Map);
     } catch (e) {
-      d.session.showToast(e.toString(), error: true);
+      d.session.showToast(friendlyError(e), error: true);
       return;
     }
     if (!mounted) return;

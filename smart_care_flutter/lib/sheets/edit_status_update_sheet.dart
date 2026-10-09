@@ -161,7 +161,7 @@ class _EditStatusUpdateFormState extends State<_EditStatusUpdateForm> {
         } catch (_) {}
       }
     } catch (e) {
-      widget.d.session.showToast(e.toString(), error: true);
+      widget.d.session.showToast(friendlyError(e), error: true);
     } finally {
       if (mounted) setState(() => _loading = false);
     }

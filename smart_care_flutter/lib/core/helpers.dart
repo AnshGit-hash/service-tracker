@@ -208,9 +208,28 @@ String formatRupees(dynamic value) {
 
 /// What to tell the user for a failed request: the server's own message when it
 /// answered, or plain language when there's simply no connection.
+const kTimeoutMessage = 'The server took too long to answer. Your change may have been saved: refresh and check before trying again.';
+
+/// Compares phone numbers the way the server does: digits only, without +91 / leading 0.
+String normalizePhone(String? raw) {
+  var d = (raw ?? '').replaceAll(RegExp(r'[^0-9]'), '');
+  if (d.length > 10 && d.startsWith('91')) d = d.substring(d.length - 10);
+  if (d.length == 11 && d.startsWith('0')) d = d.substring(1);
+  return d;
+}
+
 String friendlyError(Object e) {
-  if (e is ApiException) return e.message;
+  if (e is ApiException) {
+    final wait = e.retryAfterSeconds;
+    final hasTime = RegExp(r'second|minute|\bsec\b|\bmin\b|hour', caseSensitive: false).hasMatch(e.message);
+    if (e.isRateLimited && wait != null && wait > 0 && !hasTime) {
+      return '${e.message} Try again in ${wait >= 90 ? '${(wait / 60).ceil()} minutes' : '$wait seconds'}.';
+    }
+    return e.message;
+  }
+  // A timeout is not "no connection": the server may well have received and saved the request.
+  if (e is TimeoutException) return kTimeoutMessage;
   final text = e.toString();
-  final offline = e is SocketException || e is TimeoutException || e is HandshakeException || text.contains('SocketException') || text.contains('ClientException') || text.contains('Failed host lookup');
+  final offline = e is SocketException || e is HandshakeException || text.contains('SocketException') || text.contains('ClientException') || text.contains('Failed host lookup');
   return offline ? "No connection — check your internet and try again." : text;
 }

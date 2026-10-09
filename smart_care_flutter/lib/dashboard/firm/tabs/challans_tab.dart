@@ -52,7 +52,7 @@ class _ChallansTabState extends State<ChallansTab> with AutomaticKeepAliveClient
       _challans = normalizeItems(res.data);
       _error = null;
     } catch (e) {
-      _error = e.toString();
+      _error = friendlyError(e);
     }
     if (mounted) setState(() => _loading = false);
   }
@@ -274,7 +274,7 @@ class _ChallansTabState extends State<ChallansTab> with AutomaticKeepAliveClient
           loadingStock = false;
         });
       } catch (e) {
-        d.session.showToast(e.toString(), error: true);
+        d.session.showToast(friendlyError(e), error: true);
         setState(() => loadingStock = false);
       }
     }
