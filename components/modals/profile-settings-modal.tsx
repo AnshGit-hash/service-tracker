@@ -26,8 +26,30 @@ export function ProfileSettingsModal({ user, firm, onClose, onSuccess }: Profile
         email: user?.email || "",
         phone: user?.phone || "",
         address: user?.address || "",
-        password: "" // Keep empty unless changing
+        password: "", // Keep empty unless changing
+        currentPassword: "", // Required by the server whenever a new password is set
+        phoneOtp: "" // Code sent to the new number; required by the server whenever the phone changes
     });
+    const [sendingOtp, setSendingOtp] = useState(false);
+    const phoneChanged = userData.phone.trim() !== (user?.phone || "");
+
+    const handleSendPhoneOtp = async () => {
+        setSendingOtp(true);
+        try {
+            const res = await fetch("/api/profile/phone-otp", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ phone: userData.phone.trim() })
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || "Failed to send OTP");
+            toast({ title: "OTP sent", description: `Check WhatsApp on ${data.maskedPhone} for the code.` });
+        } catch (error: any) {
+            toast({ title: "Error", description: error.message, variant: "destructive" });
+        } finally {
+            setSendingOtp(false);
+        }
+    };
 
     // Firm Form State
     const [firmData, setFirmData] = useState({
@@ -60,14 +82,16 @@ export function ProfileSettingsModal({ user, firm, onClose, onSuccess }: Profile
             if (userData.email.trim() !== (user?.email || "")) {
                 payload.email = userData.email.trim();
             }
-            if (userData.phone.trim() !== (user?.phone || "")) {
+            if (phoneChanged) {
                 payload.phone = userData.phone.trim();
+                payload.phoneOtp = userData.phoneOtp.trim();
             }
             if (userData.address.trim() !== (user?.address || "")) {
                 payload.address = userData.address.trim();
             }
             if (userData.password.trim()) {
                 payload.password = userData.password.trim();
+                payload.currentPassword = userData.currentPassword;
             }
 
             if (user.role === "firmAdmin") {
@@ -148,6 +172,17 @@ export function ProfileSettingsModal({ user, firm, onClose, onSuccess }: Profile
                                         <Input id="phone" value={userData.phone} onChange={handleUserChange} className="bg-gray-700 border-gray-600 text-white" required />
                                     </div>
                                 </div>
+                                {phoneChanged && (
+                                    <div className="space-y-2">
+                                        <Label className="text-white">Verify new phone number</Label>
+                                        <div className="flex gap-2">
+                                            <Input id="phoneOtp" placeholder="OTP sent to the new number" value={userData.phoneOtp} onChange={handleUserChange} maxLength={6} className="bg-gray-700 border-gray-600 text-white" />
+                                            <Button type="button" variant="outline" disabled={sendingOtp || !userData.phone.trim()} onClick={handleSendPhoneOtp} className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">
+                                                {sendingOtp ? <Loader2 className="h-4 w-4 animate-spin" /> : "Send OTP"}
+                                            </Button>
+                                        </div>
+                                    </div>
+                                )}
                                 <div className="space-y-2">
                                     <Label className="text-white">Address (Optional)</Label>
                                     <Input id="address" value={userData.address} onChange={handleUserChange} className="bg-gray-700 border-gray-600 text-white" />
@@ -162,6 +197,16 @@ export function ProfileSettingsModal({ user, firm, onClose, onSuccess }: Profile
                                         onChange={handleUserChange} 
                                         className="bg-gray-700 border-gray-600 text-white" 
                                     />
+                                    {userData.password.trim() && (
+                                        <Input
+                                            id="currentPassword"
+                                            type="password"
+                                            placeholder="Current password (required to set a new one)"
+                                            value={userData.currentPassword}
+                                            onChange={handleUserChange}
+                                            className="bg-gray-700 border-gray-600 text-white mt-2"
+                                        />
+                                    )}
                                 </div>
                             </TabsContent>
 

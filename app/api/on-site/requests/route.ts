@@ -1,14 +1,14 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
+import { onSiteErrorResponse } from "@/lib/handlers/on-site-flow";
 import { createOnSiteRequest, getOnSiteRequestsForActor } from "@/lib/services/onSiteRequest.service";
-import { OnSiteFlowError } from "@/lib/services/on-site-flow-error";
 
 export const GET = withAuth(async (request, token) => {
     try {
         const requests = await getOnSiteRequestsForActor(token);
         return NextResponse.json(requests);
     } catch (error: any) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
+        return onSiteErrorResponse(error);
     }
 }, ['firmAdmin', 'employee', 'engineer', 'branchManager'], 'on-site');
 
@@ -33,8 +33,6 @@ export const POST = withAuth(async (request, token) => {
             assignmentError: result.assignmentError,
         });
     } catch (error: any) {
-        const message = error.message || "Failed to create request.";
-        const status = error instanceof OnSiteFlowError || message.includes("required") || message.includes("valid") ? 400 : 500;
-        return NextResponse.json({ error: message }, { status });
+        return onSiteErrorResponse(error);
     }
 }, ['firmAdmin', 'employee', 'engineer', 'branchManager'], 'on-site');

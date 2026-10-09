@@ -1,0 +1,31 @@
+import { api, check, connect, seed, login, lastOtpTo, waClear, results } from "./lib.mjs";
+import fs from "node:fs";
+import { ObjectId } from "mongodb";
+const { client, db } = await connect(); const ids = await seed(db); await waClear();
+const S = (x) => String(x);
+const tok = {}; for (const k of ["adminA", "empA", "engA", "sc1"]) tok[k] = (await login(`${k}@qa.test`)).json.token;
+// B9: service centre contact stored in another phone spelling
+await db.collection("service_contacts").updateOne({ firmId: ids.firmA, phone: "9000000050" }, { $set: { phone: "+91 90000 00050" } });
+const f = await api("GET", "/api/service-center/find-by-serial?serialNumber=SN-A1", { token: tok.sc1 });
+const acc = await api("PUT", `/api/service-center/requests/${S(ids.rmaA)}/items/SN-A1/accept`, { token: tok.sc1 });
+const ch = await api("GET", "/api/service-center/challans", { token: tok.sc1 });
+check("G1.B9-phone-spelling", "Re-test", "B9: service centre still finds/accepts/lists its challan when the firm's address book stores the phone as '+91 90000 00050'", f.status === 200 && acc.status === 200 && ch.json?.length === 1, `find ${f.status}; accept ${acc.status}; challans n=${ch.json?.length}`);
+const other = await api("GET", "/api/service-center/find-by-serial?serialNumber=SN-B1", { token: tok.sc1 });
+check("G1.B9-still-scoped", "Re-test", "B9: widening the phone match did not open other firms' items", other.status === 404, `SN-B1 -> ${other.status}`);
+// atomic consume of a correct OTP
+await waClear();
+await api("POST", `/api/employee/service-requests/${S(ids.rmaA)}/send-otp`, { token: tok.empA, body: { serialNumbers: ["SN-A3"] } });
+const code = await lastOtpTo("9000000100");
+const rs = await Promise.all(Array.from({ length: 5 }, () => api("PUT", `/api/employee/service-requests/${S(ids.rmaA)}/items/SN-A3/status`, { token: tok.empA, body: { status: "closed", details: { resolution: "fixed" }, otp: code } })));
+const logs = (await db.collection("serviceRequests").findOne({ _id: ids.rmaA })).statusUpdates.filter((u) => u.status === "closed" && u.details?.item === "SN-A3" || u.details?.to === "closed").length;
+check("G2.rma-correct-otp-once", "Re-test", "B4: a correct RMA OTP submitted 5x in parallel closes once", rs.filter((r) => r.status === 200).length === 1, `statuses=${rs.map((r) => r.status)}; closed log entries=${logs}`);
+const c = await api("POST", "/api/on-site/requests", { token: tok.adminA, body: { customerDetails: { name: "S", phone: "9000000100", address: "a" }, productDetails: { name: "TV", problemDescription: "x" } } });
+await api("POST", `/api/on-site/requests/${c.json.id}/assign`, { token: tok.adminA, body: { engineerId: S(ids.engA) } });
+await db.collection("onSiteRequests").updateOne({ _id: new ObjectId(c.json.id) }, { $set: { status: "work_in_progress" } });
+await waClear(); await api("POST", `/api/on-site/requests/${c.json.id}/otp`, { token: tok.engA });
+const oc = await lastOtpTo("9000000100");
+const body = { otp: oc, resolutionSummary: "d", damagedItems: [{ name: "Fan" }], serviceCharge: 0, payment: { mode: "cash", amountCollected: 0 } };
+const os = await Promise.all(Array.from({ length: 5 }, () => api("POST", `/api/on-site/requests/${c.json.id}/close`, { token: tok.engA, body })));
+check("G3.onsite-correct-otp-once", "Re-test", "B5: a correct on-site OTP submitted 5x in parallel closes once", os.filter((r) => r.status === 200).length === 1 && (await db.collection("onSiteRequests").findOne({ _id: new ObjectId(c.json.id) })).status === "closed", `statuses=${os.map((r) => r.status)}`);
+fs.writeFileSync(new URL("./results-g.json", import.meta.url), JSON.stringify(results, null, 1));
+await client.close();

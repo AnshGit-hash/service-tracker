@@ -1,6 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
 import { DecodedToken } from "@/lib/models/user.model";
+import { errorResponse } from "@/lib/security/http";
 import { AccountDeletionError, deleteOwnAccount } from "@/lib/services/accountDeletion.service";
 
 const postHandler = async (request: NextRequest, token: DecodedToken) => {
@@ -19,8 +20,7 @@ const postHandler = async (request: NextRequest, token: DecodedToken) => {
         if (err instanceof AccountDeletionError) {
             return NextResponse.json({ error: err.message }, { status: err.statusCode });
         }
-        console.error("Account deletion failed:", err);
-        return NextResponse.json({ error: "Could not process the request." }, { status: 500 });
+        return errorResponse(err, "Could not process the request.");
     }
 };
 

@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
+import { onSiteErrorResponse } from "@/lib/handlers/on-site-flow";
 import {
     OnSiteNotificationEvent,
     resendOnSiteWhatsAppNotification,
@@ -28,14 +29,6 @@ export const POST = withAuth(async (request, token, { params }) => {
             notificationSent: result.notificationSent,
         });
     } catch (error: any) {
-        const message = error.message || "Failed to resend notification.";
-        const status =
-            message.includes("disabled") ||
-            message.includes("not been") ||
-            message.includes("missing") ||
-            message.includes("not allowed")
-                ? 400
-                : 500;
-        return NextResponse.json({ error: message }, { status });
+        return onSiteErrorResponse(error);
     }
 }, ["firmAdmin", "employee", "branchManager"], 'on-site');

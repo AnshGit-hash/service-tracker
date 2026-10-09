@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
+import { onSiteErrorResponse } from "@/lib/handlers/on-site-flow";
 import { closeOnSiteRequest } from "@/lib/services/onSiteRequest.service";
-import { OnSiteFlowError } from "@/lib/services/on-site-flow-error";
 
 /**
  * Closes a job. Body: { otp, resolutionSummary?, damagedItems?: [{ name, note? }], faultyParts?, replacedParts?,
@@ -36,6 +36,6 @@ export const POST = withAuth(async (request, token, { params }) => {
             notificationReason: result.notificationReason,
         });
     } catch (error: any) {
-        return NextResponse.json({ error: error.message }, { status: error instanceof OnSiteFlowError ? 400 : 500 });
+        return onSiteErrorResponse(error);
     }
 }, ['engineer', 'firmAdmin', 'employee', 'branchManager'], 'on-site');

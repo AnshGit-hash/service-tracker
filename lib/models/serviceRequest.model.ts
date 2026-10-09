@@ -29,6 +29,8 @@ export interface ServicedProduct {
     productId: ObjectId;
     productName: string;
     model: string;
+    /** Newer RMAs store the model under this name (the form field is `modelNo`); older ones only have `model`. */
+    modelNo?: string;
     companyId: ObjectId;
     companyName: string;
     quantity: number;
@@ -51,6 +53,12 @@ export interface StatusUpdate {
 export interface PendingOtp {
     code: string;
     expiry: Date;
+    /** When the code was sent; used to space out resends. Absent on codes issued before this field existed. */
+    generatedAt?: Date;
+    /** Wrong guesses so far; the code is discarded after 5. */
+    attempts?: number;
+    /** Sends while the previous code was still live; capped. */
+    resendCount?: number;
     serialNumbers: string[]; // The specific items this OTP is for
 }
 // --- END NEW ---

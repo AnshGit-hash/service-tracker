@@ -2,24 +2,23 @@ import { type NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
 import { handleRegistration } from "@/lib/services/register.service";
 import { connectToDatabase } from "@/lib/mongodb";
-import { ObjectId } from "mongodb";
+import { errorResponse } from "@/lib/security/http";
+import { readJsonObject, requireObjectId } from "@/lib/security/validation";
 
 const postHandler = async (request: NextRequest) => {
     try {
-        const body = await request.json();
+        const body = await readJsonObject(request);
         const { inquiryId, ...registrationData } = body;
+        const inquiryObjectId = requireObjectId(inquiryId, "Inquiry ID");
 
-        if (!inquiryId) {
-            return NextResponse.json({ error: "Inquiry ID is required." }, { status: 400 });
-        }
-
-        // 1. Create the account (User + Firm + Optional Payment)
-        await handleRegistration(registrationData);
+        // 1. Create the account (User + Firm + Optional Payment). Only a master admin reaches this route,
+        // so the account is created active and the subscription length / initial payment are honoured.
+        await handleRegistration(registrationData, { privileged: true });
 
         // 2. Mark the inquiry as resolved
         const { db } = await connectToDatabase();
         await db.collection('inquiries').updateOne(
-            { _id: new ObjectId(inquiryId) },
+            { _id: inquiryObjectId },
             {
                 $set: {
                     status: 'resolved',
@@ -30,9 +29,8 @@ const postHandler = async (request: NextRequest) => {
         );
 
         return NextResponse.json({ message: "Registration approved and account created successfully." }, { status: 201 });
-    } catch (error: any) {
-        console.error("Approval failed:", error);
-        return NextResponse.json({ error: error.message || "An internal server error occurred." }, { status: 409 });
+    } catch (error) {
+        return errorResponse(error, "An internal server error occurred.");
     }
 };
 

@@ -1,26 +1,24 @@
 import { NextResponse } from "next/server";
 import { verifyLoginOtp } from "@/lib/services/loginOtp.service";
+import { getClientIp } from "@/lib/security/client-ip";
+import { errorResponse } from "@/lib/security/http";
+import { setSessionCookie } from "@/lib/security/session-cookie";
+import { readJsonObject } from "@/lib/security/validation";
 
 export async function POST(request: Request) {
     try {
-        const { selectedUserId, phone, otp } = await request.json();
-        if (!selectedUserId || !phone || !otp) {
-            return NextResponse.json({ error: "User, phone, and OTP are required." }, { status: 400 });
-        }
-
-        const result = await verifyLoginOtp({ selectedUserId, phone, otp });
+        // `phone` may still be sent by older clients; the code is bound to the account, so it is ignored.
+        const body = await readJsonObject(request);
+        const result = await verifyLoginOtp({
+            selectedUserId: body.selectedUserId,
+            otp: body.otp,
+            ip: getClientIp(request),
+        });
 
         const response = NextResponse.json({ user: result.user, token: result.token });
-        response.cookies.set({
-            name: "token",
-            value: result.token,
-            httpOnly: true,
-            path: "/",
-            maxAge: 86400, // 1 day
-        });
+        setSessionCookie(response, result.token);
         return response;
     } catch (error) {
-        const message = error instanceof Error ? error.message : "Failed to verify OTP.";
-        return NextResponse.json({ error: message }, { status: 401 });
+        return errorResponse(error, "Failed to verify OTP.");
     }
 }

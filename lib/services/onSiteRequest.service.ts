@@ -12,7 +12,8 @@ import { DecodedToken } from "@/lib/models/user.model";
 import { OnSiteFulfilledBy, OnSiteRequest, OnSiteStatus } from "@/lib/models/onSiteRequest.model";
 import { PUBLIC_URL_BASE } from "@/lib/services/upload.service";
 import { validateVisitPhotos } from "@/lib/utils/on-site-visit";
-import { OnSiteFlowError } from "@/lib/services/on-site-flow-error";
+import { otpMatches } from "@/lib/security/otp";
+import { OnSiteFlowError, OnSiteForbiddenError, OnSiteNotFoundError, OnSiteUpstreamError } from "@/lib/services/on-site-flow-error";
 import { cleanAssignment, cleanPurchaseDate, cleanTicketExtras, ISSUE_CATEGORIES, PRIORITIES, SERVICE_TYPES, TIME_SLOTS } from "@/lib/utils/on-site-ticket";
 import { localPhoneDigits, phoneMatchFilter } from "@/lib/utils/phone";
 import { cleanDamagedItems, computeOnSiteBilling, validatePayment, type PaymentInput } from "@/lib/utils/on-site-billing";
@@ -94,7 +95,7 @@ function assertValidPhone(phone?: string | null, label = "Phone number") {
     const digits = normalizePhoneDigits(phone);
     const local = digits.startsWith("91") && digits.length === 12 ? digits.slice(2) : digits.startsWith("0") ? digits.slice(1) : digits;
     if (local.length !== 10) {
-        throw new Error(`Please enter a valid 10-digit ${label.toLowerCase()}.`);
+        throw new OnSiteFlowError(`Please enter a valid 10-digit ${label.toLowerCase()}.`);
     }
     return phone!.trim();
 }
@@ -123,7 +124,7 @@ function assertAllowedStatusTransition(currentStatus: OnSiteStatus, newStatus: O
     // with photos (see checkInOnSiteRequest). "Start travel" is gone; tickets
     // already marked en route can still be checked in or put on hold.
     if (newStatus === "work_in_progress" && (currentStatus === "assigned" || currentStatus === "engineer_en_route")) {
-        throw new Error("Check in with the serial number, product and issue photos to start work.");
+        throw new OnSiteFlowError("Check in with the serial number, product and issue photos to start work.");
     }
 
     const allowedTransitions: Partial<Record<OnSiteStatus, OnSiteStatus[]>> = {
@@ -135,18 +136,18 @@ function assertAllowedStatusTransition(currentStatus: OnSiteStatus, newStatus: O
         awaiting_part: [],
     };
     if (currentStatus === "awaiting_part") {
-        throw new Error("This job is waiting for a part. Mark the part as received to continue.");
+        throw new OnSiteFlowError("This job is waiting for a part. Mark the part as received to continue.");
     }
     if (currentStatus === "doa") {
-        throw new Error("A DOA request is open for this job. Wait for the office's decision, then hand over the new unit and close the job.");
+        throw new OnSiteFlowError("A DOA request is open for this job. Wait for the office's decision, then hand over the new unit and close the job.");
     }
     if (newStatus === "doa") {
-        throw new Error("Use \"Request DOA\" to ask for a replacement unit.");
+        throw new OnSiteFlowError("Use \"Request DOA\" to ask for a replacement unit.");
     }
 
     const nextStatuses = allowedTransitions[currentStatus] || [];
     if (!nextStatuses.includes(newStatus)) {
-        throw new Error(`Invalid status transition from ${currentStatus} to ${newStatus}.`);
+        throw new OnSiteFlowError(`Invalid status transition from ${currentStatus} to ${newStatus}.`);
     }
 }
 
@@ -165,7 +166,7 @@ export async function getAuthorizedOnSiteRequest(
     actor: OnSiteActor
 ): Promise<OnSiteRequest> {
     if (!actor.firmId) {
-        throw new Error("Firm information is missing.");
+        throw new OnSiteForbiddenError("Firm information is missing.");
     }
 
     const { db } = await connectToDatabase();
@@ -177,12 +178,12 @@ export async function getAuthorizedOnSiteRequest(
     });
 
     if (!request) {
-        throw new Error("Request not found or access denied.");
+        throw new OnSiteNotFoundError("Request not found or access denied.");
     }
 
     if (actor.role === "engineer") {
         if (!request.assignedEngineerId || request.assignedEngineerId.toString() !== actor.id) {
-            throw new Error("This request is not assigned to you.");
+            throw new OnSiteForbiddenError("This request is not assigned to you.");
         }
     }
 
@@ -191,7 +192,7 @@ export async function getAuthorizedOnSiteRequest(
 
 export async function getOnSiteRequestsForActor(actor: OnSiteActor) {
     if (!actor.firmId) {
-        throw new Error("Firm information is missing.");
+        throw new OnSiteForbiddenError("Firm information is missing.");
     }
 
     const { db } = await connectToDatabase();
@@ -241,6 +242,10 @@ export async function getOnSiteRequestsForActor(actor: OnSiteActor) {
             $project: {
                 assignedEngineer: 0,
                 branch: 0,
+                // The customer's closure OTP must never reach the engineer or office staff who are asked to collect it.
+                // The UI only needs to know that one was sent and when it expires.
+                "pendingOtp.code": 0,
+                "pendingOtp.generatedByUserId": 0,
             },
         },
         { $sort: { createdAt: -1 } },
@@ -305,15 +310,15 @@ async function branchForEngineer(db: Db, ticketBranchId: ObjectId | null, engine
 
 export async function createOnSiteRequest(actor: OnSiteActor, body: any) {
     if (!actor.firmId) {
-        throw new Error("Firm information is missing.");
+        throw new OnSiteForbiddenError("Firm information is missing.");
     }
 
     if (!body.customerDetails?.name || !body.customerDetails?.phone || !body.customerDetails?.address) {
-        throw new Error("Customer name, phone, and address are required.");
+        throw new OnSiteFlowError("Customer name, phone, and address are required.");
     }
 
     if (!body.productDetails?.name || !body.productDetails?.problemDescription) {
-        throw new Error("Product name and reported issue are required.");
+        throw new OnSiteFlowError("Product name and reported issue are required.");
     }
 
     const customerPhone = assertValidPhone(body.customerDetails.phone, "customer phone");
@@ -463,7 +468,7 @@ async function saveCustomerAsContact(db: Db, firmId: ObjectId, name: string, pho
 
 /** Open tickets for the same phone number or serial number, so the office can avoid logging a job twice. */
 export async function findOpenDuplicates(actor: OnSiteActor, query: { phone?: string; serial?: string; excludeId?: string }) {
-    if (!actor.firmId) throw new Error("Firm information is missing.");
+    if (!actor.firmId) throw new OnSiteForbiddenError("Firm information is missing.");
     const { db } = await connectToDatabase();
 
     const phone = String(query.phone ?? "").trim();
@@ -496,7 +501,7 @@ export async function findOpenDuplicates(actor: OnSiteActor, query: { phone?: st
 
 /** The choices the new-ticket form offers, plus whether the customer will actually be messaged. */
 export async function getOnSiteCreateOptions(actor: OnSiteActor) {
-    if (!actor.firmId) throw new Error("Firm information is missing.");
+    if (!actor.firmId) throw new OnSiteForbiddenError("Firm information is missing.");
     const whatsapp = await getFirmWhatsAppState(actor.firmId);
     return {
         whatsappEnabled: whatsapp.enabled,
@@ -511,25 +516,25 @@ export async function getOnSiteCreateOptions(actor: OnSiteActor) {
 
 export async function updateOnSiteRequestDetails(requestId: string, actor: OnSiteActor, body: any) {
     if (!actor.firmId) {
-        throw new Error("Firm information is missing.");
+        throw new OnSiteForbiddenError("Firm information is missing.");
     }
 
     if (!isOnSiteOffice(actor.role)) {
-        throw new Error("You are not allowed to edit on-site request details.");
+        throw new OnSiteForbiddenError("You are not allowed to edit on-site request details.");
     }
 
     const request = await getAuthorizedOnSiteRequest(requestId, actor);
 
     if (request.status === "closed" || request.status === "cancelled") {
-        throw new Error("Completed requests cannot be edited.");
+        throw new OnSiteFlowError("Completed requests cannot be edited.");
     }
 
     if (!body.customerDetails?.name || !body.customerDetails?.phone || !body.customerDetails?.address) {
-        throw new Error("Customer name, phone, and address are required.");
+        throw new OnSiteFlowError("Customer name, phone, and address are required.");
     }
 
     if (!body.productDetails?.name || !body.productDetails?.problemDescription) {
-        throw new Error("Product name and reported issue are required.");
+        throw new OnSiteFlowError("Product name and reported issue are required.");
     }
 
     const customerPhone = assertValidPhone(body.customerDetails.phone, "customer phone");
@@ -604,7 +609,7 @@ export async function assignEngineerToOnSiteRequest(
     opts: { notifyCustomer?: boolean } = {}
 ) {
     if (!actor.firmId) {
-        throw new Error("Firm information is missing.");
+        throw new OnSiteForbiddenError("Firm information is missing.");
     }
 
     const { db } = await connectToDatabase();
@@ -616,7 +621,7 @@ export async function assignEngineerToOnSiteRequest(
     });
 
     if (!engineer) {
-        throw new Error("Invalid engineer selected.");
+        throw new OnSiteFlowError("Invalid engineer selected.");
     }
 
     const request = await db.collection<OnSiteRequest>("onSiteRequests").findOne({
@@ -626,11 +631,11 @@ export async function assignEngineerToOnSiteRequest(
     });
 
     if (!request) {
-        throw new Error("Request not found.");
+        throw new OnSiteNotFoundError("Request not found.");
     }
 
     if (request.status === "closed" || request.status === "cancelled") {
-        throw new Error("Closed requests cannot be reassigned.");
+        throw new OnSiteFlowError("Closed requests cannot be reassigned.");
     }
     if (activeDoa(request)) {
         throw new OnSiteFlowError("A DOA request is open for this job. Cancel it before changing the engineer.");
@@ -742,7 +747,7 @@ export async function assignEngineerToOnSiteRequest(
  * before the engineer starts the visit. An engineer who doesn't belong to the new owner is taken off the job.
  */
 export async function assignBranchToOnSiteRequest(requestId: string, actor: OnSiteActor, branchId: string | null, opts: { notes?: string } = {}) {
-    if (!actor.firmId) throw new Error("Firm information is missing.");
+    if (!actor.firmId) throw new OnSiteForbiddenError("Firm information is missing.");
     if (!isFirmStaff(actor.role)) throw new OnSiteFlowError("Only the firm can move a ticket between service centers.");
 
     const { db } = await connectToDatabase();
@@ -811,25 +816,25 @@ export async function updateOnSiteStatus(
     const request = await getAuthorizedOnSiteRequest(requestId, actor);
 
     if (request.status === "closed" || request.status === "cancelled") {
-        throw new Error("This request is already completed.");
+        throw new OnSiteFlowError("This request is already completed.");
     }
 
     const canOverrideStatusFlow = isOnSiteOffice(actor.role);
 
     if (newStatus === "closed") {
         if (canOverrideStatusFlow) {
-            throw new Error("Use the closure flow to close this request.");
+            throw new OnSiteFlowError("Use the closure flow to close this request.");
         }
 
-        throw new Error("Use the customer OTP closure flow to close this request.");
+        throw new OnSiteFlowError("Use the customer OTP closure flow to close this request.");
     }
 
     if (canOverrideStatusFlow) {
         if (newStatus === "awaiting_part") {
-            throw new Error("A job goes to \"awaiting part\" when the engineer requests a part.");
+            throw new OnSiteFlowError("A job goes to \"awaiting part\" when the engineer requests a part.");
         }
         if (!OPERATOR_EDITABLE_ON_SITE_STATUSES.includes(newStatus)) {
-            throw new Error("This status cannot be set from the operator dashboard.");
+            throw new OnSiteFlowError("This status cannot be set from the operator dashboard.");
         }
     } else {
         assertAllowedStatusTransition(request.status, newStatus);
@@ -929,19 +934,24 @@ export async function restockCancelledPartRequest(
  */
 export async function checkInOnSiteRequest(requestId: string, actor: OnSiteActor, data: { photos: unknown; notes?: string }) {
     if (actor.role !== "engineer") {
-        throw new Error("Only the assigned engineer can check in.");
+        throw new OnSiteForbiddenError("Only the assigned engineer can check in.");
     }
     const request = await getAuthorizedOnSiteRequest(requestId, actor);
 
     if (request.status !== "assigned" && request.status !== "engineer_en_route") {
-        throw new Error(
+        throw new OnSiteFlowError(
             request.status === "work_in_progress" || request.status === "on_hold"
                 ? "You have already started this job."
                 : "This job can't be started in its current state."
         );
     }
 
-    const photos = validateVisitPhotos(data.photos, PUBLIC_URL_BASE);
+    let photos: ReturnType<typeof validateVisitPhotos>;
+    try {
+        photos = validateVisitPhotos(data.photos, PUBLIC_URL_BASE);
+    } catch (e: any) {
+        throw new OnSiteFlowError(e?.message || "Check the photos and try again.");
+    }
     const now = new Date();
     const notes = String(data.notes ?? "").trim().slice(0, 1000);
     const { db } = await connectToDatabase();
@@ -972,7 +982,7 @@ export async function checkInOnSiteRequest(requestId: string, actor: OnSiteActor
         }
     );
     if (updated.matchedCount === 0) {
-        throw new Error("You have already started this job.");
+        throw new OnSiteFlowError("You have already started this job.");
     }
 
     await notifyOnSiteStatus(request, actor, "work_in_progress", "Photos uploaded");
@@ -984,7 +994,7 @@ export async function generateAndSendClosureOtp(requestId: string, actor: OnSite
     const request = await getAuthorizedOnSiteRequest(requestId, actor);
 
     if (request.status === "closed" || request.status === "cancelled") {
-        throw new Error("OTP cannot be generated for a completed request.");
+        throw new OnSiteFlowError("OTP cannot be generated for a completed request.");
     }
 
     const canOperatorRequestClosureOtp = isOnSiteOffice(actor.role);
@@ -993,16 +1003,16 @@ export async function generateAndSendClosureOtp(requestId: string, actor: OnSite
         throw new OnSiteFlowError("The office hasn't approved the DOA yet. The customer's OTP is needed once the new unit is handed over.");
     }
     if (!canOperatorRequestClosureOtp && !doaHandover && !["work_in_progress", "on_hold"].includes(request.status)) {
-        throw new Error("OTP can only be generated after work has started.");
+        throw new OnSiteFlowError("OTP can only be generated after work has started.");
     }
 
     const whatsapp = await getFirmWhatsAppState(request.firmId);
     if (!whatsapp.enabled) {
-        throw new Error(whatsapp.reason || "WhatsApp messages are disabled for this firm.");
+        throw new OnSiteFlowError(whatsapp.reason || "WhatsApp messages are disabled for this firm.");
     }
 
     if (!request.customerDetails?.phone) {
-        throw new Error("Customer phone number is missing. Cannot send OTP.");
+        throw new OnSiteFlowError("Customer phone number is missing. Cannot send OTP.");
     }
 
     const existingOtp = request.pendingOtp;
@@ -1011,12 +1021,12 @@ export async function generateAndSendClosureOtp(requestId: string, actor: OnSite
     if (existingOtp?.generatedAt) {
         const elapsedSeconds = Math.floor((now.getTime() - new Date(existingOtp.generatedAt).getTime()) / 1000);
         if (elapsedSeconds < OTP_RESEND_COOLDOWN_SECONDS) {
-            throw new Error(`Please wait ${OTP_RESEND_COOLDOWN_SECONDS - elapsedSeconds} seconds before resending OTP.`);
+            throw new OnSiteFlowError(`Please wait ${OTP_RESEND_COOLDOWN_SECONDS - elapsedSeconds} seconds before resending OTP.`);
         }
     }
 
     if ((existingOtp?.resendCount ?? 0) >= OTP_MAX_RESENDS) {
-        throw new Error("OTP resend limit reached. Please contact the admin if you still need to close this request.");
+        throw new OnSiteFlowError("OTP resend limit reached. Please contact the admin if you still need to close this request.");
     }
 
     const otp = generateOtp();
@@ -1031,7 +1041,7 @@ export async function generateAndSendClosureOtp(requestId: string, actor: OnSite
     );
 
     if (!otpSent) {
-        throw new Error("Failed to send OTP via WhatsApp. Please try again.");
+        throw new OnSiteUpstreamError("Failed to send OTP via WhatsApp. Please try again.");
     }
 
     await db.collection<OnSiteRequest>("onSiteRequests").updateOne(
@@ -1083,15 +1093,15 @@ export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, 
     const request = await getAuthorizedOnSiteRequest(requestId, actor);
 
     if (request.status === "closed") {
-        throw new Error("Request is already closed.");
+        throw new OnSiteFlowError("Request is already closed.");
     }
 
     if (request.status === "cancelled") {
-        throw new Error("Cancelled requests cannot be closed.");
+        throw new OnSiteFlowError("Cancelled requests cannot be closed.");
     }
 
     if (request.status === "awaiting_part") {
-        throw new Error("This job is waiting for a part. Receive or cancel the part request before closing it.");
+        throw new OnSiteFlowError("This job is waiting for a part. Receive or cancel the part request before closing it.");
     }
 
     // A DOA job closes once the new unit is handed over, and only after the office has approved the replacement.
@@ -1113,7 +1123,7 @@ export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, 
         // On a DOA the whole product is the damaged item.
         damagedItems = doa ? [{ name: doa.productName || request.productDetails.name, note: "Beyond repair, replaced (DOA)" }] : cleanDamagedItems(data.damagedItems);
         if (!doa && isEngineer && damagedItems.length === 0 && !String(data.faultyParts ?? "").trim()) {
-            throw new Error("Record what was damaged.");
+            throw new OnSiteFlowError("Record what was damaged.");
         }
         payment = validatePayment(data.payment, billing.amountDue, { required: isEngineer, publicUrlBase: PUBLIC_URL_BASE });
     } catch (e: any) {
@@ -1123,43 +1133,41 @@ export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, 
     const isFirmAdminOtpBypass = actor.role === "firmAdmin" && !data.otp;
 
     if (!isFirmAdminOtpBypass && !request.pendingOtp) {
-        throw new Error("No OTP requested for this job closure.");
+        throw new OnSiteFlowError("No OTP requested for this job closure.");
     }
 
-    const pendingOtp = request.pendingOtp;
-    const attemptCount = (pendingOtp?.attempts ?? 0) + 1;
+    if (!isFirmAdminOtpBypass) {
+        const requests = db.collection<OnSiteRequest>("onSiteRequests");
+        const invalidate = () => requests.updateOne({ _id: request._id }, { $set: { pendingOtp: null, updatedAt: new Date() } });
+        // Count the attempt atomically BEFORE comparing, so parallel guesses cannot get more than the cap between them.
+        const counted = await requests.findOneAndUpdate(
+            { _id: request._id, pendingOtp: { $ne: null } },
+            { $inc: { "pendingOtp.attempts": 1 }, $set: { "pendingOtp.lastAttemptAt": new Date() } },
+            { returnDocument: "after", projection: { pendingOtp: 1 } }
+        );
+        const pendingOtp = counted?.pendingOtp;
+        if (!pendingOtp) throw new OnSiteFlowError("No OTP requested for this job closure.");
 
-    if (!isFirmAdminOtpBypass && pendingOtp?.code !== data.otp) {
-        const shouldInvalidate = attemptCount >= OTP_MAX_ATTEMPTS;
-        await db.collection<OnSiteRequest>("onSiteRequests").updateOne(
-            { _id: request._id },
-            {
-                $set: shouldInvalidate
-                    ? { pendingOtp: null, updatedAt: new Date() }
-                    : {
-                        "pendingOtp.attempts": attemptCount,
-                        "pendingOtp.lastAttemptAt": new Date(),
-                        updatedAt: new Date(),
-                    },
+        const attempts = pendingOtp.attempts ?? 0;
+        if (attempts > OTP_MAX_ATTEMPTS) {
+            await invalidate();
+            throw new OnSiteFlowError("OTP attempt limit reached. Please generate a new OTP.", 429);
+        }
+        if (!otpMatches(pendingOtp.code, data.otp)) {
+            if (attempts >= OTP_MAX_ATTEMPTS) {
+                await invalidate();
+                throw new OnSiteFlowError("OTP attempt limit reached. Please generate a new OTP.", 429);
             }
-        );
-        throw new Error(
-            shouldInvalidate
-                ? "OTP attempt limit reached. Please generate a new OTP."
-                : "Invalid OTP provided."
-        );
-    }
-
-    if (!isFirmAdminOtpBypass && pendingOtp && new Date() > new Date(pendingOtp.expiry)) {
-        await db.collection<OnSiteRequest>("onSiteRequests").updateOne(
-            { _id: request._id },
-            { $set: { pendingOtp: null, updatedAt: new Date() } }
-        );
-        throw new Error("OTP has expired. Please request a new one.");
+            throw new OnSiteFlowError("Invalid OTP provided.");
+        }
+        if (new Date() > new Date(pendingOtp.expiry)) {
+            await invalidate();
+            throw new OnSiteFlowError("OTP has expired. Please request a new one.");
+        }
     }
 
     const firm = await db.collection("firms").findOne({ _id: request.firmId });
-    if (!firm) throw new Error("Firm details not found.");
+    if (!firm) throw new OnSiteFlowError("Firm details not found.");
 
     const engineer = await db.collection("users").findOne({ _id: new ObjectId(actor.id) });
     const engineerName = engineer?.name || actor.name || "Unknown Engineer";
@@ -1347,17 +1355,17 @@ export async function resendOnSiteWhatsAppNotification(
     event?: OnSiteNotificationEvent
 ): Promise<NotificationResult & { event: OnSiteNotificationEvent }> {
     if (!isOnSiteOffice(actor.role)) {
-        throw new Error("You are not allowed to resend on-site notifications.");
+        throw new OnSiteForbiddenError("You are not allowed to resend on-site notifications.");
     }
 
     const request = await getAuthorizedOnSiteRequest(requestId, actor);
     const whatsapp = await getFirmWhatsAppState(request.firmId);
     if (!whatsapp.enabled) {
-        throw new Error(whatsapp.reason || "WhatsApp messages are disabled for this firm.");
+        throw new OnSiteFlowError(whatsapp.reason || "WhatsApp messages are disabled for this firm.");
     }
 
     if (!request.customerDetails?.phone) {
-        throw new Error("Customer does not have a phone number.");
+        throw new OnSiteFlowError("Customer does not have a phone number.");
     }
 
     const resolvedEvent: OnSiteNotificationEvent = event || (
@@ -1379,7 +1387,7 @@ export async function resendOnSiteWhatsAppNotification(
         );
     } else if (resolvedEvent === "assigned") {
         if (!request.assignedEngineerId && !request.assignmentDetails?.engineerName) {
-            throw new Error("This request has not been assigned to an engineer yet.");
+            throw new OnSiteFlowError("This request has not been assigned to an engineer yet.");
         }
 
         const engineerName = request.assignmentDetails?.engineerName || "Engineer";
@@ -1408,10 +1416,10 @@ export async function resendOnSiteWhatsAppNotification(
         }
     } else if (resolvedEvent === "closed") {
         if (request.status !== "closed") {
-            throw new Error("This request has not been closed yet.");
+            throw new OnSiteFlowError("This request has not been closed yet.");
         }
         if (!request.fsrUrl) {
-            throw new Error("FSR PDF is missing, so the closure notification cannot be resent.");
+            throw new OnSiteFlowError("FSR PDF is missing, so the closure notification cannot be resent.");
         }
         notificationSent = await notifyOnSiteClosure(
             request.customerDetails.phone,
@@ -1422,7 +1430,7 @@ export async function resendOnSiteWhatsAppNotification(
     }
 
     if (!notificationSent) {
-        throw new Error("Failed to send WhatsApp notification.");
+        throw new OnSiteUpstreamError("Failed to send WhatsApp notification.");
     }
 
     return { notificationSent: true, event: resolvedEvent };

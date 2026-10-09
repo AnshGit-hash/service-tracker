@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
+import { onSiteErrorResponse } from "@/lib/handlers/on-site-flow";
 import { checkInOnSiteRequest } from "@/lib/services/onSiteRequest.service";
 
 /**
@@ -13,9 +14,6 @@ export const POST = withAuth(async (request, token, { params }) => {
         await checkInOnSiteRequest(params.id, token, { photos: body.photos, notes: body.notes });
         return NextResponse.json({ success: true, message: "Checked in. Work has started." });
     } catch (error: any) {
-        const message = error?.message || "Could not check in.";
-        // Validation problems are the caller's to fix; only real failures are 500s.
-        const isClientError = /photo|already|Only the assigned|can't be started|not assigned|not found|access denied/i.test(message);
-        return NextResponse.json({ error: message }, { status: isClientError ? 400 : 500 });
+        return onSiteErrorResponse(error);
     }
 }, ["engineer"], "on-site");

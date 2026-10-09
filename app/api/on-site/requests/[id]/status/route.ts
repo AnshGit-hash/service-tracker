@@ -1,8 +1,8 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
+import { onSiteErrorResponse } from "@/lib/handlers/on-site-flow";
 import { updateOnSiteStatus } from "@/lib/services/onSiteRequest.service";
 import { OnSiteStatus } from "@/lib/models/onSiteRequest.model";
-import { OnSiteFlowError } from "@/lib/services/on-site-flow-error";
 
 export const POST = withAuth(async (request, token, { params }) => {
     try {
@@ -22,6 +22,6 @@ export const POST = withAuth(async (request, token, { params }) => {
         
         return NextResponse.json({ success: true, message: "Status updated successfully." });
     } catch (error: any) {
-        return NextResponse.json({ error: error.message }, { status: error instanceof OnSiteFlowError ? 400 : 500 });
+        return onSiteErrorResponse(error);
     }
 }, ['engineer', 'firmAdmin', 'employee', 'branchManager'], 'on-site');

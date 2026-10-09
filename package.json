@@ -5,7 +5,7 @@
   "scripts": {
     "build": "next build",
     "dev": "next dev -p 3000",
-    "lint": "next lint",
+    "lint": "eslint .",
     "start": "next start",
     "clear-transport-challan-pdfs": "node scripts/clear-transport-challan-pdf-urls.js",
     "clear-transport-challan-pdfs:execute": "node scripts/clear-transport-challan-pdf-urls.js --execute",
@@ -66,7 +66,7 @@
     "minio": "^8.0.5",
     "mongodb": "^6.18.0",
     "mongoose": "^9.4.1",
-    "next": "^16.2.11",
+    "next": "16.3.8",
     "next-themes": "latest",
     "react": "^19",
     "react-day-picker": "latest",
@@ -86,6 +86,8 @@
     "@types/node": "^22",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "eslint": "9.39.5",
+    "eslint-config-next": "16.3.8",
     "postcss": "^8.5.12",
     "tailwindcss": "^3.4.17",
     "typescript": "^5"

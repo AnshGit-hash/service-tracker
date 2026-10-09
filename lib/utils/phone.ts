@@ -23,3 +23,18 @@ export function localPhoneDigits(phone: string | null | undefined): string {
 export function isValidPhone10(phone: string | null | undefined): boolean {
     return localPhoneDigits(phone).length === 10;
 }
+
+/**
+ * One canonical key for a phone number, however it was typed ("+91 98765 43210", "098765-43210", "9876543210"
+ * all give "9876543210"). Use it for rate-limit buckets and OTP lookups so format variants share one bucket.
+ */
+export function phoneKey(phone: string | null | undefined): string {
+    return localPhoneDigits(phone);
+}
+
+/** Canonical key for a login / reset identifier: an email lower-cased, anything else treated as a phone number. */
+export function identifierKey(identifier: string): string {
+    const trimmed = identifier.trim();
+    if (trimmed.includes("@")) return trimmed.toLowerCase();
+    return phoneKey(trimmed) || trimmed.toLowerCase();
+}
