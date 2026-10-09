@@ -216,7 +216,7 @@ Future<void> showTransactionHistorySheet(BuildContext context, MasterAdminData d
     final res = await d.session.api.request('GET', '/api/master-admin/transactions', query: {'firmId': recordId(firm)});
     txns = normalizeItems(res.data);
   } catch (e) {
-    error = e.toString();
+    error = friendlyError(e);
   }
   if (!context.mounted) return;
   showScSheet(

@@ -42,6 +42,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     try {
       final res = await api.request('POST', '/api/auth/forgot-password/lookup', body: {'identifier': _identifier.text.trim()});
       final data = res.data as Map<String, dynamic>;
+      if (!mounted) return;
       if (data['action'] == 'select_user') {
         setState(() {
           _choices = (data['choices'] as List).cast<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
@@ -51,7 +52,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         await _sendOtp(user: Map<String, dynamic>.from(data['user'] as Map));
       }
     } catch (e) {
-      setState(() => _error = e.toString());
+      if (mounted) setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -69,6 +70,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         'selectedUserId': '${user['id']}',
       });
       final data = res.data as Map<String, dynamic>;
+      if (!mounted) return;
       if (data['action'] == 'select_user') {
         setState(() {
           _choices = (data['choices'] as List).cast<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
@@ -76,13 +78,15 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         });
         return;
       }
+      if (!mounted) return;
       setState(() {
-        _selectedUser = user;
+        // `userId` is an opaque token: hand it back to the server unchanged.
+        _selectedUser = {...user, 'id': data['userId'] ?? user['id']};
         _maskedPhone = data['maskedPhone']?.toString();
         _step = _Step.otp;
       });
     } catch (e) {
-      setState(() => _error = e.toString());
+      if (mounted) setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -109,13 +113,12 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     try {
       await api.request('POST', '/api/auth/forgot-password/reset', body: {
         'selectedUserId': '${_selectedUser!['id']}',
-        'phone': _selectedUser!['phone'],
         'otp': _otp.text.trim(),
         'newPassword': _newPassword.text,
       });
-      setState(() => _step = _Step.success);
+      if (mounted) setState(() => _step = _Step.success);
     } catch (e) {
-      setState(() => _error = e.toString());
+      if (mounted) setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -157,7 +160,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                   child: MenuRow(
                     icon: PhosphorIconsRegular.user,
                     label: '${c['name'] ?? 'Account'}',
-                    sub: [if (c['role'] != null) roleLabel('${c['role']}'), c['firmName']].where((e) => e != null && '$e'.isNotEmpty).join(' · '),
+                    sub: [c['firmName'], c['email']].where((e) => e != null && '$e'.isNotEmpty).join(' · '),
                     onTap: _busy ? null : () => _sendOtp(user: c),
                   ),
                 )),

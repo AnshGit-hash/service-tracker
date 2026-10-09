@@ -32,10 +32,12 @@ class _TrackScreenState extends State<TrackScreen> {
     });
     final api = context.read<AppSession>().api;
     try {
-      final res = await api.request('GET', '/api/public/service-requests/${Uri.encodeComponent(code)}');
+      final res = await api.request('GET', '/api/public/service-requests/${pathSeg(code.toUpperCase())}');
+      if (!mounted) return;
       setState(() => _result = Map<String, dynamic>.from(res.data as Map));
     } catch (e) {
-      setState(() => _error = e is ApiException && e.statusCode == 404 ? 'No repair found with that RMA code.' : e.toString());
+      if (!mounted) return;
+      setState(() => _error = e is ApiException && e.statusCode == 404 ? 'No repair found with that RMA code.' : friendlyError(e));
     } finally {
       if (mounted) setState(() => _searching = false);
     }
@@ -96,7 +98,6 @@ class _TrackScreenState extends State<TrackScreen> {
 
   Widget _resultCard(Map<String, dynamic> r) {
     final firm = r['firmInfo'] as Map? ?? {};
-    final requester = r['requesterInfo'] as Map? ?? {};
     final products = (r['servicedProducts'] as List? ?? []).cast<Map>();
     final status = '${r['status'] ?? 'in_for_service'}';
     return SingleChildScrollView(
@@ -120,6 +121,8 @@ class _TrackScreenState extends State<TrackScreen> {
           ),
           const SizedBox(height: 22),
           const SectionLabel('Items'),
+          if (products.isEmpty)
+            Text('Item details are not shown on this public page.', style: TextStyle(fontSize: 12, color: AppColors.textMuted(0.45))),
           for (final p in products) ...[
             Text('${p['productName'] ?? p['name'] ?? 'Product'}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
             if ('${p['model'] ?? p['modelNo'] ?? ''}'.isNotEmpty) ...[
@@ -137,7 +140,7 @@ class _TrackScreenState extends State<TrackScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(children: [
-                      Expanded(child: Text('${it['serialNumber'] ?? ''}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, fontFamily: 'Menlo', fontFamilyFallback: ['monospace'], letterSpacing: 0.3, fontWeight: FontWeight.w500))),
+                      Expanded(child: Text('${it['serialNumber'] ?? ''}'.isEmpty ? 'Item' : '${it['serialNumber']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, fontFamily: 'Menlo', fontFamilyFallback: ['monospace'], letterSpacing: 0.3, fontWeight: FontWeight.w500))),
                       const SizedBox(width: 8),
                       ScTag.status('${it['status'] ?? status}', small: true, rma: true),
                     ]),
@@ -152,11 +155,12 @@ class _TrackScreenState extends State<TrackScreen> {
           ],
           const SizedBox(height: 6),
           const SectionLabel('Request details', padding: EdgeInsets.only(bottom: 6)),
+          // The public view is deliberately minimal (no customer, firm contact or
+          // problem text), so only rows that have a value are shown.
           FactCard(rows: [
-            if ('${firm['phone'] ?? ''}'.isNotEmpty) FactRow(k: 'Service provider', v: '${firm['name'] ?? ''} · ${firm['phone']}'),
-            FactRow(k: 'Requester', v: '${requester['name'] ?? '—'}'),
-            FactRow(k: 'Logged', v: formatDate(r['createdAt'])),
-            FactRow(k: 'Last update', v: formatDate(r['updatedAt'])),
+            if ('${firm['name'] ?? ''}'.isNotEmpty) FactRow(k: 'Service provider', v: '${firm['name']}'),
+            if ('${r['createdAt'] ?? ''}'.isNotEmpty) FactRow(k: 'Logged', v: formatDate(r['createdAt'])),
+            if ('${r['updatedAt'] ?? ''}'.isNotEmpty) FactRow(k: 'Last update', v: formatDate(r['updatedAt'])),
           ]),
         ],
       ),

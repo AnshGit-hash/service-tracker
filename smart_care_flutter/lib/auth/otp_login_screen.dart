@@ -44,6 +44,7 @@ class _OtpLoginScreenState extends State<OtpLoginScreen> {
         if (user != null) 'selectedUserId': '${user['id']}',
       });
       final data = res.data as Map<String, dynamic>;
+      if (!mounted) return;
       if (data['action'] == 'select_user') {
         setState(() {
           _choices = (data['choices'] as List).cast<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
@@ -51,13 +52,15 @@ class _OtpLoginScreenState extends State<OtpLoginScreen> {
         });
         return;
       }
+      if (!mounted) return;
       setState(() {
-        _selectedUser = user ?? {'id': data['userId'], 'phone': data['phone']};
+        // `userId` is an opaque token: hand it back to the server unchanged.
+        _selectedUser = {'id': data['userId'] ?? user?['id']};
         _maskedPhone = data['maskedPhone']?.toString();
         _step = _Step.otp;
       });
     } catch (e) {
-      setState(() => _error = e.toString());
+      if (mounted) setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -76,7 +79,6 @@ class _OtpLoginScreenState extends State<OtpLoginScreen> {
     try {
       final res = await session.api.request('POST', '/api/auth/login-otp/verify', body: {
         'selectedUserId': '${_selectedUser!['id']}',
-        'phone': _selectedUser!['phone'],
         'otp': _otp.text.trim(),
       });
       final data = res.data as Map<String, dynamic>;
@@ -85,7 +87,7 @@ class _OtpLoginScreenState extends State<OtpLoginScreen> {
       await session.saveSession(token, user);
       if (mounted) Navigator.of(context).pop();
     } catch (e) {
-      setState(() => _error = e.toString());
+      if (mounted) setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -127,7 +129,7 @@ class _OtpLoginScreenState extends State<OtpLoginScreen> {
                   child: MenuRow(
                     icon: PhosphorIconsRegular.user,
                     label: '${c['name'] ?? 'Account'}',
-                    sub: [if (c['role'] != null) roleLabel('${c['role']}'), c['firmName']].where((e) => e != null && '$e'.isNotEmpty).join(' · '),
+                    sub: [c['firmName'], c['email']].where((e) => e != null && '$e'.isNotEmpty).join(' · '),
                     onTap: _busy ? null : () => _sendOtp(user: c),
                   ),
                 )),

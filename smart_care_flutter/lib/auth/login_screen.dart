@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -38,7 +39,8 @@ class _LoginScreenState extends State<LoginScreen> {
       _error = null;
     });
     final session = context.read<AppSession>();
-    session.api.baseUrl = _serverCtl.text.trim().isEmpty ? session.api.baseUrl : _serverCtl.text.trim();
+    // The server field exists only in debug builds; release always uses production.
+    if (kDebugMode && _serverCtl.text.trim().isNotEmpty) await session.setServerOverride(_serverCtl.text);
     try {
       final result = await session.api.request('POST', '/api/auth/login', body: {
         'identifier': id,
@@ -64,7 +66,7 @@ class _LoginScreenState extends State<LoginScreen> {
       }
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = e.toString());
+      setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -78,8 +80,8 @@ class _LoginScreenState extends State<LoginScreen> {
       child: Column(
         children: choices.map((c) {
           final name = '${c['name'] ?? 'Account'}';
-          final role = c['role'] != null ? roleLabel('${c['role']}') : null;
-          final sub = [role, c['firmName'], c['email']].where((e) => e != null && '$e'.isNotEmpty).join(' · ');
+          // The server no longer sends a role (or phone) here; show what it does send.
+          final sub = [c['firmName'], c['email']].where((e) => e != null && '$e'.isNotEmpty).join(' · ');
           return Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: MenuRow(
@@ -168,16 +170,16 @@ class _LoginScreenState extends State<LoginScreen> {
                 ],
               ),
               const SizedBox(height: 18),
-              Center(
+              if (kDebugMode) Center(
                 child: TextButton(
                   style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
                   onPressed: () => setState(() => _showServerField = !_showServerField),
                   child: Text(_showServerField ? 'Hide server settings' : 'Server settings', style: TextStyle(fontSize: 11, color: AppColors.textMuted(0.4))),
                 ),
               ),
-              if (_showServerField) ...[
+              if (kDebugMode && _showServerField) ...[
                 const SizedBox(height: 10),
-                ScField(label: 'API server', controller: _serverCtl, hint: 'https://smarttcare.com'),
+                ScField(label: 'API server', controller: _serverCtl, hint: 'https://smarttcare.com', onChanged: (v) => context.read<AppSession>().setServerOverride(v)),
               ],
             ],
           ),

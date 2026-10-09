@@ -40,7 +40,7 @@ class _ResetPasswordFormState extends State<_ResetPasswordForm> {
       final res = await widget.d.session.api.request('GET', '/api/master-admin/users', query: {'q': _query.text.trim()});
       setState(() => _results = normalizeItems(res.data));
     } catch (e) {
-      widget.d.session.showToast(e.toString(), error: true);
+      widget.d.session.showToast(friendlyError(e), error: true);
     } finally {
       if (mounted) setState(() => _searching = false);
     }
