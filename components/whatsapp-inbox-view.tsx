@@ -52,6 +52,9 @@ interface WebhookHealth {
   lastRejectedAt: string | null
   lastRejectedReason: string | null
   rejectingNow: boolean
+  diagnosis: string | null
+  ignoredUnknownCount: number
+  recentRejected: { at: string; reason: string; ip: string; userAgent: string; looksLikeMeta: boolean }[]
   stuckOutgoing: number
   hidden: boolean
 }
@@ -86,6 +89,21 @@ function displayName(c: Pick<Conversation, "match" | "profileName" | "waId">) {
 function initials(name: string) {
   const parts = name.replace(/[^\p{L}\p{N} ]/gu, "").trim().split(/\s+/)
   return ((parts[0]?.[0] ?? "#") + (parts[1]?.[0] ?? "")).toUpperCase()
+}
+function RejectedCallsList({ calls }: { calls: WebhookHealth["recentRejected"] }) {
+  if (!calls?.length) return null
+  return (
+    <details className="mt-1">
+      <summary className="cursor-pointer select-none opacity-80">Recent rejected calls ({calls.length})</summary>
+      <ul className="mt-1 max-h-40 space-y-1 overflow-y-auto">
+        {calls.map((c, i) => (
+          <li key={i} className="break-all rounded bg-black/20 px-2 py-1">
+            {new Date(c.at).toLocaleString()} · {c.ip} · {c.userAgent || "no user-agent"} · {c.reason} · {c.looksLikeMeta ? "looks like Meta" : "not Meta"}
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
 }
 function listTime(iso: string | null) {
   if (!iso) return ""
@@ -541,11 +559,18 @@ export function WhatsAppInboxView() {
               </div>
               <div className="mt-0.5 text-amber-200/80">
                 {webhook.rejectingNow
-                  ? `${webhook.lastRejectedReason} (last ${listTime(webhook.lastRejectedAt)}). Incoming messages and ticks won't show until this is fixed.`
+                  ? `Last genuine Meta call: ${webhook.lastOkAt ? listTime(webhook.lastOkAt) : "never"}. Last rejection: ${webhook.lastRejectedReason} (${listTime(webhook.lastRejectedAt)}). ${webhook.diagnosis ?? ""} Incoming messages and ticks won't show until this is fixed.`
                   : !webhook.lastOkAt
                     ? "Incoming messages, ticks and the reply window all come from Meta's webhook. Point it at /api/whatsapp/webhook in the Meta App Dashboard."
                     : `${webhook.stuckOutgoing} sent message(s) never got a delivered/read update. Last webhook event ${listTime(webhook.lastOkAt)}.`}
               </div>
+              <RejectedCallsList calls={webhook.recentRejected} />
+            </div>
+          )}
+          {webhook && !webhook.rejectingNow && webhook.ignoredUnknownCount > 0 && (
+            <div className="border-b border-gray-800 px-4 py-1.5 text-[10px] text-gray-500">
+              {webhook.ignoredUnknownCount} unsigned call(s) from unknown sources ignored — not from Meta.
+              <RejectedCallsList calls={webhook.recentRejected} />
             </div>
           )}
 

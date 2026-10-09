@@ -541,23 +541,62 @@ function describeStatusError(status: any): string {
 // Webhook health (shown in the inbox so a broken Meta webhook is visible)
 // ---------------------------------------------------------------------------
 
-/** Notes every webhook call. Never throws. `rejected` = failed signature/config check. */
-export async function recordWebhookCall(result: "ok" | "rejected", reason?: string) {
+export type WebhookRejectCode = "no_signature" | "bad_signature" | "no_secret";
+
+/** What we keep about a rejected call. Never the body, headers or secrets. */
+export interface RejectedCall {
+    at: Date;
+    reason: string;
+    code: WebhookRejectCode;
+    ip: string;
+    userAgent: string;
+    contentType: string;
+    bodyBytes: number;
+    wabaShaped: boolean;
+    looksLikeMeta: boolean;
+}
+
+const MAX_RECENT_REJECTED = 20;
+const REJECT_WINDOW_MS = 60 * 1000;
+const REJECT_RECORD_LIMIT = { meta: 30, other: 10 }; // per minute per server process
+const NO_OK_ALERT_MS = 24 * 60 * 60 * 1000;
+const rejectBuckets = { meta: { start: 0, n: 0 }, other: { start: 0, n: 0 } };
+
+/** True when this rejection may be written to the DB (a flood is dropped in memory, with no DB work). */
+function allowRejectRecord(looksLikeMeta: boolean, now = Date.now()): boolean {
+    const bucket = rejectBuckets[looksLikeMeta ? "meta" : "other"];
+    if (now - bucket.start > REJECT_WINDOW_MS) { bucket.start = now; bucket.n = 0; }
+    bucket.n += 1;
+    return bucket.n <= REJECT_RECORD_LIMIT[looksLikeMeta ? "meta" : "other"];
+}
+
+/** Diagnostic facts about a request, taken from the headers and size/shape of the body only. */
+export function describeWebhookRequest(request: Request, rawBody: string, clientIp: string) {
+    let wabaShaped = false;
+    if (rawBody.length <= 1_000_000) {
+        try { wabaShaped = JSON.parse(rawBody)?.object === "whatsapp_business_account"; } catch { /* not JSON */ }
+    }
+    const userAgent = (request.headers.get("user-agent") ?? "").slice(0, 120);
+    return {
+        ip: clientIp,
+        userAgent,
+        contentType: (request.headers.get("content-type") ?? "").slice(0, 60),
+        bodyBytes: Buffer.byteLength(rawBody),
+        wabaShaped,
+        looksLikeMeta: wabaShaped || userAgent.toLowerCase().includes("facebookexternalua"),
+    };
+}
+
+/** Notes a genuine webhook call. Never throws. */
+export async function recordWebhookOk() {
     try {
         const { db } = await connectToDatabase();
         const now = new Date();
-        const set: Record<string, unknown> = result === "ok"
-            ? { lastOkAt: now }
-            : { lastRejectedAt: now, lastRejectedReason: reason ?? "Rejected" };
         await db.collection(META).updateOne(
             { _id: "webhook" as any },
-            {
-                $set: set,
-                $inc: { [result === "ok" ? "okCount" : "rejectedCount"]: 1 },
-                // When webhooks started reaching SmartCare. Status updates for messages sent
-                // before this went elsewhere and will never arrive, so they aren't "missing".
-                ...(result === "ok" ? { $min: { firstOkAt: now } } : {}),
-            },
+            // firstOkAt: when webhooks started reaching SmartCare. Status updates for messages sent
+            // before this went elsewhere and will never arrive, so they aren't "missing".
+            { $set: { lastOkAt: now }, $inc: { okCount: 1 }, $min: { firstOkAt: now } },
             { upsert: true }
         );
     } catch (err) {
@@ -565,13 +604,44 @@ export async function recordWebhookCall(result: "ok" | "rejected", reason?: stri
     }
 }
 
+/** Notes a call that failed the signature/config check. Bounded (last 20 kept) and flood-capped. Never throws. */
+export async function recordWebhookRejection(info: Omit<RejectedCall, "at">) {
+    try {
+        const now = new Date();
+        const countOnly = !allowRejectRecord(info.looksLikeMeta, now.getTime());
+        const { db } = await connectToDatabase();
+        const set: Record<string, unknown> = countOnly ? {} : { lastRejectedAt: now, lastRejectedReason: info.reason };
+        if (!countOnly && info.looksLikeMeta) set.lastMetaRejectedAt = now;
+        const update: Record<string, unknown> = {
+            $inc: { rejectedCount: 1, ...(info.looksLikeMeta ? {} : { rejectedOtherCount: 1 }) },
+        };
+        if (Object.keys(set).length) update.$set = set;
+        if (!countOnly) update.$push = { recentRejected: { $each: [{ ...info, at: now }], $slice: -MAX_RECENT_REJECTED } };
+        await db.collection(META).updateOne({ _id: "webhook" as any }, update, { upsert: true });
+    } catch (err) {
+        console.error("Could not record WhatsApp webhook health:", err);
+    }
+}
+
+function rejectionHint(call: RejectedCall | undefined): string | null {
+    if (!call) return null;
+    if (call.code === "no_secret") return "WHATSAPP_APP_SECRET is not set on the server.";
+    if (call.userAgent.toLowerCase().includes("facebookexternalua")) return "Check WHATSAPP_APP_SECRET is this Meta app's App Secret.";
+    if (call.wabaShaped && call.code === "no_signature") {
+        return "Calls look forwarded by another service (e.g. ChatMitra). Point Meta's webhook directly at https://smarttcare.com/api/whatsapp/webhook.";
+    }
+    return "The sender is unrecognised (probably a bot). If real messages are missing, check the webhook URL and App Secret in the Meta App Dashboard.";
+}
+
 export async function getWebhookHealth() {
     const db = await getDb();
     const doc: any = await db.collection(META).findOne({ _id: "webhook" as any });
     const lastOkAt: Date | null = doc?.lastOkAt ?? null;
     const lastRejectedAt: Date | null = doc?.lastRejectedAt ?? null;
+    const lastMetaRejectedAt: Date | null = doc?.lastMetaRejectedAt ?? null;
     const firstOkAt: Date | null = doc?.firstOkAt ?? null;
     const dismissedAt: Date | null = doc?.dismissedAt ?? null;
+    const recentRejected: RejectedCall[] = (doc?.recentRejected ?? []).slice().reverse();
 
     // Messages we sent over 15 minutes ago that never got a delivery status back,
     // counting only those sent after webhooks started arriving and after the
@@ -585,9 +655,20 @@ export async function getWebhookHealth() {
             createdAt: { $lt: new Date(Date.now() - 15 * 60 * 1000), $gt: since },
         })
         : 0;
-    const rejectingNow = !!lastRejectedAt && (!lastOkAt || lastRejectedAt > lastOkAt);
+
+    // Red only when something that looks like Meta is failing, or rejections are happening
+    // and nothing genuine has arrived for a day. Bot noise alone never triggers it.
+    const metaRejectedSinceOk = !!lastMetaRejectedAt && (!lastOkAt || lastMetaRejectedAt > lastOkAt);
+    const silentWithRejections = !!lastRejectedAt
+        && Date.now() - lastRejectedAt.getTime() < NO_OK_ALERT_MS
+        && (!lastOkAt || Date.now() - lastOkAt.getTime() > NO_OK_ALERT_MS);
+    const rejectingNow = metaRejectedSinceOk || silentWithRejections;
+    const alertAt = metaRejectedSinceOk ? lastMetaRejectedAt : lastRejectedAt;
     // Dismissing hides the current warning; a rejection after that shows again.
-    const dismissedRejection = rejectingNow && !!dismissedAt && dismissedAt > lastRejectedAt!;
+    const dismissedRejection = rejectingNow && !!dismissedAt && !!alertAt && dismissedAt > alertAt;
+    const hintCall = metaRejectedSinceOk
+        ? recentRejected.find((c) => c.looksLikeMeta)
+        : recentRejected[0];
     return {
         dismissedAt,
         hidden: dismissedRejection || (!rejectingNow && !lastOkAt && !!dismissedAt),
@@ -596,6 +677,10 @@ export async function getWebhookHealth() {
         lastRejectedAt,
         lastRejectedReason: doc?.lastRejectedReason ?? null,
         rejectingNow,
+        diagnosis: rejectingNow ? rejectionHint(hintCall) : null,
+        // Only unsigned noise (no Meta-looking calls): shown as a quiet info line.
+        ignoredUnknownCount: !rejectingNow ? (doc?.rejectedOtherCount ?? 0) : 0,
+        recentRejected,
         stuckOutgoing: stuck,
     };
 }
