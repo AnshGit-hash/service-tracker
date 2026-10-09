@@ -100,7 +100,7 @@ class _NewPreRmaScreenState extends State<NewPreRmaScreen> {
         Navigator.of(context).pop(true);
       }
     } catch (e) {
-      session.showToast(e.toString(), error: true);
+      session.showToast(friendlyError(e), error: true);
     } finally {
       if (mounted) setState(() => _submitting = false);
     }

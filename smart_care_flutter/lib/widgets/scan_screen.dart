@@ -25,7 +25,10 @@ Future<String?> scanCode(BuildContext context, {String title = 'Scan serial or R
 
 /// Whether [value] looks like an RMA code (`2026-DF8FC0`), as opposed to a
 /// serial number. Used to jump straight to an RMA after a scan.
-bool looksLikeRmaCode(String value) => RegExp(r'^\d{4}-[A-Za-z0-9]{6}$').hasMatch(value.trim());
+/// New codes are `YYYY-` plus 6 characters (the server may lengthen this to 8) from the
+/// unambiguous alphabet ABCDEFGHJKLMNPQRSTUVWXYZ23456789; older codes are 6 hex digits.
+final RegExp _rmaCodePattern = RegExp(r'^\d{4}-(?:[A-HJ-NP-Z2-9]{6,8}|[0-9A-F]{6})$', caseSensitive: false);
+bool looksLikeRmaCode(String value) => _rmaCodePattern.hasMatch(value.trim());
 
 /// The barcode types worth reading on a product label. Fewer than "everything" means fewer wrong reads.
 const _formats = <BarcodeFormat>[

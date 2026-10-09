@@ -28,11 +28,12 @@ void main() {
       final status = overrides[path] ?? 200;
       req.response.statusCode = status;
       req.response.headers.contentType = ContentType.json;
-      req.response.write(status == 200 ? jsonEncode([{'id': path, 'status': 'ok'}]) : jsonEncode({'error': 'boom $status'}));
+      req.response.write(status == 200 ? jsonEncode([{'id': path, 'status': 'ok'}]) : jsonEncode({'error': status == 401 ? 'Invalid or expired token.' : 'boom $status'}));
       await req.response.close();
     });
     session = AppSession()
       ..api.baseUrl = 'http://127.0.0.1:${server.port}'
+      ..api.token = 'tok'
       ..user = UserSession(id: 'u1', name: 'Firm Admin', role: 'firmAdmin');
   });
 

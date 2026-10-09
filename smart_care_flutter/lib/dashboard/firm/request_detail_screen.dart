@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/api_client.dart' show pathSeg;
 import '../../core/helpers.dart';
 import '../../core/rma_export.dart';
 import '../../core/whatsapp.dart';
@@ -48,9 +49,11 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
     final api = context.read<FirmData>().session.api;
     try {
       final res = await api.request('GET', '/api/employee/service-requests/${widget.id}');
+      if (!mounted) return;
       setState(() => _r = Map<String, dynamic>.from(res.data as Map));
     } catch (e) {
-      setState(() => _error = e.toString());
+      if (!mounted) return;
+      setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -315,11 +318,12 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
       if (result == null) return;
       await d.send(
         'PATCH',
-        '/api/employee/service-requests/${widget.id}/items/${selected.first}/status',
+        '/api/employee/service-requests/${widget.id}/items/${pathSeg(selected.first)}/status',
         body: {'status': result.status, 'otp': result.otp, 'details': result.details},
         success: 'Status updated.',
         refresh: false,
       );
+      if (!mounted) return;
       setState(() => _selected.clear());
       _load();
       return;
@@ -357,6 +361,7 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
       success: 'Status updated.',
       refresh: false,
     );
+    if (!mounted) return;
     setState(() => _selected.clear());
     _load();
   }

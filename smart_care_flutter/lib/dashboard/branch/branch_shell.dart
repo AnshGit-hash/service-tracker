@@ -19,6 +19,7 @@ import '../shared/offline_queue_screen.dart';
 import 'branch_home_tab.dart';
 import 'branch_stock_screen.dart';
 import 'branch_transfers_screen.dart';
+import '../shared/sign_out.dart';
 
 /// The shell for an on-site service center's manager: its tickets, its engineers and its own stock.
 /// It reuses the firm's on-site list and team screens; the server already limits both to this center.
@@ -110,7 +111,7 @@ class _BranchMore extends StatelessWidget {
           const SizedBox(height: 20),
           const FadeRule(alpha: 0.16),
           const SizedBox(height: 20),
-          MenuRow(icon: PhosphorIconsRegular.signOut, label: 'Sign out', sub: 'End this session', filled: false, onTap: () => context.read<AppSession>().logout()),
+          MenuRow(icon: PhosphorIconsRegular.signOut, label: 'Sign out', sub: 'End this session', filled: false, onTap: () => confirmSignOut(context, context.read<AppSession>())),
         ],
       ),
     );

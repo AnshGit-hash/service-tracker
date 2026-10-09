@@ -1,12 +1,17 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart' show MediaType;
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Persists the session (token, decoded user, and optional custom API base
-/// URL) across app restarts. Logic ported unchanged from the original
-/// hand-built client — this piece was already correct.
+import 'secure_store.dart';
+
+/// Persists the session across app restarts. The bearer token and the decoded
+/// user live in the platform keystore (Keychain / Android Keystore) via
+/// [SecureStore]; they used to sit in plaintext SharedPreferences, so [load]
+/// migrates any such copy once and deletes it.
 class SessionStore {
   static const _tokenKey = 'auth_token';
   static const _userKey = 'user_data';
@@ -16,56 +21,183 @@ class SessionStore {
     required String token,
     required Map<String, dynamic> user,
     required String baseUrl,
+    bool allowBaseUrlOverride = kDebugMode,
   }) async {
+    await SecureStore.write(_tokenKey, token);
+    await SecureStore.write(_userKey, jsonEncode(user));
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_tokenKey, token);
-    await prefs.setString(_userKey, jsonEncode(user));
-    await prefs.setString(_baseUrlKey, baseUrl);
+    await prefs.setBool(_firstRunKey, true);
+    // Never leave a plaintext copy behind.
+    await prefs.remove(_tokenKey);
+    await prefs.remove(_userKey);
+    // A server override only exists in debug builds; release always uses the
+    // production URL and forgets any override saved by an older version.
+    if (allowBaseUrlOverride && baseUrl != ApiClient.defaultBaseUrl()) {
+      await prefs.setString(_baseUrlKey, baseUrl);
+    } else {
+      await prefs.remove(_baseUrlKey);
+    }
   }
 
   static Future<({String? token, Map<String, dynamic>? user, String? baseUrl})>
-  load() async {
+  load({bool allowBaseUrlOverride = kDebugMode}) async {
     final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString(_tokenKey);
-    final rawUser = prefs.getString(_userKey);
-    final baseUrl = prefs.getString(_baseUrlKey);
+    // Keychain items survive an uninstall but SharedPreferences does not: no marker + no
+    // plaintext legacy token means a fresh install, so drop any stale Keychain session.
+    if (!(prefs.getBool(_firstRunKey) ?? false)) {
+      if (prefs.getString(_tokenKey) == null) {
+        await SecureStore.delete(_tokenKey);
+        await SecureStore.delete(_userKey);
+      }
+      await prefs.setBool(_firstRunKey, true);
+    }
+    var token = await SecureStore.read(_tokenKey);
+    var rawUser = await SecureStore.read(_userKey);
+
+    // One-time migration from the old plaintext storage.
+    final legacyToken = prefs.getString(_tokenKey);
+    final legacyUser = prefs.getString(_userKey);
+    if (legacyToken != null || legacyUser != null) {
+      if ((token == null || token.isEmpty) && legacyToken != null && legacyToken.isNotEmpty) {
+        token = legacyToken;
+        rawUser = legacyUser;
+        await SecureStore.write(_tokenKey, legacyToken);
+        if (legacyUser != null) await SecureStore.write(_userKey, legacyUser);
+      }
+      await prefs.remove(_tokenKey);
+      await prefs.remove(_userKey);
+    }
+
+    // Release builds ignore (and delete) any saved server override.
+    String? baseUrl;
+    if (allowBaseUrlOverride) {
+      baseUrl = prefs.getString(_baseUrlKey);
+    } else {
+      await prefs.remove(_baseUrlKey);
+    }
+
     Map<String, dynamic>? user;
     if (rawUser != null && rawUser.isNotEmpty) {
-      final decoded = jsonDecode(rawUser);
-      if (decoded is Map) {
-        user = Map<String, dynamic>.from(decoded);
+      try {
+        final decoded = jsonDecode(rawUser);
+        if (decoded is Map) user = Map<String, dynamic>.from(decoded);
+      } catch (_) {
+        // Corrupt saved user: start signed out rather than hang on the splash.
+        await clear();
+        return (token: null, user: null, baseUrl: baseUrl);
       }
     }
     return (token: token, user: user, baseUrl: baseUrl);
   }
 
   static Future<void> clear() async {
+    await SecureStore.delete(_tokenKey);
+    await SecureStore.delete(_userKey);
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_tokenKey);
     await prefs.remove(_userKey);
+    if (!kDebugMode) await prefs.remove(_baseUrlKey); // debug keeps the chosen test server
   }
+
+  static Future<void> saveBaseUrl(String url) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (url == ApiClient.defaultBaseUrl()) {
+      await prefs.remove(_baseUrlKey);
+    } else {
+      await prefs.setString(_baseUrlKey, url);
+    }
+  }
+
+  static const _firstRunKey = 'first_run_done';
 }
+
+/// Server messages the auth middleware uses when the bearer token itself is
+/// the problem (missing / invalid / expired / account gone). A 401 with any
+/// other message (a wrong OTP or password reported as 401 by an older
+/// server, say) is an ordinary error, not a dead session.
+bool isSessionExpiredMessage(String message) {
+  final m = message.toLowerCase();
+  return m.contains('authorization token not provided') ||
+      m.contains('invalid or expired token') ||
+      m.contains('invalid token') ||
+      m.contains('account no longer exists');
+}
+
+/// Endpoints where a 401 can only mean "those credentials are wrong", never
+/// "your session died", so it must not sign the user out.
+bool isCredentialPath(String path) {
+  final p = path.toLowerCase();
+  return p.startsWith('/api/auth/') || p.startsWith('/api/profile/delete-account');
+}
+
+/// Encodes one user-supplied value for use as a URL path segment.
+String pathSeg(Object? value) => Uri.encodeComponent('$value');
 
 /// Talks to the live Next.js API at smarttcare.com. Auth is Bearer-JWT
 /// (see API_REFERENCE.md §1) — the login/register cookie the web app relies
 /// on is irrelevant here, we always send `Authorization: Bearer <token>`.
 class ApiClient {
+  ApiClient({http.Client? client}) : _client = client;
+
+  /// Injected in tests. Otherwise a client is created per call (like the
+  /// top-level `http.get`), so it follows `http.runWithClient` zones and is
+  /// always closed, which also abandons the socket of a request that timed out.
+  final http.Client? _client;
+
+  /// Runs [f] with a client. On timeout the client is closed, which really aborts the socket
+  /// (so the request cannot land later unseen), and a [TimeoutException] is thrown.
+  Future<T> _use<T>(Future<T> Function(http.Client c) f, Duration timeout) async {
+    final c = _client ?? http.Client();
+    final timer = Completer<T>();
+    final t = Timer(timeout, () {
+      if (!timer.isCompleted) {
+        if (_client == null) c.close();
+        timer.completeError(TimeoutException('Request timed out', timeout));
+      }
+    });
+    try {
+      return await Future.any([f(c), timer.future]);
+    } finally {
+      t.cancel();
+      if (_client == null) c.close();
+    }
+  }
+
   static String defaultBaseUrl() => 'https://smarttcare.com';
+
+  /// Ordinary requests give up after this; uploads and PDF/file work get longer.
+  static const defaultTimeout = Duration(seconds: 30);
+  static const uploadTimeout = Duration(seconds: 120);
 
   String baseUrl = defaultBaseUrl();
   String? token;
 
-  /// Fired when an authenticated request (one that had a token attached)
-  /// comes back 401 — the server rejected the token itself as missing,
-  /// invalid or expired, not a login attempt (no token yet) and not a 403
-  /// permission denial (a different, legitimate error the caller should
-  /// just show, not treat as a dead session). Set by AppSession to force a
-  /// clean logout instead of leaving the raw "Invalid or expired token."
-  /// message stuck on screen for whichever screen happened to be calling.
+  /// Fired when an authenticated request comes back 401 *because the token
+  /// itself was rejected* (see [isSessionExpiredMessage]) on a non-credential
+  /// endpoint. Set by AppSession to force a clean logout. A 403 permission
+  /// denial, a wrong OTP/password, or a login attempt never fires this.
   void Function()? onUnauthorized;
 
-  void _checkUnauthorized(int statusCode) {
-    if (statusCode == 401 && token != null) onUnauthorized?.call();
+  /// Called before any write sent with `guard: true` (the default). AppSession
+  /// uses it to flush offline-queued steps for the same record first, so a
+  /// direct action never jumps ahead of steps still waiting to be sent. May
+  /// throw to stop the write.
+  Future<void> Function(String method, String path)? beforeWrite;
+
+  /// Fired when the server says this account is deactivated (403): the user must be
+  /// signed out and the cached data removed.
+  void Function()? onAccountInactive;
+
+  bool _checkInactive(int statusCode, String message) {
+    final inactive = statusCode == 403 && token != null && message.toLowerCase().contains('account is inactive');
+    if (inactive) onAccountInactive?.call();
+    return inactive;
+  }
+
+  bool _checkUnauthorized(int statusCode, String path, String message) {
+    final expired = statusCode == 401 && token != null && !isCredentialPath(path) && isSessionExpiredMessage(message);
+    if (expired) onUnauthorized?.call();
+    return expired;
   }
 
   Map<String, String> get headers => {
@@ -87,44 +219,95 @@ class ApiClient {
     });
   }
 
+  /// [idempotencyKey] is sent as an `Idempotency-Key` header so a server that
+  /// supports it can drop a replay of a request that already landed (the
+  /// current server ignores unknown headers, so this is harmless today).
   Future<ApiResult> request(
     String method,
     String path, {
     Object? body,
     Map<String, dynamic>? query,
+    Duration? timeout,
+    String? idempotencyKey,
+    bool guard = true,
   }) async {
+    if (guard && method.toUpperCase() != 'GET' && beforeWrite != null) await beforeWrite!(method, path);
     final url = uri(path, query);
-    late http.Response response;
     final encoded = body == null ? null : jsonEncode(body);
+    final h = {...headers, 'Idempotency-Key': ?idempotencyKey};
+    final Future<http.Response> Function(http.Client c) call;
     switch (method.toUpperCase()) {
       case 'GET':
-        response = await http.get(url, headers: headers);
+        call = (c) => c.get(url, headers: h);
         break;
       case 'POST':
-        response = await http.post(url, headers: headers, body: encoded);
+        call = (c) => c.post(url, headers: h, body: encoded);
         break;
       case 'PUT':
-        response = await http.put(url, headers: headers, body: encoded);
+        call = (c) => c.put(url, headers: h, body: encoded);
         break;
       case 'PATCH':
-        response = await http.patch(url, headers: headers, body: encoded);
+        call = (c) => c.patch(url, headers: h, body: encoded);
         break;
       case 'DELETE':
-        response = await http.delete(url, headers: headers, body: encoded);
+        call = (c) => c.delete(url, headers: h, body: encoded);
         break;
       default:
         throw Exception('Unsupported method: $method');
     }
+    final response = await _use(call, timeout ?? defaultTimeout);
+    return handleResponse(response, path);
+  }
+
+  /// Turns a raw response into a result or a typed [ApiException]. The status
+  /// is judged first and the body decoded defensively, so an HTML 502/504
+  /// page from a proxy becomes a retryable error instead of a FormatException.
+  @visibleForTesting
+  ApiResult handleResponse(http.Response response, String path) {
+    final status = response.statusCode;
     final text = response.body.trim();
-    final data = text.isEmpty ? null : jsonDecode(text);
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      final message = data is Map
-          ? (data['error'] ?? data['message'] ?? text)
-          : text;
-      _checkUnauthorized(response.statusCode);
-      throw ApiException(message.toString(), response.statusCode);
+    dynamic data;
+    var decoded = true;
+    if (text.isNotEmpty) {
+      try {
+        data = jsonDecode(text);
+      } on FormatException {
+        decoded = false;
+      }
     }
-    return ApiResult(response.statusCode, data);
+    final ok = status >= 200 && status < 300;
+    if (ok) {
+      if (!decoded) {
+        // e.g. a captive-portal or proxy page answering 200: the write most
+        // likely never reached the app, so treat it as a transient failure.
+        throw ApiException('The server sent an unexpected reply. Please try again.', status, retryable: true);
+      }
+      return ApiResult(status, data);
+    }
+    String message;
+    if (decoded && data is Map && (data['error'] ?? data['message']) != null) {
+      message = '${data['error'] ?? data['message']}';
+    } else if (decoded && data is String && data.trim().isNotEmpty) {
+      message = data;
+    } else {
+      message = genericStatusMessage(status);
+    }
+    int? retryAfter;
+    if (data is Map && data['retryAfterSeconds'] is num) retryAfter = (data['retryAfterSeconds'] as num).ceil();
+    retryAfter ??= int.tryParse(response.headers['retry-after'] ?? '');
+    final expired = _checkUnauthorized(status, path, message);
+    final inactive = _checkInactive(status, message);
+    throw ApiException(message, status, retryAfterSeconds: retryAfter, sessionExpired: expired, accountInactive: inactive, nonJson: !decoded);
+  }
+
+  static String genericStatusMessage(int status) {
+    if (status == 429) return 'Too many attempts. Please wait a moment and try again.';
+    if (status == 502 || status == 503 || status == 504) return 'The server is temporarily unavailable. Please try again shortly.';
+    if (status >= 500) return 'Something went wrong on the server. Please try again.';
+    if (status == 401) return 'Please sign in again.';
+    if (status == 403) return "You don't have permission to do that.";
+    if (status == 404) return 'Not found.';
+    return 'The request could not be completed (error $status).';
   }
 
   Future<ApiResult> uploadBytes({
@@ -134,6 +317,7 @@ class ApiClient {
     required List<int> bytes,
     required Map<String, String> fields,
     String? contentType,
+    Duration? timeout,
   }) async {
     final request = http.MultipartRequest('POST', uri(path));
     if (token != null) request.headers['Authorization'] = 'Bearer $token';
@@ -141,18 +325,9 @@ class ApiClient {
     request.files.add(
       http.MultipartFile.fromBytes(fieldName, bytes, filename: fileName, contentType: contentType == null ? null : MediaType.parse(contentType)),
     );
-    final streamed = await request.send();
-    final response = await http.Response.fromStream(streamed);
-    final text = response.body.trim();
-    final data = text.isEmpty ? null : jsonDecode(text);
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      final message = data is Map
-          ? (data['error'] ?? data['message'] ?? text)
-          : text;
-      _checkUnauthorized(response.statusCode);
-      throw ApiException(message.toString(), response.statusCode);
-    }
-    return ApiResult(response.statusCode, data);
+    final t = timeout ?? uploadTimeout;
+    final response = await _use((c) => c.send(request).then(http.Response.fromStream), t);
+    return handleResponse(response, path);
   }
 }
 
@@ -163,9 +338,37 @@ class ApiResult {
 }
 
 class ApiException implements Exception {
-  ApiException(this.message, this.statusCode);
+  ApiException(
+    this.message,
+    this.statusCode, {
+    this.retryAfterSeconds,
+    bool? retryable,
+    this.sessionExpired = false,
+    this.accountInactive = false,
+    this.nonJson = false,
+  }) : _retryable = retryable;
   final String message;
   final int statusCode;
+
+  /// Seconds the server asked us to wait (429 `Retry-After` / `retryAfterSeconds`).
+  final int? retryAfterSeconds;
+
+  /// True when this was a 401 caused by a dead token (the client signs out).
+  final bool sessionExpired;
+
+  /// A 403 "account is inactive": the client is signing out and wiping local data.
+  final bool accountInactive;
+
+  /// The server answered with something that was not JSON (usually a proxy page).
+  final bool nonJson;
+  final bool? _retryable;
+
+  bool get isRateLimited => statusCode == 429;
+
+  /// Worth trying again later with the same request: rate limits, request
+  /// timeouts, and server/proxy trouble. Everything else (4xx) is a real
+  /// answer that retrying will not change.
+  bool get isRetryable => _retryable ?? (statusCode == 408 || statusCode == 429 || statusCode >= 500);
 
   @override
   String toString() => message;
@@ -254,6 +457,25 @@ class UserSession {
     'gracePeriodEndDate': gracePeriodEndDate,
     if (permissions != null) 'permissions': permissions,
   };
+
+  /// A copy with a few profile fields changed and everything else (branch,
+  /// permissions, override flags...) kept as it was.
+  UserSession copyWith({String? name, String? email, String? phone, String? firmName}) => UserSession(
+    id: id,
+    name: name ?? this.name,
+    role: role,
+    email: email ?? this.email,
+    phone: phone ?? this.phone,
+    firmId: firmId,
+    firmName: firmName ?? this.firmName,
+    branchId: branchId,
+    branchName: branchName,
+    masterOverride: masterOverride,
+    impersonatedByName: impersonatedByName,
+    isGracePeriod: isGracePeriod,
+    gracePeriodEndDate: gracePeriodEndDate,
+    permissions: permissions,
+  );
 
   /// True when this user can see/use module [key] — mirrors the website's
   /// `hasModuleAccess` (lib/permissions.ts): no restriction list at all means

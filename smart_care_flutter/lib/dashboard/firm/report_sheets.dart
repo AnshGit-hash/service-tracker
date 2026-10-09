@@ -53,7 +53,7 @@ class _CollectionsReportSheetContentState extends State<_CollectionsReportSheetC
         _error = null;
       });
     } catch (e) {
-      setState(() => _error = e.toString());
+      setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -142,7 +142,7 @@ Future<void> showDailyReportSheet(BuildContext context) async {
     final res = await api.request('GET', '/api/firm-admin/reports/daily');
     data = Map<String, dynamic>.from(res.data as Map);
   } catch (e) {
-    error = e.toString();
+    error = friendlyError(e);
   }
   if (!context.mounted) return;
   showScSheet(

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/api_client.dart';
@@ -132,7 +134,7 @@ class FirmData extends ChangeNotifier {
         loaded.add(key);
       } catch (e) {
         errors[key] = friendlyError(e);
-        if (e is ApiException && e.statusCode == 401) _expireSession();
+        if (e is ApiException && e.sessionExpired) _expireSession();
       }
       notifyListeners();
     }));
@@ -144,19 +146,24 @@ class FirmData extends ChangeNotifier {
     if (_signedOutForExpiry) return;
     _signedOutForExpiry = true;
     session.showToast('Your session has expired. Please sign in again.', error: true);
-    session.logout();
+    session.logout(wipeQueue: false);
   }
 
   /// Generic authenticated mutation, then a refresh of only the affected
   /// sections ([reloadKeys], default: everything) — not a full refetch after
   /// every step of a multi-step edit (see CURRENT_ARCHITECTURE.md §6).
+  /// True when the last [send] failed by timing out: the server may have saved it.
+  bool lastSendTimedOut = false;
+
   Future<bool> send(String method, String path, {Object? body, String? success, bool refresh = true, Iterable<String>? reloadKeys}) async {
+    lastSendTimedOut = false;
     try {
       await session.api.request(method, path, body: body);
       if (success != null) session.showToast(success);
       if (refresh) await (reloadKeys == null ? fetchAll() : reload(reloadKeys));
       return true;
     } catch (e) {
+      lastSendTimedOut = e is TimeoutException;
       session.showToast(friendlyError(e), error: true);
       return false;
     }

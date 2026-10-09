@@ -43,7 +43,7 @@ class _DeletedRequestDetailScreenState extends State<DeletedRequestDetailScreen>
       final res = await api.request('GET', '/api/firm-admin/deleted-logs/${widget.id}');
       setState(() => _r = Map<String, dynamic>.from(res.data as Map));
     } catch (e) {
-      setState(() => _error = e.toString());
+      setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _loading = false);
     }

@@ -100,7 +100,7 @@ class _CompaniesTabState extends State<CompaniesTab> with AutomaticKeepAliveClie
       final res = await d.session.api.request('GET', '/api/firm-admin/companies/${recordId(c)}/common-details');
       details = Map<String, dynamic>.from(res.data as Map? ?? {});
     } catch (e) {
-      d.session.showToast(e.toString(), error: true);
+      d.session.showToast(friendlyError(e), error: true);
       return;
     }
     if (!mounted) return;

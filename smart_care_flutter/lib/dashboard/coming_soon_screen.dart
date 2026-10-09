@@ -6,6 +6,7 @@ import '../core/session.dart';
 import '../theme/app_theme.dart';
 import '../theme/ph_icons.dart';
 import '../widgets/common.dart';
+import 'shared/sign_out.dart';
 
 /// Placeholder home for a role whose dedicated dashboard hasn't been
 /// rebuilt yet — still a real, working screen (shows the signed-in
@@ -59,7 +60,7 @@ class ComingSoonScreen extends StatelessWidget {
               text: subtitleOverride ?? "This role's dashboard is being rebuilt with the new design and isn't ready yet.",
             ),
             const Spacer(),
-            ScButton(label: 'Sign out', icon: PhosphorIconsRegular.signOut, kind: ScButtonKind.secondary, expand: true, onTap: session.logout),
+            ScButton(label: 'Sign out', icon: PhosphorIconsRegular.signOut, kind: ScButtonKind.secondary, expand: true, onTap: () => confirmSignOut(context, session)),
           ],
         ),
       ),

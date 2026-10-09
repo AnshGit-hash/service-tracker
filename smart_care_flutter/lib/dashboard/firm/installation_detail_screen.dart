@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -282,6 +283,8 @@ class _InstallationDetailScreenState extends State<InstallationDetailScreen> {
       await _load();
     } catch (e) {
       session.showToast(friendlyError(e), error: true);
+      // A timeout may have recorded the payment: refresh so it is visible before anyone retries.
+      if (e is TimeoutException && mounted) await _load();
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -437,7 +440,7 @@ class _InstallationBillItemsScreenState extends State<_InstallationBillItemsScre
     final session = context.read<AppSession>();
     XFile? picked;
     try {
-      picked = await ImagePicker().pickImage(source: source, imageQuality: 85, maxWidth: 2000, maxHeight: 2000);
+      picked = await ImagePicker().pickImage(source: source, imageQuality: 85, maxWidth: 2000, maxHeight: 2000, requestFullMetadata: false);
     } on PlatformException {
       session.showToast("Couldn't open the camera or photo library.", error: true);
       return;

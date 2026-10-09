@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/api_client.dart' show pathSeg;
 import '../../core/alerts.dart';
 import '../../core/challan_view.dart' show formatDateTime;
 import '../../core/helpers.dart';
@@ -106,9 +107,11 @@ class _AcceptTabState extends State<_AcceptTab> {
     final session = context.read<AppSession>();
     try {
       final res = await session.api.request('GET', '/api/service-center/find-by-serial', query: {'serialNumber': sn});
+      if (!mounted) return;
       setState(() => _result = Map<String, dynamic>.from(res.data as Map));
     } catch (e) {
-      setState(() => _error = e.toString());
+      if (!mounted) return;
+      setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -119,7 +122,7 @@ class _AcceptTabState extends State<_AcceptTab> {
     final item = r['item'] as Map?;
     if (item == null) return;
     final session = context.read<AppSession>();
-    final ok = await session.send('PUT', '/api/service-center/requests/${r['id']}/items/${item['serialNumber']}/accept', body: {}, success: 'Product accepted.');
+    final ok = await session.send('PUT', '/api/service-center/requests/${r['id']}/items/${pathSeg(item['serialNumber'])}/accept', body: {}, success: 'Product accepted.');
     if (ok) {
       widget.onAccepted();
       setState(() => _result = null);
@@ -315,7 +318,7 @@ class _QueueTabState extends State<_QueueTab> with AutomaticKeepAliveClientMixin
       const FieldSpec('details', 'Details'),
     ]);
     if (body == null) return;
-    final ok = await session.send('PUT', '/api/service-center/requests/${c['requestId']}/items/${c['serialNumber']}/status', body: {'status': body['status'], 'details': {'notes': body['details']}}, success: 'Status updated.');
+    final ok = await session.send('PUT', '/api/service-center/requests/${c['requestId']}/items/${pathSeg(c['serialNumber'])}/status', body: {'status': body['status'], 'details': {'notes': body['details']}}, success: 'Status updated.');
     if (ok) _load();
   }
 }

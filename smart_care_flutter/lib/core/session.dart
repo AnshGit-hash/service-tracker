@@ -1,10 +1,11 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 
 import 'alerts.dart';
 import 'api_client.dart';
 import 'helpers.dart';
+import 'local_cleanup.dart';
 import 'offline_queue.dart';
 
 /// A queued toast/snackbar request — lets any part of the app (including
@@ -35,6 +36,8 @@ class AppSession extends ChangeNotifier {
 
   AppSession() {
     api.onUnauthorized = _handleUnauthorized;
+    api.onAccountInactive = _handleInactive;
+    api.beforeWrite = _flushQueuedStepsFor;
   }
 
   // Guards against every in-flight request that was riding the same dead
@@ -47,7 +50,38 @@ class AppSession extends ChangeNotifier {
     if (_expiredHandled) return;
     _expiredHandled = true;
     showToast('Your session has expired. Please sign in again.', error: true);
-    logout();
+    // Involuntary sign-out: keep unsent queued work for this user so signing
+    // back in resumes it instead of silently losing it.
+    logout(wipeQueue: false);
+  }
+
+  /// A direct (non-queued) write on an on-site ticket must not overtake steps
+  /// the engineer made offline and that are still waiting: send those first, or
+  /// stop with a clear message if they can't be sent yet.
+  Future<void> _flushQueuedStepsFor(String method, String path) async {
+    final m = RegExp(r'^/api/on-site/requests/([^/?]+)').firstMatch(path);
+    if (m == null) return;
+    final key = Uri.decodeComponent(m.group(1)!);
+    if (!queue.hasPending(key)) return;
+    if (!await queue.flushFor(key)) {
+      throw ApiException("This job has offline changes that haven't been sent yet. Please try again once you're back online.", 0);
+    }
+  }
+
+  void _handleInactive() {
+    if (_expiredHandled) return;
+    _expiredHandled = true;
+    showToast('Your account has been deactivated. Contact your administrator.', error: true);
+    logout(); // wipes the queue and cached files: this account may no longer use the app
+  }
+
+  /// Debug builds only: point every screen (sign-in, OTP, forgot password, track, register)
+  /// at another server straight away and remember it across sign-outs.
+  Future<void> setServerOverride(String url) async {
+    final u = Uri.tryParse(url.trim());
+    if (!kDebugMode || u == null || !(u.isScheme('http') || u.isScheme('https')) || u.host.isEmpty) return;
+    api.baseUrl = url.trim();
+    await SessionStore.saveBaseUrl(api.baseUrl);
   }
 
   final ValueNotifier<ToastRequest?> toast = ValueNotifier(null);
@@ -56,8 +90,9 @@ class AppSession extends ChangeNotifier {
   }
 
   Future<void> restore() async {
+    unawaited(LocalCleanup.clearOldExports());
     final stored = await SessionStore.load();
-    api.baseUrl = stored.baseUrl ?? ApiClient.defaultBaseUrl();
+    api.baseUrl = stored.baseUrl ?? ApiClient.defaultBaseUrl(); // release: always production
     if (stored.token != null && stored.token!.isNotEmpty && stored.user != null) {
       api.token = stored.token;
       user = UserSession.fromJson(stored.user!);
@@ -74,6 +109,7 @@ class AppSession extends ChangeNotifier {
     await SessionStore.save(token: token, user: rawUser, baseUrl: api.baseUrl);
     user = UserSession.fromJson(rawUser);
     _expiredHandled = false;
+    // Each account's unsent queue stays under its own key and is restored when they sign back in.
     await queue.load(user!.id);
     unawaited(alerts.load(user!.id));
     notifyListeners();
@@ -104,12 +140,20 @@ class AppSession extends ChangeNotifier {
     }
   }
 
-  Future<void> logout() async {
+  /// Signs out. By default (explicit sign-out) it also deletes the offline
+  /// queue and the cached / exported files on the device; callers should have
+  /// warned the user about unsynced items first (see [confirmSignOut]). An
+  /// involuntary sign-out (expired session) passes `wipeQueue: false`.
+  Future<void> logout({bool wipeQueue = true}) async {
     api.token = null;
-    await SessionStore.clear();
     user = null;
     queue.reset();
     alerts.reset();
+    // Tell the UI right away: nothing may build against a half signed-out
+    // session while the (async) storage and file cleanup below runs.
     notifyListeners();
+    await SessionStore.clear();
+    if (wipeQueue) await OfflineQueue.wipeStored();
+    await LocalCleanup.clearTemp();
   }
 }

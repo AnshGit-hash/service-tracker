@@ -10,6 +10,7 @@ import '../../widgets/common.dart';
 import 'delete_account_sheet.dart';
 import 'edit_profile_sheet.dart';
 import 'offline_queue_screen.dart';
+import 'sign_out.dart';
 
 /// The design's Profile screen, shared by every role: an avatar card, the
 /// account facts, optional role-specific [top] content and [menu] rows, then
@@ -27,7 +28,8 @@ class ProfileScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final session = context.watch<AppSession>();
-    final user = session.user!;
+    final user = session.user;
+    if (user == null) return const Scaffold(body: SizedBox.shrink()); // signing out
     final role = roleLabel(user.role);
     final sub = [role, if ((user.firmName ?? '').isNotEmpty) user.firmName!].join(' · ');
 
@@ -95,7 +97,7 @@ class ProfileScreen extends StatelessWidget {
             onTap: () => showEditProfileSheet(context, session),
           ),
           const SizedBox(height: 7),
-          MenuRow(icon: PhosphorIconsRegular.signOut, label: 'Sign out', sub: 'End this session', filled: false, onTap: session.logout),
+          MenuRow(icon: PhosphorIconsRegular.signOut, label: 'Sign out', sub: 'End this session', filled: false, onTap: () => confirmSignOut(context, session)),
           // masterAdmin is the platform owner: the backend refuses to delete it, so don't offer it there.
           if (user.role != 'masterAdmin') ...[
             const SizedBox(height: 7),

@@ -15,7 +15,7 @@ class OfflineQueueScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final q = context.watch<OfflineQueue>();
-    final subtitle = q.count == 0 ? 'Everything is synced' : '${q.pendingCount} waiting${q.failedCount > 0 ? ' · ${q.failedCount} failed' : ''}';
+    final subtitle = q.count == 0 ? 'Everything is synced' : '${q.pendingCount} waiting${q.failedCount > 0 ? ' · ${q.failedCount} need attention' : ''}';
     return Scaffold(
       appBar: AppHeader(title: 'Offline queue', subtitle: subtitle),
       body: ListView(
@@ -35,7 +35,7 @@ class OfflineQueueScreen extends StatelessWidget {
             label: q.syncing ? 'Syncing…' : 'Sync now',
             icon: PhosphorIconsRegular.arrowsClockwise,
             expand: true,
-            onTap: q.syncing || q.pendingCount == 0 ? null : q.sync,
+            onTap: q.syncing || q.pendingCount == 0 ? null : () => q.sync(force: true),
           ),
         ],
       ),
@@ -70,7 +70,7 @@ class _ActionRow extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(left: 28),
             child: Text(
-              failed ? (action.error ?? 'The server rejected this update.') : 'Saved ${DateFormat('d MMM, HH:mm').format(action.createdAt.toLocal())}',
+              failed ? (action.error ?? 'The server could not apply this update.') : 'Saved ${DateFormat('d MMM, HH:mm').format(action.createdAt.toLocal())}${action.attempts > 0 ? ' · server busy, retrying automatically' : ''}',
               style: TextStyle(fontSize: 10.5, color: failed ? AppColors.dangerFg.withValues(alpha: 0.8) : AppColors.textMuted(0.4)),
             ),
           ),

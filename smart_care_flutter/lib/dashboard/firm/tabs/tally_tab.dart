@@ -41,7 +41,7 @@ class _TallyTabState extends State<TallyTab> with AutomaticKeepAliveClientMixin 
       final res = await d.session.api.request('GET', '/api/tally/billing-data', query: {'q': q});
       setState(() => _results = normalizeItems(res.data));
     } catch (e) {
-      setState(() => _error = e.toString());
+      setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _loading = false);
     }

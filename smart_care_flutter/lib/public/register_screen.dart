@@ -5,6 +5,7 @@ import '../core/session.dart';
 import '../theme/app_theme.dart';
 import '../theme/ph_icons.dart';
 import '../widgets/common.dart';
+import '../core/helpers.dart';
 
 enum _RegRole { customer, firmAdmin, serviceCenter }
 
@@ -49,10 +50,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
     final api = context.read<AppSession>().api;
     try {
       await api.request('POST', '/api/auth/send-otp', body: {'phone': _phone.text.trim()});
+      if (!mounted) return;
       setState(() => _otpSent = true);
       if (mounted) context.read<AppSession>().showToast('OTP sent to your WhatsApp.');
     } catch (e) {
-      setState(() => _error = e.toString());
+      if (!mounted) return;
+      setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -77,9 +80,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
         'password': _password.text,
         'otp': _otp.text.trim(),
       });
+      if (!mounted) return;
       setState(() => _submitted = true);
     } catch (e) {
-      setState(() => _error = e.toString());
+      if (!mounted) return;
+      setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -110,9 +115,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
         'address': _address.text.trim(),
         'website': _website.text.trim(),
       });
+      if (!mounted) return;
       setState(() => _submitted = true);
     } catch (e) {
-      setState(() => _error = e.toString());
+      if (!mounted) return;
+      setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }

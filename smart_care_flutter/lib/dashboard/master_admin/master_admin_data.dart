@@ -52,7 +52,7 @@ class MasterAdminData extends ChangeNotifier {
       if (refresh) await fetchAll();
       return true;
     } catch (e) {
-      session.showToast(e.toString(), error: true);
+      session.showToast(friendlyError(e), error: true);
       return false;
     }
   }
