@@ -2,8 +2,6 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>NSCameraUsageDescription</key>
-	<string>SmartCare uses the camera to scan serial numbers, barcodes and RMA codes, and to photograph a product on site.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
@@ -30,6 +28,8 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>SmartCare uses the camera to scan serial numbers, barcodes and RMA codes, and to photograph a product on site.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>SmartCare needs photo library access to upload service bill images and job photos.</string>
 	<key>UIApplicationSceneManifest</key>
