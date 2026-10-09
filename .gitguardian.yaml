@@ -5,3 +5,5 @@ secret:
   # disposable local database. They are not real credentials.
   ignored_paths:
     - "tests/security/**"
+    - "smart_care_flutter/integration_test/**"
+    - "tests/mobile/**"
