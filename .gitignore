@@ -37,3 +37,5 @@ next-env.d.ts
 
 # security test run outputs
 tests/security/results-*.json
+# claude code (personal settings)
+.claude/settings.local.json
