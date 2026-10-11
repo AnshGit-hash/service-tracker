@@ -4,7 +4,9 @@ import type { DecodedToken } from "@/lib/models/user.model";
 import type { OnSiteRequest, OnSiteWarranty, PartIssuedFromStock, PartRequest, PartRequestItem, PartRequestStatus } from "@/lib/models/onSiteRequest.model";
 import { getAuthorizedOnSiteRequest, restockCancelledPartRequest } from "@/lib/services/onSiteRequest.service";
 import { issuePartsFromBranchStock, restockIssuedParts, stockOptionsForRequest } from "@/lib/services/branchStock.service";
-import { resolveWarrantyCarryOver } from "@/lib/services/serialHistory.service";
+import { carryOverFromAnchor, resolveWarrantyCarryOver } from "@/lib/services/serialHistory.service";
+import { getAnchorMode, isAnchorable, parseTypedDate, resolveEffectiveDate, resolveForRegistration } from "@/lib/services/serialAnchor.service";
+import { dayString } from "@/lib/utils/serial-key";
 import { OnSiteFlowError } from "@/lib/services/on-site-flow-error";
 import { PUBLIC_URL_BASE } from "@/lib/services/upload.service";
 import {
@@ -116,22 +118,46 @@ export async function assessOnSiteWarranty(requestId: string, actor: Actor, data
         throw new OnSiteFlowError("The office has already priced a part. Ask them to change the warranty decision.");
     }
 
-    // A replaced unit keeps the warranty of the one it replaced: its sale date is the original purchase,
-    // from our own records, and no invoice has to be shown for it.
-    let carryOver = request.warrantyCarryOver ?? null;
+    // A known serial keeps its first purchase date: the sale date is the one on record (the anchor, or for a replaced unit the
+    // original purchase), from our own records, and no invoice has to be shown for it.
     const serial = String(request.productDetails?.serialNumber ?? "").trim();
-    if (!carryOver && serial.length >= 3) {
-        try {
-            carryOver = await resolveWarrantyCarryOver(String(request.firmId), serial, request.customerDetails?.phone ?? "");
-        } catch (error) {
-            console.error("Could not look up the warranty carry-over:", error);
+    const firmId = String(request.firmId);
+    const anchorMode = await getAnchorMode(firmId);
+    let carryOver = anchorMode === "on" ? null : request.warrantyCarryOver ?? null;
+    let forcedDate: Date | null = null;
+    if (anchorMode === "on") {
+        if (serial.length >= 3) {
+            const known = await resolveEffectiveDate(firmId, serial);
+            forcedDate = known.date;
+            if (known.anchor?.kind === "replacement" && known.date) carryOver = await carryOverFromAnchor(firmId, serial);
         }
+    } else {
+        if (!carryOver && serial.length >= 3) {
+            try {
+                carryOver = await resolveWarrantyCarryOver(firmId, serial, request.customerDetails?.phone ?? "");
+            } catch (error) {
+                console.error("Could not look up the warranty carry-over:", error);
+            }
+        }
+        forcedDate = carryOver ? parseSaleDate(carryOver.originalPurchaseDate) : null;
     }
 
     const exclusions = (Array.isArray(data.exclusions) ? data.exclusions : []) as WarrantyExclusion[];
-    const noInvoice = carryOver ? false : data.noInvoice === true;
-    const saleDate = carryOver ? parseSaleDate(carryOver.originalPurchaseDate) : parseSaleDate(data.saleDate);
-    if (!carryOver && data.saleDate && !saleDate) throw new OnSiteFlowError("The sale date isn't a valid date.");
+    const forced = !!forcedDate;
+    const noInvoice = forced ? false : data.noInvoice === true;
+    // Mode on has no "purchase date unknown" answer for a real serial: its date is on record or the engineer gives it.
+    if (anchorMode === "on" && !forced && noInvoice && serial.length >= 3 && (await isAnchorable(firmId, serial))) {
+        throw new OnSiteFlowError("This unit's purchase date is required. Enter the sale date from the invoice.", 400, "PURCHASE_DATE_REQUIRED");
+    }
+    let saleDate = forced ? forcedDate : parseSaleDate(data.saleDate);
+    if (anchorMode === "on" && !forced && data.saleDate && serial.length >= 3 && (await isAnchorable(firmId, serial))) {
+        try {
+            saleDate = parseTypedDate(data.saleDate, true); // the date that will date the serial: a real day, not in the future (IST)
+        } catch (error: any) {
+            throw new OnSiteFlowError(error.message, 400, "PURCHASE_DATE_INVALID");
+        }
+    }
+    if (!forced && data.saleDate && !saleDate) throw new OnSiteFlowError("The sale date isn't a valid date.");
     const monthsRaw = data.warrantyMonths;
     const warrantyMonths = monthsRaw === null || monthsRaw === undefined || monthsRaw === "" ? null : Number(monthsRaw);
 
@@ -142,7 +168,7 @@ export async function assessOnSiteWarranty(requestId: string, actor: Actor, data
         throw new OnSiteFlowError(e.message);
     }
 
-    if (!carryOver && !noInvoice && !data.invoiceUrl) {
+    if (!forced && !noInvoice && !data.invoiceUrl) {
         throw new OnSiteFlowError("Upload a photo of the invoice, or mark that there is no invoice.");
     }
     const invoiceUrl = data.invoiceUrl ? urlList([data.invoiceUrl], "invoice photos", 1)[0] : null;
@@ -178,14 +204,30 @@ export async function assessOnSiteWarranty(requestId: string, actor: Actor, data
                     status: request.status,
                     updatedAt: now,
                     updatedByUserId: new ObjectId(actor.id),
-                    notes: `Warranty checked: ${result.decision === "in_warranty" ? "in warranty" : "out of warranty"}${carryOver ? ` (counted from the original purchase on ${parseSaleDate(carryOver.originalPurchaseDate)?.toISOString().slice(0, 10)})` : ""}.`,
+                    notes: `Warranty checked: ${result.decision === "in_warranty" ? "in warranty" : "out of warranty"}${forced ? ` (counted from the ${carryOver ? "original" : "first recorded"} purchase on ${dayString(forcedDate)})` : ""}.`,
                     metadata: { warranty: true, reasons: result.reasons, ...(carryOver ? { carryOverReference: carryOver.reference } : {}) },
                 },
             },
         }
     );
     if (res.matchedCount === 0) throw new OnSiteFlowError("This job changed while you were checking. Please try again.");
-    return { decision: result.decision, reasons: result.reasons, expiresOn: result.expiresOn };
+
+    // The engineer's invoice date is the first date on record for a serial nobody dated yet: it dates the root (a later visit then
+    // finds it). Never blocks the check.
+    if (!forced && anchorMode !== "off" && saleDate && !noInvoice && serial.length >= 3) {
+        try {
+            await resolveForRegistration({
+                firmId,
+                serial,
+                typedDate: saleDate,
+                job: { kind: "on_site", id: request._id.toString(), code: request.ticketId },
+                ctx: { mode: anchorMode, userId: actor.id, owner: { phoneDigits: request.customerDetails?.phone, name: String(request.customerDetails?.name ?? "") }, productName: request.productDetails?.name },
+            });
+        } catch (error) {
+            console.error("Could not record the sale date in the serial anchors:", error);
+        }
+    }
+    return { decision: result.decision, reasons: result.reasons, expiresOn: result.expiresOn, purchaseDate: dayString(saleDate), anchored: forced };
 }
 
 /** The office disagrees with the engineer's warranty decision (with a reason). Any priced part is recalculated. */

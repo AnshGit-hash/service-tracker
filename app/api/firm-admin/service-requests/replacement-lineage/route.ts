@@ -3,6 +3,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
 import { findReplacementLineage } from "@/lib/services/serviceRequest.service";
 import { DecodedToken } from "@/lib/models/user.model";
+import { getAnchorView } from "@/lib/services/serialAnchor.service";
 
 const getHandler = async (request: NextRequest, token: DecodedToken) => {
     try {
@@ -17,7 +18,9 @@ const getHandler = async (request: NextRequest, token: DecodedToken) => {
         }
 
         const lineage = await findReplacementLineage(token.firmId, serialNumber, contactId);
-        return NextResponse.json(lineage);
+        const anchor = await getAnchorView(token.firmId, serialNumber, { role: token.role, companyId: searchParams.get('companyId') });
+        // Mode off reveals no anchor; the "Use this purchase date" suggestion of the lineage stays as it was.
+        return NextResponse.json(anchor.mode === 'off' ? lineage : { ...lineage, anchor });
     } catch (err) {
         const errorMessage = err instanceof Error ? err.message : "An unknown error occurred";
         console.error("Failed to look up replacement lineage:", err);

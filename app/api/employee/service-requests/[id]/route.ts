@@ -15,9 +15,9 @@ const putHandler = async (request: NextRequest, token: DecodedToken, { params }:
 
         // This handler is only for information updates: it cannot change an item's status (that needs the
         // customer's OTP and goes through the status routes).
-        await updateServiceRequestInfo(id, token.firmId, token.id, body);
+        const { items } = await updateServiceRequestInfo(id, token.firmId, token.id, body);
 
-        return NextResponse.json({ message: "Update successful" });
+        return NextResponse.json({ message: "Update successful", items });
 
     } catch (err) {
         return errorResponse(err, "An unknown error occurred", { exposeUnexpectedMessage: true });

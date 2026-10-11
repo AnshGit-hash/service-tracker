@@ -17,6 +17,14 @@ export interface ServicedItem {
     serialNumber: string;
     problemDescription: string;
     purchaseDate: Date | null;
+    /** Where `purchaseDate` came from when serial anchoring is on or shadowing (see serialAnchor.service). */
+    purchaseDateSource?: "first_registration" | "anchor" | "inherited" | "dated_later" | "typed";
+    /** The serial's anchor key (normalised serial). */
+    anchorKey?: string | null;
+    /** What staff typed when it differed from the anchored date (mode on: ignored). */
+    typedPurchaseDate?: Date | null;
+    /** Mode shadow: the typed date differed from the anchored one (the typed date was kept). */
+    anchorCheck?: { anchorDate: Date | null; typedDate: Date | null };
     inWarranty: boolean;
     serviceCharge: number;
     status: ServiceStatus; // New status field for each item

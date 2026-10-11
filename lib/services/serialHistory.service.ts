@@ -5,6 +5,7 @@ import type { ServiceRequest } from "@/lib/models/serviceRequest.model";
 import { findReplacementLineage, serialRegex } from "@/lib/services/serviceRequest.service";
 import { localPhoneDigits } from "@/lib/utils/phone";
 import { parseSaleDate } from "@/lib/utils/on-site-warranty";
+import { getAnchorMode, getAnchorView, getChain, resolveEffectiveDate, type AnchorView } from "@/lib/services/serialAnchor.service";
 
 /**
  * What the system already knows about a serial number: every RMA and on-site job
@@ -38,6 +39,8 @@ export type SerialReplacementInfo = {
 
 export type SerialHistory = {
     serial: string;
+    /** The purchase-date anchor of this serial (additive; mode off reveals nothing). */
+    anchor?: AnchorView;
     records: SerialRecord[];
     replacement: SerialReplacementInfo | null;
     /** Set when the customer asking owned the unit this one replaced: warranty counts from that purchase. */
@@ -81,7 +84,26 @@ export async function resolveWarrantyCarryOver(firmId: string, serial: string, c
     return carryOverFromLineage(lineage.sameCustomer);
 }
 
-export async function getSerialHistory(firmId: string, serial: string, opts: { customerPhone?: string; excludeRequestId?: string } = {}): Promise<SerialHistory> {
+/**
+ * The WarrantyCarryOver of a serial that is a replacement, read from its anchor (mode on). Older clients and the PDFs
+ * still read `warrantyCarryOver`, so it stays filled; null when the serial is not a replacement or its chain is undated.
+ */
+export async function carryOverFromAnchor(firmId: string, serial: string): Promise<WarrantyCarryOver | null> {
+    const { anchor, date, root } = await resolveEffectiveDate(firmId, serial);
+    if (!anchor || anchor.kind !== "replacement" || !date) return null;
+    const chain = await getChain(firmId, serial);
+    const parent = chain && chain.path.length > 1 ? chain.path[chain.path.length - 2] : null;
+    return {
+        originalPurchaseDate: date,
+        originalSerialNumber: root?.serial,
+        replacedSerialNumber: parent?.serial,
+        issuedAt: new Date(anchor.issuedAt ?? anchor.createdAt),
+        reference: anchor.issueRef?.code ?? anchor.firstRegistration?.code ?? "",
+        originalReference: root?.doc?.firstRegistration?.code,
+    };
+}
+
+export async function getSerialHistory(firmId: string, serial: string, opts: { customerPhone?: string; excludeRequestId?: string; role?: string } = {}): Promise<SerialHistory> {
     const target = String(serial ?? "").trim();
     const empty: SerialHistory = { serial: target, records: [], replacement: null, carryOver: null, previousSerials: [] };
     if (target.length < 3) return empty;
@@ -169,7 +191,10 @@ export async function getSerialHistory(firmId: string, serial: string, opts: { c
           }
         : null;
 
-    const carryOver = opts.customerPhone ? carryOverFromLineage(lineage.sameCustomer) : null;
+    const mode = await getAnchorMode(firmId);
+    const anchor = mode === "off" ? undefined : await getAnchorView(firmId, target, { role: opts.role });
+    // Mode on: the anchor decides the carry-over, whoever asks (a re-issued unit follows the unit it now replaces).
+    const carryOver = mode === "on" ? await carryOverFromAnchor(firmId, target) : opts.customerPhone ? carryOverFromLineage(lineage.sameCustomer) : null;
 
-    return { serial: target, records: records.slice(0, MAX_RECORDS), replacement, carryOver, previousSerials };
+    return { serial: target, ...(anchor ? { anchor } : {}), records: records.slice(0, MAX_RECORDS), replacement, carryOver, previousSerials };
 }

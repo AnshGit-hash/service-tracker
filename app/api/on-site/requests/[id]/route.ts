@@ -6,11 +6,14 @@ import { updateOnSiteRequestDetails } from "@/lib/services/onSiteRequest.service
 export const PATCH = withAuth(async (request, token, { params }) => {
     try {
         const body = await request.json();
-        await updateOnSiteRequestDetails(params.id, token, body);
+        const result = await updateOnSiteRequestDetails(params.id, token, body);
 
         return NextResponse.json({
             success: true,
             message: "On-site request updated successfully.",
+            purchaseDate: result.purchaseDate,
+            purchaseDateSource: result.purchaseDateSource,
+            locked: result.locked,
         });
     } catch (error: any) {
         return onSiteErrorResponse(error);

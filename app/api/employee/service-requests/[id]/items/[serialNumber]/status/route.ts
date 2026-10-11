@@ -1,6 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
-import { updateServiceRequestItemStatus } from "@/lib/services/serviceRequest.service";
+import { linkSerialRename, updateServiceRequestItemStatus } from "@/lib/services/serviceRequest.service";
 import { DecodedToken } from "@/lib/models/user.model";
 import { connectToDatabase } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
@@ -60,6 +60,7 @@ const putHandler = async (request: NextRequest, token: DecodedToken, context: { 
             }
 
             if (newSerial) {
+                // The unit is now the new serial: the purchase-date anchors follow (it replaces the old one).
                 // Update the serial number in the main record if replaced
                 updateFields["servicedProducts.$[].items.$[item].serialNumber"] = newSerial;
 
@@ -68,11 +69,13 @@ const putHandler = async (request: NextRequest, token: DecodedToken, context: { 
             }
 
             if (Object.keys(updateFields).length > 0) {
+                const before = newSerial ? await db.collection<any>("serviceRequests").findOne({ _id: new ObjectId(id), firmId: new ObjectId(token.firmId) }) : null;
                 await db.collection("serviceRequests").updateOne(
                     { _id: new ObjectId(id), firmId: new ObjectId(token.firmId), "servicedProducts.items.serialNumber": serialNumber },
                     { $set: updateFields },
                     { arrayFilters: [{ "item.serialNumber": serialNumber }] }
                 );
+                if (before && newSerial) await linkSerialRename(before, serialNumber, newSerial, token.firmId, token.id);
             }
         }
 

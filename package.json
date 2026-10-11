@@ -12,7 +12,10 @@
     "fix-duplicate-transport-challans": "node scripts/fix-duplicate-transport-challans.js",
     "fix-duplicate-transport-challans:execute": "node scripts/fix-duplicate-transport-challans.js --execute",
     "backfill-repair-cycles": "node scripts/backfill-repair-cycles.js",
-    "backfill-repair-cycles:execute": "node scripts/backfill-repair-cycles.js --execute"
+    "backfill-repair-cycles:execute": "node scripts/backfill-repair-cycles.js --execute",
+    "test": "vitest run",
+    "test:ws": "vitest run tests/ws",
+    "backfill-serial-anchors": "tsx scripts/backfill-serial-anchors.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.9.1",
@@ -90,7 +93,9 @@
     "eslint-config-next": "16.3.8",
     "postcss": "^8.5.12",
     "tailwindcss": "^3.4.17",
-    "typescript": "^5"
+    "tsx": "^4.23.15",
+    "typescript": "^5",
+    "vitest": "^4.1.11"
   },
   "allowScripts": {
     "bcrypt@6.0.0": true,

@@ -21,6 +21,9 @@ import {
 } from "./replacementStock.service";
 import { allocateEvenly } from "@/lib/utils/service-charges";
 import { normalizeSerial } from "@/lib/utils";
+import { getAnchorMode, linkReplacement, unlink } from "@/lib/services/serialAnchor.service";
+import { serialKeyOf } from "@/lib/utils/serial-key";
+import { localPhoneDigits } from "@/lib/utils/phone";
 import { RepairCycleSubject } from "@/lib/models/repairCycle.model";
 import {
     closeCycle,
@@ -1202,6 +1205,8 @@ export async function updateTransportChallanStatus(
     return true;
 }
 
+const scSwapRef = (challanId: ObjectId, newSerial: string) => `sc:${challanId}:${serialKeyOf(newSerial)}`;
+
 // --- NEW FUNCTION: Handling "Receive" Actions ---
 export async function receiveTransportChallanItems(
     firmId: string,
@@ -1218,6 +1223,7 @@ export async function receiveTransportChallanItems(
 ) {
     const { client, db } = await connectToDatabase();
     const receivedAt = new Date();
+    const anchorMode = await getAnchorMode(firmId);
     const normalized = normalizeLogistics(logistics || { mode: "courier", totalCourierCharge: 0 });
     const allocatedShares = allocateEvenly(normalized.totalCourierCharge, receivedItems.length);
 
@@ -1239,8 +1245,13 @@ export async function receiveTransportChallanItems(
         if (!challan) continue;
 
         const session = client.startSession();
+        // The transaction callback can run again after a write conflict. Anchor links are therefore only collected in it (and
+        // written after the commit), and the RMA status update, which is written outside the transaction, runs once per item.
+        let pendingLinks: Array<Parameters<typeof linkReplacement>[0]> = [];
+        const statusAlreadyWritten = new Set<string>();
         try {
             await session.withTransaction(async () => {
+                pendingLinks = [];
                 for (const item of items) {
                     const originalItem = challan.items.find((i) => normalizeSerial(i.serialNumber) === normalizeSerial(item.serialNumber));
                     if (!originalItem) continue;
@@ -1418,21 +1429,61 @@ export async function receiveTransportChallanItems(
                             `Terminal/replacement item ${item.serialNumber} (current: ${serviceItem.status}, starting: ${originalItem.startingStatus || "unknown"}) was received into replacement stock as ${returnedSerialNumber}.`
                         );
                     } else {
-                        await updateServiceRequestItemStatus(
-                            serviceRequestId.toString(),
-                            item.serialNumber,
-                            firmId,
-                            userId,
-                            "back_from_service",
-                            logisticsDetails,
-                            undefined,
-                            false
-                        );
+                        // The service center sent a different unit: the RMA shows which one the customer gets, and the
+                        // new serial inherits the purchase date of the one it replaces.
+                        const swapped = anchorMode !== "off" && item.action === "replaced" && !!returnedSerialNumber;
+                        // Only mode on shows the new serial on the RMA; shadow writes nothing to jobs.
+                        const showNewSerial = swapped && anchorMode === "on";
+                        const statusKey = normalizeSerial(item.serialNumber);
+                        if (!statusAlreadyWritten.has(statusKey)) {
+                            await updateServiceRequestItemStatus(
+                                serviceRequestId.toString(),
+                                item.serialNumber,
+                                firmId,
+                                userId,
+                                "back_from_service",
+                                showNewSerial ? { ...logisticsDetails, newSerialNumber: returnedSerialNumber } : logisticsDetails,
+                                undefined,
+                                false
+                            );
+                            statusAlreadyWritten.add(statusKey);
+                        }
+                        if (swapped) {
+                            const contact = await db.collection("contacts").findOne({ _id: serviceRequest.contactId }, { projection: { name: 1, phone: 1 }, session });
+                            pendingLinks.push({
+                                firmId,
+                                oldSerial: serviceItem.serialNumber,
+                                newSerial: returnedSerialNumber!,
+                                ref: { kind: "rma_service_center", ref: scSwapRef(challanOid, returnedSerialNumber!), id: serviceRequest._id.toString(), code: serviceRequest.rmaCode },
+                                eventAt: receivedAt,
+                                oldItem: {
+                                    purchaseDate: serviceItem.purchaseDate,
+                                    job: { kind: "rma", id: serviceRequest._id.toString(), code: serviceRequest.rmaCode },
+                                    companyId: product.companyId,
+                                    companyName: product.companyName,
+                                    productId: product.productId,
+                                    productName: product.productName,
+                                },
+                                ctx: { mode: anchorMode, userId, owner: { contactId: serviceRequest.contactId, phoneDigits: localPhoneDigits(contact?.phone), name: String(contact?.name ?? "") } },
+                            });
+                        }
                     }
                 }
             });
         } finally {
             await session.endSession();
+        }
+
+        // The receive is committed; recording the swap in the anchors can never undo it.
+        for (const link of pendingLinks) {
+            try {
+                const result = await linkReplacement(link);
+                if (!result.linked && result.reason === "cycle") {
+                    console.warn(`[serial-anchor] service center swap ${link.oldSerial} -> ${link.newSerial} on ${link.ref.code} was not linked: it would loop`);
+                }
+            } catch (error) {
+                console.error(`[serial-anchor] could not record the service center swap ${link.oldSerial} -> ${link.newSerial} on ${link.ref.code}:`, error);
+            }
         }
 
         const updatedChallan = await db.collection<TransportChallan>("transportChallans").findOne({
@@ -1467,9 +1518,11 @@ export async function reverseReceivedTransportChallanItem(params: {
     const { client, db } = await connectToDatabase();
     const now = new Date();
     const session = client.startSession();
+    let pendingUnlink: { serial: string; ref: string } | null = null;
 
     try {
         await session.withTransaction(async () => {
+            pendingUnlink = null;
             const challan = await db.collection<TransportChallan>("transportChallans").findOne(
                 { _id: new ObjectId(challanId), firmId: new ObjectId(firmId) },
                 { session }
@@ -1541,6 +1594,9 @@ export async function reverseReceivedTransportChallanItem(params: {
                 { session }
             );
             if (!serviceRequest) throw new Error("Linked service request not found.");
+
+            const swappedSerial = challanItem.receiveDetails.action === "replaced" ? challanItem.receiveDetails.newSerialNumber?.trim() : "";
+            if (swappedSerial) pendingUnlink = { serial: swappedSerial, ref: scSwapRef(challan._id, swappedSerial) };
 
             const productIndex = serviceRequest.servicedProducts.findIndex((p) =>
                 p.items.some((i) => normalizeSerial(i.serialNumber) === normalizeSerial(serialNumber))
@@ -1708,6 +1764,17 @@ export async function reverseReceivedTransportChallanItem(params: {
         });
     } finally {
         await session.endSession();
+    }
+
+    // Undoing the swap in the anchors happens after the reversal is committed and never fails it.
+    const undo = pendingUnlink as { serial: string; ref: string } | null;
+    if (undo) {
+        try {
+            const mode = await getAnchorMode(firmId);
+            if (mode !== "off") await unlink({ firmId, serial: undo.serial, ref: undo.ref, reason: "service center receive reversed", ctx: { mode, userId } });
+        } catch (error) {
+            console.error(`[serial-anchor] could not undo the service center swap of ${undo.serial}:`, error);
+        }
     }
 
     return true;

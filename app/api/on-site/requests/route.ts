@@ -31,6 +31,8 @@ export const POST = withAuth(async (request, token) => {
             notificationReason: result.notificationReason,
             assigned: result.assigned,
             assignmentError: result.assignmentError,
+            purchaseDate: result.purchaseDate,
+            purchaseDateSource: result.purchaseDateSource,
         });
     } catch (error: any) {
         return onSiteErrorResponse(error);
