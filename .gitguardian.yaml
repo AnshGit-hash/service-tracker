@@ -7,3 +7,5 @@ secret:
     - "tests/security/**"
     - "smart_care_flutter/integration_test/**"
     - "tests/mobile/**"
+    - "tests/**"
+    - "smart_care_flutter/test/**"
