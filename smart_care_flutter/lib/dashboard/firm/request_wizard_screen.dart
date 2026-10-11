@@ -8,10 +8,12 @@ import 'package:provider/provider.dart';
 import '../../core/contact_text.dart';
 import '../../core/helpers.dart';
 import '../../core/onsite_ticket.dart' show isValidPhone10, localPhoneDigits;
+import '../../core/serial_anchor.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/ph_icons.dart';
 import '../../widgets/common.dart';
 import '../../widgets/sheet_scaffold.dart';
+import '../shared/serial_anchor_note.dart';
 import 'firm_data.dart';
 
 class _DraftItem {
@@ -22,6 +24,15 @@ class _DraftItem {
   final chargeCtl = TextEditingController();
   bool inWarranty = true;
 
+  /// An item that came from the saved request being edited, and its status there (closed items are never touched).
+  bool existing = false;
+  String status = '';
+
+  /// The serial as the saved request loaded it. Sent as `previousSerialNumber` so the server keeps this
+  /// item's status, charge and warranty flag when the serial is corrected. Null for items added in the form.
+  String? loadedSerial;
+  bool get isClosed => const {'closed', 'cancelled', 'canceled'}.contains(status.toLowerCase());
+
   // Replacement/installation lineage for the current serial number — mirrors
   // ServicedProductCard.tsx's onBlur lookups. Re-checked whenever the serial
   // changes; `_lineageCheckedSerial` avoids re-querying the same value.
@@ -31,6 +42,15 @@ class _DraftItem {
   String? lineageCheckedSerial;
   Timer? lineageDebounce;
 
+  // The serial's purchase-date anchor (GET /api/serial-anchors), when the firm has it switched on.
+  SerialAnchor? anchor;
+  String? anchorCheckedSerial;
+
+  /// Set by the item row on every build: the brand and product warranty this item is filed under.
+  String? companyId;
+  num? warrantyMonths;
+  num baseServiceCharge = 0;
+
   factory _DraftItem.from(Map it) {
     final d = _DraftItem();
     d.snCtl.text = '${it['serialNumber'] ?? ''}';
@@ -38,6 +58,10 @@ class _DraftItem {
     d.dateCtl.text = dateInput(it['purchaseDate']);
     d.chargeCtl.text = '${it['serviceCharge'] ?? 0}';
     d.inWarranty = it['inWarranty'] != false;
+    d.existing = true;
+    d.status = '${it['status'] ?? ''}';
+    final loaded = d.snCtl.text.trim();
+    d.loadedSerial = loaded.isEmpty ? null : loaded;
     return d;
   }
 }
@@ -134,6 +158,16 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
       _overallCharge.text = '${init['overallServiceCharge'] ?? 0}';
       final products = (init['servicedProducts'] as List? ?? []).cast<Map>();
       _products.addAll(products.map((p) => _DraftProduct.from(p)));
+      // Editing: ask about each serial once the screen is up, so a locked date shows read-only at once.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        for (final p in _products) {
+          for (final it in p.items) {
+            it.companyId = p.companyId;
+            _checkAnchor(it);
+          }
+        }
+      });
     }
   }
 
@@ -170,6 +204,14 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
   /// onBlur trigger (ScField has no focus-loss hook to attach to).
   void _scheduleLineageCheck(_DraftItem it) {
     it.lineageDebounce?.cancel();
+    // A different serial makes the old answer stale at once: a date that was locked to the old serial goes too.
+    final old = it.anchor;
+    if (old != null && it.snCtl.text.trim() != it.anchorCheckedSerial) {
+      setState(() {
+        if (old.readOnly) it.dateCtl.clear();
+        it.anchor = null;
+      });
+    }
     it.lineageDebounce = Timer(const Duration(milliseconds: 600), () => _checkLineage(it));
   }
 
@@ -193,10 +235,15 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
         it.replacementLineage = null;
         it.installationLineage = null;
         it.lineageCheckedSerial = null;
+        it.anchor = null;
+        it.anchorCheckedSerial = null;
       });
       return;
     }
-    if (serial == it.lineageCheckedSerial) return;
+    if (serial == it.lineageCheckedSerial) {
+      if (it.anchor == null || it.anchorCheckedSerial != serial) await _checkAnchor(it);
+      return;
+    }
     if (!mounted) return;
     setState(() => it.lineageLoading = true);
     final d = context.read<FirmData>();
@@ -210,7 +257,39 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
       it.lineageCheckedSerial = serial;
       it.lineageLoading = false;
     });
+    await _checkAnchor(it);
   }
+
+  /// Fetches the purchase-date anchor for the item's serial. A locked date replaces what was typed (and the
+  /// warranty suggestion follows it); on the serial's own first job, or when nothing is known yet, the field stays typeable.
+  Future<void> _checkAnchor(_DraftItem it) async {
+    final serial = it.snCtl.text.trim();
+    if (serial.isEmpty || !mounted) return;
+    final d = context.read<FirmData>();
+    final jobId = widget.isEdit ? recordId(widget.initial!) : null;
+    final fetched = await fetchSerialAnchor(d.session.api, serial: serial, companyId: it.companyId, jobKind: 'rma', jobId: jobId);
+    if (!mounted || it.snCtl.text.trim() != serial) return;
+    setState(() {
+      it.anchor = fetched;
+      it.anchorCheckedSerial = serial;
+      final a = fetched;
+      // Only the date is filled in, and only on an open item. A saved item keeps its own warranty flag and
+      // charge (staff may have set them on purpose), and a closed item is left exactly as it was: the server
+      // guards closed jobs, and silently re-dating one would also re-price it.
+      if (a != null && a.readOnly && !it.isClosed) {
+        final iso = _isoDay(a.purchaseDate!);
+        if (it.dateCtl.text.trim() != iso) {
+          it.dateCtl.text = iso;
+          if (!it.existing) {
+            it.inWarranty = computeInWarranty(iso, it.warrantyMonths);
+            it.chargeCtl.text = it.inWarranty ? '0' : '${it.baseServiceCharge}';
+          }
+        }
+      }
+    });
+  }
+
+  static String _isoDay(DateTime d) => '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
   void _showReplacementHistory(_DraftItem it) {
     final hops = (it.replacementLineage?['history'] as List? ?? []).cast<Map>();
@@ -223,6 +302,11 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
           : Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (it.anchor != null && it.anchor!.enforced && it.anchor!.originCaption.isNotEmpty) ...[
+                  Text('Purchase date: ${it.anchor!.originCaption}', style: TextStyle(fontSize: 12, color: AppColors.textMuted(0.75))),
+                  if (it.anchor!.chainText.isNotEmpty) Text('Units: ${it.anchor!.chainText}', style: TextStyle(fontSize: 12, color: AppColors.textMuted(0.75))),
+                  const SizedBox(height: 10),
+                ],
                 for (final hop in hops) ...[
                   Container(
                     margin: const EdgeInsets.only(bottom: 8),
@@ -351,6 +435,9 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
         item.dateCtl.text = it.dateCtl.text.trim();
         item.inWarranty = it.inWarranty;
         item.chargeCtl.text = it.inWarranty ? '0' : '$serviceCharge';
+        item.anchor = it.anchor;
+        item.anchorCheckedSerial = it.anchorCheckedSerial;
+        item.companyId = companyId;
         newProduct.items.add(item);
       }
       setState(() {
@@ -458,6 +545,7 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
         }
         items.add({
           'serialNumber': serial,
+          if (widget.isEdit && it.existing && it.loadedSerial != null) 'previousSerialNumber': it.loadedSerial,
           'problemDescription': problem,
           'purchaseDate': purchaseDate,
           'inWarranty': it.inWarranty,
@@ -786,7 +874,7 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
               final product = p.productId == null ? null : d.products.firstWhere((x) => recordId(x) == p.productId, orElse: () => const {});
               final warrantyMonths = product?['warranty'] as num?;
               final baseCharge = (product?['serviceCharge'] as num?) ?? 0;
-              return List.generate(p.items.length, (j) => _itemRow(p.items, j, warrantyMonths: warrantyMonths, baseServiceCharge: baseCharge));
+              return List.generate(p.items.length, (j) => _itemRow(p.items, j, warrantyMonths: warrantyMonths, baseServiceCharge: baseCharge, companyId: p.companyId));
             })(),
             TextButton.icon(
               onPressed: () => setState(() => p.items.add(_DraftItem())),
@@ -899,7 +987,7 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
       ...(() {
         final warrantyMonths = selected != null ? selected['warranty'] as num? : num.tryParse(_npWarranty.text.trim());
         final baseCharge = selected != null ? ((selected['serviceCharge'] as num?) ?? 0) : (num.tryParse(_npServiceCharge.text.trim()) ?? 0);
-        return List.generate(_pickItems.length, (j) => _itemRow(_pickItems, j, warrantyMonths: warrantyMonths, baseServiceCharge: baseCharge));
+        return List.generate(_pickItems.length, (j) => _itemRow(_pickItems, j, warrantyMonths: warrantyMonths, baseServiceCharge: baseCharge, companyId: selected?['companyId']?.toString() ?? _pickCompanyId));
       })(),
       TextButton.icon(
         onPressed: () => setState(() => _pickItems.add(_DraftItem())),
@@ -994,8 +1082,14 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
   /// used to suggest in/out-of-warranty from the purchase date, and to derive the charge,
   /// the same way the website's `ProductForm` / `ServicedProductCard` do. Staff can still
   /// type over the suggested charge afterward; it just won't go stale silently anymore.
-  Widget _itemRow(List<_DraftItem> items, int j, {num? warrantyMonths, num baseServiceCharge = 0}) {
+  Widget _itemRow(List<_DraftItem> items, int j, {num? warrantyMonths, num baseServiceCharge = 0, String? companyId}) {
     final it = items[j];
+    it
+      ..warrantyMonths = warrantyMonths
+      ..baseServiceCharge = baseServiceCharge
+      ..companyId = companyId ?? it.companyId;
+    final anchor = it.anchor;
+    final enforced = anchor != null && anchor.enforced;
     void applyWarranty(bool inWarranty) {
       setState(() {
         it.inWarranty = inWarranty;
@@ -1014,7 +1108,7 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
     }
     void applyInstallationDate() {
       final l = it.installationLineage;
-      if (l?['installationDate'] == null) return;
+      if (l?['installationDate'] == null || (anchor?.readOnly ?? false)) return;
       setState(() {
         it.dateCtl.text = dateInput(l!['installationDate']);
         it.inWarranty = l['inWarranty'] == true;
@@ -1053,7 +1147,8 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
                   ),
                   const SizedBox(height: 6),
                   Row(children: [
-                    if (sameCustomer?['originalPurchaseDate'] != null)
+                    // With the anchor on, the server decides the date: the suggestion would only be overwritten.
+                    if (sameCustomer?['originalPurchaseDate'] != null && !enforced)
                       TextButton(
                         onPressed: applyInheritedPurchaseDate,
                         style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
@@ -1070,7 +1165,7 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
               ),
             ),
           ],
-          if (installation?['installed'] == true) ...[
+          if (installation?['installed'] == true && !(anchor?.readOnly ?? false)) ...[
             const SizedBox(height: 8),
             Container(
               padding: const EdgeInsets.all(9),
@@ -1098,15 +1193,26 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
           Row(children: [
             Expanded(
               child: ScField(
-                label: 'Purchase date',
+                label: anchor?.readOnly ?? false ? 'Purchase date (locked)' : 'Purchase date *',
                 controller: it.dateCtl,
                 hint: 'YYYY-MM-DD',
+                readOnly: anchor?.readOnly ?? false,
                 onChanged: (v) => applyWarranty(computeInWarranty(v.trim(), warrantyMonths)),
               ),
             ),
             const SizedBox(width: 9),
             Expanded(child: ScField(label: 'Charge (₹)', controller: it.chargeCtl)),
           ]),
+          SerialAnchorNote(
+            anchor: anchor,
+            onCorrected: (fresh) {
+              setState(() {
+                it.anchor = fresh;
+                if (fresh.purchaseDate != null && !it.isClosed) it.dateCtl.text = _isoDay(fresh.purchaseDate!);
+              });
+              _checkAnchor(it);
+            },
+          ),
           const SizedBox(height: 8),
           Row(children: [
             _warrChip('In warranty', it.inWarranty, () => applyWarranty(true)),

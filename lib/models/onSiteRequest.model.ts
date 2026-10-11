@@ -287,6 +287,11 @@ export interface OnSiteRequest {
     billingDetails?: {
         billerName?: string;
         billingDate?: Date | null;
+        /** Where `billingDate` came from when serial anchoring is on or shadowing (see serialAnchor.service). */
+        purchaseDateSource?: "first_registration" | "anchor" | "inherited" | "dated_later" | "typed";
+        anchorKey?: string | null;
+        typedPurchaseDate?: Date | null;
+        anchorCheck?: { anchorDate: Date | null; typedDate: Date | null } | null;
         /** Warranty length in months, if the office knew it when logging the ticket. */
         warrantyMonths?: number | null;
         /** Photo of the purchase invoice, uploaded when logging the ticket. */

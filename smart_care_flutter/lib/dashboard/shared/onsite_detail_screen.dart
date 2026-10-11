@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/serial_anchor.dart';
 import '../../core/helpers.dart';
 import '../../core/offline_queue.dart';
 import '../../core/onsite_branch.dart';
@@ -174,6 +175,7 @@ class OnsiteDetailScreen extends StatelessWidget {
       if (contact.isNotEmpty) FactRow(k: 'Ask for', v: contact),
       if (choiceLabel(timeSlots, site['preferredTimeSlot']).isNotEmpty && site['preferredTimeSlot'] != 'anytime') FactRow(k: 'Time slot', v: choiceLabel(timeSlots, site['preferredTimeSlot'])),
       if (warranty.isNotEmpty) FactRow(k: 'Warranty', v: warranty),
+      if (purchaseSourceLabel(billing['purchaseDateSource']).isNotEmpty) FactRow(k: 'Purchase date from', v: purchaseSourceLabel(billing['purchaseDateSource'])),
       if (text(billing['billerName']).isNotEmpty) FactRow(k: 'Biller', v: text(billing['billerName'])),
     ];
     final mapLink = text(site['mapLink']);

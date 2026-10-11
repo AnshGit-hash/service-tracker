@@ -18,6 +18,9 @@ import { ONSITE_UPLOAD_TYPE } from "@/lib/utils/on-site-visit"
 import { addMonthsUtc, parseSaleDate } from "@/lib/utils/on-site-warranty"
 import { ISSUE_CATEGORIES, PRIORITIES, SERVICE_TYPES, TIME_SLOTS, visitTimeFor } from "@/lib/utils/on-site-ticket"
 import { isValidPhone10 } from "@/lib/utils/phone"
+import { SerialAnchorDate } from "@/components/serial-anchor/serial-anchor-date"
+import { AnchorSummary } from "@/components/serial-anchor/anchor-summary"
+import { anchorErrorMessage, anchorIsEnforced, anchorRequiresDate, todayIst, validatePurchaseDate, type SerialAnchorView } from "@/hooks/use-serial-anchor"
 
 type Mode = "create" | "edit"
 
@@ -40,7 +43,7 @@ const dateInputValue = (value?: string | Date | null) => {
     return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 10)
 }
 
-const today = () => new Date().toISOString().slice(0, 10)
+const today = () => todayIst()
 
 /** The catalogue API sends `id`; older responses used `_id`. */
 const productKey = (p: any): string => String(p.id ?? p._id ?? p.name)
@@ -64,11 +67,14 @@ const RECORD_STATUS: Record<string, string> = {
 const day = (v: any) => (v ? new Date(v).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }) : "")
 
 /** Earlier RMA / on-site jobs for the serial number being typed, and whether it is a replacement unit. */
-function SerialHistoryPanel({ history, loading, phoneGiven }: { history: any | null; loading: boolean; phoneGiven: boolean }) {
+function SerialHistoryPanel({ history, loading, phoneGiven, onAnchorCorrected }: { history: any | null; loading: boolean; phoneGiven: boolean; onAnchorCorrected?: () => void }) {
     if (!history) return loading ? <div className="flex items-center gap-2 text-xs text-gray-500"><Loader2 className="h-3 w-3 animate-spin" /> Checking this serial number…</div> : null
-    const { records = [], replacement, carryOver } = history
-    if (records.length === 0 && !replacement) return <div className="text-xs text-gray-500">No earlier service record for this serial number.</div>
+    const { records = [], replacement, carryOver, anchor } = history
+    const anchorBlock = <AnchorSummary anchor={anchor} onCorrected={onAnchorCorrected} />
+    if (records.length === 0 && !replacement) return <div className="space-y-2">{anchorBlock}<div className="text-xs text-gray-500">No earlier service record for this serial number.</div></div>
     return (
+        <div className="space-y-2">
+        {anchorBlock}
         <div className="rounded-md border border-blue-500/30 bg-blue-500/5 p-3 text-sm text-blue-100 space-y-2">
             <div className="flex items-center gap-2 font-medium"><History className="h-4 w-4" /> Seen before: {records.length} earlier record{records.length === 1 ? "" : "s"}</div>
             {replacement && (
@@ -92,6 +98,7 @@ function SerialHistoryPanel({ history, loading, phoneGiven }: { history: any | n
                     {records.length > 5 && <li className="text-gray-500">…and {records.length - 5} more</li>}
                 </ul>
             )}
+        </div>
         </div>
     )
 }
@@ -145,6 +152,9 @@ export function OnSiteTicketFormModal({ mode, request, onClose, onSubmit }: Prop
     })
     const [notifyCustomer, setNotifyCustomer] = useState(true)
     const [saveContact, setSaveContact] = useState(false)
+    // Purchase-date anchor of the serial being typed (null while unknown or when locking is off).
+    const [anchor, setAnchor] = useState<SerialAnchorView | null>(null)
+    const [anchorTick, setAnchorTick] = useState(0)
 
     // The person to ask for on site is the customer unless someone else is entered: it follows the
     // customer's name and phone until the contact fields are edited by hand.
@@ -332,16 +342,17 @@ export function OnSiteTicketFormModal({ mode, request, onClose, onSubmit }: Prop
             alive = false
             clearTimeout(timer)
         }
-    }, [form.productSerialNumber, form.customerPhone, request?._id])
+    }, [form.productSerialNumber, form.customerPhone, request?._id, anchorTick])
 
     // A replaced unit keeps the warranty of the unit it replaced, so its purchase date is the original one and can't be changed.
     const carryOver = serialHistory?.carryOver ?? null
     const carryOverDate = carryOver ? dateInputValue(carryOver.originalPurchaseDate) : ""
     const typedPurchaseDate = useRef(form.purchaseDate)
     useEffect(() => {
+        if (anchor?.mode === "on") return // the purchase-date anchor decides the date (SerialAnchorDate below)
         if (carryOverDate) setForm((f) => (f.purchaseDate === carryOverDate ? f : { ...f, purchaseDate: carryOverDate }))
         else setForm((f) => (f.purchaseDate === typedPurchaseDate.current ? f : { ...f, purchaseDate: typedPurchaseDate.current }))
-    }, [carryOverDate])
+    }, [carryOverDate, anchor?.mode])
 
     // ---- invoice photo
     const uploadInvoice = async (files: FileList | null) => {
@@ -390,6 +401,11 @@ export function OnSiteTicketFormModal({ mode, request, onClose, onSubmit }: Prop
         if (form.contactPhone && !isValidPhone10(form.contactPhone)) return fail("Please enter a valid 10-digit on-site contact number.")
         if (form.mapLink && !/^https?:\/\/\S+$/i.test(form.mapLink.trim())) return fail("The map link must start with http:// or https://.")
         if (form.purchaseDate && form.purchaseDate > today()) return fail("The purchase date can't be in the future.")
+        // A serial with no saved date must be given one (no "unknown" and no invoice bypass); a locked date is the server's.
+        if (anchorRequiresDate(anchor) && form.productSerialNumber.trim()) {
+            const dateError = validatePurchaseDate(form.purchaseDate, anchor?.mode)
+            if (dateError) return fail(dateError)
+        }
 
         const payload: any = {
             customerDetails: {
@@ -443,7 +459,7 @@ export function OnSiteTicketFormModal({ mode, request, onClose, onSubmit }: Prop
             })
             const data = await res.json().catch(() => ({}))
             if (!res.ok) {
-                toast({ title: "Error", description: data.error || (editing ? "Failed to update request." : "Failed to create request."), variant: "destructive" })
+                toast({ title: "Error", description: anchorErrorMessage(data.code, data.error || (editing ? "Failed to update request." : "Failed to create request.")), variant: "destructive" })
                 return
             }
             if (editing) {
@@ -542,7 +558,7 @@ export function OnSiteTicketFormModal({ mode, request, onClose, onSubmit }: Prop
                             <Field label="Serial Number" className="md:col-span-2"><Input name="productSerialNumber" value={form.productSerialNumber} onChange={onText} placeholder="Product serial number" className={inputClass} /></Field>
                             {(historyLoading || serialHistory) && (
                                 <div className="md:col-span-2">
-                                    <SerialHistoryPanel history={serialHistory} loading={historyLoading} phoneGiven={isValidPhone10(form.customerPhone)} />
+                                    <SerialHistoryPanel history={serialHistory} loading={historyLoading} phoneGiven={isValidPhone10(form.customerPhone)} onAnchorCorrected={() => setAnchorTick((t) => t + 1)} />
                                 </div>
                             )}
                             <Field label="Type of visit">
@@ -580,12 +596,25 @@ export function OnSiteTicketFormModal({ mode, request, onClose, onSubmit }: Prop
                     </Section>
 
                     {/* ---------------- Purchase & warranty ---------------- */}
-                    <Section title="Purchase & warranty" hint="Optional, but it means the engineer's warranty check starts filled in. The warranty period comes from the product list.">
+                    <Section title="Purchase & warranty" hint={anchorIsEnforced(anchor) ? "The purchase date of a serial number is saved the first time it is registered and reused on every later visit. The warranty period comes from the product list." : "Optional, but it means the engineer's warranty check starts filled in. The warranty period comes from the product list."}>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            <Field label="Purchase date">
-                                <Input name="purchaseDate" type="date" max={today()} value={form.purchaseDate} onChange={onText} disabled={!!carryOver} className={inputClass} />
-                                {carryOver && <div className="text-xs text-blue-300">Locked: this unit replaced {carryOver.replacedSerialNumber || "an earlier unit"}, so the warranty counts from the original purchase.</div>}
-                            </Field>
+                            <SerialAnchorDate
+                                id="onsite-purchase-date"
+                                label="Purchase date"
+                                labelClassName="text-gray-300"
+                                inputClassName={inputClass}
+                                serial={form.productSerialNumber}
+                                jobKind="on_site"
+                                jobId={request?._id}
+                                refreshToken={anchorTick}
+                                value={form.purchaseDate}
+                                max={today()}
+                                onChange={(v) => { typedPurchaseDate.current = v; set("purchaseDate", v) }}
+                                onAnchor={setAnchor}
+                                disabled={!!carryOver && anchor?.mode !== "on"}
+                            >
+                                {carryOver && anchor?.mode !== "on" && <p className="text-blue-300">Locked: this unit replaced {carryOver.replacedSerialNumber || "an earlier unit"}, so the warranty counts from the original purchase.</p>}
+                            </SerialAnchorDate>
                             <Field label="Biller name"><Input name="billerName" value={form.billerName} onChange={onText} placeholder="Shop or billing party" className={inputClass} /></Field>
                             <Field label="Invoice photo">
                                 <div className="flex items-center gap-2">

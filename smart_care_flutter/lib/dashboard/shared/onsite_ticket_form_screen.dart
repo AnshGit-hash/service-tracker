@@ -8,6 +8,7 @@ import '../../core/contact_text.dart';
 import '../../core/helpers.dart';
 import '../../core/onsite_branch.dart';
 import '../../core/onsite_ticket.dart';
+import '../../core/serial_anchor.dart';
 import '../../core/serial_history.dart';
 import '../../core/session.dart';
 import '../../theme/app_theme.dart';
@@ -15,6 +16,7 @@ import '../../theme/ph_icons.dart';
 import '../../widgets/common.dart';
 import '../../widgets/sheet_scaffold.dart';
 import 'photo_field.dart';
+import 'serial_anchor_note.dart';
 import 'serial_history_panel.dart';
 
 /// The whole on-site ticket: customer, product and issue, purchase and warranty,
@@ -94,6 +96,12 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
 
   /// The original purchase date this unit's warranty counts from, when it replaced the customer's earlier unit.
   DateTime? get _carryDate => _history?.carryOverDate;
+
+  /// The serial's purchase-date anchor (null while unknown, or when the firm has it off).
+  SerialAnchor? _anchor;
+
+  /// The date the server fixes for this serial (anchor first, then a carry-over), else null: the field is typed.
+  DateTime? get _lockedDate => _anchor != null && _anchor!.readOnly ? _anchor!.purchaseDate : _carryDate;
 
   bool get _isOffice {
     final role = context.read<AppSession>().user?.role;
@@ -278,9 +286,20 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
   /// Shows [h] and keeps the purchase date in step: locked to the original purchase while a carry-over applies,
   /// back to what was typed when it stops applying.
   void _setHistory(SerialHistory? h) {
-    final before = _carryDate;
+    final before = _lockedDate;
     _history = h;
-    final after = _carryDate;
+    _syncLock(before);
+  }
+
+  void _setAnchor(SerialAnchor? a) {
+    final before = _lockedDate;
+    _anchor = a;
+    _d.purchaseDateRequired = a != null && a.requiresDate;
+    _syncLock(before);
+  }
+
+  void _syncLock(DateTime? before) {
+    final after = _lockedDate;
     if (after != null) {
       _d.purchaseDate = after;
     } else if (before != null) {
@@ -294,9 +313,11 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
     if (serial.length < 3) {
       _historyCall++;
       _historySerial = '';
-      if (_history != null || _historyLoading) {
+      if (_history != null || _anchor != null || _historyLoading) {
+        if (_anchor != null) _setAnchor(null);
         setState(() {
           _historyLoading = false;
+          _setAnchor(null);
           _setHistory(null);
         });
       }
@@ -304,22 +325,32 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
     }
     // A different serial makes what is shown stale at once; a phone change keeps it until the new answer.
     final serialChanged = serial.toLowerCase() != _historySerial.toLowerCase();
-    if (serialChanged && _history != null) setState(() => _setHistory(null));
+    if (serialChanged && (_history != null || _anchor != null)) {
+      setState(() {
+        _setAnchor(null);
+        _setHistory(null);
+      });
+    }
     if (!_historyLoading) setState(() => _historyLoading = true);
     final phone = isValidPhone10(_phone.text) ? _phone.text.trim() : '';
     final call = ++_historyCall;
     _historyTimer = Timer(const Duration(milliseconds: 500), () async {
       try {
-        final res = await context.read<AppSession>().api.request('GET', '/api/on-site/serial-history', query: {
+        final api = context.read<AppSession>().api;
+        final anchorFuture = fetchSerialAnchor(api, serial: serial, jobKind: 'on_site', jobId: widget.job == null ? null : recordId(widget.job!));
+        final res = await api.request('GET', '/api/on-site/serial-history', query: {
           'serial': serial,
           'phone': phone,
           if (widget.job != null) 'excludeId': recordId(widget.job!),
         });
         if (!mounted || call != _historyCall) return;
         final h = SerialHistory.fromJson(res.data is Map ? (res.data as Map)['history'] : null);
+        final anchor = await anchorFuture ?? h.anchor;
+        if (!mounted || call != _historyCall) return;
         setState(() {
           _historySerial = serial;
           _historyLoading = false;
+          _setAnchor(anchor);
           _setHistory(h);
         });
       } catch (_) {
@@ -443,7 +474,8 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
   }
 
   Future<void> _pickDate({required DateTime? current, required DateTime first, required DateTime last, required ValueChanged<DateTime> onPicked}) async {
-    final now = DateTime.now();
+    final ist = istToday();
+    final now = DateTime(ist.year, ist.month, ist.day);
     final initial = current ?? (now.isBefore(first) ? first : (now.isAfter(last) ? last : now));
     final picked = await showDatePicker(context: context, initialDate: initial, firstDate: first, lastDate: last);
     if (picked != null) setState(() => onPicked(DateTime.utc(picked.year, picked.month, picked.day)));
@@ -550,7 +582,7 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
           ScField(label: 'Model', controller: _model),
           const SizedBox(height: 12),
           ScField(label: 'Serial number', controller: _serial, monospace: true, scan: true),
-          SerialHistoryPanel(history: _history, loading: _historyLoading, phoneGiven: isValidPhone10(_phone.text)),
+          SerialHistoryPanel(history: _history, loading: _historyLoading, phoneGiven: isValidPhone10(_phone.text), anchor: _anchor),
           const SizedBox(height: 14),
           _ChoiceGroup(label: 'Type of visit', choices: serviceTypes, value: _d.serviceType, onChanged: (v) => setState(() => _d.serviceType = v)),
           const SizedBox(height: 14),
@@ -563,15 +595,27 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
           // ---- purchase and warranty
           const SizedBox(height: 22),
           const SectionLabel('Purchase & warranty'),
-          Text('Optional, but the engineer\'s warranty check then starts filled in. The warranty period comes from your product list.', style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(0.5))),
+          Text(
+            _anchor?.dateMandatory ?? false
+                ? "Required for this serial number. The warranty period comes from your product list."
+                : 'Optional, but the engineer\'s warranty check then starts filled in. The warranty period comes from your product list.',
+            style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(0.5)),
+          ),
           const SizedBox(height: 10),
           _DateTile(
-            label: 'Purchase date',
+            label: _anchor?.dateMandatory ?? false ? (_lockedDate != null ? 'Purchase date (locked)' : 'Purchase date *') : 'Purchase date',
             value: _d.purchaseDate == null ? null : fmt.format(_d.purchaseDate!),
-            onTap: _carryDate != null ? null : () => _pickDate(current: _d.purchaseDate, first: DateTime(DateTime.now().year - 15), last: DateTime.now(), onPicked: (d) => _d.purchaseDate = _typedPurchaseDate = d),
-            onClear: _d.purchaseDate == null || _carryDate != null ? null : () => setState(() => _d.purchaseDate = _typedPurchaseDate = null),
+            onTap: _lockedDate != null ? null : () => _pickDate(current: _d.purchaseDate, first: DateTime(istToday().year - 15), last: DateTime(istToday().year, istToday().month, istToday().day), onPicked: (d) => _d.purchaseDate = _typedPurchaseDate = d),
+            onClear: _d.purchaseDate == null || _lockedDate != null ? null : () => setState(() => _d.purchaseDate = _typedPurchaseDate = null),
           ),
-          if (_carryDate != null) ...[
+          SerialAnchorNote(
+            anchor: _anchor,
+            onCorrected: (fresh) => setState(() {
+              _setAnchor(fresh);
+              if (fresh.purchaseDate != null) _d.purchaseDate = _typedPurchaseDate = fresh.purchaseDate;
+            }),
+          ),
+          if (_carryDate != null && !(_anchor?.readOnly ?? false)) ...[
             const SizedBox(height: 4),
             Text('Locked: this unit replaced ${_history!.replacedSerial.isEmpty ? 'an earlier unit' : _history!.replacedSerial}, so the warranty counts from the original purchase.', style: const TextStyle(fontSize: 11.5, color: AppColors.accent)),
           ],

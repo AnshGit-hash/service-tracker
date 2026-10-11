@@ -39,3 +39,4 @@ next-env.d.ts
 tests/security/results-*.json
 # claude code (personal settings)
 .claude/settings.local.json
+.tmp/

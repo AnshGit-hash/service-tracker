@@ -1,6 +1,6 @@
 /** A problem the caller can fix (bad input, wrong state, not allowed). Its message is safe to show; the API answers with `status` (400 unless a subclass says otherwise). */
 export class OnSiteFlowError extends Error {
-    constructor(message: string, public readonly status: number = 400) {
+    constructor(message: string, public readonly status: number = 400, public readonly code?: string) {
         super(message);
     }
 }

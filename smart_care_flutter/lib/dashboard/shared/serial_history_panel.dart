@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/helpers.dart';
+import '../../core/serial_anchor.dart';
 import '../../core/serial_history.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/ph_icons.dart';
@@ -24,7 +25,7 @@ String _purchaseDay(dynamic v) {
 /// it is a replacement unit whose warranty carries over. Shown under the serial
 /// field while a call is being logged.
 class SerialHistoryPanel extends StatelessWidget {
-  const SerialHistoryPanel({super.key, required this.history, required this.loading, required this.phoneGiven});
+  const SerialHistoryPanel({super.key, required this.history, required this.loading, required this.phoneGiven, this.anchor});
 
   /// Null until the first lookup for the serial has come back.
   final SerialHistory? history;
@@ -32,6 +33,9 @@ class SerialHistoryPanel extends StatelessWidget {
 
   /// Whether a valid customer phone is typed; the carry-over depends on who is asking.
   final bool phoneGiven;
+
+  /// The serial's purchase-date anchor: where its date comes from and the chain of units. Null when off/unknown.
+  final SerialAnchor? anchor;
 
   @override
   Widget build(BuildContext context) {
@@ -48,7 +52,13 @@ class SerialHistoryPanel extends StatelessWidget {
         ]),
       );
     }
-    if (h.isEmpty) return Padding(padding: const EdgeInsets.only(top: 8), child: Text('No earlier service record for this serial number.', style: muted));
+    final anchorLines = _anchorLines(anchor, muted);
+    if (h.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('No earlier service record for this serial number.', style: muted), ...anchorLines]),
+      );
+    }
 
     final replacement = h.replacement;
     final carry = h.carryOver;
@@ -65,6 +75,7 @@ class SerialHistoryPanel extends StatelessWidget {
             const SizedBox(width: 8),
             Expanded(child: Text('Seen before: ${h.records.length} earlier record${h.records.length == 1 ? '' : 's'}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
           ]),
+          ...anchorLines.map((w) => Padding(padding: const EdgeInsets.only(top: 6), child: w)),
           if (replacement != null) ...[
             const SizedBox(height: 8),
             Text(
@@ -92,4 +103,17 @@ class SerialHistoryPanel extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Where the serial's purchase date comes from and the units it is shared with; empty when the anchor is off.
+List<Widget> _anchorLines(SerialAnchor? a, TextStyle style) {
+  if (a == null || !a.enforced || a.state == 'placeholder' || a.state == 'collision') return const [];
+  final root = a.rootSerial.isNotEmpty && a.rootFirstRegisteredOn != null
+      ? 'First registered ${_dayFmt.format(a.rootFirstRegisteredOn!)} as ${a.rootSerial}${a.rootFirstJobCode.isEmpty ? '' : ' (${a.rootFirstJobCode})'}.'
+      : '';
+  return [
+    if (a.purchaseDate != null) Text('Purchase date ${_dayFmt.format(a.purchaseDate!)}${a.originCaption.isEmpty ? '' : ' · ${a.originCaption}'}', key: const ValueKey('anchor-origin'), style: style),
+    if (a.chainText.isNotEmpty) Text('Units: ${a.chainText}', key: const ValueKey('anchor-chain'), style: style),
+    if (root.isNotEmpty) Text(root, style: style),
+  ];
 }

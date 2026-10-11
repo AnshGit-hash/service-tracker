@@ -297,7 +297,12 @@ class ApiClient {
     retryAfter ??= int.tryParse(response.headers['retry-after'] ?? '');
     final expired = _checkUnauthorized(status, path, message);
     final inactive = _checkInactive(status, message);
-    throw ApiException(message, status, retryAfterSeconds: retryAfter, sessionExpired: expired, accountInactive: inactive, nonJson: !decoded);
+    throw ApiException(message, status, retryAfterSeconds: retryAfter, sessionExpired: expired,
+      accountInactive: inactive,
+      nonJson: !decoded,
+      code: data is Map && data['code'] != null ? '${data['code']}' : null,
+      details: data is Map ? Map<String, dynamic>.from(data) : null,
+    );
   }
 
   static String genericStatusMessage(int status) {
@@ -346,6 +351,8 @@ class ApiException implements Exception {
     this.sessionExpired = false,
     this.accountInactive = false,
     this.nonJson = false,
+    this.code,
+    this.details,
   }) : _retryable = retryable;
   final String message;
   final int statusCode;
@@ -361,6 +368,12 @@ class ApiException implements Exception {
 
   /// The server answered with something that was not JSON (usually a proxy page).
   final bool nonJson;
+
+  /// The machine-readable `code` the server sent with the error (e.g. PURCHASE_DATE_REQUIRED), if any.
+  final String? code;
+
+  /// The rest of the error body (e.g. `serial`, `rootSerial`, `version`), if it was a JSON object.
+  final Map<String, dynamic>? details;
   final bool? _retryable;
 
   bool get isRateLimited => statusCode == 429;

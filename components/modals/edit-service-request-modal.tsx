@@ -14,6 +14,7 @@ import { useToast } from "@/hooks/use-toast"
 import { Combobox } from "@/components/ui/combobox"
 import { ProductForm } from "@/components/modals/product-form"
 import { ServicedProductCard } from "@/components/modals/serviced-product-card"
+import { anchorErrorFromResponse } from "@/hooks/use-serial-anchor"
 
 // --- Interfaces (Updated) ---
 interface Product {
@@ -35,6 +36,8 @@ interface ServicedItem {
     purchaseDate: string;
     inWarranty: boolean;
     serviceCharge: number;
+    /** The serial as loaded from the server; lets the server keep the item's status/charge/history when the serial is corrected. */
+    previousSerialNumber?: string;
 }
 
 // Interface for products already in the list
@@ -162,6 +165,7 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                         baseServiceCharge: productDetails?.serviceCharge || 0,
                         items: p.items.map((item: any) => ({
                             ...item,
+                            previousSerialNumber: item.serialNumber,
                             purchaseDate: item.purchaseDate ? new Date(item.purchaseDate).toISOString().split('T')[0] : "",
                             serviceCharge: item.serviceCharge || 0
                         }))
@@ -313,8 +317,8 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
             });
 
             if (!response.ok) {
-                const errorData = await response.json();
-                throw new Error(errorData.error || "Failed to update service request");
+                const errorData = await response.json().catch(() => ({}));
+                throw anchorErrorFromResponse(errorData, "Failed to update service request");
             }
 
             if (contactHasChanged && requesterAction === 'update') {
@@ -418,6 +422,7 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                                         allCompanies={allCompanies}
                                         warrantyMonths={allProducts.find(p => p.id === product.productId)?.warranty}
                                         contactId={selectedContact?._id || service.requesterInfo._id}
+                                        jobId={service.id}
                                         onUpdate={handleUpdateProductInList}
                                         onRemove={handleRemoveProduct}
                                     />

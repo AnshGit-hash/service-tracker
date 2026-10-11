@@ -14,6 +14,19 @@ import { generateRmaCode } from "@/lib/utils/rma-code";
 import { localPhoneDigits } from "@/lib/utils/phone";
 import type { DoaRequest, OnSiteRequest } from "@/lib/models/onSiteRequest.model";
 import { notifyRmaCreated, notifyRmaStatusChange, notifyRmaInfoUpdated } from "./notification-events";
+import {
+    anchorJobFields,
+    assertRegistrationPossible,
+    getAnchorMode,
+    linkReplacement,
+    releaseAnchorIfOrphan,
+    resolveForEdit,
+    resolveForRegistration,
+    unlink,
+    type AnchorCtx,
+    type JobRef,
+} from "./serialAnchor.service";
+import { serialKeyOf } from "@/lib/utils/serial-key";
 
 const OTP_TERMINAL_STATUSES: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
 
@@ -264,6 +277,100 @@ function calculateOverallStatus(servicedProducts: ServicedProduct[]): ServiceSta
     return 'in_for_service';
 }
 
+type ReplacementPair = { oldSerial: string; newSerial: string };
+
+function replacementPairs(details: Record<string, any> | undefined, fallbackOld?: unknown): ReplacementPair[] {
+    const list = Array.isArray(details?.replacements) ? details!.replacements : [];
+    return list
+        .map((r: any) => ({ oldSerial: normalizeSerial(r?.oldSerial || fallbackOld || details?.item), newSerial: normalizeSerial(r?.newSerial) }))
+        .filter((r: ReplacementPair) => r.oldSerial && r.newSerial);
+}
+
+const rmaLinkRef = (updateId: ObjectId | string, newSerial: string) => `rma:${updateId}:${serialKeyOf(newSerial)}`;
+
+/** Records the replacements of one status update as links in the serial anchors (mode shadow/on). A failure never fails the status update. */
+async function linkRmaReplacements(
+    request: Pick<ServiceRequest, "_id" | "rmaCode" | "contactId">,
+    products: ServicedProduct[],
+    update: Pick<StatusUpdate, "_id" | "updatedAt" | "details">,
+    firmId: string,
+    userId: string
+) {
+    const pairs = replacementPairs(update.details);
+    if (pairs.length === 0) return;
+    try {
+        const mode = await getAnchorMode(firmId);
+        if (mode === "off") return;
+        const { db } = await connectToDatabase();
+        const contact = await db.collection("contacts").findOne({ _id: request.contactId }, { projection: { name: 1, phone: 1 } });
+        const job: JobRef = { kind: "rma", id: request._id.toString(), code: request.rmaCode };
+        for (const pair of pairs) {
+            const product = products.find((p) => p.items.some((i) => normalizeSerial(i.serialNumber) === pair.oldSerial));
+            const item = product?.items.find((i) => normalizeSerial(i.serialNumber) === pair.oldSerial);
+            const result = await linkReplacement({
+                firmId,
+                oldSerial: pair.oldSerial,
+                newSerial: pair.newSerial,
+                ref: { kind: "rma_same_day", ref: rmaLinkRef(update._id, pair.newSerial), id: request._id.toString(), code: request.rmaCode, stockItemId: update.details?.replacementStockId && ObjectId.isValid(update.details.replacementStockId) ? new ObjectId(update.details.replacementStockId) : null },
+                eventAt: new Date(update.updatedAt),
+                oldItem: product && item ? { purchaseDate: item.purchaseDate, job, companyId: product.companyId, companyName: product.companyName, productId: product.productId, productName: product.productName } : undefined,
+                ctx: { mode, userId, owner: { contactId: request.contactId, phoneDigits: localPhoneDigits(contact?.phone), name: String(contact?.name ?? "") } },
+            });
+            if (!result.linked && result.reason === "cycle") {
+                console.warn(`[serial-anchor] replacement ${pair.oldSerial} -> ${pair.newSerial} on ${request.rmaCode} was not linked: it would loop`);
+            }
+        }
+    } catch (error) {
+        console.error(`Could not record the replacement in the serial anchors for ${request.rmaCode}:`, error);
+    }
+}
+
+/**
+ * The status route can rename an item's serial (replacementDetails.newSerial) after a status update. The new serial is the
+ * unit the customer now holds, so the anchors treat it as the replacement of the old one (same date, same chain). [before] is the
+ * request as it was before the rename. Never fails the status update.
+ */
+export async function linkSerialRename(before: ServiceRequest, oldSerial: string, newSerial: string, firmId: string, userId: string) {
+    const pair = { oldSerial: normalizeSerial(oldSerial), newSerial: normalizeSerial(newSerial) };
+    if (!pair.oldSerial || !pair.newSerial || serialKeyOf(pair.oldSerial) === serialKeyOf(pair.newSerial)) return;
+    await linkRmaReplacements(before, before.servicedProducts, { _id: new ObjectId(), updatedAt: new Date(), details: { replacements: [pair] } }, firmId, userId);
+}
+
+/** An edited status update added, removed or changed replacements: the anchors follow (removed ones are unlinked, new ones linked). */
+async function syncReplacementLinksOnEdit(
+    request: ServiceRequest,
+    products: ServicedProduct[],
+    update: StatusUpdate,
+    previous: Record<string, any>,
+    next: Record<string, any>,
+    firmId: string,
+    userId: string
+) {
+    try {
+        const mode = await getAnchorMode(firmId);
+        if (mode === "off") return;
+        const sig = (p: ReplacementPair) => `${serialKeyOf(p.oldSerial)}>${serialKeyOf(p.newSerial)}`;
+        const before = replacementPairs(previous);
+        const after = replacementPairs(next);
+        const nextSigs = new Set(after.map(sig));
+        const prevSigs = new Set(before.map(sig));
+        for (const pair of before.filter((p) => !nextSigs.has(sig(p)))) {
+            await unlink({ firmId, serial: pair.newSerial, ref: rmaLinkRef(update._id, pair.newSerial), reason: "replacement edited", ctx: { mode, userId } });
+        }
+        const added = after.filter((p) => !prevSigs.has(sig(p)));
+        if (added.length > 0) {
+            await linkRmaReplacements(request, products, { _id: update._id, updatedAt: update.updatedAt, details: { ...next, replacements: added } }, firmId, userId);
+        }
+    } catch (error) {
+        console.error(`Could not update the serial anchors after editing a status update of ${request.rmaCode}:`, error);
+    }
+}
+
+/** The anchors this job just created for its serials go away when the job could not be saved. */
+async function releaseRegisteredSerials(firmId: string, serials: string[], job: JobRef) {
+    for (const serial of serials) await releaseAnchorIfOrphan(firmId, serial, job);
+}
+
 export async function createServiceRequest(
     requestData: any,
     firmId: string,
@@ -293,6 +400,79 @@ export async function createServiceRequest(
     }
 
     const rmaCode = await generateRmaCode(db);
+    const requestId = new ObjectId();
+    const anchorMode = await getAnchorMode(firmId);
+    const anchorJob: JobRef = { kind: "rma", id: requestId.toString(), code: rmaCode };
+    const anchorOwner = { contactId: contactDetails._id, phoneDigits: localPhoneDigits(contactDetails.phone), name: String(contactDetails.name ?? "") };
+    const anchorCtxFor = (p: any): AnchorCtx => ({
+        mode: anchorMode,
+        userId,
+        owner: anchorOwner,
+        companyId: p.companyId,
+        companyName: p.companyName,
+        productId: p.productId,
+        productName: p.productName,
+    });
+
+    // Mode on: a real serial needs a purchase date (typed now, or already anchored). Checked for every item before any is saved.
+    if (anchorMode === "on") {
+        for (const p of servicedProducts) {
+            for (const item of p.items) {
+                await assertRegistrationPossible(firmId, item.serialNumber, item.purchaseDate, anchorCtxFor(p));
+            }
+        }
+    }
+
+    const registeredSerials: string[] = [];
+    const buildItems = async (p: any): Promise<ServicedItem[]> => {
+        const items: ServicedItem[] = [];
+        for (const item of p.items) {
+            const base: ServicedItem = {
+                serialNumber: normalizeSerial(item.serialNumber),
+                problemDescription: item.problemDescription,
+                purchaseDate: item.purchaseDate ? new Date(item.purchaseDate) : null,
+                inWarranty: item.inWarranty,
+                serviceCharge: item.serviceCharge || 0,
+                status: 'in_for_service',
+            };
+            if (anchorMode === "off") {
+                items.push(base);
+                continue;
+            }
+            let result;
+            try {
+                result = await resolveForRegistration({ firmId, serial: base.serialNumber, typedDate: item.purchaseDate, job: anchorJob, ctx: anchorCtxFor(p) });
+            } catch (error) {
+                // Shadow never fails a save because of the anchor: the item keeps what was typed.
+                if (anchorMode === "on") throw error;
+                console.error(`[serial-anchor] shadow: could not register ${base.serialNumber} on ${rmaCode}:`, error);
+                items.push(base);
+                continue;
+            }
+            registeredSerials.push(base.serialNumber);
+            // Only mode on replaces the typed date; shadow stores it exactly as mode off would.
+            items.push({ ...base, ...(anchorMode === "on" && result.status !== "placeholder" ? { purchaseDate: result.jobDate } : {}), ...anchorJobFields(result) } as ServicedItem);
+        }
+        return items;
+    };
+
+    const productDocs: ServicedProduct[] = [];
+    try {
+        for (const p of servicedProducts) {
+            productDocs.push({
+                productId: new ObjectId(p.productId),
+                productName: p.productName,
+                modelNo: p.modelNo,
+                companyId: new ObjectId(p.companyId),
+                companyName: p.companyName,
+                quantity: p.quantity,
+                items: await buildItems(p),
+            } as ServicedProduct);
+        }
+    } catch (error) {
+        await releaseRegisteredSerials(firmId, registeredSerials, anchorJob);
+        throw error;
+    }
 
     const newServiceRequest: Omit<ServiceRequest, '_id'> = {
         firmId: new ObjectId(firmId),
@@ -307,22 +487,7 @@ export async function createServiceRequest(
         createdByUserId: new ObjectId(userId),
         createdAt: new Date(),
         updatedAt: new Date(),
-        servicedProducts: servicedProducts.map((p: any) => ({
-            productId: new ObjectId(p.productId),
-            productName: p.productName,
-            modelNo: p.modelNo,
-            companyId: new ObjectId(p.companyId),
-            companyName: p.companyName,
-            quantity: p.quantity,
-            items: p.items.map((item: any) => ({
-                serialNumber: normalizeSerial(item.serialNumber),
-                problemDescription: item.problemDescription,
-                purchaseDate: item.purchaseDate ? new Date(item.purchaseDate) : null,
-                inWarranty: item.inWarranty,
-                serviceCharge: item.serviceCharge || 0,
-                status: 'in_for_service',
-            })),
-        })),
+        servicedProducts: productDocs,
         statusUpdates: [{
             _id: new ObjectId(),
             status: 'in_for_service',
@@ -335,9 +500,17 @@ export async function createServiceRequest(
     };
 
     newServiceRequest.updatedAt = newServiceRequest.statusUpdates[0].updatedAt;
-    const rmaSlipUrl = await generateRmaSlip(db, firmDetails, contactDetails, newServiceRequest, userDetails.name);
-    const finalRequestDoc = { ...newServiceRequest, rmaSlipUrl };
-    const result = await db.collection('serviceRequests').insertOne(finalRequestDoc as any);
+    let rmaSlipUrl: string | null;
+    let finalRequestDoc: Omit<ServiceRequest, '_id'>;
+    let result: { insertedId: ObjectId };
+    try {
+        rmaSlipUrl = await generateRmaSlip(db, firmDetails, contactDetails, newServiceRequest, userDetails.name);
+        finalRequestDoc = { ...newServiceRequest, rmaSlipUrl };
+        result = await db.collection('serviceRequests').insertOne({ ...finalRequestDoc, _id: requestId } as any);
+    } catch (error) {
+        await releaseRegisteredSerials(firmId, registeredSerials, anchorJob);
+        throw error;
+    }
 
     await db.collection('firms').updateOne(
         { _id: new ObjectId(firmId) },
@@ -661,6 +834,7 @@ export async function updateServiceRequestItemStatus(
     }
 
     await serviceRequestCollection.updateOne({ _id: new ObjectId(serviceId) }, updateOperation);
+    await linkRmaReplacements(existingRequest, updatedServicedProducts, newLogEntry, firmId, userId);
 
     const productName = updatedServicedProducts.find((p) => p.items.some((i) => normalizeSerial(i.serialNumber) === normalizeSerial(serialNumber)))?.productName;
     await notifyRmaStatusChange(existingRequest, userId, effectiveStatus, {
@@ -875,6 +1049,7 @@ export async function batchUpdateServiceRequestItemStatus(
     }
 
     await serviceRequestCollection.updateOne({ _id: new ObjectId(serviceId) }, updateOperation);
+    for (const entry of newLogEntries) await linkRmaReplacements(existingRequest, updatedServicedProducts, entry, firmId, userId);
 
     const serialsByStatus = new Map<string, string[]>();
     for (const u of updates) {
@@ -1208,15 +1383,63 @@ export async function getServiceRequestById(serviceId: string, firmId: string): 
 }
 
 /**
+ * Pairs each submitted item with the stored item it is, so a corrected serial keeps its status, history and charges.
+ * The web and mobile forms send no item ids, so identity is found in this order, each stored item used once:
+ *  1. `previousSerialNumber` on the submitted item (explicit: the serial the form loaded), when it names an unused stored item;
+ *  2. the same serial (duplicate placeholder serials still pair up one-to-one);
+ *  3. only when exactly one item of a product is left unmatched on both sides (stored and submitted, same product id),
+ *     the two are the same item with a corrected serial. With several left over nothing is guessed: they start fresh.
+ */
+function matchStoredItems(stored: ServicedProduct[], submitted: any[]): Map<any, ServicedItem> {
+    const used = new Set<ServicedItem>();
+    const matched = new Map<any, ServicedItem>();
+    const pairUp = (raw: any, candidate: ServicedItem | undefined) => {
+        if (!candidate || used.has(candidate)) return false;
+        used.add(candidate);
+        matched.set(raw, candidate);
+        return true;
+    };
+    const allStored = stored.flatMap((p) => p.items);
+    const findUnused = (serial: unknown) => {
+        const key = normalizeSerial(String(serial ?? ""));
+        return allStored.find((i) => !used.has(i) && normalizeSerial(i.serialNumber) === key);
+    };
+    const rawItems = submitted.flatMap((p) => p.items as any[]);
+    for (const raw of rawItems) {
+        if (typeof raw?.previousSerialNumber === "string" && raw.previousSerialNumber.trim()) pairUp(raw, findUnused(raw.previousSerialNumber));
+    }
+    for (const raw of rawItems) {
+        if (!matched.has(raw)) pairUp(raw, findUnused(raw?.serialNumber));
+    }
+    for (const product of submitted) {
+        const left = (product.items as any[]).filter((raw) => !matched.has(raw));
+        const sameProduct = stored.filter((p) => String(p.productId) === String(product.productId));
+        const leftStored = sameProduct.flatMap((p) => p.items.filter((i) => !used.has(i)));
+        if (left.length === 1 && leftStored.length === 1) pairUp(left[0], leftStored[0]);
+    }
+    return matched;
+}
+
+/**
  * The products / items of an RMA after the "edit details" form, built from an allow-list of editable fields.
  *
  * The form posts the whole list back, but an item's progress (status, closedAt, which service center took it, ...)
  * is changed only by the status routes, which check the customer's OTP. So those fields are carried over from the stored
- * item, never read from the request body; a new item always starts as 'in_for_service'. Items are matched to the stored
- * ones by serial number only.
- * Catalogue ids must belong to the caller's firm.
+ * item, never read from the request body; a new item always starts as 'in_for_service'.
+ * Items are matched to the stored ones by `matchStoredItems` (identity, not only serial), so correcting a serial keeps the
+ * item's status, history and charges. Catalogue ids must belong to the caller's firm.
  */
-async function sanitizeEditedProducts(db: Db, firmId: string, existingRequest: ServiceRequest, submitted: unknown): Promise<ServicedProduct[]> {
+async function sanitizeEditedProducts(
+    db: Db,
+    firmId: string,
+    existingRequest: ServiceRequest,
+    submitted: unknown,
+    anchorMode: "off" | "shadow" | "on" = "off",
+    /** Receives each item's purchase date exactly as submitted (the anchor judges it, not `new Date(string)`). */
+    typedDates?: Map<ServicedItem, unknown>,
+    /** Receives, for each submitted item that is an existing stored one, that stored item (also when its serial was corrected). */
+    matches?: Map<ServicedItem, ServicedItem>
+): Promise<ServicedProduct[]> {
     if (!Array.isArray(submitted) || submitted.length === 0 || submitted.length > 100) {
         throw new HttpError("At least one product is required.", 400);
     }
@@ -1242,14 +1465,7 @@ async function sanitizeEditedProducts(db: Db, firmId: string, existingRequest: S
         throw new HttpError("A selected product or company does not belong to this firm.", 400);
     }
 
-    // Progress is carried over only for an item whose serial number matches a stored one (each stored item once, so
-    // duplicate placeholder serials still pair up one-to-one). A new or renamed serial starts fresh as 'in_for_service';
-    // status / closedAt are never moved from one serial to another by position.
-    const unmatched = [...existingRequest.servicedProducts.flatMap((p) => p.items)];
-    const takeStored = (serial: string): ServicedItem | undefined => {
-        const index = unmatched.findIndex((i) => normalizeSerial(i.serialNumber) === serial);
-        return index === -1 ? undefined : unmatched.splice(index, 1)[0];
-    };
+    const storedFor = matchStoredItems(existingRequest.servicedProducts, products);
 
     return products.map((product): ServicedProduct => ({
         productId: new ObjectId(product.productId),
@@ -1261,19 +1477,106 @@ async function sanitizeEditedProducts(db: Db, firmId: string, existingRequest: S
         quantity: product.items.length,
         items: product.items.map((rawItem: any): ServicedItem => {
             const serialNumber = normalizeSerial(requireString(rawItem?.serialNumber, "Serial number", 120));
-            const stored = takeStored(serialNumber);
+            const stored = storedFor.get(rawItem);
+            const renamed = !!stored && normalizeSerial(stored.serialNumber) !== serialNumber;
             const serviceCharge = Number(rawItem.serviceCharge);
-            return {
+            // Mode on: a closed job is untouched, so its warranty flag and charge never come from the form (the purchase
+            // date is restored by the anchor step). Other modes keep today's behaviour.
+            const keepClosed = anchorMode === "on" && !!stored && OTP_TERMINAL_STATUSES.includes(stored.status);
+            const item: ServicedItem = {
                 // Progress fields (status, closedAt, acceptedByServiceCenterId, ...) come only from the stored item.
                 ...(stored ?? { status: "in_for_service" as ServiceStatus }),
                 serialNumber,
                 problemDescription: text(rawItem.problemDescription, "Problem description", 1000),
-                purchaseDate: rawItem.purchaseDate ? new Date(rawItem.purchaseDate) : null,
-                inWarranty: Boolean(rawItem.inWarranty),
-                serviceCharge: Number.isFinite(serviceCharge) && serviceCharge >= 0 ? serviceCharge : 0,
+                purchaseDate: renamed && keepClosed ? stored!.purchaseDate ?? (rawItem.purchaseDate ? new Date(rawItem.purchaseDate) : null) : rawItem.purchaseDate ? new Date(rawItem.purchaseDate) : null,
+                inWarranty: keepClosed ? stored!.inWarranty : Boolean(rawItem.inWarranty),
+                serviceCharge: keepClosed ? stored!.serviceCharge : Number.isFinite(serviceCharge) && serviceCharge >= 0 ? serviceCharge : 0,
             };
+            typedDates?.set(item, renamed && keepClosed ? item.purchaseDate : rawItem.purchaseDate);
+            if (stored) matches?.set(item, stored);
+            return item;
         }),
     }));
+}
+
+/** What the intake screens need per item after a save: the date the job stores and whether it came from an anchor. */
+export function intakeItems(products: ServicedProduct[]) {
+    return products.flatMap((p) =>
+        p.items.map((i: any) => ({
+            serialNumber: i.serialNumber,
+            purchaseDate: i.purchaseDate ?? null,
+            purchaseDateSource: i.purchaseDateSource ?? null,
+            anchored: i.purchaseDateSource === "anchor" || i.purchaseDateSource === "inherited",
+            ...(i.typedPurchaseDate ? { typedPurchaseDate: i.typedPurchaseDate } : {}),
+        }))
+    );
+}
+
+/**
+ * The edit form posts every item with a date. Under the anchor an item keeps the anchored date (except the same-job fix),
+ * a closed item keeps what it stored, and a new or renamed serial is registered like a new item.
+ */
+async function applyAnchorsOnEdit(args: {
+    db: Db;
+    mode: "shadow" | "on";
+    firmId: string;
+    userId: string;
+    existing: ServiceRequest;
+    contactId: ObjectId;
+    products: ServicedProduct[];
+    job: JobRef;
+    typedDates: Map<ServicedItem, unknown>;
+    /** Each item that is an existing stored one (a corrected serial still maps to its stored item). */
+    matches: Map<ServicedItem, ServicedItem>;
+}) {
+    const { db, mode, firmId, userId, products, job, typedDates, matches } = args;
+    const contact = await db.collection("contacts").findOne({ _id: args.contactId, firmId: new ObjectId(firmId) }, { projection: { name: 1, phone: 1 } });
+    const owner = { contactId: args.contactId, phoneDigits: localPhoneDigits(contact?.phone), name: String(contact?.name ?? "") };
+    const ctxFor = (p: ServicedProduct): AnchorCtx => ({ mode, userId, owner, companyId: p.companyId, companyName: p.companyName, productId: p.productId, productName: p.productName });
+
+    // A corrected serial is a new registration of the new serial (its date stays the item's own for a closed item), not an existing one.
+    const priorOf = (item: ServicedItem) => {
+        const stored = matches.get(item);
+        return stored && normalizeSerial(stored.serialNumber) === normalizeSerial(item.serialNumber) ? stored : undefined;
+    };
+    const rows = products.flatMap((p) => p.items.map((item) => ({ product: p, item, prior: priorOf(item) })));
+
+    if (mode === "on") {
+        for (const { product, item, prior } of rows) {
+            if (prior) continue; // an existing item is not a new registration
+            await assertRegistrationPossible(firmId, item.serialNumber, typedDates.get(item), ctxFor(product));
+        }
+    }
+    for (const { product, item, prior } of rows) {
+        const closed = !!prior && OTP_TERMINAL_STATUSES.includes(prior.status);
+        let result;
+        try {
+            result = await resolveForEdit({
+                firmId,
+                serial: item.serialNumber,
+                typedDate: typedDates.get(item),
+                storedDate: prior?.purchaseDate ?? null,
+                job,
+                existedBefore: !!prior,
+                closed: mode === "on" && closed,
+                ctx: ctxFor(product),
+            });
+        } catch (error) {
+            // Shadow never fails a save because of the anchor: the item keeps what was typed.
+            if (mode === "on") throw error;
+            console.error(`[serial-anchor] shadow: could not check ${item.serialNumber} on ${job.code}:`, error);
+            continue;
+        }
+        if (mode === "on" && closed) {
+            item.purchaseDate = prior!.purchaseDate;
+            continue;
+        }
+        if (result.status === "placeholder" || (result.status === "existing" && !result.anchorKey)) continue;
+        const target = item as any;
+        for (const key of ["typedPurchaseDate", "anchorCheck"]) delete target[key];
+        if (mode === "on") item.purchaseDate = result.jobDate; // shadow keeps the typed date exactly as mode off does
+        Object.assign(target, anchorJobFields(result));
+    }
 }
 
 export async function updateServiceRequestInfo(
@@ -1290,8 +1593,15 @@ export async function updateServiceRequestInfo(
 
     const { billReferenceNo, overallServiceCharge } = updateData;
     const contactObjectId = requireObjectId(updateData.contactId, "contactId");
-    const servicedProducts = await sanitizeEditedProducts(db, firmId, existingRequest, updateData.servicedProducts);
+    const anchorMode = await getAnchorMode(firmId);
+    const typedDates = new Map<ServicedItem, unknown>();
+    const matches = new Map<ServicedItem, ServicedItem>();
+    const servicedProducts = await sanitizeEditedProducts(db, firmId, existingRequest, updateData.servicedProducts, anchorMode, typedDates, matches);
     const updateTime = new Date();
+    const anchorJob: JobRef = { kind: "rma", id: existingRequest._id.toString(), code: existingRequest.rmaCode };
+    if (anchorMode !== "off") {
+        await applyAnchorsOnEdit({ db, mode: anchorMode, firmId, userId, existing: existingRequest, contactId: contactObjectId, products: servicedProducts, job: anchorJob, typedDates, matches });
+    }
 
     // Detect item serial renames so status-update / replacement history stays searchable.
     const oldSerials = existingRequest.servicedProducts.flatMap((p) =>
@@ -1301,12 +1611,10 @@ export async function updateServiceRequestInfo(
         p.items.map((i) => normalizeSerial(i.serialNumber))
     );
     const serialRenameMap = new Map<string, string>();
-    if (oldSerials.length === newSerials.length) {
-        for (let i = 0; i < oldSerials.length; i++) {
-            if (oldSerials[i] && newSerials[i] && oldSerials[i] !== newSerials[i]) {
-                serialRenameMap.set(oldSerials[i], newSerials[i]);
-            }
-        }
+    for (const [item, stored] of matches) {
+        const from = normalizeSerial(stored.serialNumber);
+        const to = normalizeSerial(item.serialNumber);
+        if (from && to && from !== to) serialRenameMap.set(from, to);
     }
 
     let statusUpdates = existingRequest.statusUpdates || [];
@@ -1346,6 +1654,15 @@ export async function updateServiceRequestInfo(
     const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
     const contactDetails = await db.collection('contacts').findOne({ _id: contactObjectId, firmId: new ObjectId(firmId) });
     const userDetails = await db.collection('users').findOne({ _id: existingRequest.createdByUserId });
+    const actorName = (await db.collection('users').findOne({ _id: new ObjectId(userId), firmId: new ObjectId(firmId) }, { projection: { name: 1 } }))?.name ?? "staff";
+    // One history line per corrected serial, so the item's history reads "Serial corrected from X to Y by <user>".
+    const renameLogs: StatusUpdate[] = Array.from(serialRenameMap.entries()).map(([from, to]) => ({
+        _id: new ObjectId(),
+        status: "informationUpdated",
+        updatedAt: updateTime,
+        updatedByUserId: new ObjectId(userId),
+        details: { item: to, changes: `Serial corrected from ${from} to ${to} by ${actorName}`, serialCorrection: { from, to } },
+    }));
 
     if (!firmDetails || !contactDetails || !userDetails) {
         throw new Error("Could not find firm, contact, or user details for PDF regeneration.");
@@ -1365,13 +1682,20 @@ export async function updateServiceRequestInfo(
             billReferenceNo,
             overallServiceCharge: Number(overallServiceCharge) || 0,
             servicedProducts,
-            statusUpdates: [...statusUpdates, newLogEntry],
+            statusUpdates: [...statusUpdates, newLogEntry, ...renameLogs],
             rmaSlipUrl: newRmaSlipUrl,
             updatedAt: updateTime,
         },
     };
 
     await serviceRequestCollection.updateOne({ _id: new ObjectId(serviceId) }, updateOperation);
+
+    if (anchorMode !== "off") {
+        const kept = new Set(newSerials.map((x) => serialKeyOf(x)));
+        for (const serial of oldSerials) {
+            if (!kept.has(serialKeyOf(serial))) await releaseAnchorIfOrphan(firmId, serial, anchorJob, { mode: anchorMode });
+        }
+    }
 
     if (contactDetails.phone) {
         await notifyRmaInfoUpdated(
@@ -1419,7 +1743,7 @@ export async function updateServiceRequestInfo(
         }
     }
 
-    return true;
+    return { items: intakeItems(servicedProducts) };
 }
 
 export async function editStatusUpdateDetails(
@@ -1524,6 +1848,8 @@ export async function editStatusUpdateDetails(
     if (result.matchedCount === 0) {
         throw new Error("Service request or status update not found.");
     }
+
+    if (statusUpdate) await syncReplacementLinksOnEdit(request, servicedProducts, statusUpdate, previousDetails, newDetails, firmId, userId);
 
     // Delivery challan embeds status-update details (service charge, parts, notes, etc.).
     // After editing history, regenerate so the PDF matches the corrected details.
@@ -1670,6 +1996,23 @@ export async function deleteServiceRequest(serviceId: string, firmId: string, us
 
     await deletedServiceRequestCollection.insertOne(deletedLog);
     await serviceRequestCollection.deleteOne({ _id: new ObjectId(serviceId) });
+
+    const anchorMode = await getAnchorMode(firmId);
+    if (anchorMode !== "off") {
+        try {
+            for (const update of requestToDelete.statusUpdates ?? []) {
+                for (const pair of replacementPairs(update.details)) {
+                    await unlink({ firmId, serial: pair.newSerial, ref: rmaLinkRef(update._id, pair.newSerial), reason: "service request deleted", ctx: { mode: anchorMode, userId } });
+                }
+            }
+            const job: JobRef = { kind: "rma", id: serviceId, code: requestToDelete.rmaCode };
+            for (const item of requestToDelete.servicedProducts.flatMap((p) => p.items)) {
+                await releaseAnchorIfOrphan(firmId, item.serialNumber, job, { mode: anchorMode });
+            }
+        } catch (error) {
+            console.error(`Could not update the serial anchors after deleting ${requestToDelete.rmaCode}:`, error);
+        }
+    }
 
     return true;
 }

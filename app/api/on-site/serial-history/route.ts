@@ -13,6 +13,7 @@ export const GET = withAuth(async (request, token) => {
         const history = await getSerialHistory(token.firmId!, url.searchParams.get("serial") ?? "", {
             customerPhone: url.searchParams.get("phone") ?? "",
             excludeRequestId: url.searchParams.get("excludeId") ?? "",
+            role: token.role,
         });
         return NextResponse.json({ history });
     } catch (error: any) {

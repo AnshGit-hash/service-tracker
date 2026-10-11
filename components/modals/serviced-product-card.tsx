@@ -10,6 +10,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Trash2, Edit, Save, XCircle, History } from "lucide-react";
 import { computeInWarranty, formatDateDisplay } from "@/lib/utils";
 import { SerialHistoryModal } from "@/components/modals/serial-history-modal";
+import { SerialAnchorDate } from "@/components/serial-anchor/serial-anchor-date";
+import { anchorIsEnforced, anchorLocksDate, validatePurchaseDate, type SerialAnchorView } from "@/hooks/use-serial-anchor";
 
 // --- Interfaces ---
 interface ServicedItem {
@@ -18,6 +20,8 @@ interface ServicedItem {
     purchaseDate: string;
     inWarranty: boolean;
     serviceCharge: number;
+    previousSerialNumber?: string; // serial as loaded from the server (edit screen); sent back so a serial correction keeps the item's state
+    purchaseDateSource?: string; // set by the server: first_registration | anchor | inherited | dated_later | typed
 }
 
 interface ServicedProduct {
@@ -58,6 +62,7 @@ interface ReplacementLineage {
         source?: 'rma' | 'on_site';
         originalSource?: 'rma' | 'on_site';
     } | null;
+    anchor?: SerialAnchorView | null; // absent when purchase-date locking is off
 }
 
 interface InstallationLineage {
@@ -68,16 +73,24 @@ interface InstallationLineage {
     inWarranty?: boolean;
 }
 
+const PURCHASE_SOURCE_LABEL: Record<string, string> = {
+    first_registration: 'first registered',
+    anchor: 'saved date',
+    inherited: 'inherited from replaced unit',
+    dated_later: 'dated later',
+};
+
 interface ServicedProductCardProps {
     product: ServicedProduct;
     allCompanies: Company[]; // <-- NEW PROP
     warrantyMonths?: number; // Product's warranty period, used to suggest In/Out of Warranty
     contactId?: string; // Customer this RMA belongs to — scopes warranty-date inheritance to their own history
+    jobId?: string; // The saved RMA being edited (edit screen only), so the server can say whether this job may still fix the date
     onUpdate: (clientId: string, updatedProduct: ServicedProduct) => void;
     onRemove: (clientId: string) => void;
 }
 
-export function ServicedProductCard({ product, allCompanies, warrantyMonths, contactId, onUpdate, onRemove }: ServicedProductCardProps) {
+export function ServicedProductCard({ product, allCompanies, warrantyMonths, contactId, jobId, onUpdate, onRemove }: ServicedProductCardProps) {
     const [isEditing, setIsEditing] = useState(false);
     const [editState, setEditState] = useState(product);
     const [lineageByIndex, setLineageByIndex] = useState<Record<number, ReplacementLineage | null>>({});
@@ -85,6 +98,9 @@ export function ServicedProductCard({ product, allCompanies, warrantyMonths, con
     const [lineageCheckedSerial, setLineageCheckedSerial] = useState<Record<number, string>>({});
     const [historyModalIndex, setHistoryModalIndex] = useState<number | null>(null);
     const [installLineageByIndex, setInstallLineageByIndex] = useState<Record<number, InstallationLineage | null>>({});
+    const [anchorByIndex, setAnchorByIndex] = useState<Record<number, SerialAnchorView | null>>({});
+    const [saveError, setSaveError] = useState<string | null>(null);
+    const [anchorTick, setAnchorTick] = useState(0); // bumped after an admin corrects a date, to reload every item's anchor
 
     const handleQuantityChange = (qty: number) => {
         const newQuantity = Math.max(1, qty);
@@ -108,37 +124,50 @@ export function ServicedProductCard({ product, allCompanies, warrantyMonths, con
     };
 
     const handleItemChange = (index: number, field: keyof ServicedItem, value: string | boolean) => {
-        const newItems = [...editState.items];
-        const updatedItem = { ...newItems[index], [field]: value };
+        // Functional update: several items can be filled in by the purchase-date lock in the same render.
+        setEditState(prev => {
+            const newItems = [...prev.items];
+            const updatedItem = { ...newItems[index], [field]: value };
 
-        if (field === 'inWarranty') {
-            updatedItem.serviceCharge = !value ? editState.baseServiceCharge : 0;
-        }
+            if (field === 'inWarranty') {
+                updatedItem.serviceCharge = !value ? prev.baseServiceCharge : 0;
+            }
 
-        // Suggest In/Out of Warranty from the purchase date + this product's warranty
-        // period. Staff can still flip the checkbox manually afterward — this only
-        // changes the default, same as it already does for the checkbox itself above.
-        if (field === 'purchaseDate') {
-            const suggestedInWarranty = computeInWarranty(value as string, warrantyMonths);
-            updatedItem.inWarranty = suggestedInWarranty;
-            updatedItem.serviceCharge = !suggestedInWarranty ? editState.baseServiceCharge : 0;
-        }
+            // Suggest In/Out of Warranty from the purchase date + this product's warranty
+            // period. Staff can still flip the checkbox manually afterward — this only
+            // changes the default, same as it already does for the checkbox itself above.
+            if (field === 'purchaseDate') {
+                const suggestedInWarranty = computeInWarranty(value as string, warrantyMonths);
+                updatedItem.inWarranty = suggestedInWarranty;
+                updatedItem.serviceCharge = !suggestedInWarranty ? prev.baseServiceCharge : 0;
+            }
 
-        newItems[index] = updatedItem;
-        setEditState(prev => ({ ...prev, items: newItems }));
+            newItems[index] = updatedItem;
+            return { ...prev, items: newItems };
+        });
+    };
+
+    // Locked-date autofill: set ONLY the purchase date. Never recompute inWarranty or serviceCharge (WS-CR-003).
+    const setItemPurchaseDateOnly = (index: number, value: string) => {
+        setEditState(prev => {
+            const newItems = [...prev.items];
+            if (!newItems[index]) return prev;
+            newItems[index] = { ...newItems[index], purchaseDate: value };
+            return { ...prev, items: newItems };
+        });
     };
 
     // A same-day-replaced unit's serial only ever shows up inside a past
     // statusUpdate's `replacements[].newSerial` — never as an item's own serial —
     // so if this serial was ever issued that way, surface where it came from and
     // what purchase date its warranty should actually be judged against.
-    const checkReplacementLineage = async (index: number, rawSerial: string) => {
+    const checkReplacementLineage = async (index: number, rawSerial: string, force = false) => {
         const serial = rawSerial.trim();
         if (!serial) {
             setLineageByIndex(prev => ({ ...prev, [index]: null }));
             return;
         }
-        if (lineageCheckedSerial[index] === serial) return;
+        if (!force && lineageCheckedSerial[index] === serial) return;
 
         setLineageLoadingIndex(index);
         try {
@@ -205,11 +234,18 @@ export function ServicedProductCard({ product, allCompanies, warrantyMonths, con
     };
 
     const handleSave = () => {
+        const badDate = editState.items.map((item, i) => ({ i, err: validatePurchaseDate(item.purchaseDate, anchorByIndex[i]?.mode) })).find(x => x.err);
+        if (badDate) {
+            setSaveError(`Item ${badDate.i + 1}: ${badDate.err}`);
+            return;
+        }
+        setSaveError(null);
         onUpdate(product.clientId, editState);
         setIsEditing(false);
     };
 
     const handleCancel = () => {
+        setSaveError(null);
         setEditState(product);
         setIsEditing(false);
     };
@@ -228,7 +264,7 @@ export function ServicedProductCard({ product, allCompanies, warrantyMonths, con
                                     <p><span className="font-medium text-gray-200">SN:</span> {item.serialNumber || 'N/A'}</p>
                                     <p><span className="font-medium text-gray-200">Problem:</span> {item.problemDescription || 'No description'}</p>
                                     <p>
-                                        <span className="font-medium text-gray-200">Purchased:</span> {item.purchaseDate || 'N/A'} (<span className={item.inWarranty ? 'text-green-400' : 'text-yellow-400'}>{item.inWarranty ? 'In Warranty' : 'Out of Warranty'}</span>)
+                                        <span className="font-medium text-gray-200">Purchased:</span> {item.purchaseDate || 'N/A'}{item.purchaseDateSource && item.purchaseDateSource !== 'typed' && <span className="text-blue-300"> [{PURCHASE_SOURCE_LABEL[item.purchaseDateSource] || item.purchaseDateSource}]</span>} (<span className={item.inWarranty ? 'text-green-400' : 'text-yellow-400'}>{item.inWarranty ? 'In Warranty' : 'Out of Warranty'}</span>)
                                         {item.serviceCharge > 0 && (
                                             <span className="text-yellow-400 ml-2">(Charge: ₹{item.serviceCharge})</span>
                                         )}
@@ -323,7 +359,7 @@ export function ServicedProductCard({ product, allCompanies, warrantyMonths, con
                                             </span>
                                         </p>
                                         <div className="flex gap-2">
-                                            {lineageByIndex[index]!.sameCustomer?.originalPurchaseDate && (
+                                            {lineageByIndex[index]!.sameCustomer?.originalPurchaseDate && !anchorIsEnforced(lineageByIndex[index]!.anchor ?? anchorByIndex[index]) && (
                                                 <Button
                                                     type="button"
                                                     size="sm"
@@ -346,7 +382,7 @@ export function ServicedProductCard({ product, allCompanies, warrantyMonths, con
                                         </div>
                                     </div>
                                 )}
-                                {installLineageByIndex[index]?.installed && (
+                                {installLineageByIndex[index]?.installed && !anchorLocksDate(anchorByIndex[index]) && (
                                     <div className="rounded-md border border-emerald-600/50 bg-emerald-950/30 p-2 text-xs text-emerald-100 space-y-1.5">
                                         <p className="flex items-start gap-1.5">
                                             <History className="h-3.5 w-3.5 mt-0.5 shrink-0" />
@@ -368,10 +404,19 @@ export function ServicedProductCard({ product, allCompanies, warrantyMonths, con
                                     </div>
                                 )}
                             </div>
-                            <div className="space-y-2">
-                                <Label htmlFor={`edit-purchaseDate-${index}`} className="text-white text-xs">Purchase Date</Label>
-                                <Input id={`edit-purchaseDate-${index}`} type="date" value={item.purchaseDate} onChange={(e) => handleItemChange(index, 'purchaseDate', e.target.value)} className="bg-gray-800 border-gray-600 text-white" required />
-                            </div>
+                            <SerialAnchorDate
+                                id={`edit-purchaseDate-${index}`}
+                                serial={item.serialNumber}
+                                companyId={editState.companyId}
+                                jobKind="rma"
+                                jobId={jobId}
+                                refreshToken={anchorTick}
+                                value={item.purchaseDate}
+                                onChange={(v) => handleItemChange(index, 'purchaseDate', v)}
+                                onAutofill={(v) => setItemPurchaseDateOnly(index, v)}
+                                onAnchor={(a) => setAnchorByIndex(prev => (prev[index] === a ? prev : { ...prev, [index]: a }))}
+                                requiredAlways
+                            />
                             <div className="space-y-2 md:col-span-2">
                                 <Label htmlFor={`edit-problem-${index}`} className="text-white text-xs">Problem Description</Label>
                                 <Textarea id={`edit-problem-${index}`} value={item.problemDescription} onChange={(e) => handleItemChange(index, 'problemDescription', e.target.value)} placeholder={`Problem for SN ${index + 1}`} className="bg-gray-800 border-gray-600 text-white" rows={2} required />
@@ -384,6 +429,7 @@ export function ServicedProductCard({ product, allCompanies, warrantyMonths, con
                     </div>
                 ))}
             </div>
+            {saveError && <p role="alert" className="text-sm text-red-300">{saveError}</p>}
             <div className="flex justify-end gap-2 pt-2">
                 <Button type="button" variant="ghost" onClick={handleCancel}><XCircle className="h-4 w-4 mr-2" />Cancel</Button>
                 <Button type="button" onClick={handleSave} className="bg-green-600 hover:bg-green-700"><Save className="h-4 w-4 mr-2" />Save Changes</Button>
@@ -392,6 +438,8 @@ export function ServicedProductCard({ product, allCompanies, warrantyMonths, con
                 <SerialHistoryModal
                     serialNumber={editState.items[historyModalIndex]?.serialNumber || ''}
                     hops={lineageByIndex[historyModalIndex]?.history || []}
+                    anchor={lineageByIndex[historyModalIndex]?.anchor ?? anchorByIndex[historyModalIndex] ?? null}
+                    onAnchorCorrected={() => { setAnchorTick(t => t + 1); checkReplacementLineage(historyModalIndex, editState.items[historyModalIndex]?.serialNumber || '', true); }}
                     onClose={() => setHistoryModalIndex(null)}
                 />
             )}

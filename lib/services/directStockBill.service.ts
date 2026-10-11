@@ -7,6 +7,10 @@ import { generateDirectStockBillInvoice } from "@/lib/pdf-utils";
 import { notifyDirectStockBill } from "@/lib/whatsapp-utils";
 import { notifyDirectStockBillCreated } from "@/lib/services/notification-events";
 import { deleteFile } from "@/lib/services/upload.service";
+import { markNewSale, unlink, updateNewSaleDate } from "@/lib/services/serialAnchor.service";
+import { localPhoneDigits } from "@/lib/utils/phone";
+
+const saleRef = (billId: ObjectId) => `bill:${billId}`;
 
 export interface CreateDirectStockBillInput {
     stockItemId: string;
@@ -217,6 +221,20 @@ export async function createDirectStockBill(
         throw new Error("Stock item was already used before billing could be completed.");
     }
 
+    // Selling a stock unit starts a new episode for its serial: the purchase date is this bill's date, not an older customer's.
+    try {
+        await markNewSale({
+            firmId,
+            serial: stockItem.serialNumber,
+            billDate,
+            ref: { kind: "manual", ref: saleRef(insertResult.insertedId), id: insertResult.insertedId.toString(), code: billNumber },
+            eventAt: createdBill.createdAt,
+            ctx: { userId, owner: { phoneDigits: localPhoneDigits(customerPhone), name: customerName }, productName: stockItem.productName, companyName: stockItem.companyName },
+        });
+    } catch (error) {
+        console.error(`Could not record the sale of ${stockItem.serialNumber} in the serial anchors:`, error);
+    }
+
     const invoiceUrl = await generateDirectStockBillInvoice(firm, createdBill);
     await billsCollection.updateOne(
         { _id: insertResult.insertedId },
@@ -380,6 +398,12 @@ export async function updateDirectStockBill(
         }
     );
 
+    try {
+        await updateNewSaleDate({ firmId, serial: existingBill.serialNumber, ref: saleRef(existingBill._id), billDate });
+    } catch (error) {
+        console.error(`Could not update the serial anchor after editing bill ${existingBill.billNumber}:`, error);
+    }
+
     const updatedBill: DirectStockBill = {
         ...existingBill,
         ...updateDoc,
@@ -437,6 +461,12 @@ export async function deleteDirectStockBill(id: string, firmId: string): Promise
 
     if (result.deletedCount === 0) {
         throw new Error("Failed to delete bill.");
+    }
+
+    try {
+        await unlink({ firmId, serial: bill.serialNumber, ref: saleRef(bill._id), reason: "direct stock bill deleted" });
+    } catch (error) {
+        console.error(`Could not restore the serial anchor after deleting bill ${bill.billNumber}:`, error);
     }
 
     return true;

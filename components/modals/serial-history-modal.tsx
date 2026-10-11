@@ -4,6 +4,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { X, ArrowRight } from "lucide-react";
 import { formatDateDisplay } from "@/lib/utils";
+import { AnchorSummary } from "@/components/serial-anchor/anchor-summary";
+import type { AnchorCorrectionResult, SerialAnchorView } from "@/hooks/use-serial-anchor";
 
 interface HistoryHop {
     rmaCode: string;
@@ -17,10 +19,13 @@ interface HistoryHop {
 interface SerialHistoryModalProps {
     serialNumber: string;
     hops: HistoryHop[];
+    /** Purchase-date anchor of this serial (absent when locking is off). */
+    anchor?: SerialAnchorView | null;
+    onAnchorCorrected?: (result: AnchorCorrectionResult) => void;
     onClose: () => void;
 }
 
-export function SerialHistoryModal({ serialNumber, hops, onClose }: SerialHistoryModalProps) {
+export function SerialHistoryModal({ serialNumber, hops, anchor, onAnchorCorrected, onClose }: SerialHistoryModalProps) {
     return (
         <div className="fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center p-4 z-[80]" onClick={onClose}>
             <Card className="w-full max-w-2xl bg-gray-800 border-gray-700 max-h-[85vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
@@ -36,6 +41,7 @@ export function SerialHistoryModal({ serialNumber, hops, onClose }: SerialHistor
                     </div>
                 </CardHeader>
                 <CardContent className="overflow-y-auto space-y-3">
+                    <AnchorSummary anchor={anchor} onCorrected={onAnchorCorrected} />
                     {hops.length === 0 ? (
                         <p className="text-sm text-gray-400">No history found for this serial number.</p>
                     ) : (

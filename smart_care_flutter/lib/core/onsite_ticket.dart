@@ -93,6 +93,9 @@ class TicketDraft {
 
   /// The day of purchase (only the date counts).
   DateTime? purchaseDate;
+
+  /// The serial has no purchase date on record and the firm enforces one (set from the serial's anchor).
+  bool purchaseDateRequired = false;
   String biller = '', invoiceUrl = '';
   String landmark = '', mapLink = '', contactName = '', contactPhone = '';
 
@@ -146,6 +149,9 @@ class TicketDraft {
     final today = now ?? DateTime.now();
     if (purchaseDate != null && DateTime.utc(purchaseDate!.year, purchaseDate!.month, purchaseDate!.day).isAfter(DateTime.utc(today.year, today.month, today.day))) {
       return "The purchase date can't be in the future.";
+    }
+    if (purchaseDateRequired && purchaseDate == null && serial.trim().isNotEmpty) {
+      return 'Enter the purchase date for this serial number. It is saved and used on every later visit.';
     }
     if (visitDate != null && engineerId == null) return 'Choose an engineer for the visit, or clear the visit date.';
     return null;

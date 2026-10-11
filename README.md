@@ -43,3 +43,10 @@ Meta's webhook must point at `https://<domain>/api/whatsapp/webhook` (subscribe 
 | `WHATSAPP_APP_SECRET` | Verifies `X-Hub-Signature-256`; required in production |
 | `WHATSAPP_REDACTED_TEMPLATES` | Optional, comma-separated templates whose values are hidden in the inbox (default: none, so OTP codes are visible) |
 | `WHATSAPP_GRAPH_BASE_URL` | Optional; point at a fake Graph API for local testing |
+
+## Dev notes: local test replica set
+
+Transactions need a MongoDB replica set. `scripts/dev/start-test-replset.sh [start|stop|status]` runs a
+separate single-node replica set on port 27018 (data in `.tmp/mongo-rs`, override with `MONGO_RS_DBPATH`;
+`MONGO_RS_PORT` / `MONGO_RS_NAME` also configurable). It never touches the default mongod on 27017.
+Test URI: `mongodb://127.0.0.1:27018/?replicaSet=rs0` (use a throwaway DB name, never production).

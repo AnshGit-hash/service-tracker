@@ -14,6 +14,7 @@ import { useToast } from "@/hooks/use-toast"
 import { Combobox } from "@/components/ui/combobox"
 import { ProductForm } from "@/components/modals/product-form"
 import { ServicedProductCard } from "@/components/modals/serviced-product-card"
+import { anchorErrorFromResponse } from "@/hooks/use-serial-anchor"
 
 // --- Interfaces ---
 interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; warranty: number; serviceCharge: number; }
@@ -273,7 +274,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
       });
       const result = await response.json();
       if (!response.ok) {
-        throw new Error(result.error || "Failed to create service request");
+        throw anchorErrorFromResponse(result, "Failed to create service request");
       }
 
       const { rmaCode: officialRmaCode } = result;

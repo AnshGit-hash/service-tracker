@@ -9,7 +9,7 @@ import {
 import { ObjectId, type Db } from "mongodb";
 import { generateFieldServiceReport } from "@/lib/pdf-utils";
 import { DecodedToken } from "@/lib/models/user.model";
-import { OnSiteFulfilledBy, OnSiteRequest, OnSiteStatus } from "@/lib/models/onSiteRequest.model";
+import { DoaRequest, OnSiteFulfilledBy, OnSiteRequest, OnSiteStatus } from "@/lib/models/onSiteRequest.model";
 import { PUBLIC_URL_BASE } from "@/lib/services/upload.service";
 import { validateVisitPhotos } from "@/lib/utils/on-site-visit";
 import { otpMatches } from "@/lib/security/otp";
@@ -18,7 +18,23 @@ import { cleanAssignment, cleanPurchaseDate, cleanTicketExtras, ISSUE_CATEGORIES
 import { localPhoneDigits, phoneMatchFilter } from "@/lib/utils/phone";
 import { cleanDamagedItems, computeOnSiteBilling, validatePayment, type PaymentInput } from "@/lib/utils/on-site-billing";
 import { cancelActiveDoa } from "@/lib/services/onSiteDoaCleanup";
-import { resolveWarrantyCarryOver } from "@/lib/services/serialHistory.service";
+import { carryOverFromAnchor, resolveWarrantyCarryOver } from "@/lib/services/serialHistory.service";
+import {
+    anchorJobFields,
+    assertRegistrationPossible,
+    getAnchor,
+    getAnchorMode,
+    isAnchorable,
+    parseTypedDate,
+    linkReplacement,
+    releaseAnchorIfOrphan,
+    resolveForEdit,
+    resolveForRegistration,
+    type AnchorCtx,
+    type JobRef,
+} from "@/lib/services/serialAnchor.service";
+import { HttpError } from "@/lib/security/validation";
+import { dayString, sameDay, serialKeyOf } from "@/lib/utils/serial-key";
 import { stockFaultyUnitFromOnSite } from "@/lib/services/replacementStock.service";
 import { collectFaultyParts, restockIssuedParts, stockFaultyUnitAtBranch } from "@/lib/services/branchStock.service";
 import { engineerScope, resolveTicketBranch } from "@/lib/services/onSiteBranch.service";
@@ -285,6 +301,154 @@ async function findCarryOver(firmId: string, serial: unknown, customerPhone: str
     }
 }
 
+/** A purchase-date problem raised by the anchor service, as the on-site flows report it (400 with a code). */
+function asFlowError(error: unknown): never {
+    if (error instanceof HttpError) {
+        const code = typeof error.extra.code === "string" ? error.extra.code : undefined;
+        throw new OnSiteFlowError(error.message, error.status, code);
+    }
+    throw error;
+}
+
+type TicketDate = {
+    purchaseDate: Date | null;
+    carryOver: Awaited<ReturnType<typeof findCarryOver>>;
+    /** Extra billingDetails fields (source, anchor key, ...); empty when anchoring is off. */
+    fields: Record<string, unknown>;
+    /** The anchor decided the date (mode on, real serial): the billing date is always written. */
+    anchored: boolean;
+};
+
+type TicketDateArgs = { actor: OnSiteActor; body: any; customerPhone: string; job: JobRef; previous?: OnSiteRequest };
+
+/** What is decided before anything is saved (and before a ticket number is taken): the checks that can refuse the request. */
+type PreparedDate = {
+    mode: "off" | "shadow" | "on";
+    /** Modes off and shadow: today's rules (carry-over for the same customer, else the typed date). */
+    legacy: { carryOver: Awaited<ReturnType<typeof findCarryOver>>; purchaseDate: Date | null } | null;
+    /** Mode on: the typed date, strictly parsed (null for a placeholder serial, which keeps today's rules in `placeholderDate`). */
+    typed: Date | null;
+    placeholderDate: Date | null;
+    anchorable: boolean;
+};
+
+function anchorCtxFor({ actor, body, customerPhone }: TicketDateArgs, mode: "shadow" | "on"): AnchorCtx {
+    return {
+        mode,
+        userId: actor.id,
+        owner: { phoneDigits: localPhoneDigits(customerPhone), name: String(body.customerDetails?.name ?? "") },
+        productName: String(body.productDetails?.name ?? ""),
+    };
+}
+
+/**
+ * Step 1 of the purchase date: validates it without writing anything. Mode off: today's rules. Shadow: the same. On: a real serial
+ * needs a valid date unless it is already anchored (400 with a code), judged on the IST day, and a placeholder serial keeps
+ * today's rules.
+ */
+async function prepareTicketPurchaseDate(args: TicketDateArgs): Promise<PreparedDate> {
+    const { actor, body, customerPhone, previous } = args;
+    const firmId = actor.firmId!;
+    const serial = String(body.productDetails?.serialNumber ?? "");
+    const mode = await getAnchorMode(firmId);
+    const rawDate = body.billingDetails?.billingDate;
+    const legacy = async () => {
+        const carryOver = await findCarryOver(firmId, serial, customerPhone);
+        return { carryOver, purchaseDate: carryOver ? carryOver.originalPurchaseDate : cleanPurchaseDate(rawDate) };
+    };
+    if (mode !== "on") return { mode, legacy: await legacy(), typed: null, placeholderDate: null, anchorable: false };
+
+    const anchorable = await isAnchorable(firmId, serial);
+    if (!anchorable) return { mode, legacy: null, typed: null, placeholderDate: cleanPurchaseDate(rawDate), anchorable };
+    try {
+        const typed = parseTypedDate(rawDate, true);
+        if (!previous) await assertRegistrationPossible(firmId, serial, rawDate, anchorCtxFor(args, "on"));
+        return { mode, legacy: null, typed, placeholderDate: null, anchorable };
+    } catch (error) {
+        return asFlowError(error);
+    }
+}
+
+/**
+ * Step 2: the anchor is written and the date the ticket stores is decided. Shadow: the anchor is written and differences are
+ * recorded, an anchor error never fails the ticket. On: the anchored date; an inherited date also fills `warrantyCarryOver`
+ * for older clients and the PDF.
+ */
+async function resolveTicketPurchaseDate(prepared: PreparedDate, args: TicketDateArgs): Promise<TicketDate> {
+    const { actor, body, job, previous } = args;
+    const firmId = actor.firmId!;
+    const serial = String(body.productDetails?.serialNumber ?? "");
+    if (prepared.mode === "off") return { ...prepared.legacy!, fields: {}, anchored: false };
+
+    if (prepared.mode === "shadow") {
+        const old = prepared.legacy!;
+        try {
+            const result = await resolveForRegistration({ firmId, serial, typedDate: old.purchaseDate ?? null, job, ctx: anchorCtxFor(args, "shadow") });
+            if (result.anchorDate && old.purchaseDate && !sameDay(result.anchorDate, old.purchaseDate)) {
+                console.warn(`[serial-anchor] shadow mismatch firm=${firmId} serial=${serialKeyOf(serial)} anchor=${dayString(result.anchorDate)} used=${dayString(old.purchaseDate)} ticket=${job.code}`);
+            }
+            return { ...old, fields: anchorJobFields(result), anchored: false };
+        } catch (error) {
+            console.error("Serial anchor shadow check failed:", error);
+            return { ...old, fields: {}, anchored: false };
+        }
+    }
+
+    // mode on
+    if (!prepared.anchorable) return { purchaseDate: prepared.placeholderDate, carryOver: null, fields: {}, anchored: false };
+    const typed = prepared.typed;
+    const ctx = anchorCtxFor(args, "on");
+    try {
+        const sameSerial = !!previous && serialKeyOf(previous.productDetails?.serialNumber) === serialKeyOf(serial);
+        const result = previous && sameSerial
+            ? await resolveForEdit({
+                  firmId,
+                  serial,
+                  typedDate: typed ?? previous.billingDetails?.billingDate ?? null,
+                  storedDate: previous.billingDetails?.billingDate ?? null,
+                  job,
+                  existedBefore: true,
+                  closed: false,
+                  ctx,
+              })
+            : await resolveForRegistration({ firmId, serial, typedDate: typed, job, ctx });
+        if (result.status === "placeholder" || (result.status === "existing" && !result.anchorKey)) {
+            return { purchaseDate: result.status === "placeholder" ? typed : result.jobDate ?? typed, carryOver: null, fields: {}, anchored: false };
+        }
+        const carryOver = result.kind === "replacement" ? await carryOverFromAnchor(firmId, serial) : null;
+        return { purchaseDate: result.jobDate, carryOver, fields: anchorJobFields(result), anchored: true };
+    } catch (error) {
+        return asFlowError(error);
+    }
+}
+
+/** The replacement unit handed over on a DOA inherits the purchase date of the faulty one (mode shadow/on). Never fails the closing. */
+async function linkDoaReplacement(request: OnSiteRequest, doa: DoaRequest, replacementSerial: string, deliveredAt: Date, userId: string) {
+    try {
+        const firmId = request.firmId.toString();
+        const mode = await getAnchorMode(firmId);
+        if (mode === "off") return;
+        const result = await linkReplacement({
+            firmId,
+            oldSerial: doa.faultySerialNumber,
+            newSerial: replacementSerial,
+            ref: { kind: "onsite_doa", ref: `doa:${doa._id}`, id: request._id.toString(), code: request.ticketId, stockItemId: doa.replacement?.stockItemId ?? null },
+            eventAt: deliveredAt,
+            oldItem: {
+                purchaseDate: request.warranty?.saleDate ?? request.billingDetails?.billingDate ?? null,
+                job: { kind: "on_site", id: request._id.toString(), code: request.ticketId },
+                productName: doa.productName || request.productDetails?.name,
+            },
+            ctx: { mode, userId, owner: { phoneDigits: localPhoneDigits(request.customerDetails?.phone), name: String(request.customerDetails?.name ?? "") } },
+        });
+        if (!result.linked && result.reason === "cycle") {
+            console.warn(`[serial-anchor] DOA ${request.ticketId}: ${doa.faultySerialNumber} -> ${replacementSerial} was not linked: it would loop`);
+        }
+    } catch (error) {
+        console.error(`Could not record the DOA replacement of ${request.ticketId} in the serial anchors:`, error);
+    }
+}
+
 /**
  * Which center a ticket ends up with once an engineer is picked. A ticket that belongs to a center only takes
  * that center's engineers; a firm-level ticket given to a center's engineer goes to that center.
@@ -328,9 +492,8 @@ export async function createOnSiteRequest(actor: OnSiteActor, body: any) {
 
     // Everything that can be wrong with the new fields is found before anything is saved.
     const extras = cleanTicketExtras(body, PUBLIC_URL_BASE);
-    const carryOver = await findCarryOver(actor.firmId, body.productDetails.serialNumber, customerPhone);
-    // A replaced unit keeps the purchase date of the one it replaced; it is never typed in again.
-    const purchaseDate = carryOver ? carryOver.originalPurchaseDate : cleanPurchaseDate(body.billingDetails?.billingDate);
+    const dateArgs = { actor, body, customerPhone };
+    const preparedDate = await prepareTicketPurchaseDate({ ...dateArgs, job: { kind: "on_site", id: "", code: "" } });
     const assignment = cleanAssignment(body.assignment);
     if (assignment && actor.role === "engineer") {
         throw new OnSiteFlowError("Only the office can assign an engineer.");
@@ -352,6 +515,10 @@ export async function createOnSiteRequest(actor: OnSiteActor, body: any) {
         ticketBranchId = await branchForEngineer(db, ticketBranchId, engineer.branchId ?? null);
     }
     const ticketId = await getNextTicketId(actor.firmId);
+    const requestId = new ObjectId();
+    const anchorJob: JobRef = { kind: "on_site", id: requestId.toString(), code: ticketId };
+    // A replaced unit keeps the purchase date of the one it replaced; a serial seen before keeps its first date.
+    const { purchaseDate, carryOver, fields: dateFields } = await resolveTicketPurchaseDate(preparedDate, { ...dateArgs, job: anchorJob });
 
     const newRequest: Omit<OnSiteRequest, "_id"> = {
         firmId: firmObjectId,
@@ -372,6 +539,7 @@ export async function createOnSiteRequest(actor: OnSiteActor, body: any) {
         billingDetails: {
             billerName: body.billingDetails?.billerName || "",
             billingDate: purchaseDate,
+            ...dateFields,
             ...(extras.warrantyMonths !== null ? { warrantyMonths: extras.warrantyMonths } : {}),
             ...(extras.invoiceUrl ? { invoiceUrl: extras.invoiceUrl } : {}),
         },
@@ -400,7 +568,13 @@ export async function createOnSiteRequest(actor: OnSiteActor, body: any) {
         ...(carryOver ? { warrantyCarryOver: carryOver } : {}),
     };
 
-    const result = await db.collection("onSiteRequests").insertOne(newRequest);
+    let result;
+    try {
+        result = await db.collection("onSiteRequests").insertOne({ ...newRequest, _id: requestId });
+    } catch (error) {
+        await releaseAnchorIfOrphan(actor.firmId, body.productDetails.serialNumber, anchorJob);
+        throw error;
+    }
 
     await notifyOnSiteCreated({ ...newRequest, _id: result.insertedId }, actor.id);
 
@@ -452,7 +626,16 @@ export async function createOnSiteRequest(actor: OnSiteActor, body: any) {
         }
     }
 
-    return { id: result.insertedId, ticketId, notificationSent, notificationReason, assigned, assignmentError };
+    return {
+        id: result.insertedId,
+        ticketId,
+        notificationSent,
+        notificationReason,
+        assigned,
+        assignmentError,
+        purchaseDate: purchaseDate ? purchaseDate.toISOString().slice(0, 10) : null,
+        purchaseDateSource: (dateFields.purchaseDateSource as string | undefined) ?? null,
+    };
 }
 
 /** Adds the customer to the firm's Contacts unless that phone number is already there. Never throws. */
@@ -544,8 +727,9 @@ export async function updateOnSiteRequestDetails(requestId: string, actor: OnSit
 
     // The new fields are only touched when the caller sent them, so an older client can't wipe them.
     const extras = cleanTicketExtras(body, PUBLIC_URL_BASE);
-    const carryOver = await findCarryOver(actor.firmId, body.productDetails.serialNumber, customerPhone);
-    const purchaseDate = carryOver ? carryOver.originalPurchaseDate : cleanPurchaseDate(body.billingDetails?.billingDate);
+    const anchorJob: JobRef = { kind: "on_site", id: request._id.toString(), code: request.ticketId };
+    const dateArgs = { actor, body, customerPhone, job: anchorJob, previous: request };
+    const { purchaseDate, carryOver, fields: dateFields, anchored } = await resolveTicketPurchaseDate(await prepareTicketPurchaseDate(dateArgs), dateArgs);
     const has = (key: string) => body[key] !== undefined;
     const hasBilling = (key: string) => body.billingDetails?.[key] !== undefined;
 
@@ -576,7 +760,8 @@ export async function updateOnSiteRequestDetails(requestId: string, actor: OnSit
                 billingDetails: {
                     ...(request.billingDetails ?? {}),
                     ...(hasBilling("billerName") ? { billerName: body.billingDetails.billerName || "" } : {}),
-                    ...(carryOver || hasBilling("billingDate") ? { billingDate: purchaseDate } : {}),
+                    ...(carryOver || anchored || hasBilling("billingDate") ? { billingDate: purchaseDate } : {}),
+                    ...(anchored || Object.keys(dateFields).length > 0 ? { typedPurchaseDate: null, anchorCheck: null, ...dateFields } : {}),
                     ...(hasBilling("warrantyMonths") ? { warrantyMonths: extras.warrantyMonths } : {}),
                     ...(hasBilling("invoiceUrl") ? { invoiceUrl: extras.invoiceUrl } : {}),
                 },
@@ -597,7 +782,149 @@ export async function updateOnSiteRequestDetails(requestId: string, actor: OnSit
         }
     );
 
-    return true;
+    if (serialKeyOf(request.productDetails?.serialNumber) !== serialKeyOf(body.productDetails.serialNumber)) {
+        await releaseAnchorIfOrphan(actor.firmId, request.productDetails?.serialNumber, anchorJob);
+    }
+
+    return {
+        purchaseDate: purchaseDate ? purchaseDate.toISOString().slice(0, 10) : null,
+        purchaseDateSource: (dateFields.purchaseDateSource as string | undefined) ?? null,
+        locked: anchored,
+    };
+}
+
+const CLOSED_CORRECTION_FIELDS = ["serialNumber", "purchaseDate", "reason"];
+
+const refuseCorrection = (message: string, code: string, status = 422): never => {
+    throw new OnSiteFlowError(message, status, code);
+};
+
+/** The only two fields a closed ticket lets a firm admin change, and the reason for it. Anything else is refused, not ignored. */
+function cleanClosedCorrection(body: any) {
+    if (!body || typeof body !== "object" || Array.isArray(body)) refuseCorrection("Send a JSON object.", "BODY_INVALID");
+    const extra = Object.keys(body).filter((k) => !CLOSED_CORRECTION_FIELDS.includes(k));
+    if (extra.length > 0) refuseCorrection(`A closed ticket only allows the serial number and the purchase date to be corrected. Not allowed: ${extra.join(", ")}.`, "FIELD_NOT_ALLOWED");
+    const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+    if (reason.length < 10 || reason.length > 300) refuseCorrection("Give a reason of 10 to 300 characters.", "REASON_REQUIRED");
+    let serial: string | undefined;
+    if (body.serialNumber !== undefined) {
+        serial = typeof body.serialNumber === "string" ? body.serialNumber.trim().replace(/\s+/g, " ") : "";
+        if (!serial || serial.length > 120) refuseCorrection("The serial number must be 1 to 120 characters.", "SERIAL_INVALID");
+    }
+    if (body.purchaseDate !== undefined && (typeof body.purchaseDate !== "string" || !body.purchaseDate.trim())) {
+        refuseCorrection("The purchase date must be a date (YYYY-MM-DD).", "PURCHASE_DATE_INVALID");
+    }
+    if (serial === undefined && body.purchaseDate === undefined) refuseCorrection("Send the serial number, the purchase date, or both.", "NOTHING_TO_CORRECT");
+    return { serial, rawDate: body.purchaseDate as string | undefined, reason };
+}
+
+/** The serial and billing date the ticket stores after the correction, decided by the firm's anchor mode. */
+async function decideClosedCorrection(request: OnSiteRequest, actor: OnSiteActor, input: { serial: string; rawDate: string | undefined; keyChanged: boolean }) {
+    const firmId = actor.firmId!;
+    const job: JobRef = { kind: "on_site", id: request._id.toString(), code: request.ticketId };
+    const current = request.billingDetails?.billingDate ?? null;
+    const mode = await getAnchorMode(firmId);
+    const parseLegacy = () => {
+        try {
+            return input.rawDate === undefined ? current : parseTypedDate(input.rawDate, true);
+        } catch (error) {
+            return refuseCorrection((error as Error).message, "PURCHASE_DATE_INVALID", 400);
+        }
+    };
+    if (mode === "off") return { billingDate: parseLegacy(), fields: {} as Record<string, unknown>, locked: false };
+
+    const ctx: AnchorCtx = { mode, userId: actor.id, owner: { phoneDigits: localPhoneDigits(request.customerDetails?.phone), name: String(request.customerDetails?.name ?? "") }, productName: String(request.productDetails?.name ?? "") };
+    if (mode === "shadow") {
+        const billingDate = parseLegacy();
+        if (!input.keyChanged) return { billingDate, fields: {}, locked: false };
+        try {
+            return { billingDate, fields: anchorJobFields(await resolveForRegistration({ firmId, serial: input.serial, typedDate: billingDate, job, ctx })), locked: false };
+        } catch (error) {
+            console.error("Serial anchor shadow check failed:", error);
+            return { billingDate, fields: {}, locked: false };
+        }
+    }
+
+    // Mode on. A placeholder serial has no anchor, so its date is free text as before.
+    if (!(await isAnchorable(firmId, input.serial))) return { billingDate: parseLegacy(), fields: {}, locked: false };
+    const anchored = !input.keyChanged && (await getAnchor(firmId, input.serial)) !== null;
+    if (anchored && input.rawDate !== undefined) {
+        return refuseCorrection("The purchase date of this serial is locked. Correct it with the purchase-date correction (POST /api/firm-admin/serial-anchors/correct).", "DATE_LOCKED", 409);
+    }
+    // Only the letter case or spacing differs: the anchor key is the same, so the anchor stays and only the display serial changes.
+    if (anchored && input.rawDate === undefined) return { billingDate: current, fields: {}, locked: true };
+    try {
+        const result = await resolveForRegistration({ firmId, serial: input.serial, typedDate: input.rawDate ?? current, job, ctx });
+        return { billingDate: result.jobDate, fields: anchorJobFields(result), locked: result.status !== "placeholder" };
+    } catch (error) {
+        return asFlowError(error);
+    }
+}
+
+/**
+ * A firm admin corrects the serial number and/or the purchase date of a CLOSED ticket, with a reason. Nothing else on a closed
+ * ticket changes. Mode on: the serial goes through the anchor (the anchored date wins, a locked serial's date is corrected only
+ * with the anchor correction); modes off and shadow store what was typed. The change is written to the ticket's logs.
+ */
+export async function correctClosedOnSiteRequest(requestId: string, actor: OnSiteActor, body: any) {
+    if (!actor.firmId) throw new OnSiteForbiddenError("Firm information is missing.");
+    if (actor.role !== "firmAdmin") throw new OnSiteForbiddenError("Only a firm admin can correct a closed ticket.");
+
+    const { serial: typedSerial, rawDate, reason } = cleanClosedCorrection(body);
+    const request = await getAuthorizedOnSiteRequest(requestId, actor);
+    if (request.status !== "closed") refuseCorrection("Only a closed ticket is corrected this way. Use the normal edit for an open ticket.", "NOT_CLOSED", 409);
+
+    const oldSerial = request.productDetails?.serialNumber ?? "";
+    const oldDate = request.billingDetails?.billingDate ?? null;
+    const serial = typedSerial ?? oldSerial;
+    // Serials are stored as typed, so a case-only fix is a real change. The anchor key ignores case, so it only counts for the anchor.
+    const serialChanged = typedSerial !== undefined && typedSerial !== oldSerial.trim().replace(/\s+/g, " ");
+    const keyChanged = typedSerial !== undefined && serialKeyOf(typedSerial) !== serialKeyOf(oldSerial);
+    if (!serialChanged && rawDate === undefined) refuseCorrection("Nothing to change: the serial number is already this value.", "NO_CHANGE");
+    const { billingDate, fields, locked } = await decideClosedCorrection(request, actor, { serial, rawDate, keyChanged });
+    const dateChanged = (billingDate?.getTime() ?? null) !== (oldDate ? new Date(oldDate).getTime() : null);
+    if (!serialChanged && !dateChanged) refuseCorrection("Nothing to change: the serial number and purchase date are already these values.", "NO_CHANGE");
+
+    const { db } = await connectToDatabase();
+    const byName = (await db.collection("users").findOne({ _id: new ObjectId(actor.id), firmId: new ObjectId(actor.firmId) }, { projection: { name: 1 } }))?.name ?? actor.name ?? "";
+    const changes = [
+        ...(serialChanged ? [{ field: "serialNumber", from: oldSerial, to: serial }] : []),
+        ...(dateChanged ? [{ field: "purchaseDate", from: oldDate ? dayString(new Date(oldDate)) : null, to: billingDate ? dayString(billingDate) : null }] : []),
+    ];
+    const summary = changes.map((c) => `${c.field === "serialNumber" ? "serial number" : "purchase date"} ${c.from ?? "(none)"} -> ${c.to ?? "(none)"}`).join("; ");
+    const now = new Date();
+    const updated = await db.collection<OnSiteRequest>("onSiteRequests").updateOne(
+        { _id: request._id, firmId: request.firmId, status: "closed", "productDetails.serialNumber": request.productDetails?.serialNumber },
+        {
+            $set: {
+                ...(serialChanged ? { "productDetails.serialNumber": serial } : {}),
+                "billingDetails.billingDate": billingDate,
+                ...(Object.keys(fields).length > 0 ? { "billingDetails.typedPurchaseDate": null, "billingDetails.anchorCheck": null, ...Object.fromEntries(Object.entries(fields).map(([k, v]) => [`billingDetails.${k}`, v])) } : {}),
+                updatedAt: now,
+            },
+            $push: {
+                logs: {
+                    status: "closed",
+                    updatedAt: now,
+                    updatedByUserId: new ObjectId(actor.id),
+                    notes: `Closed ticket corrected by ${byName}: ${summary}. Reason: ${reason}`,
+                    metadata: { closedCorrection: true, reason, changes, byName },
+                },
+            },
+        } as any
+    );
+    if (updated.matchedCount !== 1) refuseCorrection("This ticket was changed by someone else. Reload and try again.", "TICKET_CHANGED", 409);
+
+    if (keyChanged) {
+        await releaseAnchorIfOrphan(actor.firmId, oldSerial, { kind: "on_site", id: request._id.toString(), code: request.ticketId });
+    }
+    return {
+        serialNumber: serial,
+        purchaseDate: billingDate ? dayString(billingDate) : null,
+        purchaseDateSource: (fields.purchaseDateSource as string | undefined) ?? null,
+        locked,
+        changes,
+    };
 }
 
 export async function assignEngineerToOnSiteRequest(
@@ -1262,6 +1589,9 @@ export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, 
     if (closed.matchedCount === 0) {
         throw new OnSiteFlowError("This job changed while it was being closed. Please refresh and try again.");
     }
+
+    // The unit handed over inherits the purchase date of the faulty one: the warranty never restarts.
+    if (doa && doaReplacement) await linkDoaReplacement(request, doa, doaReplacement.serialNumber, closedAt, actor.id);
 
     // The dead unit comes back with the engineer: record it as faulty stock so it can be sent for repair.
     // A unit handed over from a service center's shelf is that center's faulty stock; any other goes into the firm's.
