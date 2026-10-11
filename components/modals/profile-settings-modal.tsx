@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { X, Save, Loader2, Building2 } from "lucide-react"
+import { PlaceholderSerialsSettings } from "@/components/serial-anchor/placeholder-serials-settings"
 import { useToast } from "@/hooks/use-toast"
 
 interface ProfileSettingsModalProps {
@@ -150,9 +151,10 @@ export function ProfileSettingsModal({ user, firm, onClose, onSuccess }: Profile
                         <Tabs defaultValue="personal" className="w-full">
                             {/* FIX: Only show the Tab Switcher if the user is a Firm Admin */}
                             {isFirmAdmin && (
-                                <TabsList className="grid w-full grid-cols-2 bg-gray-900">
+                                <TabsList className="grid w-full grid-cols-3 bg-gray-900">
                                     <TabsTrigger value="personal">Personal Info</TabsTrigger>
                                     <TabsTrigger value="firm">Firm Details</TabsTrigger>
+                                    <TabsTrigger value="serials">Serial Numbers</TabsTrigger>
                                 </TabsList>
                             )}
 
@@ -235,6 +237,11 @@ export function ProfileSettingsModal({ user, firm, onClose, onSuccess }: Profile
                                             <Input id="firmWebsite" value={firmData.firmWebsite} onChange={handleFirmChange} className="bg-gray-700 border-gray-600 text-white" />
                                         </div>
                                     </div>
+                                </TabsContent>
+                            )}
+                            {isFirmAdmin && (
+                                <TabsContent value="serials" className="mt-4">
+                                    <PlaceholderSerialsSettings />
                                 </TabsContent>
                             )}
                         </Tabs>

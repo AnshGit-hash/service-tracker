@@ -20,6 +20,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ServiceRequest, ServiceStatus, ServicedItem, StatusUpdate, FirmDetails } from "@/lib/types"
+import { formatDetailValue } from "@/lib/utils/history-display"
 import { getCollectibleBreakdown } from "@/lib/utils/service-charges"
 import { exportSingleServiceRequestToXlsx } from "@/lib/export-service-requests"
 
@@ -681,10 +682,16 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                         {index < filteredStatusUpdates.length - 1 && <div className="w-0.5 h-10 bg-gray-600"></div>}
                       </div>
                       <div className="bg-gray-700 rounded-lg flex-1 overflow-hidden">
-                        <button
-                          type="button"
-                          className="w-full text-left p-3 hover:bg-gray-650"
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          aria-expanded={isExpanded}
+                          className="w-full text-left p-3 hover:bg-gray-650 cursor-pointer"
                           onClick={() => toggleHistoryExpanded(entryKey)}
+                          onKeyDown={(e) => {
+                            if (e.target !== e.currentTarget) return;
+                            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleHistoryExpanded(entryKey); }
+                          }}
                         >
                           <div className="flex justify-between items-start gap-3">
                             <div className="min-w-0">
@@ -713,7 +720,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                               {isExpanded ? <ChevronUp className="h-4 w-4 text-gray-300" /> : <ChevronDown className="h-4 w-4 text-gray-300" />}
                             </div>
                           </div>
-                        </button>
+                        </div>
                         {isExpanded && (
                           <div className="px-3 pb-3">
                             <p className="text-sm text-gray-300">Updated by: {update.updatedBy}</p>
@@ -732,6 +739,8 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                             ) : (
                               Object.entries(displayDetails).map(([key, value]) => {
                                 if (['from', 'to', 'approvalOtp', 'changes'].includes(key)) return null;
+                                // The stored sentence ("Serial corrected from X to Y by ...") already says it.
+                                if (key === 'serialCorrection' && typeof displayDetails.changes === 'string') return null;
 
                                 if (key === 'challanUrl') {
                                   return (
@@ -764,8 +773,12 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                                   ))
                                 }
                                 if (key === 'replacementStockId') return null;
-                                return <p key={key}><strong className="capitalize text-gray-300">{key.replace(/([A-Z])/g, ' $1')}:</strong> {String(value)}</p>
+                                return <p key={key}><strong className="capitalize text-gray-300">{key.replace(/([A-Z])/g, ' $1')}:</strong> {formatDetailValue(value)}</p>
                               })
+                            )}
+
+                            {typeof displayDetails !== 'string' && typeof displayDetails?.changes === 'string' && displayDetails.changes.trim() !== '' && (
+                              <p className="text-gray-300">{displayDetails.changes}</p>
                             )}
 
                             {typeof displayDetails !== 'string' && displayDetails?.changes && typeof displayDetails.changes === 'object' && (
@@ -776,12 +789,12 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                                     <strong className="text-gray-300">{displayName}: </strong>
                                     {value?.from !== undefined ? (
                                       <>
-                                        <span className="text-red-400 line-through"> {String(value.from)} </span> →
-                                        <span className="text-green-400"> {String(value.to)}</span>
+                                        <span className="text-red-400 line-through"> {formatDetailValue(value.from)} </span> →
+                                        <span className="text-green-400"> {formatDetailValue(value.to)}</span>
                                       </>
                                     ) : (
                                       <span className="text-gray-300">
-                                        {(Array.isArray(value) ? value : value?.changes || []).join(', ')}
+                                        {Array.isArray(value) ? formatDetailValue(value) : Array.isArray(value?.changes) ? formatDetailValue(value.changes) : formatDetailValue(value)}
                                       </span>
                                     )}
                                   </p>

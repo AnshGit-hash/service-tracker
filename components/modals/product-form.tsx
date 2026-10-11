@@ -10,6 +10,8 @@ import { useToast } from "@/hooks/use-toast";
 import { PlusCircle, Check, ChevronsUpDown, History } from "lucide-react";
 import { computeInWarranty, formatDateDisplay } from "@/lib/utils";
 import { SerialHistoryModal } from "@/components/modals/serial-history-modal";
+import { SerialAnchorDate } from "@/components/serial-anchor/serial-anchor-date";
+import { anchorIsEnforced, anchorLocksDate, validatePurchaseDate, type SerialAnchorView } from "@/hooks/use-serial-anchor";
 
 // --- Self-Contained Combobox Component (Unchanged) ---
 interface ComboboxOption {
@@ -162,6 +164,7 @@ interface ReplacementLineage {
         source?: 'rma' | 'on_site';
         originalSource?: 'rma' | 'on_site';
     } | null;
+    anchor?: SerialAnchorView | null; // absent when purchase-date locking is off
 }
 
 interface InstallationLineage {
@@ -192,6 +195,9 @@ export function ProductForm({ allProducts, allCompanies, contactId, onProductAdd
     const [lineageCheckedSerial, setLineageCheckedSerial] = useState<Record<number, string>>({});
     const [historyModalIndex, setHistoryModalIndex] = useState<number | null>(null);
     const [installLineageByIndex, setInstallLineageByIndex] = useState<Record<number, InstallationLineage | null>>({});
+    // What the server says about each item's serial (purchase-date anchor); null when unknown or locking is off.
+    const [anchorByIndex, setAnchorByIndex] = useState<Record<number, SerialAnchorView | null>>({});
+    const [anchorTick, setAnchorTick] = useState(0); // bumped after an admin corrects a date, to reload every item's anchor
 
     const productOptions = useMemo(() => allProducts.map(p => ({ value: p.id, label: `${p.modelNo} (${p.name})` })), [allProducts]);
     const companyOptions = useMemo(() => allCompanies.map(c => ({ value: c.id, label: c.name })), [allCompanies]);
@@ -267,13 +273,13 @@ export function ProductForm({ allProducts, allCompanies, contactId, onProductAdd
     // statusUpdate's `replacements[].newSerial` — never as an item's own serial —
     // so if this serial was ever issued that way, surface where it came from and
     // what purchase date its warranty should actually be judged against.
-    const checkReplacementLineage = async (index: number, rawSerial: string) => {
+    const checkReplacementLineage = async (index: number, rawSerial: string, force = false) => {
         const serial = rawSerial.trim();
         if (!serial) {
             setLineageByIndex(prev => ({ ...prev, [index]: null }));
             return;
         }
-        if (lineageCheckedSerial[index] === serial) return;
+        if (!force && lineageCheckedSerial[index] === serial) return;
 
         setLineageLoadingIndex(index);
         try {
@@ -344,6 +350,7 @@ export function ProductForm({ allProducts, allCompanies, contactId, onProductAdd
         setLineageLoadingIndex(null);
         setLineageCheckedSerial({});
         setHistoryModalIndex(null);
+        setAnchorByIndex({});
     };
 
     const handleAddClick = async () => {
@@ -353,6 +360,12 @@ export function ProductForm({ allProducts, allCompanies, contactId, onProductAdd
                 description: "Please fill out all serial numbers, problem descriptions, and purchase dates.",
                 variant: "destructive"
             });
+            return;
+        }
+        // Same rule as the server: a real date, not in the future, not before 2000. A locked date is already valid.
+        const badDate = items.map((item, i) => ({ i, err: validatePurchaseDate(item.purchaseDate, anchorByIndex[i]?.mode) })).find(x => x.err);
+        if (badDate) {
+            toast({ title: "Check the purchase date", description: `Item ${badDate.i + 1}: ${badDate.err}`, variant: "destructive" });
             return;
         }
 
@@ -548,7 +561,7 @@ export function ProductForm({ allProducts, allCompanies, contactId, onProductAdd
                                                     </span>
                                                 </p>
                                                 <div className="flex gap-2">
-                                                    {lineageByIndex[index]!.sameCustomer?.originalPurchaseDate && (
+                                                    {lineageByIndex[index]!.sameCustomer?.originalPurchaseDate && !anchorIsEnforced(lineageByIndex[index]!.anchor ?? anchorByIndex[index]) && (
                                                         <Button
                                                             type="button"
                                                             size="sm"
@@ -571,7 +584,7 @@ export function ProductForm({ allProducts, allCompanies, contactId, onProductAdd
                                                 </div>
                                             </div>
                                         )}
-                                        {installLineageByIndex[index]?.installed && (
+                                        {installLineageByIndex[index]?.installed && !anchorLocksDate(anchorByIndex[index]) && (
                                             <div className="rounded-md border border-emerald-600/50 bg-emerald-950/30 p-2 text-xs text-emerald-100 space-y-1.5">
                                                 <p className="flex items-start gap-1.5">
                                                     <History className="h-3.5 w-3.5 mt-0.5 shrink-0" />
@@ -593,10 +606,18 @@ export function ProductForm({ allProducts, allCompanies, contactId, onProductAdd
                                             </div>
                                         )}
                                     </div>
-                                    <div className="space-y-2">
-                                        <Label htmlFor={`purchaseDate-${index}`} className="text-white text-xs">Purchase Date</Label>
-                                        <Input id={`purchaseDate-${index}`} type="date" value={item.purchaseDate} onChange={(e) => handleItemChange(index, 'purchaseDate', e.target.value)} className="bg-gray-800 border-gray-600 text-white" required />
-                                    </div>
+                                    <SerialAnchorDate
+                                        id={`purchaseDate-${index}`}
+                                        serial={item.serialNumber}
+                                        companyId={selectedCompany?.id}
+                                        jobKind="rma"
+                                        refreshToken={anchorTick}
+                                        value={item.purchaseDate}
+                                        onChange={(v) => handleItemChange(index, 'purchaseDate', v)}
+                                        onAutofill={(v) => setItems(prev => prev.map((it, i) => (i === index ? { ...it, purchaseDate: v } : it)))}
+                                        onAnchor={(a) => setAnchorByIndex(prev => (prev[index] === a ? prev : { ...prev, [index]: a }))}
+                                        requiredAlways
+                                    />
                                     <div className="space-y-2 md:col-span-2">
                                         <Label htmlFor={`problem-${index}`} className="text-white text-xs">Problem Description</Label>
                                         <Textarea id={`problem-${index}`} value={item.problemDescription} onChange={(e) => handleItemChange(index, 'problemDescription', e.target.value)} placeholder={`Problem for SN ${index + 1}`} className="bg-gray-800 border-gray-600 text-white" rows={2} required />
@@ -620,6 +641,8 @@ export function ProductForm({ allProducts, allCompanies, contactId, onProductAdd
                 <SerialHistoryModal
                     serialNumber={items[historyModalIndex]?.serialNumber || ''}
                     hops={lineageByIndex[historyModalIndex]?.history || []}
+                    anchor={lineageByIndex[historyModalIndex]?.anchor ?? anchorByIndex[historyModalIndex] ?? null}
+                    onAnchorCorrected={() => { setAnchorTick(t => t + 1); checkReplacementLineage(historyModalIndex, items[historyModalIndex]?.serialNumber || '', true); }}
                     onClose={() => setHistoryModalIndex(null)}
                 />
             )}

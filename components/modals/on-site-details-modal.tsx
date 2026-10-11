@@ -1,6 +1,8 @@
 "use client"
 
 import { useState } from "react"
+import { useAuth } from "@/components/auth-provider"
+import { ClosedTicketCorrectionDialog } from "@/components/modals/closed-ticket-correction-dialog"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -13,11 +15,12 @@ import {
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { useToast } from "@/hooks/use-toast"
-import { AlertTriangle, Building2, ChevronDown, Edit, FileText, Loader2, MapPin, Phone, RefreshCw, Send, User, UserPlus, Wrench, Pause } from "lucide-react"
+import { AlertTriangle, Building2, ChevronDown, Edit, FileText, Loader2, MapPin, Phone, RefreshCw, Send, User, UserPlus, Wrench, Pause, Pencil } from "lucide-react"
 import { VISIT_PHOTO_LABELS } from "@/lib/utils/on-site-visit"
 import { OnSitePartsPanel } from "@/components/modals/on-site-parts-panel"
 import { OnSiteDoaPanel } from "@/components/modals/on-site-doa-panel"
 import { activeDoa } from "@/lib/utils/on-site-doa"
+import { summarizeCorrectionChanges, formatDetailValue } from "@/lib/utils/history-display"
 import { getOnSiteEditableStatuses } from "@/lib/utils/on-site"
 import { ISSUE_CATEGORIES, PRIORITIES, SERVICE_TYPES, TIME_SLOTS } from "@/lib/utils/on-site-ticket"
 
@@ -95,11 +98,25 @@ function formatMetadataValue(value: any): string {
         return String(value)
     }
     if (Array.isArray(value)) return value.map((item) => formatMetadataValue(item)).join(", ")
-    return JSON.stringify(value)
+    return formatDetailValue(value)
+}
+
+// Internal keys that are not shown to staff.
+const HIDDEN_METADATA_KEYS = new Set(["closedCorrection"])
+
+/** One readable sentence for a closed-ticket correction log; null for any other log. */
+function closedCorrectionText(log: { notes?: string; metadata?: unknown }): string | null {
+    const m = log.metadata as Record<string, unknown> | null | undefined
+    if (!m || typeof m !== "object" || m.closedCorrection !== true) return null
+    const summary = summarizeCorrectionChanges(m.changes)
+    if (!summary) return log.notes || "Closed ticket corrected."
+    const by = typeof m.byName === "string" && m.byName.trim() ? ` by ${m.byName.trim()}` : ""
+    const reason = typeof m.reason === "string" && m.reason.trim() ? ` Reason: ${m.reason.trim()}` : ""
+    return `Closed ticket corrected${by}: ${summary}.${reason}`
 }
 
 function MetadataList({ metadata }: { metadata: Record<string, any> }) {
-    const entries = Object.entries(metadata).filter(([, value]) => value !== undefined && value !== null && value !== "")
+    const entries = Object.entries(metadata).filter(([key, value]) => !HIDDEN_METADATA_KEYS.has(key) && value !== undefined && value !== null && value !== "")
     if (entries.length === 0) return null
 
     return (
@@ -116,7 +133,10 @@ function MetadataList({ metadata }: { metadata: Record<string, any> }) {
 
 export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onAssignBranch, onClosure, onStatusChange, onChanged }: OnSiteDetailsModalProps) {
     const { toast } = useToast()
+    const { user } = useAuth()
     const [isResending, setIsResending] = useState(false)
+    const [showCorrection, setShowCorrection] = useState(false)
+    const canCorrectClosed = user?.role === "firmAdmin" && request.status === "closed"
     const isActive = request.status !== "closed" && request.status !== "cancelled"
     const statusOptions = onStatusChange ? getOnSiteEditableStatuses(request.status).filter((s) => s !== "closed") : []
     const doa = activeDoa<any>(request)
@@ -247,7 +267,27 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onAssig
                             )}
                         </div>
                     )}
+                    {canCorrectClosed && (
+                        <div className="flex flex-wrap gap-2 pt-1">
+                            <Button size="sm" variant="outline" className="border-amber-500 text-amber-400 bg-transparent hover:bg-amber-950/30" onClick={() => setShowCorrection(true)}>
+                                <Pencil className="h-4 w-4 mr-1" /> Correct serial / purchase date
+                            </Button>
+                        </div>
+                    )}
                 </DialogHeader>
+
+                {canCorrectClosed && (
+                    <ClosedTicketCorrectionDialog
+                        ticketId={request._id}
+                        ticketCode={request.ticketId}
+                        currentSerial={request.productDetails?.serialNumber || ""}
+                        currentPurchaseDate={request.billingDetails?.billingDate ? String(request.billingDetails.billingDate).slice(0, 10) : ""}
+                        open={showCorrection}
+                        onOpenChange={setShowCorrection}
+                        onCorrected={onChanged}
+                        onReload={onChanged}
+                    />
+                )}
 
                 {request.status === "on_hold" && (
                     <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">
@@ -450,7 +490,14 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onAssig
                             </div>
                             <div>
                                 <div className="text-gray-400">Purchase / Billing Date</div>
-                                <div>{formatDay(request.billingDetails?.billingDate)}</div>
+                                <div>
+                                    {formatDay(request.billingDetails?.billingDate)}
+                                    {request.billingDetails?.purchaseDateSource && request.billingDetails.purchaseDateSource !== "typed" && (
+                                        <span className="ml-2 text-xs text-blue-300">
+                                            {({ first_registration: "first registered", anchor: "saved date", inherited: "inherited from replaced unit", dated_later: "dated later" } as Record<string, string>)[request.billingDetails.purchaseDateSource] || request.billingDetails.purchaseDateSource}
+                                        </span>
+                                    )}
+                                </div>
                             </div>
                             <div>
                                 <div className="text-gray-400">Created</div>
@@ -646,8 +693,8 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onAssig
                                                 </Badge>
                                                 <span className="text-sm text-gray-400">{formatDate(log.updatedAt)}</span>
                                             </div>
-                                            <div className="text-sm text-white mt-2">{log.notes || "No notes provided."}</div>
-                                            {log.metadata && typeof log.metadata === "object" && (
+                                            <div className="text-sm text-white mt-2">{closedCorrectionText(log) ?? (log.notes || "No notes provided.")}</div>
+                                            {log.metadata && typeof log.metadata === "object" && !closedCorrectionText(log) && (
                                                 <MetadataList metadata={log.metadata} />
                                             )}
                                         </div>
