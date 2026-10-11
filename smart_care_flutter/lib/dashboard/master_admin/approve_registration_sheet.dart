@@ -4,6 +4,7 @@ import '../../core/helpers.dart';
 import '../../widgets/common.dart';
 import '../../widgets/sheet_scaffold.dart';
 import 'master_admin_data.dart';
+import '../../core/store_policy.dart';
 
 /// Approve a registration inquiry into a real firm + admin account —
 /// `POST /api/master-admin/approve-registration`. See
@@ -61,10 +62,12 @@ Future<void> showApproveRegistrationSheet(BuildContext context, MasterAdminData 
           const SizedBox(height: 10),
           ScField(label: 'Password', controller: password, obscure: true),
           const SizedBox(height: 16),
-          const SectionLabel('Subscription'),
-          ScField(label: 'Validity (months)', controller: months),
-          const SizedBox(height: 10),
-          ScField(label: 'Initial payment (optional, ₹)', controller: initialAmount),
+          if (!hideBusinessSubscriptionUi) ...[
+            const SectionLabel('Subscription'),
+            ScField(label: 'Validity (months)', controller: months),
+            const SizedBox(height: 10),
+            ScField(label: 'Initial payment (optional, ₹)', controller: initialAmount),
+          ],
           const SizedBox(height: 18),
           ScButton(
             label: 'Approve and create',

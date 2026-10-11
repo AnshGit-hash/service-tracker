@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import 'api_client.dart';
 import 'session.dart';
+import 'store_policy.dart';
 
 /// What an alert is about (drives its icon and where tapping it goes).
 enum AlertKind { rma, onsite, challan, inquiry, system, directStockBill }
@@ -22,6 +23,11 @@ class AppAlert {
   bool read;
 
   static final _ticket = RegExp(r'OS-\d{4}-\d+', caseSensitive: false);
+
+  /// Platform "payment reminder" notices about a firm's subscription — not shown
+  /// in the iOS app (App Store guideline 3.1.1); the web and Android still do.
+  static bool _isPaymentNotice(Object? row) => row is Map && '${row['title'] ?? ''}'.trim().toLowerCase() == 'payment reminder';
+  static bool visibleOnThisPlatform(Object? row) => !(hideBusinessSubscriptionUi && _isPaymentNotice(row));
 
   factory AppAlert.fromServer(Map<String, dynamic> j) {
     final title = '${j['title'] ?? ''}'.trim();
@@ -99,7 +105,7 @@ class AlertsStore extends ChangeNotifier {
       if (_userId != userId) return; // signed out / switched account meanwhile
       final data = res.data;
       final rows = data is Map ? (data['notifications'] as List? ?? const []) : const [];
-      final fresh = [for (final r in rows) AppAlert.fromServer(Map<String, dynamic>.from(r as Map))];
+      final fresh = [for (final r in rows.where(AppAlert.visibleOnThisPlatform)) AppAlert.fromServer(Map<String, dynamic>.from(r as Map))];
 
       final known = _alerts.map((a) => a.id).toSet();
       final arrived = fresh.where((a) => !known.contains(a.id) && !a.read).toList();
@@ -111,7 +117,7 @@ class AlertsStore extends ChangeNotifier {
         ..clear()
         ..addAll(fresh)
         ..addAll(older);
-      _unread = data is Map ? (data['unread'] as num?)?.toInt() ?? fresh.where((a) => !a.read).length : fresh.where((a) => !a.read).length;
+      _unread = !hideBusinessSubscriptionUi && data is Map ? (data['unread'] as num?)?.toInt() ?? fresh.where((a) => !a.read).length : fresh.where((a) => !a.read).length;
       _hasMore = older.isNotEmpty ? _hasMore : data is Map && data['hasMore'] == true;
 
       final firstLoad = !_loadedOnce;
@@ -140,7 +146,7 @@ class AlertsStore extends ChangeNotifier {
       final data = res.data;
       final rows = data is Map ? (data['notifications'] as List? ?? const []) : const [];
       final known = _alerts.map((a) => a.id).toSet();
-      _alerts.addAll([for (final r in rows) AppAlert.fromServer(Map<String, dynamic>.from(r as Map))].where((a) => !known.contains(a.id)));
+      _alerts.addAll([for (final r in rows.where(AppAlert.visibleOnThisPlatform)) AppAlert.fromServer(Map<String, dynamic>.from(r as Map))].where((a) => !known.contains(a.id)));
       _hasMore = data is Map && data['hasMore'] == true;
     } catch (_) {
       // Leave the button; they can try again.

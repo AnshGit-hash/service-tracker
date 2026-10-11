@@ -12,6 +12,7 @@ import '../widgets/common.dart';
 import '../widgets/sheet_scaffold.dart';
 import 'forgot_password_screen.dart';
 import 'otp_login_screen.dart';
+import '../core/store_policy.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -61,7 +62,7 @@ class _LoginScreenState extends State<LoginScreen> {
       if (user['masterOverride'] == true) {
         final by = (user['impersonatedBy'] as Map?)?['name'];
         session.showToast('Signed in with master override${by != null ? ' by $by' : ''}.');
-      } else if (user['isGracePeriod'] == true) {
+      } else if (!hideBusinessSubscriptionUi && user['isGracePeriod'] == true) {
         session.showToast("Your firm's subscription is in its grace period.", error: true);
       }
     } catch (e) {

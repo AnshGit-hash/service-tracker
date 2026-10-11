@@ -8,6 +8,7 @@ import '../../../widgets/common.dart';
 import '../approve_registration_sheet.dart';
 import '../../shared/alerts_screen.dart';
 import '../master_admin_data.dart';
+import '../../../core/store_policy.dart';
 
 class InquiriesTab extends StatefulWidget {
   const InquiriesTab({super.key});
@@ -90,7 +91,7 @@ class _InquiriesTabState extends State<InquiriesTab> with AutomaticKeepAliveClie
           if (isRegistration)
             FactCard(rows: [
               FactRow(k: 'Firm', v: '${inq['firmName'] ?? '—'}'),
-              FactRow(k: 'Plan requested', v: labelize('${inq['role'] ?? 'firmAdmin'}')),
+              FactRow(k: hideBusinessSubscriptionUi ? 'Type' : 'Plan requested', v: labelize('${inq['role'] ?? 'firmAdmin'}')),
             ])
           else
             Text('${inq['message'] ?? ''}', style: TextStyle(fontSize: 12.5, color: AppColors.textMuted(0.65))),

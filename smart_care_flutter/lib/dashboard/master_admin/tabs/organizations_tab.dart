@@ -8,6 +8,7 @@ import '../../../widgets/common.dart';
 import '../../../widgets/dynamic_form_sheet.dart';
 import '../master_admin_data.dart';
 import '../subscription_sheets.dart';
+import '../../../core/store_policy.dart';
 
 /// Shared card list for Firms and Service Centers — same underlying
 /// resource (`firms` collection, `type: 'distributor'` vs
@@ -69,14 +70,16 @@ class _OrganizationsTabState extends State<OrganizationsTab> with AutomaticKeepA
   }
 
   Widget _card(BuildContext context, MasterAdminData d, Map<String, dynamic> f) {
-    final status = '${f['subscriptionStatus'] ?? f['status'] ?? 'active'}';
+    final status = '${(hideBusinessSubscriptionUi ? null : f['subscriptionStatus']) ?? f['status'] ?? 'active'}';
     final where = '${f['city'] ?? f['address'] ?? ''}'.trim();
     final who = '${f['adminName'] ?? ''}'.trim();
     final actions = <Widget>[
-      ScButton(label: 'Subscription', dense: true, expand: true, onTap: () => showSubscriptionSheet(context, d, f)),
-      ScButton(label: 'History', kind: ScButtonKind.secondary, dense: true, expand: true, onTap: () => showTransactionHistorySheet(context, d, f)),
+      if (!hideBusinessSubscriptionUi) ...[
+        ScButton(label: 'Subscription', dense: true, expand: true, onTap: () => showSubscriptionSheet(context, d, f)),
+        ScButton(label: 'History', kind: ScButtonKind.secondary, dense: true, expand: true, onTap: () => showTransactionHistorySheet(context, d, f)),
+      ],
       if (!widget.isServiceCenter) ScButton(label: 'Edit', kind: ScButtonKind.secondary, dense: true, expand: true, onTap: () => _edit(d, f)),
-      ScButton(label: 'Remind', kind: ScButtonKind.secondary, dense: true, expand: true, onTap: () => _remind(d, f)),
+      if (!hideBusinessSubscriptionUi) ScButton(label: 'Remind', kind: ScButtonKind.secondary, dense: true, expand: true, onTap: () => _remind(d, f)),
     ];
     return Container(
       padding: const EdgeInsets.all(13),

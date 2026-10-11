@@ -15,6 +15,7 @@ import '../request_wizard_screen.dart';
 import 'challans_tab.dart';
 import 'onsite_tab.dart';
 import 'stock_tab.dart';
+import '../../../core/store_policy.dart';
 
 /// The dashboard landing tab — mirrors the original design's `FirmDash` /
 /// `EmployeeHome` (KPI grid, status pipeline, quick actions, workload),
@@ -58,7 +59,7 @@ class DashboardTab extends StatelessWidget {
     return Scaffold(
       appBar: AppHeader(
         title: employeeMode ? 'Today' : (d.session.user?.firmName ?? 'SmartCare'),
-        subtitle: employeeMode ? [d.session.user?.name ?? '', if ((d.session.user?.firmName ?? '').isNotEmpty) '${d.session.user!.firmName} front desk'].where((e) => e.isNotEmpty).join(' · ') : (d.firm?['subscriptionTier'] == null ? 'Firm admin' : 'Firm admin · ${labelize('${d.firm?['subscriptionTier']}')} plan'),
+        subtitle: employeeMode ? [d.session.user?.name ?? '', if ((d.session.user?.firmName ?? '').isNotEmpty) '${d.session.user!.firmName} front desk'].where((e) => e.isNotEmpty).join(' · ') : (hideBusinessSubscriptionUi || d.firm?['subscriptionTier'] == null ? 'Firm admin' : 'Firm admin · ${labelize('${d.firm?['subscriptionTier']}')} plan'),
         showBack: false,
         actions: [Builder(builder: (context) => AlertsBell(onOpen: (ctx, alert) => openFirmAlert(ctx, d, alert)))],
       ),
@@ -76,7 +77,7 @@ class DashboardTab extends StatelessWidget {
             // The website shows this as a persistent top-of-page banner
             // (firm-admin-dashboard.tsx); mobile previously only toasted it
             // once at login, so it was easy to miss on a later session.
-            if (!employeeMode && d.session.user?.isGracePeriod == true) ...[
+            if (!employeeMode && !hideBusinessSubscriptionUi && d.session.user?.isGracePeriod == true) ...[
               InfoBanner(
                 icon: PhosphorIconsRegular.warning,
                 color: AppColors.dangerText,
@@ -94,7 +95,7 @@ class DashboardTab extends StatelessWidget {
                     KpiTile(label: 'Open on-site', value: '$openOnSite', sub: '${onSite.length} total'),
                   ]
                 : [
-                    KpiTile(label: 'RMAs this month', value: '${d.firm?['monthlyRequestCount'] ?? requests.length}', sub: d.firm?['subscriptionTier'] == null ? 'this month' : '${labelize('${d.firm?['subscriptionTier']}')} plan'),
+                    KpiTile(label: 'RMAs this month', value: '${d.firm?['monthlyRequestCount'] ?? requests.length}', sub: hideBusinessSubscriptionUi || d.firm?['subscriptionTier'] == null ? 'this month' : '${labelize('${d.firm?['subscriptionTier']}')} plan'),
                     KpiTile(label: 'Open RMAs', value: '${requests.length - closed}', sub: '$closed closed'),
                     KpiTile(label: 'Open on-site', value: '$openOnSite', sub: '${onSite.length} total'),
                     KpiTile(label: 'Collectible due', value: formatRupees(collectibleDue), sub: 'across all RMAs'),
