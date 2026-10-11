@@ -14,6 +14,7 @@ import 'tabs/employees_tab.dart';
 import 'tabs/requests_tab.dart';
 import 'tabs/stock_tab.dart';
 import 'tabs/transactions_tab.dart';
+import '../../core/store_policy.dart';
 
 /// FirmAdmin/Employee dashboard shell — bottom-nav + `IndexedStack`,
 /// mirroring the original design's `AppShell`/`_BottomNav` (5 tabs, with
@@ -63,7 +64,7 @@ class _FirmShellState extends State<FirmShell> {
           NavSpec(icon: PhosphorIconsRegular.chartBar, iconFilled: PhosphorIconsFill.chartBar, label: 'Dash', screen: const DashboardTab(employeeMode: false)),
           NavSpec(icon: PhosphorIconsRegular.clipboardText, iconFilled: PhosphorIconsFill.clipboardText, label: 'RMAs', screen: const RequestsTab()),
           NavSpec(icon: PhosphorIconsRegular.usersThree, iconFilled: PhosphorIconsFill.usersThree, label: 'Team', screen: const EmployeesTab()),
-          NavSpec(icon: PhosphorIconsRegular.receipt, iconFilled: PhosphorIconsFill.receipt, label: 'Billing', screen: const TransactionsTab()),
+          if (!hideBusinessSubscriptionUi) NavSpec(icon: PhosphorIconsRegular.receipt, iconFilled: PhosphorIconsFill.receipt, label: 'Billing', screen: const TransactionsTab()),
           NavSpec(icon: PhosphorIconsRegular.dotsThreeCircle, iconFilled: PhosphorIconsFill.dotsThreeCircle, label: 'More', screen: const MoreScreen(employeeMode: false)),
         ];
 

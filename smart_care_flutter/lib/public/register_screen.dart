@@ -6,6 +6,7 @@ import '../theme/app_theme.dart';
 import '../theme/ph_icons.dart';
 import '../widgets/common.dart';
 import '../core/helpers.dart';
+import '../core/store_policy.dart';
 
 enum _RegRole { customer, firmAdmin, serviceCenter }
 
@@ -163,25 +164,29 @@ class _RegisterScreenState extends State<RegisterScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SectionLabel('I am a'),
-        Row(
-          children: [
-            Expanded(child: RadioRow(label: 'Customer', selected: _role == _RegRole.customer, onTap: () => setState(() => _role = _RegRole.customer))),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(child: RadioRow(label: 'Distributor / Firm', selected: _role == _RegRole.firmAdmin, onTap: () => setState(() => _role = _RegRole.firmAdmin))),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(child: RadioRow(label: 'Service centre', selected: _role == _RegRole.serviceCenter, onTap: () => setState(() => _role = _RegRole.serviceCenter))),
-          ],
-        ),
-        const SizedBox(height: 20),
+        // iOS: customer sign-up only (App Store guideline 3.1.1) — firms and
+        // service centres are onboarded outside the app and just sign in.
+        if (!hideBusinessSubscriptionUi) ...[
+          const SectionLabel('I am a'),
+          Row(
+            children: [
+              Expanded(child: RadioRow(label: 'Customer', selected: _role == _RegRole.customer, onTap: () => setState(() => _role = _RegRole.customer))),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(child: RadioRow(label: 'Distributor / Firm', selected: _role == _RegRole.firmAdmin, onTap: () => setState(() => _role = _RegRole.firmAdmin))),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(child: RadioRow(label: 'Service centre', selected: _role == _RegRole.serviceCenter, onTap: () => setState(() => _role = _RegRole.serviceCenter))),
+            ],
+          ),
+          const SizedBox(height: 20),
+        ],
         if (_role == _RegRole.customer) _customerFields() else _orgFields(),
         if (_error != null) ...[
           const SizedBox(height: 12),
