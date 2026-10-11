@@ -1,5 +1,7 @@
 // What the server knows about a serial number typed on a call (GET /api/on-site/serial-history).
 
+import 'serial_anchor.dart';
+
 const kSerialRecordStatusLabels = {
   'open': 'Open',
   'assigned': 'Assigned',
@@ -13,7 +15,7 @@ const kSerialRecordStatusLabels = {
 };
 
 class SerialHistory {
-  const SerialHistory({this.records = const [], this.replacement, this.carryOver});
+  const SerialHistory({this.records = const [], this.replacement, this.carryOver, this.anchor});
 
   /// Earlier RMA and on-site jobs for this serial (and the units it replaced), newest first.
   final List<Map<String, dynamic>> records;
@@ -24,6 +26,9 @@ class SerialHistory {
   /// Set when the customer asking owned the unit this one replaced: warranty counts from that purchase.
   final Map<String, dynamic>? carryOver;
 
+  /// The serial's purchase-date anchor (`history.anchor`); absent when the firm has the anchor off or on an older server.
+  final SerialAnchor? anchor;
+
   factory SerialHistory.fromJson(Object? json) {
     if (json is! Map) return const SerialHistory();
     Map<String, dynamic>? asMap(Object? v) => v is Map ? Map<String, dynamic>.from(v) : null;
@@ -32,6 +37,7 @@ class SerialHistory {
       records: raw is List ? [for (final r in raw.whereType<Map>()) Map<String, dynamic>.from(r)] : const [],
       replacement: asMap(json['replacement']),
       carryOver: asMap(json['carryOver']),
+      anchor: json['anchor'] is Map ? SerialAnchor.fromJson(json['anchor']) : null,
     );
   }
 

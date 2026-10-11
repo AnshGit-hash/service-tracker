@@ -8,6 +8,7 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'api_client.dart';
+import 'serial_anchor.dart' show anchorErrorMessage;
 
 /// Pure, framework-light utilities for dealing with the backend's loosely
 /// and inconsistently typed JSON (see API_REFERENCE.md — there is no single
@@ -220,6 +221,8 @@ String normalizePhone(String? raw) {
 
 String friendlyError(Object e) {
   if (e is ApiException) {
+    final anchorMessage = anchorErrorMessage(e.code, serial: '${e.details?['serial'] ?? ''}', rootSerial: '${e.details?['rootSerial'] ?? ''}');
+    if (anchorMessage != null) return anchorMessage;
     final wait = e.retryAfterSeconds;
     final hasTime = RegExp(r'second|minute|\bsec\b|\bmin\b|hour', caseSensitive: false).hasMatch(e.message);
     if (e.isRateLimited && wait != null && wait > 0 && !hasTime) {

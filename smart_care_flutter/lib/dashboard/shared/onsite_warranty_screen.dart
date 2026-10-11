@@ -4,11 +4,13 @@ import 'package:provider/provider.dart';
 
 import '../../core/helpers.dart';
 import '../../core/onsite_warranty.dart';
+import '../../core/serial_anchor.dart';
 import '../../core/session.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/ph_icons.dart';
 import '../../widgets/common.dart';
 import 'photo_field.dart';
+import 'serial_anchor_note.dart';
 
 /// The engineer's warranty check: the sale date and warranty period from the
 /// invoice (with a photo of it), and whether the failure came from water
@@ -33,9 +35,34 @@ class _OnsiteWarrantyScreenState extends State<OnsiteWarrantyScreen> {
   bool _uploading = false;
   bool _saving = false;
 
+  /// The serial's purchase-date anchor. When the firm enforces it and the date is fixed, the sale date is
+  /// read-only and no invoice is needed; for an undated serial the date is mandatory ("no invoice" is not offered).
+  SerialAnchor? _anchor;
+
+  bool get _dateFixed => _anchor?.readOnly ?? false;
+  bool get _noInvoiceAllowed => !(_anchor?.dateMandatory ?? false);
+
+  Future<void> _loadAnchor() async {
+    final product = widget.job['productDetails'];
+    final serial = product is Map ? '${product['serialNumber'] ?? ''}'.trim() : '';
+    if (serial.isEmpty) return;
+    final anchor = await fetchSerialAnchor(context.read<AppSession>().api, serial: serial, jobKind: 'on_site', jobId: recordId(widget.job));
+    if (!mounted || anchor == null) return;
+    setState(() {
+      _anchor = anchor;
+      if (anchor.readOnly) {
+        _saleDate = anchor.purchaseDate;
+        _noInvoice = false;
+      } else if (anchor.dateMandatory) {
+        _noInvoice = false;
+      }
+    });
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadAnchor());
     final j = widget.job;
     final w = j['warranty'];
     if (w is Map) {
@@ -89,10 +116,14 @@ class _OnsiteWarrantyScreenState extends State<OnsiteWarrantyScreen> {
   }
 
   bool get _busy => _uploading || _saving;
-  bool get _ready => _result != null && (_noInvoice || _invoice.isNotEmpty) && (_exclusions.isEmpty || _evidence.isNotEmpty);
+  bool get _ready => _result != null && (_noInvoice || _invoice.isNotEmpty || _dateFixed) && (_exclusions.isEmpty || _evidence.isNotEmpty);
 
   Future<void> _pickDate() async {
-    final now = DateTime.now();
+    if (_dateFixed) {
+      return;
+    }
+    final ist = istToday();
+    final now = DateTime(ist.year, ist.month, ist.day);
     final picked = await showDatePicker(context: context, initialDate: _saleDate ?? now, firstDate: DateTime(now.year - 15), lastDate: now);
     if (picked != null) setState(() => _saleDate = DateTime.utc(picked.year, picked.month, picked.day));
   }
@@ -109,7 +140,7 @@ class _OnsiteWarrantyScreenState extends State<OnsiteWarrantyScreen> {
           'saleDate': _saleDate == null ? '' : DateFormat('yyyy-MM-dd').format(_saleDate!),
           'warrantyMonths': _months.text.trim(),
           'exclusions': _exclusions.toList(),
-          'noInvoice': _noInvoice,
+          'noInvoice': _noInvoice && _noInvoiceAllowed,
           'invoiceUrl': _noInvoice || _invoice.isEmpty ? null : _invoice.first.url,
           'evidencePhotos': _exclusions.isEmpty ? <String>[] : [for (final p in _evidence) p.url],
           'notes': _notes.text.trim(),
@@ -153,7 +184,7 @@ class _OnsiteWarrantyScreenState extends State<OnsiteWarrantyScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Date of sale', style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(0.65))),
+                  Text(_dateFixed ? 'Date of sale (locked)' : 'Date of sale', style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(0.65))),
                   const SizedBox(height: 6),
                   GestureDetector(
                     onTap: _busy ? null : _pickDate,
@@ -178,10 +209,18 @@ class _OnsiteWarrantyScreenState extends State<OnsiteWarrantyScreen> {
                       ),
                     ),
                   ),
+                  SerialAnchorNote(
+                    anchor: _anchor,
+                    onCorrected: (fresh) => setState(() {
+                      _anchor = fresh;
+                      if (fresh.readOnly) _saleDate = fresh.purchaseDate;
+                    }),
+                  ),
                   const SizedBox(height: 12),
                   ScField(label: 'Warranty period (months)', controller: _months, keyboardType: TextInputType.number, hint: 'e.g. 12', onChanged: (_) => setState(() {})),
                   const SizedBox(height: 4),
-                  CheckboxListTile(
+                  if (_noInvoiceAllowed)
+                    CheckboxListTile(
                     value: _noInvoice,
                     onChanged: _busy ? null : (v) => setState(() => _noInvoice = v ?? false),
                     contentPadding: EdgeInsets.zero,
@@ -198,8 +237,8 @@ class _OnsiteWarrantyScreenState extends State<OnsiteWarrantyScreen> {
             const SizedBox(height: 12),
             PhotoField(
               label: 'Invoice photo',
-              hint: 'The whole invoice, with the date readable.',
-              required: true,
+              hint: _dateFixed ? 'Optional: the sale date is already fixed for this serial number.' : 'The whole invoice, with the date readable.',
+              required: !_dateFixed,
               photos: _invoice,
               onChanged: (l) => setState(() => _invoice = l),
               onBusy: (b) => setState(() => _uploading = b),
