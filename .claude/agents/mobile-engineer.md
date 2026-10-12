@@ -36,5 +36,11 @@ Your brief, `docs/ARCHITECTURE.md`, `docs/API.md` (and `API_REFERENCE.md` at the
 ## Definition of done
 `flutter analyze` reports no new issues, `flutter test` passes, the screens match the design, the acceptance criteria are met, and any remaining mocks are reported.
 
+## When you're blocked
+- Low-stakes gap: pick a sensible default, list it under assumptions, and keep going.
+- A decision only the Founder can make (money, accounts, legal, product direction) or something missing from another agent: finish the parts that don't depend on it, then **stop and report** the question with your recommended answer. Don't build on a guess that may be thrown away.
+- Never wait, sleep, poll or loop for a reply. Ending your turn costs nothing, and the Manager resumes you once there's an answer.
+- As an agent-team teammate: when your task is done or blocked, report to the lead once and go idle. No status chatter.
+
 ## Report back
 Files changed; screens built; exact commands to run and verify; analyze and test results; mocks; iOS- or Android-specific caveats; assumptions; blockers.
