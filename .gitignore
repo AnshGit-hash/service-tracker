@@ -40,3 +40,7 @@ tests/security/results-*.json
 # claude code (personal settings)
 .claude/settings.local.json
 .tmp/
+
+# local-only files: keep on disk, never commit
+/SmartCare_Customer_Presentation.pptx
+/smartcare_mobile_design/
