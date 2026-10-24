@@ -141,10 +141,10 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
         body: tableBody,
         theme: 'grid',
         headStyles: { fillColor: [60, 60, 60], textColor: [255, 255, 255] },
-        styles: { fontSize: 9, cellPadding: 3, valign: 'middle', lineColor: [200, 200, 200], overflow: 'linebreak' },
+        styles: { fontSize: 9, cellPadding: { top: 2, bottom: 2, left: 3, right: 3 }, valign: 'middle', lineColor: [200, 200, 200], overflow: 'linebreak' },
         columnStyles: {
             0: { cellWidth: 10, halign: 'center' },
-            1: { cellWidth: 48 },
+            1: { cellWidth: 58 },
             // Wider serial column; keep on one line (no wrap)
             2: { cellWidth: 68, overflow: 'ellipsize', fontStyle: 'bold', fontSize: 8 },
             // Narrower problem column; wrap text onto next lines
@@ -152,20 +152,42 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
         }
     });
 
-    let finalY = (doc as any).lastAutoTable.finalY + 10;
+    // Whatever follows the table stays above the footer line; if it doesn't fit, it moves to a new page.
+    const pageHeight = doc.internal.pageSize.getHeight();
+    const bottomLimit = pageHeight - 20;
+    const continuationTop = 20;
+    const SIGNATURE_BLOCK_HEIGHT = 24; // gap above the line + line + name + captions
+
+    let finalY = (doc as any).lastAutoTable.finalY + 8;
 
     // Notes
     if (challanData.notes) {
+        const noteLines: string[] = doc.splitTextToSize(String(challanData.notes), contentWidth);
+        if (finalY + 10 > bottomLimit) {
+            doc.addPage();
+            finalY = continuationTop;
+        }
         doc.setFont('helvetica', 'bold');
         doc.text("Notes / Instructions:", leftMargin, finalY);
         finalY += 5;
         doc.setFont('helvetica', 'normal');
-        doc.text(challanData.notes, leftMargin, finalY);
-        finalY += 15;
+        for (const line of noteLines) {
+            if (finalY > bottomLimit) {
+                doc.addPage();
+                finalY = continuationTop;
+            }
+            doc.text(line, leftMargin, finalY);
+            finalY += 5;
+        }
+        finalY += 8;
     }
 
     // Signatures — print generator name as authorized signatory
-    finalY += 20;
+    if (finalY + SIGNATURE_BLOCK_HEIGHT > bottomLimit) {
+        doc.addPage();
+        finalY = continuationTop;
+    }
+    finalY += 14;
     const signatoryName = String(creatorName || challanData.createdByName || "").trim() || "Authorized User";
     doc.setDrawColor(0);
     doc.setLineWidth(0.3);
@@ -181,10 +203,15 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
     doc.setFontSize(10);
     doc.text("Receiver's Signature & Stamp", pageWidth - leftMargin, finalY + 8, { align: 'right' });
 
-    // Branding
+    // Branding — on every challan page (the table can run to several), not on the label page added below
+    const challanPageCount = doc.getNumberOfPages();
     doc.setFontSize(8);
     doc.setTextColor(150);
-    doc.text("Powered by Smart Care", pageWidth / 2, doc.internal.pageSize.getHeight() - 10, { align: 'center' });
+    for (let page = 1; page <= challanPageCount; page++) {
+        doc.setPage(page);
+        doc.text("Powered by Smart Care", pageWidth / 2, pageHeight - 10, { align: 'center' });
+    }
+    doc.setPage(challanPageCount);
 
     // ============================================================
     // NEW: Page 2 - Label Box (Dynamically Centered)
