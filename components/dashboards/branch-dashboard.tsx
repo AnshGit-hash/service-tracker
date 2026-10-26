@@ -25,6 +25,7 @@ import { GroupedOnSiteTickets } from "@/components/on-site/grouped-tickets"
 import { BranchStockPanel } from "@/components/on-site/branch-stock-panel"
 import { TransfersPanel } from "@/components/on-site/transfers-panel"
 import { ON_SITE_STATUS_LABELS, getOnSiteUrgency, compareOnSiteRequests } from "@/lib/utils/on-site"
+import { anySerialMatches, onSiteReplacementSerials } from "@/lib/utils/replacement-serials"
 
 interface Engineer {
   _id: string
@@ -186,6 +187,7 @@ export function BranchDashboard() {
         r.customerDetails?.pincode?.toLowerCase().includes(q) ||
         r.productDetails?.name?.toLowerCase().includes(q) ||
         r.productDetails?.serialNumber?.toLowerCase().includes(q) ||
+        anySerialMatches(onSiteReplacementSerials(r), q) ||
         r.assignedEngineerName?.toLowerCase().includes(q) ||
         r.status?.toLowerCase().includes(q)
       )

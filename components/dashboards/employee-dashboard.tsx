@@ -46,6 +46,7 @@ import { EngineerStatusModal } from "@/components/modals/engineer-status-modal"
 import { CloseOnSiteRequestModal } from "@/components/modals/close-on-site-request-modal"
 import { EditOnSiteRequestModal } from "@/components/modals/edit-on-site-request-modal"
 import { getOnSiteUrgency, compareOnSiteRequests } from "@/lib/utils/on-site"
+import { anySerialMatches, onSiteReplacementSerials, rmaReplacementSerials } from "@/lib/utils/replacement-serials"
 import { AssignBranchModal } from "@/components/modals/assign-branch-modal"
 import { GroupedOnSiteTickets } from "@/components/on-site/grouped-tickets"
 import { ServiceCentersPanel } from "@/components/on-site/service-centers-panel"
@@ -252,7 +253,8 @@ export function EmployeeDashboard() {
         const matchesModel = request.servicedProducts?.some(p => (p.modelNo || p.model)?.toLowerCase().includes(lowercasedFilter));
         const matchesProductName = request.servicedProducts?.some(p => p.productName?.toLowerCase().includes(lowercasedFilter));
         const matchesSerial = request.servicedProducts?.some(p => p.items?.some(item => item.serialNumber?.toLowerCase().includes(lowercasedFilter)));
-        return matchesRma || matchesPhone || matchesModel || matchesSerial || matchesName || matchesProductName;
+        const matchesReplacementSerial = anySerialMatches(rmaReplacementSerials(request), lowercasedFilter);
+        return matchesRma || matchesPhone || matchesModel || matchesSerial || matchesReplacementSerial || matchesName || matchesProductName;
       });
     }
     if (statusFilter !== "all") {
@@ -326,6 +328,7 @@ export function EmployeeDashboard() {
         req.productDetails?.name?.toLowerCase().includes(lowercasedFilter) ||
         req.productDetails?.model?.toLowerCase().includes(lowercasedFilter) ||
         req.productDetails?.serialNumber?.toLowerCase().includes(lowercasedFilter) ||
+        anySerialMatches(onSiteReplacementSerials(req), lowercasedFilter) ||
         req.assignedEngineerName?.toLowerCase().includes(lowercasedFilter) ||
         req.assignedEngineerArea?.toLowerCase().includes(lowercasedFilter) ||
         req.assignedEngineerPincode?.toLowerCase().includes(lowercasedFilter) ||
@@ -623,7 +626,7 @@ export function EmployeeDashboard() {
                               <div className="relative min-w-[280px]">
                                   <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
                                   <Input
-                                      placeholder="Search by ticket, customer, phone, address, engineer, or status..."
+                                      placeholder="Search by ticket, customer, phone, address, serial, engineer, or status..."
                                       value={onSiteSearchTerm}
                                       onChange={(e) => setOnSiteSearchTerm(e.target.value)}
                                       className="pl-10 bg-gray-800 border-gray-600 text-white"
@@ -817,7 +820,7 @@ export function EmployeeDashboard() {
                       <div className="relative min-w-[280px]">
                           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
                           <Input
-                              placeholder="Search by ticket, customer, phone, address, or engineer..."
+                              placeholder="Search by ticket, customer, phone, address, serial, or engineer..."
                               value={installationSearchTerm}
                               onChange={(e) => setInstallationSearchTerm(e.target.value)}
                               className="pl-10 bg-gray-800 border-gray-600 text-white"
