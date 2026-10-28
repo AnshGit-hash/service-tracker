@@ -12,6 +12,7 @@ import { X, Truck, Save, Search, Lock, AlertTriangle } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
 import { useAuth } from "@/components/auth-provider";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 interface EditTransportChallanModalProps {
     challan: any;
@@ -41,6 +42,31 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
     const isFirmAdmin = user?.role === "firmAdmin";
     const isLocked = challan.status !== "open" && !isFirmAdmin;
     const canEditItems = challan.status === "open" || isFirmAdmin;
+
+    // The receiver can be changed only until the challan is sent.
+    const canChangeCenter = challan.status === "open";
+    const originalCenterId = String(challan.serviceCenterId || "");
+    const [serviceCenters, setServiceCenters] = useState<{ _id: string; name: string }[]>([]);
+    const [selectedCenterId, setSelectedCenterId] = useState(originalCenterId);
+
+    useEffect(() => {
+        if (!canChangeCenter) return;
+        fetch('/api/firm-admin/service-contacts')
+            .then((res) => (res.ok ? res.json() : []))
+            .then((contacts) => setServiceCenters(Array.isArray(contacts) ? contacts : []))
+            .catch((error) => console.error("Failed to load service centers", error));
+    }, [canChangeCenter]);
+
+    const centerOptions = useMemo(() => {
+        const options = serviceCenters.map((sc) => ({ value: String(sc._id), label: sc.name }));
+        // A challan addressed to an older-style contact still shows its current receiver.
+        if (originalCenterId && !options.some((o) => o.value === originalCenterId)) {
+            options.unshift({ value: originalCenterId, label: challan.serviceCenterName || "Current service center" });
+        }
+        return options;
+    }, [serviceCenters, originalCenterId, challan.serviceCenterName]);
+
+    const centerChanged = canChangeCenter && !!selectedCenterId && selectedCenterId !== originalCenterId;
 
     // Helper to generate Unique Key
     const getItemKey = (item: any) => {
@@ -161,6 +187,7 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
         setLoading(true);
         try {
             const payload: any = { notes, weight };
+            if (centerChanged) payload.serviceCenterId = selectedCenterId;
 
             // Only update items if editable
             if (canEditItems) {
@@ -218,7 +245,13 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
                 throw new Error(errData.error || "Failed to update challan");
             }
 
-            toast({ title: "Success", description: "Challan updated successfully." });
+            const newCenterName = centerOptions.find((o) => o.value === selectedCenterId)?.label;
+            toast({
+                title: "Success",
+                description: centerChanged
+                    ? `Challan now goes to ${newCenterName || "the selected service center"}. The PDF has been regenerated.`
+                    : "Challan updated successfully.",
+            });
             onSuccess();
             onClose();
         } catch (error: any) {
@@ -259,8 +292,31 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                         <div className="space-y-1">
-                            <Label className="text-gray-400">Receiver</Label>
-                            <div className="text-lg font-medium">{challan.serviceCenterName}</div>
+                            <Label className="text-gray-400">Receiver (Service Center)</Label>
+                            {canChangeCenter ? (
+                                <>
+                                    <Select value={selectedCenterId} onValueChange={setSelectedCenterId}>
+                                        <SelectTrigger className="bg-gray-800 border-gray-700 text-white">
+                                            <SelectValue placeholder="Choose a service center" />
+                                        </SelectTrigger>
+                                        <SelectContent className="bg-gray-800 border-gray-700 text-white">
+                                            {centerOptions.map((option) => (
+                                                <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+                                            ))}
+                                        </SelectContent>
+                                    </Select>
+                                    <p className="text-xs text-gray-500">
+                                        {centerChanged
+                                            ? `Changing from ${challan.serviceCenterName}. The PDF is regenerated when you save.`
+                                            : "Can be changed until the challan is sent."}
+                                    </p>
+                                </>
+                            ) : (
+                                <>
+                                    <div className="text-lg font-medium">{challan.serviceCenterName}</div>
+                                    <p className="text-xs text-gray-500">Locked once the challan has been sent.</p>
+                                </>
+                            )}
                         </div>
                         <div className="space-y-1">
                             <Label className="text-gray-400">Current Status</Label>

@@ -35,6 +35,10 @@ import {
     subjectKey,
     voidOpenCycle,
 } from "./repairCycle.service";
+import { serviceCenterContactIds } from "./serviceCenter.service";
+import { HttpError } from "@/lib/security/validation";
+
+type Database = Awaited<ReturnType<typeof connectToDatabase>>["db"];
 
 const TERMINAL_ITEM_STATUSES: ServiceStatus[] = ['closed', 'rejected_for_service', 'same_day_replacement'];
 
@@ -857,9 +861,77 @@ function deriveTransportChallanReceiveStatus(
     return "sent";
 }
 
+/** Serials on this challan that its current service center has already accepted through its portal. */
+async function serialsAcceptedByCurrentCenter(db: Database, challan: TransportChallan): Promise<string[]> {
+    const rmaItems = (challan.items || []).filter((i) => i.serviceRequestId);
+    if (rmaItems.length === 0) return [];
+    const requestIds = [...new Map(rmaItems.map((i) => [String(i.serviceRequestId), new ObjectId(String(i.serviceRequestId))])).values()];
+    const requests = await db
+        .collection<ServiceRequest>("serviceRequests")
+        .find({ _id: { $in: requestIds }, firmId: challan.firmId }, { projection: { servicedProducts: 1 } })
+        .toArray();
+
+    const serialsByAcceptor = new Map<string, string[]>();
+    for (const item of rmaItems) {
+        const request = requests.find((r) => r._id.equals(String(item.serviceRequestId)));
+        const stored = (request?.servicedProducts || [])
+            .filter((p) => !item.productId || String(p.productId) === String(item.productId))
+            .flatMap((p) => p.items || [])
+            .find((i) => i.serialNumber === item.serialNumber);
+        const acceptor = stored?.acceptedByServiceCenterId;
+        if (!acceptor) continue;
+        serialsByAcceptor.set(String(acceptor), [...(serialsByAcceptor.get(String(acceptor)) || []), item.serialNumber]);
+    }
+
+    const serials: string[] = [];
+    for (const [acceptorId, list] of serialsByAcceptor) {
+        const contactIds = await serviceCenterContactIds(db, acceptorId);
+        if (contactIds.some((id) => id.equals(challan.serviceCenterId))) serials.push(...list);
+    }
+    return serials;
+}
+
+/**
+ * A challan can be sent to another of the firm's service centers only while it is open: nothing has been
+ * dispatched, received, or accepted by the current center. Returns the new center, or null when the
+ * request leaves it unchanged.
+ */
+async function resolveServiceCenterChange(db: Database, firmId: string, existing: TransportChallan, requestedId: unknown) {
+    if (requestedId === undefined || requestedId === null || requestedId === "") return null;
+    if (typeof requestedId !== "string" || !ObjectId.isValid(requestedId)) {
+        throw new HttpError("Choose a valid service center.", 400);
+    }
+    if (existing.serviceCenterId && String(existing.serviceCenterId) === requestedId) return null;
+
+    if (existing.status !== "open") {
+        throw new HttpError("The service center can only be changed while the challan is open.", 409);
+    }
+    if ((existing.items || []).some((i) => i.received)) {
+        throw new HttpError("Some items on this challan were already received, so the service center can't be changed.", 409);
+    }
+
+    const firmOid = new ObjectId(firmId);
+    const centerOid = new ObjectId(requestedId);
+    const center =
+        (await db.collection("service_contacts").findOne({ _id: centerOid, firmId: firmOid }, { projection: { name: 1 } })) ||
+        (await db.collection("contacts").findOne({ _id: centerOid, firmId: firmOid, type: "service_center" }, { projection: { name: 1 } }));
+    if (!center) throw new HttpError("Service center not found.", 404);
+
+    // An accepted unit would stay in the old center's portal after the move.
+    const accepted = await serialsAcceptedByCurrentCenter(db, existing);
+    if (accepted.length > 0) {
+        throw new HttpError(
+            `${existing.serviceCenterName || "The current service center"} has already accepted ${accepted.join(", ")}, so the service center can't be changed.`,
+            409
+        );
+    }
+
+    return { _id: centerOid, name: String(center.name || "").trim() || "Service Center" };
+}
+
 export async function updateTransportChallan(id: string, firmId: string, data: any, userId: string) {
     const { client, db } = await connectToDatabase();
-    const { items, serviceCenterId, serviceCenterName, notes, weight } = data;
+    const { items, serviceCenterId, notes, weight } = data;
     const challanOid = new ObjectId(id);
 
     const existing = await db.collection<TransportChallan>("transportChallans").findOne({
@@ -933,8 +1005,11 @@ export async function updateTransportChallan(id: string, firmId: string, data: a
         });
     }
 
-    if (serviceCenterId) updateDoc.serviceCenterId = new ObjectId(serviceCenterId);
-    if (serviceCenterName) updateDoc.serviceCenterName = serviceCenterName;
+    const newCenter = await resolveServiceCenterChange(db, firmId, existing, serviceCenterId);
+    if (newCenter) {
+        updateDoc.serviceCenterId = newCenter._id;
+        updateDoc.serviceCenterName = newCenter.name;
+    }
     if (notes !== undefined) updateDoc.notes = notes;
     if (weight !== undefined) updateDoc.weight = weight;
 
