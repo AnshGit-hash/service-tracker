@@ -12,7 +12,7 @@ type Database = Awaited<ReturnType<typeof connectToDatabase>>["db"];
  * There is no stored link between a login and these rows, so, as in notifyChallanSent (notification-events.ts)
  * and getIncomingChallans, the join is by phone number.
  */
-async function serviceCenterContactIds(db: Database, userId: string): Promise<ObjectId[]> {
+export async function serviceCenterContactIds(db: Database, userId: string): Promise<ObjectId[]> {
     const user = await db.collection("users").findOne({ _id: new ObjectId(userId) }, { projection: { phone: 1 } });
     if (!user?.phone) return [];
     const [contactMatches, legacyMatches] = await Promise.all([

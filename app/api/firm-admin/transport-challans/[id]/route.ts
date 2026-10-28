@@ -5,6 +5,8 @@ import { DecodedToken } from "@/lib/models/user.model";
 import { connectToDatabase } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
 import { generateTransportChallan } from "@/lib/pdf-utils";
+import { HttpError } from "@/lib/security/validation";
+import { errorResponse } from "@/lib/security/http";
 
 const putHandler = async (request: NextRequest, token: DecodedToken, context: { params: Promise<{ id: string }> }) => {
     try {
@@ -65,6 +67,7 @@ const putHandler = async (request: NextRequest, token: DecodedToken, context: { 
 
         return NextResponse.json({ message: "Challan updated and PDF regenerated successfully." });
     } catch (err) {
+        if (err instanceof HttpError) return errorResponse(err);
         const errorMessage = err instanceof Error ? err.message : "An unknown error occurred";
         return NextResponse.json({ error: errorMessage }, { status: 500 });
     }
