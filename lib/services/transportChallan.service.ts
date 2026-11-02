@@ -10,7 +10,7 @@ import {
     TransportDispatchMode,
 } from "@/lib/models/transportChallan.model";
 import { ServiceRequest, ServiceStatus, StatusUpdate } from "@/lib/models/serviceRequest.model";
-import { updateServiceRequestItemStatus } from "./serviceRequest.service";
+import { notifyCustomersItemsBackFromService, updateServiceRequestItemStatus } from "./serviceRequest.service";
 import {
     addReturnedItemToReplacementStock,
     applyReceiveToStockItem,
@@ -1283,18 +1283,37 @@ export async function updateTransportChallanStatus(
 const scSwapRef = (challanId: ObjectId, newSerial: string) => `sc:${challanId}:${serialKeyOf(newSerial)}`;
 
 // --- NEW FUNCTION: Handling "Receive" Actions ---
+type ReceivedChallanItem = {
+    originChallanId: string;
+    serialNumber: string;
+    action: "repaired" | "replaced" | "returned_unrepaired";
+    repairCost: string;
+    newSerialNumber: string;
+    remarks: string;
+};
+
 export async function receiveTransportChallanItems(
     firmId: string,
     userId: string,
-    receivedItems: {
-        originChallanId: string;
-        serialNumber: string;
-        action: "repaired" | "replaced" | "returned_unrepaired";
-        repairCost: string;
-        newSerialNumber: string;
-        remarks: string;
-    }[],
+    receivedItems: ReceivedChallanItem[],
     logistics?: TransportLogisticsInput | null
+) {
+    // RMA id -> serials back from service, added only once a challan's receive has committed.
+    const backFromService = new Map<string, Set<string>>();
+    try {
+        return await receiveChallanItems(firmId, userId, receivedItems, logistics, backFromService);
+    } finally {
+        // After the save, so a retried or failed transaction never messages a customer; one message per RMA.
+        await notifyCustomersItemsBackFromService(firmId, backFromService);
+    }
+}
+
+async function receiveChallanItems(
+    firmId: string,
+    userId: string,
+    receivedItems: ReceivedChallanItem[],
+    logistics: TransportLogisticsInput | null | undefined,
+    backFromService: Map<string, Set<string>>
 ) {
     const { client, db } = await connectToDatabase();
     const receivedAt = new Date();
@@ -1324,6 +1343,7 @@ export async function receiveTransportChallanItems(
         // written after the commit), and the RMA status update, which is written outside the transaction, runs once per item.
         let pendingLinks: Array<Parameters<typeof linkReplacement>[0]> = [];
         const statusAlreadyWritten = new Set<string>();
+        const backOnThisChallan = new Map<string, Set<string>>();
         try {
             await session.withTransaction(async () => {
                 pendingLinks = [];
@@ -1462,6 +1482,8 @@ export async function receiveTransportChallanItems(
                         batchTotalCourierCharge: normalized.totalCourierCharge,
                         batchItemCount: receivedItems.length,
                         chargeSource: "transport_challan_receive",
+                        // What the service center did (e.g. parts changed); printed on the delivery challan.
+                        ...(item.remarks?.trim() ? { serviceCenterRemarks: item.remarks.trim() } : {}),
                     };
 
                     if (wasReplacement || isCurrentlyTerminal || startedAsTerminal || hasTerminalStatusHistory) {
@@ -1522,6 +1544,8 @@ export async function receiveTransportChallanItems(
                                 false
                             );
                             statusAlreadyWritten.add(statusKey);
+                            const requestKey = serviceRequestId.toString();
+                            backOnThisChallan.set(requestKey, (backOnThisChallan.get(requestKey) ?? new Set()).add(item.serialNumber));
                         }
                         if (swapped) {
                             const contact = await db.collection("contacts").findOne({ _id: serviceRequest.contactId }, { projection: { name: 1, phone: 1 }, session });
@@ -1547,6 +1571,12 @@ export async function receiveTransportChallanItems(
             });
         } finally {
             await session.endSession();
+        }
+
+        for (const [requestKey, serials] of backOnThisChallan) {
+            const all = backFromService.get(requestKey) ?? new Set<string>();
+            serials.forEach((serial) => all.add(serial));
+            backFromService.set(requestKey, all);
         }
 
         // The receive is committed; recording the swap in the anchors can never undo it.
