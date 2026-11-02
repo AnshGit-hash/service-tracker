@@ -844,6 +844,65 @@ export async function updateServiceRequestItemStatus(
     return true;
 }
 
+/**
+ * One WhatsApp per RMA telling the customer which of their units are back from the service center
+ * (same template as a manual status update). Called after a transport challan receive is saved. Never throws.
+ */
+export async function notifyCustomersItemsBackFromService(firmId: string, serialsByRequest: Map<string, Set<string>>) {
+    if (serialsByRequest.size === 0) return;
+    try {
+        const { db } = await connectToDatabase();
+        const firm = await db.collection("firms").findOne({ _id: new ObjectId(firmId) }, { projection: { name: 1, enableWhatsApp: 1 } });
+        if (!firm?.enableWhatsApp) return;
+
+        for (const [requestId, serials] of serialsByRequest) {
+            try {
+                const request = await db.collection<ServiceRequest>("serviceRequests").findOne(
+                    { _id: new ObjectId(requestId), firmId: new ObjectId(firmId) },
+                    { projection: { rmaCode: 1, contactId: 1, servicedProducts: 1 } }
+                );
+                if (!request) continue;
+                const contact = await db.collection("contacts").findOne({ _id: request.contactId }, { projection: { name: 1, phone: 1 } });
+                if (!contact?.phone) continue;
+
+                const lines = [...serials]
+                    .map((serial) => {
+                        const product = request.servicedProducts.find((p) => p.items.some((i) => normalizeSerial(i.serialNumber) === normalizeSerial(serial)));
+                        return product ? `- ${product.productName} (${serial}): Back From Service` : null;
+                    })
+                    .filter((line): line is string => line !== null);
+                if (lines.length === 0) continue;
+
+                await sendWhatsAppMessage({
+                    recipient_mobile_number: contact.phone,
+                    messages: [{
+                        kind: "template",
+                        template: {
+                            name: "service_request_item_update",
+                            language: "en",
+                            components: [
+                                { type: "header", parameters: [{ type: "text", text: firm.name }] },
+                                {
+                                    type: "body",
+                                    parameters: [
+                                        { type: "text", text: contact.name },
+                                        { type: "text", text: request.rmaCode },
+                                        { type: "text", text: lines.join(", ") },
+                                    ],
+                                },
+                            ],
+                        },
+                    }],
+                });
+            } catch (error) {
+                console.error(`Failed to send back-from-service notification for RMA ${requestId}:`, error);
+            }
+        }
+    } catch (error) {
+        console.error("Failed to send back-from-service notifications:", error);
+    }
+}
+
 export async function batchUpdateServiceRequestItemStatus(
     serviceId: string,
     firmId: string,

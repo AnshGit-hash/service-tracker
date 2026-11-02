@@ -428,6 +428,32 @@ export const generateRmaSlip = async (db: any, firmDetails: any, contactDetails:
     return await uploadPdfToMinio(pdfBuffer, 'slips', serviceRequest.rmaCode, firmDetails._id);
 };
 
+/**
+ * What the service center wrote when a unit came back (e.g. the parts it changed). Stored on the RMA's
+ * back-from-service entry; receives recorded before that only have it on the transport challan line.
+ */
+async function serviceCenterRemarksFor(db: any, serviceRequest: any, serial: string, backDetails: any): Promise<string> {
+    const stored = String(backDetails?.serviceCenterRemarks ?? "").trim();
+    if (stored || !backDetails?.challanNumber || !db) return stored;
+    try {
+        const challan = await db.collection("transportChallans").findOne(
+            {
+                firmId: serviceRequest.firmId,
+                challanNumber: backDetails.challanNumber,
+                items: { $elemMatch: { serviceRequestId: serviceRequest._id, serialNumber: serial.trim() } },
+            },
+            { projection: { items: 1 } }
+        );
+        const line = challan?.items?.find(
+            (i: any) => String(i.serviceRequestId) === String(serviceRequest._id) && String(i.serialNumber).trim() === serial.trim()
+        );
+        return String(line?.receiveDetails?.remarks ?? "").trim();
+    } catch (error) {
+        console.error(`Could not read service center remarks for ${serial} on ${backDetails.challanNumber}:`, error);
+        return "";
+    }
+}
+
 export const generateDeliveryChallan = async (db: any, firmDetails: any, contactDetails: any, serviceRequest: any, updaterName: string, itemsToInclude?: string[]) => {
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
@@ -553,6 +579,8 @@ export const generateDeliveryChallan = async (db: any, firmDetails: any, contact
             if (b.serviceChargeOnReturn || b.repairCost) {
                 logisticsText += `Service Charge (Return): Rs. ${Number(b.serviceChargeOnReturn ?? b.repairCost).toFixed(2)}\n`;
             }
+            const remarks = await serviceCenterRemarksFor(db, serviceRequest, serial, b);
+            if (remarks) logisticsText += `Service Center Remarks: ${remarks}\n`;
         }
 
         if (lastUpdate) {
