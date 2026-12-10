@@ -1,3 +1,5 @@
+import { HttpError } from "@/lib/security/validation";
+import { errorResponse } from "@/lib/security/http";
 import { isEntitlementError } from "@/lib/entitlements/errors";
 import { withLimitSlot } from "@/lib/entitlements/limits";
 import { type NextRequest, NextResponse } from "next/server";
@@ -113,6 +115,7 @@ export const POST = withAuth(async (request, token) => {
 
         return NextResponse.json({ success: true, id: result.insertedId });
     } catch (error: any) {
+        if (error instanceof HttpError) return errorResponse(error);
         if (isEntitlementError(error)) return NextResponse.json(error.toBody(), { status: error.status });
         if (error instanceof OnSiteFlowError) return NextResponse.json({ error: error.message }, { status: 400 });
         return NextResponse.json({ error: error.message }, { status: 500 });

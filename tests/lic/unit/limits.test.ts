@@ -59,6 +59,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
     delete process.env.ENTITLEMENTS_ENFORCEMENT;
+    delete process.env.LIMITS_ENFORCEMENT;
     vi.restoreAllMocks();
 });
 
@@ -113,13 +114,13 @@ describe("withLimitSlot (record-count limits)", () => {
     it("shadow logs would-deny and creates; off creates silently", async () => {
         await addProducts(firmId, 3);
         const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-        process.env.ENTITLEMENTS_ENFORCEMENT = "shadow";
+        process.env.LIMITS_ENFORCEMENT = "shadow";
         await withLimitSlot(firmId, "products", 1, insertProduct(firmId));
         expect(warn).toHaveBeenCalledWith(`[entitlements] would-deny code=LIMIT_REACHED firm=${firmId} route=limit:products method=CREATE role=none`);
-        delete process.env.ENTITLEMENTS_ENFORCEMENT;
+        process.env.LIMITS_ENFORCEMENT = "shadow";
         await withLimitSlot(firmId, "products", 1, insertProduct(firmId));
         expect(warn).toHaveBeenCalledTimes(2);
-        process.env.ENTITLEMENTS_ENFORCEMENT = "off";
+        process.env.LIMITS_ENFORCEMENT = "off";
         await withLimitSlot(firmId, "products", 1, insertProduct(firmId));
         expect(warn).toHaveBeenCalledTimes(2);
         expect(await countProducts(firmId)).toBe(6);
@@ -232,7 +233,7 @@ describe("monthly service-request counter", () => {
     it("shadow logs and still counts; the 80% and 100% alerts are written once per period", async () => {
         const id = await makeFirm({ limits: { monthlyServiceRequests: 5 } });
         const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-        process.env.ENTITLEMENTS_ENFORCEMENT = "shadow";
+        process.env.LIMITS_ENFORCEMENT = "shadow";
         for (let n = 0; n < 7; n++) await (await reserveMonthlyServiceRequest(id)).commit();
         expect(warn.mock.calls.filter((c) => String(c[0]).includes("would-deny code=LIMIT_REACHED"))).toHaveLength(2);
         const period = currentPeriod();

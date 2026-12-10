@@ -6,11 +6,12 @@
 //  - one firm's write only ever filters on that firm's `_id` (and its version), so it cannot change another firm;
 //  - the `users` collection is never written.
 
-import { ObjectId, type Db, type Document } from "mongodb";
+import { ObjectId, type ClientSession, type Db, type Document } from "mongodb";
 import { z } from "zod";
 import { invalidateFirm, invalidateTemplates } from "@/lib/entitlements/cache";
 import { ModuleDependencyError } from "@/lib/entitlements/errors";
 import { businessTimezone, dateInZone } from "@/lib/entitlements/lifecycle";
+import { getUsage } from "@/lib/entitlements/limits";
 import { resolveFirm, type FirmEntitlementSource } from "@/lib/entitlements/resolver";
 import { LEGACY_ADVANCED, LEGACY_BASIC, SEED_TEMPLATES, builtInTemplate, isLegacyKey, legacyKeyFor } from "@/lib/entitlements/templates";
 import type { Access, FirmEntitlements, FirmPlanRef, Usage } from "@/lib/models/entitlement.model";
@@ -18,7 +19,7 @@ import type { LifecycleConfig, PlanTemplate, PlanTemplateSeed } from "@/lib/mode
 import { validateModuleSet } from "@/lib/modules/access";
 import { LIMIT_KEYS, MODULE_KEYS, type LimitKey, type ModuleKey } from "@/lib/modules/registry";
 import { connectToDatabase } from "@/lib/mongodb";
-import { recordAudit, type AuditContext, type AuditDraft } from "./entitlementAudit.service";
+import { inTransaction, recordAudit, type AuditContext, type AuditDraft } from "./entitlementAudit.service";
 import { PlanError, validationError } from "./planHttp";
 
 const FIRMS = "firms";
@@ -156,6 +157,9 @@ export function templateLimits(template: PlanTemplateSeed): LimitMap {
     return Object.fromEntries(LIMIT_KEYS.map((key) => [key, isValidLimit(template.limits[key]) ? template.limits[key] : null])) as LimitMap;
 }
 
+/** On a Legacy template M18 follows the firm's own WhatsApp switch, so it is never an override (and never moves with the template). */
+const isOwnSwitch = (template: PlanTemplateSeed, key: ModuleKey) => key === "whatsapp-notifications" && isLegacyKey(template.key);
+
 const sameLifecycle = (a: LifecycleConfig, b: LifecycleConfig) => a.graceDays === b.graceDays && a.readOnlyDays === b.readOnlyDays;
 
 /** What a template contributes to a firm. */
@@ -167,7 +171,7 @@ export function templateValues(template: PlanTemplateSeed): Omit<FirmValues, "ov
 export function diffOverrides(values: Omit<FirmValues, "overrides">, template: PlanTemplateSeed): FirmValues["overrides"] {
     const base = templateValues(template);
     return {
-        modules: MODULE_KEYS.filter((key) => values.modules[key] !== base.modules[key]),
+        modules: MODULE_KEYS.filter((key) => !isOwnSwitch(template, key) && values.modules[key] !== base.modules[key]),
         limits: LIMIT_KEYS.filter((key) => values.limits[key] !== base.limits[key]),
         lifecycle: !sameLifecycle(values.lifecycle, base.lifecycle),
     };
@@ -181,7 +185,7 @@ export function currentFirmValues(firm: FirmRow, template: PlanTemplateSeed, now
     const values = { modules: entitlements.modules, limits: entitlements.limits, lifecycle };
     const overrides = stored
         ? {
-              modules: (stored.overrides?.modules ?? []).filter((key) => MODULE_KEYS.includes(key)),
+              modules: (stored.overrides?.modules ?? []).filter((key) => MODULE_KEYS.includes(key) && !isOwnSwitch(template, key)),
               limits: (stored.overrides?.limits ?? []).filter((key) => LIMIT_KEYS.includes(key)),
               lifecycle: stored.overrides?.lifecycle === true,
           }
@@ -229,7 +233,7 @@ export interface FirmChange {
  */
 export function planFirmChange(current: FirmValues, oldTemplate: PlanTemplateSeed, next: Omit<FirmValues, "overrides">): FirmChange {
     const before = current;
-    const keepModule = (key: ModuleKey) => before.overrides.modules.includes(key);
+    const keepModule = (key: ModuleKey) => before.overrides.modules.includes(key) || isOwnSwitch(oldTemplate, key);
     const keepLimit = (key: LimitKey) => before.overrides.limits.includes(key);
     const skipped: string[] = [];
 
@@ -238,7 +242,7 @@ export function planFirmChange(current: FirmValues, oldTemplate: PlanTemplateSee
     const lifecycle = before.overrides.lifecycle ? before.lifecycle : next.lifecycle;
 
     const oldValues = templateValues(oldTemplate);
-    for (const key of MODULE_KEYS) if (keepModule(key) && next.modules[key] !== oldValues.modules[key] && next.modules[key] !== before.modules[key]) skipped.push(`modules.${key}`);
+    for (const key of MODULE_KEYS) if (!isOwnSwitch(oldTemplate, key) && keepModule(key) && next.modules[key] !== oldValues.modules[key] && next.modules[key] !== before.modules[key]) skipped.push(`modules.${key}`);
     for (const key of LIMIT_KEYS) if (keepLimit(key) && next.limits[key] !== oldValues.limits[key] && next.limits[key] !== before.limits[key]) skipped.push(`limits.${key}`);
     if (before.overrides.lifecycle && !sameLifecycle(next.lifecycle, oldValues.lifecycle) && !sameLifecycle(next.lifecycle, before.lifecycle)) skipped.push("lifecycle");
 
@@ -253,7 +257,7 @@ export function planFirmChange(current: FirmValues, oldTemplate: PlanTemplateSee
     }
     // An override that now equals the template is no override any more.
     overrides = {
-        modules: overrides.modules.filter((key) => modules[key] !== next.modules[key]),
+        modules: overrides.modules.filter((key) => !isOwnSwitch(oldTemplate, key) && modules[key] !== next.modules[key]),
         limits: overrides.limits.filter((key) => limits[key] !== next.limits[key]),
         lifecycle: overrides.lifecycle && !sameLifecycle(lifecycle, next.lifecycle),
     };
@@ -273,6 +277,12 @@ export function firmsOnTemplateFilter(key: string): Document {
 // ---------------------------------------------------------------------------------------------------------------------
 // Template access
 // ---------------------------------------------------------------------------------------------------------------------
+
+/** Seeds the built-in templates when any is missing. One count per call when they are all there: no index build, no writes. */
+async function ensureSeeded(db: Db): Promise<void> {
+    const present = await db.collection(TEMPLATES).countDocuments({ key: { $in: SEED_TEMPLATES.map((seed) => seed.key) } });
+    if (present < SEED_TEMPLATES.length) await seedTemplates(db);
+}
 
 async function seedTemplates(db: Db): Promise<void> {
     const collection = db.collection(TEMPLATES);
@@ -345,7 +355,7 @@ function assertModulesValid(modules: ModuleMap): void {
 
 export async function listPlans(): Promise<PlanListItem[]> {
     const { db } = await connectToDatabase();
-    await seedTemplates(db);
+    await ensureSeeded(db);
     const [templates, counts] = await Promise.all([
         db.collection<PlanTemplate>(TEMPLATES).find({}).sort({ system: -1, createdAt: 1 }).toArray(),
         db
@@ -388,7 +398,7 @@ export async function createPlan(rawInput: unknown, context: AuditContext): Prom
     const input = parseInput(createPlanSchema, rawInput);
     assertModulesValid(input.modules);
     const { db } = await connectToDatabase();
-    await seedTemplates(db);
+    await ensureSeeded(db);
     const now = new Date();
     const document: PlanTemplate = {
         _id: new ObjectId(),
@@ -406,15 +416,19 @@ export async function createPlan(rawInput: unknown, context: AuditContext): Prom
         updatedBy: actorObjectId(context),
     };
     try {
-        await db.collection<PlanTemplate>(TEMPLATES).insertOne(document);
+        await inTransaction(async (session) => {
+            await db.collection<PlanTemplate>(TEMPLATES).insertOne(document, { session });
+            await recordAudit(
+                context,
+                [{ action: "template.create", item: input.key, before: null, after: { name: input.name, modules: input.modules, limits: input.limits, lifecycle: input.lifecycle }, note: input.note }],
+                session,
+            );
+        });
     } catch (err) {
         if ((err as { code?: number }).code === 11000) throw new PlanError(409, "A plan with this key already exists.");
         throw err;
     }
     invalidateTemplates();
-    await recordAudit(context, [
-        { action: "template.create", item: input.key, before: null, after: { name: input.name, modules: input.modules, limits: input.limits, lifecycle: input.lifecycle }, note: input.note },
-    ]);
     return toPlanView(document);
 }
 
@@ -470,57 +484,60 @@ export async function updatePlan(planId: string, rawInput: unknown, context: Aud
 
     const name = input.name ?? template.name;
     const description = input.description ?? template.description ?? "";
-    const result = await db.collection<PlanTemplate>(TEMPLATES).findOneAndUpdate(
-        { _id: template._id, version: template.version },
-        { $set: { name, description, modules: next.modules, limits: next.limits, lifecycle: next.lifecycle, version: nextVersion, updatedAt, updatedBy: actorObjectId(context) } },
-        { returnDocument: "after" },
-    );
-    if (!result) throw new PlanError(409, "The plan was changed by someone else. Reload and try again.");
+    // Template, firms and audit entries are one transaction: a conflict on any firm leaves no change and no entry.
+    const outcome = await inTransaction(async (session) => {
+        const result = await db.collection<PlanTemplate>(TEMPLATES).findOneAndUpdate(
+            { _id: template._id, version: template.version },
+            { $set: { name, description, modules: next.modules, limits: next.limits, lifecycle: next.lifecycle, version: nextVersion, updatedAt, updatedBy: actorObjectId(context) } },
+            { returnDocument: "after", session },
+        );
+        if (!result) throw new PlanError(409, "The plan was changed by someone else. Reload and try again.");
+        const drafts: AuditDraft[] = [
+            {
+                action: "template.update",
+                item: template.key,
+                before: { name: template.name, description: template.description ?? "", ...templateDiff.before },
+                after: { name, description, ...templateDiff.after, applyTo: input.applyTo },
+                note: input.note,
+            },
+        ];
+        const changedFirms: ObjectId[] = [];
+        if (input.applyTo === "firms-on-template") {
+            await propagateToFirms(db, session, template, result, next, context, input.note, drafts, changedFirms);
+        }
+        await recordAudit(context, drafts, session);
+        return { result, changedFirms };
+    });
     invalidateTemplates();
-
-    const drafts: AuditDraft[] = [
-        {
-            action: "template.update",
-            item: template.key,
-            before: { name: template.name, description: template.description ?? "", ...templateDiff.before },
-            after: { name, description, ...templateDiff.after, applyTo: input.applyTo },
-            note: input.note,
-        },
-    ];
-    let affectedFirms = 0;
-    if (input.applyTo === "firms-on-template") {
-        affectedFirms = await propagateToFirms(db, template, result, next, context, input.note, drafts);
-    }
-    await recordAudit(context, drafts);
-    return { plan: toPlanView(result), affectedFirms };
+    outcome.changedFirms.forEach((id) => invalidateFirm(id.toString()));
+    return { plan: toPlanView(outcome.result), affectedFirms: outcome.changedFirms.length };
 }
 
 /** Writes the edit to each firm on the template, one firm at a time. Returns how many firms changed. */
 async function propagateToFirms(
     db: Db,
+    session: ClientSession,
     oldTemplate: PlanTemplate,
     updated: PlanTemplate,
     next: Omit<FirmValues, "overrides">,
     context: AuditContext,
     note: string | undefined,
     drafts: AuditDraft[],
-): Promise<number> {
+    changedFirms: ObjectId[],
+): Promise<void> {
     const ids = (await db.collection(FIRMS).find(firmsOnTemplateFilter(oldTemplate.key), { projection: { _id: 1 } }).toArray()).map((doc) => doc._id as ObjectId);
-    let affected = 0;
     for (const firmId of ids) {
         const written = await retrying(async () => {
             const firm = await loadFirm(db, firmId.toString());
             const change = planFirmChange(currentFirmValues(firm, oldTemplate), oldTemplate, next);
             if (change.diff.items.length === 0) return null;
-            const committed = await commitFirm(db, firm, change.values, updated, context, { setPlan: true });
+            const committed = await commitFirm(db, firm, change.values, updated, context, { setPlan: true }, session);
             return committed ? change : RETRY;
         });
         if (!written) continue;
-        affected++;
-        invalidateFirm(firmId.toString());
+        changedFirms.push(firmId);
         drafts.push({ firmId, action: "template.propagate", item: oldTemplate.key, before: written.diff.before, after: written.diff.after, note });
     }
-    return affected;
 }
 
 export async function setPlanArchived(planId: string, archived: boolean, context: AuditContext, note?: string): Promise<PlanView> {
@@ -528,12 +545,15 @@ export async function setPlanArchived(planId: string, archived: boolean, context
     const template = await requireTemplateById(db, planId);
     if (template.system) throw new PlanError(409, "System plans cannot be archived.");
     if (template.archived === archived) return toPlanView(template);
-    const updated = await db
-        .collection<PlanTemplate>(TEMPLATES)
-        .findOneAndUpdate({ _id: template._id }, { $set: { archived, updatedAt: new Date(), updatedBy: actorObjectId(context) } }, { returnDocument: "after" });
-    if (!updated) throw new PlanError(404, "Plan not found.");
+    const updated = await inTransaction(async (session) => {
+        const doc = await db
+            .collection<PlanTemplate>(TEMPLATES)
+            .findOneAndUpdate({ _id: template._id }, { $set: { archived, updatedAt: new Date(), updatedBy: actorObjectId(context) } }, { returnDocument: "after", session });
+        if (!doc) throw new PlanError(404, "Plan not found.");
+        await recordAudit(context, [{ action: "template.archive", item: template.key, before: { archived: !archived }, after: { archived }, note }], session);
+        return doc;
+    });
     invalidateTemplates();
-    await recordAudit(context, [{ action: "template.archive", item: template.key, before: { archived: !archived }, after: { archived }, note }]);
     return toPlanView(updated);
 }
 
@@ -563,6 +583,7 @@ async function commitFirm(
     template: PlanTemplateSeed & { _id: ObjectId },
     context: AuditContext,
     options: { setPlan: boolean },
+    session: ClientSession,
 ): Promise<boolean> {
     const previous = firm.entitlements?.version ?? 0;
     const now = new Date();
@@ -575,35 +596,8 @@ async function commitFirm(
         if (isLegacyKey(template.key)) set.subscriptionTier = template.key === LEGACY_ADVANCED ? "advanced" : "basic";
     }
     const filter: Document = firm.entitlements ? { _id: firm._id, "entitlements.version": previous } : { _id: firm._id, entitlements: { $exists: false } };
-    const result = await db.collection(FIRMS).updateOne(filter, { $set: set });
+    const result = await db.collection(FIRMS).updateOne(filter, { $set: set }, { session });
     return result.matchedCount === 1;
-}
-
-async function computeUsage(db: Db, firmId: ObjectId, limits: LimitMap, now: Date): Promise<Usage[]> {
-    // TODO(T-115): replace these interim read-only counts with lib/entitlements/limits.ts once it exposes usage. IST month, as P2.5.3.
-    const period = dateInZone(now, businessTimezone()).slice(0, 7);
-    const periodStart = new Date(`${period}-01T00:00:00+05:30`);
-    const [employees, engineers, products, branches, monthly, storage] = await Promise.all([
-        db.collection("users").countDocuments({ firmId, role: "employee" }),
-        db.collection("users").countDocuments({ firmId, role: "engineer" }),
-        db.collection("products").countDocuments({ firmId }),
-        db.collection("onSiteBranches").countDocuments({ firmId }),
-        db.collection("serviceRequests").countDocuments({ firmId, createdAt: { $gte: periodStart } }),
-        db.collection("fileObjects").aggregate<{ bytes: number }>([{ $match: { firmId } }, { $group: { _id: null, bytes: { $sum: "$bytes" } } }]).toArray(),
-    ]);
-    const used: Record<LimitKey, number> = {
-        employees,
-        engineers,
-        monthlyServiceRequests: monthly,
-        products,
-        storageGb: Math.round(((storage[0]?.bytes ?? 0) / 1024 ** 3) * 100) / 100,
-        branches,
-    };
-    return LIMIT_KEYS.map((resource) => {
-        const limit = limits[resource];
-        const percent = limit === null ? null : limit === 0 ? 100 : Math.round((used[resource] / limit) * 100);
-        return { resource, limit, used: used[resource], ...(resource === "monthlyServiceRequests" ? { period } : {}), percent };
-    });
 }
 
 export interface FirmEntitlementsView {
@@ -636,7 +630,7 @@ async function buildFirmView(db: Db, firm: FirmRow & { _id: ObjectId }, now: Dat
             limits: Object.fromEntries(values.overrides.limits.map((key) => [key, base.limits[key]])),
             ...(values.overrides.lifecycle ? { lifecycle: base.lifecycle } : {}),
         },
-        usage: await computeUsage(db, firm._id, values.limits, now),
+        usage: await getUsage(firm._id.toString(), now),
         access: entitlements.access,
         version: firm.entitlements?.version ?? 0,
     };
@@ -654,14 +648,14 @@ function applyOverrideBody(current: FirmValues, template: PlanTemplateSeed, body
     const limits = { ...current.limits, ...body.limits } as LimitMap;
     let lifecycle = body.lifecycle ? { ...body.lifecycle } : current.lifecycle;
     const clear = body.clearOverrides ?? {};
-    for (const key of clear.modules ?? []) modules[key] = base.modules[key];
+    for (const key of clear.modules ?? []) if (!isOwnSwitch(template, key)) modules[key] = base.modules[key];
     for (const key of clear.limits ?? []) limits[key] = base.limits[key];
     if (clear.lifecycle) lifecycle = { ...base.lifecycle };
 
     const touchedModules = new Set([...Object.keys(body.modules ?? {}), ...(clear.modules ?? [])] as ModuleKey[]);
     const touchedLimits = new Set([...Object.keys(body.limits ?? {}), ...(clear.limits ?? [])] as LimitKey[]);
     const overrides = {
-        modules: MODULE_KEYS.filter((key) => (touchedModules.has(key) ? modules[key] !== base.modules[key] : current.overrides.modules.includes(key))),
+        modules: MODULE_KEYS.filter((key) => !isOwnSwitch(template, key) && (touchedModules.has(key) ? modules[key] !== base.modules[key] : current.overrides.modules.includes(key))),
         limits: LIMIT_KEYS.filter((key) => (touchedLimits.has(key) ? limits[key] !== base.limits[key] : current.overrides.limits.includes(key))),
         lifecycle: body.lifecycle || clear.lifecycle ? !sameLifecycle(lifecycle, base.lifecycle) : current.overrides.lifecycle,
     };
@@ -687,7 +681,10 @@ export async function setFirmOverrides(firmId: string, rawBody: unknown, context
         throw new PlanError(400, "Invalid request.", { code: "VALIDATION", fields: { body: "Nothing to change." } });
     }
     const { db } = await connectToDatabase();
-    const drafts = await retrying(async () => {
+    await ensureSeeded(db);
+    await ensureSeeded(db);
+    await inTransaction(async (session) => {
+      const drafts = await retrying(async () => {
         const firm = await loadFirm(db, firmId);
         const version = firm.entitlements?.version ?? 0;
         if (body.expectedVersion !== undefined && body.expectedVersion !== version) {
@@ -697,11 +694,12 @@ export async function setFirmOverrides(firmId: string, rawBody: unknown, context
         const current = currentFirmValues(firm, template);
         const next = applyOverrideBody(current, template, body);
         assertModulesValid(next.modules);
-        const committed = await commitFirm(db, firm, next, template, context, { setPlan: false });
+        const committed = await commitFirm(db, firm, next, template, context, { setPlan: false }, session);
         return committed ? itemDrafts(firm._id, diffValues(current, next), body.note, body.internalNote) : RETRY;
+      });
+      await recordAudit(context, drafts, session);
     });
     invalidateFirm(firmId);
-    await recordAudit(context, drafts);
     return getFirmEntitlements(firmId);
 }
 
@@ -712,13 +710,15 @@ export async function applyTemplateToFirm(firmId: string, rawBody: unknown, cont
     if (!target) throw new PlanError(404, "Plan not found.");
     if (target.archived) throw new PlanError(422, "This plan is archived and cannot be applied.");
 
-    const draft = await retrying(async () => {
+    await ensureSeeded(db);
+    await inTransaction(async (session) => {
+      const draft = await retrying(async () => {
         const firm = await loadFirm(db, firmId);
         const oldTemplate = await firmTemplate(db, firm);
         const current = currentFirmValues(firm, oldTemplate);
         const next = applyTemplateValues(current, target, firm, body.clearOverrides);
         assertModulesValid(next.modules);
-        const committed = await commitFirm(db, firm, next, target, context, { setPlan: true });
+        const committed = await commitFirm(db, firm, next, target, context, { setPlan: true }, session);
         if (!committed) return RETRY;
         const diff = diffValues(current, next);
         return {
@@ -729,9 +729,10 @@ export async function applyTemplateToFirm(firmId: string, rawBody: unknown, cont
             after: { template: target.key, clearOverrides: body.clearOverrides, ...diff.after },
             note: body.note,
         } satisfies AuditDraft;
+      });
+      await recordAudit(context, [draft], session);
     });
     invalidateFirm(firmId);
-    await recordAudit(context, [draft]);
     return getFirmEntitlements(firmId);
 }
 
@@ -775,7 +776,7 @@ export async function summarizeFirms(firmIds: string[], now: Date = new Date()):
     const [firms, stored, alerts] = await Promise.all([
         db.collection(FIRMS).find({ _id: { $in: objectIds } }, { projection: FIRM_PROJECTION }).toArray(),
         db.collection<PlanTemplate>(TEMPLATES).find({}).toArray(),
-        db.collection("usageAlerts").aggregate<{ _id: ObjectId; count: number }>([{ $match: { firmId: { $in: objectIds }, _id: { $regex: `:${period}:(80|100)$` } as never } }, { $group: { _id: "$firmId", count: { $sum: 1 } } }]).toArray(),
+        db.collection("usageAlerts").aggregate<{ _id: ObjectId; count: number }>([{ $match: { firmId: { $in: objectIds }, period: { $in: [period, "all"] }, threshold: { $in: [80, 100] } } }, { $group: { _id: "$firmId", count: { $sum: 1 } } }]).toArray(),
     ]);
     const templates = new Map<string, PlanTemplateSeed>(stored.map((template) => [template.key, template]));
     const alertCounts = new Map(alerts.map((row) => [String(row._id), row.count]));

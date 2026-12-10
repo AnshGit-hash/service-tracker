@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { daysUntil, describeHistoryItem, formatHistoryDate } from "@/components/my-plan/history-format";
@@ -52,5 +52,42 @@ describe("cross-module sub-actions are hidden when the target module is off (T-1
     expect(details).toContain('isModuleOn("on-site") && (isModuleOn("stock") || branchesOn)');
     expect(details).toContain("{showPartsAndDoa && <OnSitePartsPanel");
     expect(details).toContain("{showPartsAndDoa && <OnSiteDoaPanel");
+  });
+});
+
+describe("QA fixes (BUG-004/005/006 and export)", () => {
+  const walk = (dir: string): string[] => {
+    return readdirSync(resolve(ROOT, dir)).flatMap((n: string) => {
+      const rel = `${dir}/${n}`;
+      return statSync(resolve(ROOT, rel)).isDirectory() ? walk(rel) : [rel];
+    });
+  };
+  it("no placeholder contact details anywhere in the entitlement or plan UI", () => {
+    for (const f of [...walk("components/entitlements"), ...walk("components/my-plan"), "app/not-included/page.tsx"]) {
+      const text = src(f);
+      expect(text, f).not.toContain("99999");
+      expect(text, f).not.toContain("support@smarttcare.com");
+      expect(text, f).not.toContain("PROVIDER_CONTACT_PLACEHOLDER");
+    }
+  });
+  it("My plan labels storage as Storage and does not claim everything is on when modules are missing", () => {
+    const page = src("components/my-plan/my-plan-page.tsx");
+    expect(page).toContain('storageGb: "Storage"');
+    expect(page).toContain('"Your plan is active."');
+    expect(page).not.toContain("Everything in your plan is on");
+  });
+  it("module-gated fetches wait for entitlements (firm admin, employee, branch, engineer, branch options)", () => {
+    expect(src("components/dashboards/firm-admin-dashboard.tsx")).toContain("user?.firmId && ready");
+    expect(src("components/dashboards/employee-dashboard.tsx")).toContain("user?.firmId && ready");
+    expect(src("components/dashboards/branch-dashboard.tsx")).toContain("!user || !ready");
+    expect(src("components/dashboards/engineer-dashboard.tsx")).toContain("if (!ready) return");
+    expect(src("components/on-site/use-branch-options.ts")).toContain("enabledRequested && ready");
+  });
+  it("Export buttons are never write-gated (read-only firms can still export)", () => {
+    for (const f of ["components/dashboards/firm-admin-dashboard.tsx", "components/dashboards/employee-dashboard.tsx", "components/stock-view.tsx", "components/transport-challan-view.tsx"]) {
+      const text = src(f);
+      const blocks = text.split("<Button").slice(1).map((b) => b.slice(0, b.indexOf("</Button>")));
+      for (const b of blocks.filter((x) => /Export/.test(x))) expect(b, f).not.toMatch(/gate\(|readOnly|Gated/);
+    }
   });
 });

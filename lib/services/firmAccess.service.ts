@@ -4,7 +4,7 @@
 // Nothing here changes a user's status, with one exception: `reactivateUserIds`, the Founder's explicit, audited choice
 // from the list of users the old expiry rule deactivated (`firms.legacyExpiryDeactivation`, P2.6.3).
 
-import { ObjectId, type Db, type Document } from "mongodb";
+import { ObjectId, type ClientSession, type Db, type Document } from "mongodb";
 import { z } from "zod";
 import { invalidateFirm } from "@/lib/entitlements/cache";
 import { businessTimezone, dateInZone, lifecycle } from "@/lib/entitlements/lifecycle";
@@ -12,7 +12,7 @@ import { getEntitlements } from "@/lib/entitlements/resolver";
 import { LEGACY_BASIC, builtInTemplate } from "@/lib/entitlements/templates";
 import type { Access, FirmEntitlements } from "@/lib/models/entitlement.model";
 import { connectToDatabase } from "@/lib/mongodb";
-import { recordAudit, type AuditContext, type AuditDraft } from "./entitlementAudit.service";
+import { inTransaction, recordAudit, type AuditContext, type AuditDraft } from "./entitlementAudit.service";
 import { parseInput } from "./plan.service";
 import { PlanError } from "./planHttp";
 
@@ -99,8 +99,8 @@ function checkReactivation(firm: FirmAccessRow, ids: string[] | undefined): Obje
 }
 
 /** The only user write in the expiry and renewal paths: explicit, listed, audited by the caller. */
-async function reactivateUsers(db: Db, firmId: ObjectId, ids: ObjectId[]): Promise<number> {
-    const result = await db.collection("users").updateMany({ _id: { $in: ids }, firmId, status: "inactive" }, { $set: { status: "active" } });
+async function reactivateUsers(db: Db, firmId: ObjectId, ids: ObjectId[], session: ClientSession): Promise<number> {
+    const result = await db.collection("users").updateMany({ _id: { $in: ids }, firmId, status: "inactive" }, { $set: { status: "active" } }, { session });
     return result.modifiedCount;
 }
 
@@ -123,18 +123,22 @@ export async function setFirmExpiry(
     const operation: Document = { $set: { subscriptionStatus: status, ...(expiry ? { subscriptionExpiryDate: expiry } : {}) } };
     const unset: Document = { ...(expiry ? {} : { subscriptionExpiryDate: "" }), ...(input.reactivateUserIds ? { legacyExpiryDeactivation: "" } : {}) };
     if (Object.keys(unset).length > 0) operation.$unset = unset;
-    await db.collection(FIRMS).updateOne({ _id: firm._id }, operation);
-    // Clients learn about the change from the version header. Firms without a stored copy keep resolving Legacy defaults.
-    await db.collection(FIRMS).updateOne({ _id: firm._id, "entitlements.version": { $exists: true } }, { $inc: { "entitlements.version": 1 } });
+    const expiryDraft: AuditDraft = { firmId: firm._id, action: "expiry.set", item: "subscriptionExpiryDate", before: toDate(firm.subscriptionExpiryDate), after: input.expiryDate, note: input.note };
+    // The firm update, the user reactivation and the audit entries commit together: a failure leaves none of them.
+    const reactivated = await inTransaction(async (session) => {
+        await db.collection(FIRMS).updateOne({ _id: firm._id }, operation, { session });
+        // Clients learn about the change from the version header. Firms without a stored copy keep resolving Legacy defaults.
+        await db.collection(FIRMS).updateOne({ _id: firm._id, "entitlements.version": { $exists: true } }, { $inc: { "entitlements.version": 1 } }, { session });
+        const drafts = [expiryDraft];
+        let count = 0;
+        if (reactivateIds.length > 0) {
+            count = await reactivateUsers(db, firm._id, reactivateIds, session);
+            drafts.push({ firmId: firm._id, action: "users.reactivate", item: "users", before: { status: "inactive", userIds: reactivateIds.map(String) }, after: { status: "active", reactivated: count }, note: input.note });
+        }
+        await recordAudit(context, drafts, session);
+        return count;
+    });
     invalidateFirm(firmId);
-
-    const drafts: AuditDraft[] = [{ firmId: firm._id, action: "expiry.set", item: "subscriptionExpiryDate", before: toDate(firm.subscriptionExpiryDate), after: input.expiryDate, note: input.note }];
-    let reactivated = 0;
-    if (reactivateIds.length > 0) {
-        reactivated = await reactivateUsers(db, firm._id, reactivateIds);
-        drafts.push({ firmId: firm._id, action: "users.reactivate", item: "users", before: { status: "inactive", userIds: reactivateIds.map(String) }, after: { status: "active", reactivated }, note: input.note });
-    }
-    await recordAudit(context, drafts);
     return { access: (await getEntitlements(firmId)).access, reactivated };
 }
 

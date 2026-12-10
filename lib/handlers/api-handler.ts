@@ -3,12 +3,13 @@ import { ObjectId } from "mongodb";
 import { connectToDatabase } from "@/lib/mongodb";
 import { verifyJwtToken } from "@/lib/services/auth.service";
 import { type DecodedToken } from "@/lib/models/user.model";
-import { currentEdition, enforcementMode } from "@/lib/entitlements/config";
+import { checksDisabled, currentEdition, enforcementMode } from "@/lib/entitlements/config";
+import { logEntitlementError } from "@/lib/entitlements/fail-open";
 import { EditionNotAvailableError } from "@/lib/entitlements/errors";
 import { NO_FIRM_VERSION, applyEnforcement, evaluateGuard, withVersionHeader } from "@/lib/entitlements/guard";
 import { getEntitlements } from "@/lib/entitlements/resolver";
 import { FIRM_BOUND_ROLES, type Edition, type Requirement } from "@/lib/modules/registry";
-import { matchRoute } from "@/lib/modules/routes";
+import { matchRoute, normalizePath, type RouteRule } from "@/lib/modules/routes";
 
 // Define a type for our authenticated API route handlers
 type AuthenticatedApiHandler = (
@@ -19,6 +20,19 @@ type AuthenticatedApiHandler = (
 
 // Define a type for allowed roles
 type Role = 'masterAdmin' | 'firmAdmin' | 'employee' | 'customer' | "service-center" | "engineer" | "branchManager";
+
+/** The route-table rule for a request with the route's `withAuth` options merged over it (an option that is set wins, the rest stays). */
+function ruleFor(route: string, method: string, options?: WithAuthOptions): RouteRule | undefined {
+    const base = matchRoute(route, method);
+    if (!options || (options.module === undefined && options.readOnlySafe === undefined && options.editions === undefined)) return base;
+    const merged: RouteRule = base ?? { pattern: route, module: null, readOnlySafe: false, editions: ["saas", "single-firm"], exempt: false };
+    return {
+        ...merged,
+        ...(options.module !== undefined ? { module: options.module, alsoRequires: undefined } : {}),
+        ...(options.readOnlySafe !== undefined ? { readOnlySafe: options.readOnlySafe } : {}),
+        ...(options.editions !== undefined ? { editions: options.editions } : {}),
+    };
+}
 
 /** Per-route override of the route table (lib/modules/routes.ts). `module: null` = core. */
 export interface WithAuthOptions {
@@ -104,10 +118,8 @@ export function withAuth(handler: AuthenticatedApiHandler, allowedRoles: Role[],
     // 5a. Which module, edition and read-only class this route has: the explicit options, else the route table.
     // An unmapped path is treated as core (a missed mapping must not take production down) and logged.
     const mode = enforcementMode();
-    const route = request.nextUrl.pathname;
-    const rule = options?.module !== undefined
-        ? { module: options.module, readOnlySafe: options.readOnlySafe ?? false, editions: options.editions, exempt: false }
-        : matchRoute(route, request.method);
+    const route = normalizePath(request.nextUrl.pathname);
+    const rule = ruleFor(request.nextUrl.pathname, request.method, options);
     if (!rule && mode !== "off") console.warn(`[entitlements] unmapped route ${request.method} ${route}`);
     const guardContext = { firmId: decodedToken.firmId, route, method: request.method, role: decodedToken.role };
     if (mode !== "off" && rule?.editions && !rule.editions.includes(currentEdition())) {
@@ -117,29 +129,35 @@ export function withAuth(handler: AuthenticatedApiHandler, allowedRoles: Role[],
 
     // 6. Firm entitlements: modules, login roles, mobile access and the subscription lifecycle (docs/ARCHITECTURE.md P2.3.1).
     // masterAdmin, customers and service centers are not bound to a firm and are never gated here. A user whose firm
-    // document is missing is left as before (no entitlement checks).
+    // document is missing is left as before (no entitlement checks). A check that cannot run (database error, bad
+    // data) never fails the request: it is logged as `[entitlements] error` and the request goes on unchecked (review H2).
     let entitlementsVersion = NO_FIRM_VERSION;
-    if (mode !== "off" && decodedToken.firmId && FIRM_BOUND_ROLES.includes(decodedToken.role)) {
-        const entitlements = await getEntitlements(decodedToken.firmId).catch((error: unknown) => {
-            if (error instanceof Error && error.message === "Firm not found.") return null;
-            throw error;
-        });
-        if (entitlements) {
-            entitlementsVersion = entitlements.version;
-            const refusal = applyEnforcement(
-                evaluateGuard({
-                    ent: entitlements,
-                    role: decodedToken.role,
-                    requirement: rule?.module,
-                    method: request.method,
-                    readOnlySafe: rule?.readOnlySafe,
-                    mobileClient: !!authHeader?.startsWith("Bearer "),
-                    masterOverride: decodedToken.masterOverride,
-                    exempt: rule?.exempt,
-                }),
-                guardContext,
-            );
-            if (refusal) return withVersionHeader(refusal, entitlementsVersion);
+    if (!checksDisabled() && decodedToken.firmId && FIRM_BOUND_ROLES.includes(decodedToken.role)) {
+        try {
+            const entitlements = await getEntitlements(decodedToken.firmId).catch((error: unknown) => {
+                if (error instanceof Error && error.message === "Firm not found.") return null;
+                throw error;
+            });
+            if (entitlements) {
+                entitlementsVersion = entitlements.version;
+                const refusal = applyEnforcement(
+                    evaluateGuard({
+                        ent: entitlements,
+                        role: decodedToken.role,
+                        requirement: rule?.module,
+                        alsoRequires: rule?.alsoRequires,
+                        method: request.method,
+                        readOnlySafe: rule?.readOnlySafe,
+                        mobileClient: !!authHeader?.startsWith("Bearer "),
+                        masterOverride: decodedToken.masterOverride,
+                        exempt: rule?.exempt,
+                    }),
+                    guardContext,
+                );
+                if (refusal) return withVersionHeader(refusal, entitlementsVersion);
+            }
+        } catch (error) {
+            logEntitlementError("withAuth", error, `firm=${decodedToken.firmId} route=${route} method=${request.method}`);
         }
     }
 
@@ -161,6 +179,6 @@ export function withAuth(handler: AuthenticatedApiHandler, allowedRoles: Role[],
 
     // 8. If all checks pass, execute the actual handler with unwrapped context
     const response = await handler(request, decodedToken, unwrappedContext);
-    return mode === "off" ? response : withVersionHeader(response, entitlementsVersion);
+    return checksDisabled() ? response : withVersionHeader(response, entitlementsVersion);
   };
 }

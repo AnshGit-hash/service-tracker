@@ -251,7 +251,9 @@ describe("legacy PUT …/subscription adapter", () => {
         expect(view.modules["whatsapp-notifications"]).toBe(true);
         expect(view.overrides.modules).toEqual([]);
         await updateFirmSubscriptionDetails(firm.toString(), { enableWhatsApp: false }, ctx);
-        expect((await getFirmEntitlements(firm.toString())).overrides.modules).toEqual(["whatsapp-notifications"]);
+        const off = await getFirmEntitlements(firm.toString());
+        expect(off.modules["whatsapp-notifications"]).toBe(false);
+        expect(off.overrides.modules).toEqual([]);
     });
 
     it("the tier switches Legacy templates and is ignored on any other plan", async () => {
@@ -316,7 +318,7 @@ describe("no user-status writes in login, expiry, renewal, subscription or trans
         const source = read("lib/services/firmAccess.service.ts");
         const writes = [...source.matchAll(new RegExp(userWrite.source, "g"))];
         expect(writes).toHaveLength(1);
-        expect(source).toContain('updateMany({ _id: { $in: ids }, firmId, status: "inactive" }, { $set: { status: "active" } })');
+        expect(source).toContain('updateMany({ _id: { $in: ids }, firmId, status: "inactive" }, { $set: { status: "active" } }, { session })');
     });
 
     it("the transactions route extends the expiry through the audited renewal path", () => {

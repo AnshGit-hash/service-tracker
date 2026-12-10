@@ -3,7 +3,8 @@
 // public tracking, inquiries and the webhook. Call it once the firm is known.
 
 import type { NextResponse } from "next/server";
-import { currentEdition, enforcementMode } from "./config";
+import { checksDisabled, currentEdition } from "./config";
+import { logEntitlementError } from "./fail-open";
 import { EditionNotAvailableError } from "./errors";
 import { applyEnforcement, evaluateGuard } from "./guard";
 import { getEntitlements } from "./resolver";
@@ -34,7 +35,7 @@ export function isMobileClientHeader(value: string | null | undefined): boolean 
  * In `shadow` mode a refusal is only logged, in `off` mode nothing is checked.
  */
 export async function guardPublic(options: GuardPublicOptions): Promise<NextResponse | null> {
-    if (enforcementMode() === "off") return null;
+    if (checksDisabled()) return null;
     const method = options.method ?? (options.write ? "POST" : "GET");
     const context = { firmId: options.firmId, route: options.route, method, role: options.loginRole };
     if (options.editions && !options.editions.includes(currentEdition())) {
@@ -45,8 +46,8 @@ export async function guardPublic(options: GuardPublicOptions): Promise<NextResp
     try {
         ent = await getEntitlements(options.firmId);
     } catch (error) {
-        if (error instanceof Error && error.message === "Firm not found.") return null;
-        throw error;
+        if (!(error instanceof Error && error.message === "Firm not found.")) logEntitlementError("guardPublic", error, `firm=${options.firmId} route=${options.route}`);
+        return null;
     }
     return applyEnforcement(
         evaluateGuard({

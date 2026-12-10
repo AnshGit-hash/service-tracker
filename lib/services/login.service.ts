@@ -6,9 +6,9 @@ import { ObjectId } from "mongodb";
 import { HttpError } from "@/lib/security/validation";
 import { withinRateLimits } from "@/lib/security/rate-limit";
 import { clientEntitlements, type ClientEntitlements } from "@/lib/entitlements/client-view";
-import { enforcementMode } from "@/lib/entitlements/config";
+import { logEntitlementError } from "@/lib/entitlements/fail-open";
 import type { EntitlementError } from "@/lib/entitlements/errors";
-import { evaluateGuard } from "@/lib/entitlements/guard";
+import { evaluateGuard, modeFor } from "@/lib/entitlements/guard";
 import { getProviderContact } from "@/lib/entitlements/provider";
 import { getEntitlements } from "@/lib/entitlements/resolver";
 import type { EffectiveEntitlements } from "@/lib/models/entitlement.model";
@@ -52,19 +52,20 @@ async function findMasterAdminByPassword(db: any, password: string) {
     return null;
 }
 
-/** `null` when the firm has no entitlements (unknown firm): the user signs in as before. */
+/** `null` when the firm has no entitlements (unknown firm) or they cannot be read (logged): the user signs in as before. */
 async function firmEntitlementsOrNull(firmId: string): Promise<EffectiveEntitlements | null> {
     try {
         return await getEntitlements(firmId);
     } catch (error) {
-        if (error instanceof Error && error.message === "Firm not found.") return null;
-        throw error;
+        if (!(error instanceof Error && error.message === "Firm not found.")) logEntitlementError("login", error, `firm=${firmId}`);
+        return null;
     }
 }
 
 /**
- * Which refusal, if any, stops this sign-in (ARCHITECTURE P2.3.1, P2.6). A blocked firm is always refused (as the old
- * expiry rule did). Module refusals (role module off, mobile-app off) follow the rollout mode like the API guard.
+ * Which refusal, if any, stops this sign-in (ARCHITECTURE P2.3.1, P2.6). A blocked firm is refused while LIMITS_ENFORCEMENT is
+ * `on` (the default, as the old expiry rule did). Module refusals (role module off, mobile-app off) follow
+ * ENTITLEMENTS_ENFORCEMENT like the API guard. In `shadow` a refusal is only logged.
  * A masterOverride session skips the lifecycle only. Nothing is written.
  */
 function loginRefusal(ent: EffectiveEntitlements, user: { role: string }, firmType: string | undefined, options: LoginPayloadOptions): EntitlementError | null {
@@ -76,8 +77,8 @@ function loginRefusal(ent: EffectiveEntitlements, user: { role: string }, firmTy
         mobileClient: firmBound && options.mobileClient,
         masterOverride: options.masterOverride,
     });
-    if (!refusal || refusal.code === "ACCESS_BLOCKED") return refusal;
-    const mode = enforcementMode();
+    if (!refusal) return null;
+    const mode = modeFor(refusal);
     if (mode === "shadow") console.warn(`[entitlements] would-deny code=${refusal.code} firm=${ent.firmId} route=login role=${user.role}`);
     return mode === "on" ? refusal : null;
 }
@@ -102,7 +103,7 @@ export async function createTokenAndUserPayload(user: any, db: any, options: Log
                     gracePeriodEndDate = (ent.access.state === 'grace' ? ent.access.graceEndsOn : ent.access.readOnlyEndsOn) ?? null;
                 }
                 if ((FIRM_BOUND_ROLES as readonly string[]).includes(user.role)) {
-                    entitlements = clientEntitlements(user.role, ent, await getProviderContact().catch(() => null));
+                    entitlements = clientEntitlements(user.role, ent, await getProviderContact().catch(() => null), { masterOverride: options.masterOverride });
                 }
             }
         }

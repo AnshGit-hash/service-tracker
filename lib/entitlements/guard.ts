@@ -6,7 +6,7 @@ import { NextResponse } from "next/server";
 import type { EffectiveEntitlements } from "@/lib/models/entitlement.model";
 import { isModuleOn } from "@/lib/modules/access";
 import { MODULES, MODULE_KEYS, REGISTRY_VERSION, type ModuleKey, type Requirement, type Role } from "@/lib/modules/registry";
-import { enforcementMode } from "./config";
+import { enforcementMode, limitsEnforcementMode, type EnforcementMode } from "./config";
 import { AccessBlockedError, AccessReadOnlyError, FeatureDisabledError, type EntitlementError } from "./errors";
 
 export const ENTITLEMENTS_VERSION_HEADER = "X-SC-Entitlements-Version";
@@ -21,6 +21,8 @@ export interface GuardInput {
     /** The role whose login roles are checked (employee, engineer, branchManager). */
     role?: Role;
     requirement?: Requirement | null;
+    /** A second module the route needs on top of `requirement` (`/api/on-site/transfers/firm-stock`: branches AND stock). */
+    alsoRequires?: ModuleKey | null;
     method: string;
     readOnlySafe?: boolean;
     /** Request came with a Bearer token or `X-SC-Client: mobile`. */
@@ -48,6 +50,7 @@ export function evaluateGuard(input: GuardInput): EntitlementError | null {
     if (input.requirement != null && !isModuleOn(ent, input.requirement)) {
         return new FeatureDisabledError(moduleOfRequirement(input.requirement));
     }
+    if (input.alsoRequires && !ent.modules[input.alsoRequires]) return new FeatureDisabledError(input.alsoRequires);
     if (input.mobileClient && !ent.modules["mobile-app"]) return new FeatureDisabledError("mobile-app");
 
     if (ent.access.state === "readOnly" && !SAFE_METHODS.has(input.method.toUpperCase()) && !input.readOnlySafe && !input.masterOverride) {
@@ -63,13 +66,18 @@ export interface GuardContext {
     role?: string;
 }
 
+/** Lifecycle refusals replace the lockout production enforces today, so they follow LIMITS_ENFORCEMENT; the rest follow ENTITLEMENTS_ENFORCEMENT. */
+export function modeFor(error: EntitlementError): EnforcementMode {
+    return error instanceof AccessBlockedError || error instanceof AccessReadOnlyError ? limitsEnforcementMode() : enforcementMode();
+}
+
 /**
  * Applies the rollout mode to a refusal. `on`: the response to return. `shadow`: log one greppable line and return `null`
  * so the request proceeds. `off`: nothing. Grep the logs for `[entitlements] would-deny`.
  */
 export function applyEnforcement(error: EntitlementError | null, context: GuardContext): NextResponse | null {
     if (!error) return null;
-    const mode = enforcementMode();
+    const mode = modeFor(error);
     if (mode === "off") return null;
     if (mode === "shadow") {
         logWouldDeny(error, context);

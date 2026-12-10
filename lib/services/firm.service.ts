@@ -121,15 +121,8 @@ export async function getAllServiceCenters() {
                  // Use adminInfo status if available, otherwise check subscription
                 status: { $ifNull: ['$adminInfo.status', 'inactive'] }, // Show admin status primarily
                 subscriptionTier: { $ifNull: ['$subscriptionTier', 'basic'] },
-                 subscriptionStatus: {
-                     $cond: {
-                          // Check if expiryDate exists and is in the past
-                         if: { $and: [ "$subscriptionExpiryDate", { $gt: [ new Date(), "$subscriptionExpiryDate" ] } ] },
-                         then: "inactive",
-                         // Otherwise, use stored status or default to active
-                         else: { $ifNull: ['$subscriptionStatus', 'active'] }
-                     }
-                 },
+                // Service centers are free tenants: an expiry date no longer makes them inactive.
+                subscriptionStatus: { $ifNull: ['$subscriptionStatus', 'active'] },
                 subscriptionExpiryDate: '$subscriptionExpiryDate',
                 enableWhatsApp: { $ifNull: ['$enableWhatsApp', false] },
                 accessibleTallyCollections: { $ifNull: ['$accessibleTallyCollections', []] } // Include new field

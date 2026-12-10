@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { canUse } from "@/components/entitlements/access";
 import { limitLevel } from "@/components/entitlements/banners";
+import { evaluateGate } from "@/components/entitlements/gate";
 import { permissionPickerState } from "@/components/entitlements/permission-picker";
 import { API_ERROR_CODES, describeApiError } from "@/components/entitlements/error-codes";
 import { LEGACY_ENTITLEMENTS, allModules, normalizeEntitlements } from "@/components/entitlements/legacy";
@@ -259,5 +260,50 @@ describe("employee permission picker (T-135) and limit levels", () => {
   });
   it("stock sub-tabs follow the stock module", () => {
     expect(visibleStockSubTabs("firmAdmin", undefined, withModules(["stock"]))).toEqual([]);
+  });
+});
+
+describe("write gating follows the server's enforcement mode and the Founder override (review M1, M3)", () => {
+  const base = (over: Partial<Entitlements>): Entitlements => ({
+    ...LEGACY_ENTITLEMENTS, limits: { ...LEGACY_ENTITLEMENTS.limits, monthlyServiceRequests: 100, employees: 2 }, ...over,
+  });
+  it("defaults: modules shadow, limits on, no override, unknown usage", () => {
+    const e = normalizeEntitlements({ modules: {} });
+    expect(e.enforcement).toEqual({ modules: "shadow", limits: "on" });
+    expect(e.masterOverride).toBe(false);
+    expect(e.monthlyRequestsUsed).toBeNull();
+  });
+  it("reads enforcement, masterOverride and usage.monthlyServiceRequests (number or { used })", () => {
+    expect(normalizeEntitlements({ modules: {}, enforcement: { modules: "on", limits: "shadow" }, masterOverride: true }).enforcement).toEqual({ modules: "on", limits: "shadow" });
+    expect(normalizeEntitlements({ modules: {}, usage: { monthlyServiceRequests: 7 } }).monthlyRequestsUsed).toBe(7);
+    expect(normalizeEntitlements({ modules: {}, usage: { monthlyServiceRequests: { used: 9, limit: 100, period: "2026-12" } } }).monthlyRequestsUsed).toBe(9);
+    expect(normalizeEntitlements({ modules: {}, usage: { monthlyServiceRequests: "x" } }).monthlyRequestsUsed).toBeNull();
+    expect(normalizeEntitlements({ modules: {}, enforcement: { limits: "bogus" } }).enforcement.limits).toBe("on");
+  });
+  it("read-only and limit disabling apply only with enforcement.limits on and no override", () => {
+    const ro = base({ access: { state: "readOnly" } });
+    expect(evaluateGate(ro, []).disabled).toBe(true);
+    expect(evaluateGate({ ...ro, enforcement: { modules: "shadow", limits: "shadow" } }, []).disabled).toBe(false);
+    expect(evaluateGate({ ...ro, enforcement: { modules: "on", limits: "off" } }, []).disabled).toBe(false);
+    expect(evaluateGate({ ...ro, masterOverride: true }, []).disabled).toBe(false);
+    const full = base({});
+    expect(evaluateGate(full, [], "employees", 2).disabled).toBe(true);
+    expect(evaluateGate({ ...full, masterOverride: true }, [], "employees", 2).disabled).toBe(false);
+    expect(evaluateGate({ ...full, enforcement: { modules: "on", limits: "shadow" } }, [], "employees", 2).disabled).toBe(false);
+  });
+  it("monthly requests: blocks on the current-period count, never on an unknown one", () => {
+    const e = base({});
+    expect(evaluateGate(e, [], "monthlyServiceRequests", 100).disabled).toBe(true);
+    expect(evaluateGate(e, [], "monthlyServiceRequests", 99).disabled).toBe(false);
+    expect(evaluateGate(e, [], "monthlyServiceRequests", undefined).disabled).toBe(false);
+  });
+  it("hiding off modules does not depend on the enforcement mode", () => {
+    const ent = withModules(["stock"], { enforcement: { modules: "shadow", limits: "off" } });
+    expect(visibleTabs("firmAdmin", undefined, ent)).not.toContain("stock");
+  });
+  it("the employee dashboard no longer reads firms.monthlyRequestCount", () => {
+    expect(employee).not.toContain("monthlyRequestCount");
+    expect(employee).toContain("useMonthlyRequestsUsed");
+    expect(firm).not.toMatch(/gate\("monthlyServiceRequests",[^)]*monthlyRequestCount/);
   });
 });

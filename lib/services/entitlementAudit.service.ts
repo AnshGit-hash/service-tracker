@@ -2,7 +2,8 @@
 // Append-only audit of entitlement changes (docs/ARCHITECTURE.md P2.7, US-011).
 // The only write in this file is `insertMany`. There is deliberately no update or delete code path.
 
-import { ObjectId, type Filter } from "mongodb";
+import { ObjectId, type ClientSession, type Filter } from "mongodb";
+import { getClientIp } from "@/lib/security/client-ip";
 import { connectToDatabase } from "@/lib/mongodb";
 
 export type AuditAction =
@@ -133,8 +134,30 @@ async function auditCollection() {
     return collection;
 }
 
-/** Appends entries. One call, one `insertMany`: the entries of a bulk change land together. */
-export async function recordAudit(context: AuditContext, drafts: AuditDraft[]): Promise<void> {
+/**
+ * Runs `work` in a MongoDB transaction (production and tests run a replica set). A change and its audit entry written
+ * with the same session land together or not at all. Retries transient conflicts, as the driver does for `withTransaction`.
+ */
+export async function inTransaction<T>(work: (session: ClientSession) => Promise<T>): Promise<T> {
+    await auditCollection(); // indexes and the collection exist before the transaction starts
+    const { client } = await connectToDatabase();
+    const session = client.startSession();
+    try {
+        let result!: T;
+        await session.withTransaction(async () => {
+            result = await work(session);
+        });
+        return result;
+    } finally {
+        await session.endSession();
+    }
+}
+
+/**
+ * Appends entries. One call, one `insertMany`: the entries of a bulk change land together. Pass the `session` of the
+ * transaction that made the change, so the change and its entry commit or roll back together (US-011).
+ */
+export async function recordAudit(context: AuditContext, drafts: AuditDraft[], session?: ClientSession): Promise<void> {
     if (drafts.length === 0) return;
     const at = new Date();
     const documents: AuditDocument[] = drafts.map((draft) => ({
@@ -152,8 +175,9 @@ export async function recordAudit(context: AuditContext, drafts: AuditDraft[]): 
         requestIp: context.requestIp,
         source: context.source,
     }));
+    // Indexes are created outside any transaction (index builds are not allowed inside one).
     const collection = await auditCollection();
-    await collection.insertMany(documents, { ordered: true });
+    await collection.insertMany(documents, { ordered: true, ...(session ? { session } : {}) });
 }
 
 /** Actor, ip and source of a request. The token's name is the Founder's display name. */
@@ -161,11 +185,11 @@ export function auditContextFrom(
     request: { headers: { get(name: string): string | null } },
     actor: { id: string; name: string; role: string },
 ): AuditContext {
-    const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+    const ip = getClientIp(request as Request);
     const client = request.headers.get("x-sc-client") ?? "";
     return {
         actor: { id: actor.id, name: actor.name, role: actor.role },
-        requestIp: forwarded || null,
+        requestIp: ip === "unknown" ? null : ip.slice(0, 64),
         source: client.startsWith("mobile") ? "mobile" : "web",
     };
 }

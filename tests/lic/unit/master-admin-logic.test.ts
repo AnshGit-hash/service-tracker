@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { MODULE_KEYS, validateModuleSet } from "@/lib/modules";
 import {
-    MODULE_GROUPS, applyServerPrompt, auditToCsv, buildEntitlementsPatch, dependencyErrorToPrompt, describeAuditChange, diffSnapshots,
+    MODULE_GROUPS, applyServerPrompt, buildEntitlementsPatch, dependencyErrorToPrompt, describeAuditChange, diffSnapshots,
     formatLimitValue, needsLine, overLimitWarnings, overrideMarkers, overrideSummary, parseLimitInput, planImpactText, planToggle,
     previewAccess, reactivationIds, slugifyPlanKey, templateBaseOf, usageLevel,
 } from "@/components/master-admin/logic";
+import { auditToCsv } from "./master-admin-fixtures";
 import type { AuditEntry, FirmEntitlements, LimitMap, ModuleFlagMap, ModuleKey } from "@/components/master-admin/types";
 
 const flags = (on: ModuleKey[]): ModuleFlagMap => Object.fromEntries(MODULE_KEYS.map((k) => [k, on.includes(k)])) as ModuleFlagMap;

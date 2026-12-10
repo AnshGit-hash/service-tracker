@@ -16,10 +16,10 @@ import {
 import { PlanError } from "@/lib/services/planHttp";
 import { getProviderSetting, providerSchema, setProviderSetting } from "@/lib/services/providerSettings.service";
 import { accessSchema, getFirmAccess } from "@/lib/services/firmAccess.service";
-import { fixtureApi } from "@/components/master-admin/fixtures";
+import { auditToCsv, fixtureApi } from "./master-admin-fixtures";
 import { MasterAdminApiError, errorMessage, isConflict, isDependencyError, isValidationError } from "@/components/master-admin/errors";
 import {
-    actorName, auditActionLabel, auditToCsv, buildEntitlementsPatch, buildPlanCreateBody, buildPlanUpdateBody, dependencyErrorToPrompt, describeAuditChange,
+    actorName, auditActionLabel, buildEntitlementsPatch, buildPlanCreateBody, buildPlanUpdateBody, dependencyErrorToPrompt, describeAuditChange,
     templateBaseOf, planToggle,
 } from "@/components/master-admin/logic";
 import type { AuditEntry, FirmEntitlements, LimitMap, ModuleFlagMap } from "@/components/master-admin/types";

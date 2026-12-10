@@ -13,7 +13,8 @@ import {
     type AuditEntry,
 } from "@/lib/services/entitlementAudit.service";
 import { setFirmOverrides, summarizeFirms } from "@/lib/services/plan.service";
-import { getProviderContact, getProviderSetting, setProviderSetting } from "@/lib/services/providerSettings.service";
+import { getProviderContact } from "@/lib/entitlements/provider";
+import { getProviderSetting, setProviderSetting } from "@/lib/services/providerSettings.service";
 import { getDb, resetAll } from "../../ws/helpers";
 
 const rajId = new ObjectId().toString();
@@ -92,7 +93,7 @@ describe("audit service", () => {
 
     it("derives source and ip from the request", () => {
         const headers = (map: Record<string, string>) => ({ headers: { get: (name: string) => map[name] ?? null } });
-        expect(auditContextFrom(headers({ "x-sc-client": "mobile/2.1.0", "x-forwarded-for": "1.2.3.4, 5.6.7.8" }), raj.actor as never)).toMatchObject({ source: "mobile", requestIp: "1.2.3.4" });
+        expect(auditContextFrom(headers({ "x-sc-client": "mobile/2.1.0", "x-forwarded-for": "1.2.3.4, 5.6.7.8" }), raj.actor as never)).toMatchObject({ source: "mobile", requestIp: "5.6.7.8" });
         expect(auditContextFrom(headers({}), raj.actor as never)).toMatchObject({ source: "web", requestIp: null });
     });
 });
@@ -129,11 +130,14 @@ describe("firm list summary", () => {
         const db = await getDb();
         const period = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit" }).format(new Date()).slice(0, 7);
         await db.collection("usageAlerts").insertMany([
-            { _id: `${a}:employees:${period}:80` as never, firmId: a, resource: "employees", threshold: 80, at: new Date() },
-            { _id: `${a}:employees:2020-01:100` as never, firmId: a, resource: "employees", threshold: 100, at: new Date() },
+            { _id: `${a}:monthlyServiceRequests:${period}:80` as never, firmId: a, resource: "monthlyServiceRequests", period, threshold: 80, at: new Date() },
+            { _id: `${a}:monthlyServiceRequests:2020-01:100` as never, firmId: a, resource: "monthlyServiceRequests", period: "2020-01", threshold: 100, at: new Date() },
+            // employee, product and storage alerts are written once per plan with period "all"
+            { _id: `${a}:employees:all:100` as never, firmId: a, resource: "employees", period: "all", threshold: 100, at: new Date() },
+            { _id: `${a}:products:all:80` as never, firmId: a, resource: "products", period: "all", threshold: 80, at: new Date() },
         ]);
         const summary = await summarizeFirms([a.toString(), b.toString(), "bad-id"]);
-        expect(summary.get(a.toString())).toMatchObject({ plan: { templateKey: "legacy-basic", name: "Legacy (Basic)" }, modulesOn: 18, modulesTotal: 20, overridden: true, access: { state: "active" }, limitAlerts: 1 });
+        expect(summary.get(a.toString())).toMatchObject({ plan: { templateKey: "legacy-basic", name: "Legacy (Basic)" }, modulesOn: 18, modulesTotal: 20, overridden: true, access: { state: "active" }, limitAlerts: 3 });
         expect(summary.get(b.toString())).toMatchObject({ modulesOn: 19, overridden: false, limitAlerts: 0 });
     });
 });

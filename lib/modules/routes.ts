@@ -6,7 +6,7 @@
 // Pattern syntax (segments split on "/"): a literal, "*" = exactly one segment, a trailing "/**" = the prefix itself
 // and everything below it. Dynamic segments such as [id] are matched by "*".
 
-import type { Edition, Requirement } from "./registry";
+import type { Edition, ModuleKey, Requirement } from "./registry";
 
 export type HttpMethod = "GET" | "HEAD" | "OPTIONS" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -16,6 +16,8 @@ export interface RouteRule {
     methods?: HttpMethod[];
     /** `null` = core, always on. */
     module: Requirement | null;
+    /** A second module the route needs as well (both must be on). */
+    alsoRequires?: ModuleKey;
     /** Non-GET calls that still work in read-only access (they only read, or are needed to leave/secure the account). */
     readOnlySafe: boolean;
     editions: Edition[];
@@ -31,10 +33,11 @@ interface RuleOptions {
     safe?: boolean;
     editions?: Edition[];
     exempt?: boolean;
+    also?: ModuleKey;
 }
 
 function rule(pattern: string, module: Requirement | null, options: RuleOptions = {}): RouteRule {
-    return { pattern, methods: options.methods, module, readOnlySafe: options.safe ?? false, editions: options.editions ?? BOTH, exempt: options.exempt ?? false };
+    return { pattern, methods: options.methods, module, ...(options.also ? { alsoRequires: options.also } : {}), readOnlySafe: options.safe ?? false, editions: options.editions ?? BOTH, exempt: options.exempt ?? false };
 }
 
 export const ROUTE_TABLE: RouteRule[] = [
@@ -48,7 +51,8 @@ export const ROUTE_TABLE: RouteRule[] = [
     rule("/api/auth/**", null, { safe: true }),
     rule("/api/profile/update", null, { methods: ["PUT"], safe: true }),
     rule("/api/profile/phone-otp", null, { methods: ["POST"], safe: true }),
-    rule("/api/profile/**", null),
+    // Deleting one's own account is a right (App Store 5.1.1(v), DPDP): it works in read-only and blocked access too.
+    rule("/api/profile/delete-account", null, { methods: ["POST"], safe: true, exempt: true }),
     rule("/api/notifications/*/read", null, { methods: ["PATCH"], safe: true }),
     rule("/api/notifications/read-all", null, { methods: ["POST"], safe: true }),
     rule("/api/notifications/**", null),
@@ -104,6 +108,7 @@ export const ROUTE_TABLE: RouteRule[] = [
     rule("/api/on-site/requests/*/branch", "branches"),
     rule("/api/on-site/branches/**", "branches"),
     rule("/api/on-site/branch-stock/**", "branches"),
+    rule("/api/on-site/transfers/firm-stock", "branches", { also: "stock" }),
     rule("/api/on-site/transfers/**", "branches"),
     rule("/api/on-site/**", "on-site"),
 ];
@@ -113,6 +118,31 @@ export const RULES_FOR_FUTURE_ROUTES: readonly string[] = [
     "/api/firm-admin/plan-history",
     "/api/firm-admin/exports/**",
 ];
+
+function decodeSegment(segment: string): string {
+    try {
+        const decoded = decodeURIComponent(segment);
+        return decoded.includes("/") || decoded.includes("\\") ? segment : decoded;
+    } catch {
+        return segment;
+    }
+}
+
+/**
+ * The path the route table matches: each segment percent-decoded (`/api/firm-admin/%65mployees` is
+ * `/api/firm-admin/employees`), double and trailing slashes removed, `.` and `..` resolved. A segment that is not valid
+ * percent-encoding, or decodes to a slash, is kept as written and so matches no literal rule.
+ */
+export function normalizePath(pathname: string): string {
+    const out: string[] = [];
+    for (const raw of pathname.split("/")) {
+        const segment = decodeSegment(raw);
+        if (segment === "" || segment === ".") continue;
+        if (segment === "..") out.pop();
+        else out.push(segment);
+    }
+    return `/${out.join("/")}`;
+}
 
 function segmentsOf(path: string): string[] {
     return path.split("/").filter(Boolean);
@@ -130,5 +160,6 @@ export function matchesPattern(pattern: string, pathname: string): boolean {
 /** The first rule that matches the path and method, or `undefined` for an unmapped path (the guard treats that as core and logs it). */
 export function matchRoute(pathname: string, method: string): RouteRule | undefined {
     const upper = method.toUpperCase();
-    return ROUTE_TABLE.find((entry) => matchesPattern(entry.pattern, pathname) && (!entry.methods || (entry.methods as string[]).includes(upper)));
+    const path = normalizePath(pathname);
+    return ROUTE_TABLE.find((entry) => matchesPattern(entry.pattern, path) && (!entry.methods || (entry.methods as string[]).includes(upper)));
 }

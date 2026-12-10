@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { normalizeFirm, USE_FIXTURES } from "@/components/master-admin/api";
-import { fixtureApi } from "@/components/master-admin/fixtures";
+import { normalizeFirm } from "@/components/master-admin/api";
+import { fixtureApi } from "./master-admin-fixtures";
 import { isConflict, isDependencyError } from "@/components/master-admin/errors";
 import { dependencyErrorToPrompt } from "@/components/master-admin/logic";
 
@@ -18,8 +18,6 @@ describe("normalizeFirm (older server without L2 fields)", () => {
 });
 
 describe("fixtures behave like the L2 server", () => {
-    it("is off unless the env flag is set", () => expect(USE_FIXTURES).toBe(false));
-
     it("returns a 422 MODULE_DEPENDENCY body the UI can turn into prompts", async () => {
         const ent = await fixtureApi.getEntitlements("fx-lakshmi");
         const err = await fixtureApi.putEntitlements("fx-lakshmi", { modules: { "transport-challans": true }, expectedVersion: ent.version }).catch((e) => e);

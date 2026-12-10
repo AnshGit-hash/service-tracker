@@ -2,7 +2,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { MODULE_KEYS, type ModuleKey } from "@/lib/modules/registry";
-import { ROUTE_TABLE, RULES_FOR_FUTURE_ROUTES, matchRoute, matchesPattern, type HttpMethod } from "@/lib/modules/routes";
+import { ROUTE_TABLE, RULES_FOR_FUTURE_ROUTES, matchRoute, matchesPattern, normalizePath, type HttpMethod } from "@/lib/modules/routes";
 
 const API_DIR = path.join(process.cwd(), "app", "api");
 const METHODS: HttpMethod[] = ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"];
@@ -61,6 +61,7 @@ const READ_ONLY_SAFE_CALLS = [
     "PATCH /api/firm-admin/notifications",
     "PATCH /api/notifications/sample/read",
     "POST /api/notifications/read-all",
+    "POST /api/profile/delete-account",
     "POST /api/profile/phone-otp",
     "PUT /api/profile/update",
 ];
@@ -117,6 +118,19 @@ describe("route table coverage", () => {
         expect(notRouted.sort()).toEqual(["mobile-app", "public-tracking", "whatsapp-notifications"]);
     });
 
+    it("normalises the path before matching: percent-encoding, double and trailing slashes, dot segments", () => {
+        expect(normalizePath("/api/firm-admin/%65mployees/")).toBe("/api/firm-admin/employees");
+        expect(normalizePath("//api//firm-admin/./employees")).toBe("/api/firm-admin/employees");
+        expect(normalizePath("/api/firm-admin/x/../employees")).toBe("/api/firm-admin/employees");
+        expect(normalizePath("/api/firm-admin/%2e%2e/employees")).toBe("/api/employees");
+        expect(normalizePath("/api/firm-admin/%ZZ")).toBe("/api/firm-admin/%ZZ"); // invalid encoding stays as written
+        expect(normalizePath("/api/a%2Fb")).toBe("/api/a%2Fb"); // an encoded slash never becomes a separator
+        expect(matchRoute("/api/firm-admin/%65mployees/abc", "POST")?.module).toBe("employees");
+        expect(matchRoute("/api/firm-admin//employees/", "GET")?.module).toBe("employees");
+        expect(matchRoute("/api/%66irm-admin/%73tock", "GET")).toEqual(matchRoute("/api/firm-admin/stock", "GET"));
+        expect(matchRoute("/api/firm-admin/employees%2F..%2Fstock", "GET")?.module).not.toBe("stock");
+    });
+
     it("applies the examples of P2.3.2", () => {
         const needs = (p: string, m = "GET") => matchRoute(p, m)?.module;
         expect(needs("/api/firm-admin/transport-challans/abc/status", "PUT")).toBe("transport-challans");
@@ -126,6 +140,10 @@ describe("route table coverage", () => {
         expect(needs("/api/on-site/requests/abc/branch", "POST")).toBe("branches");
         expect(needs("/api/on-site/requests/abc/close", "POST")).toBe("on-site");
         expect(needs("/api/on-site/transfers/firm-stock")).toBe("branches");
+        expect(matchRoute("/api/on-site/transfers/firm-stock", "GET")?.alsoRequires).toBe("stock"); // L9: branches AND stock
+        expect(matchRoute("/api/on-site/transfers/abc", "GET")?.alsoRequires).toBeUndefined();
+        // L2: a firm in read-only or blocked access can still delete its own account.
+        expect(matchRoute("/api/profile/delete-account", "POST")).toMatchObject({ readOnlySafe: true, exempt: true, module: null });
         expect(needs("/api/employee/service-requests")).toEqual({ anyOf: ["service-requests", "transport-challans", "stock"] });
         expect(needs("/api/employee/service-requests", "POST")).toBe("service-requests");
         expect(needs("/api/auth/login", "POST")).toBeNull();

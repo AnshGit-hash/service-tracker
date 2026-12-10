@@ -5,6 +5,7 @@ import { MODULE_KEYS, type ModuleKey } from "@/lib/modules/registry";
 import { enforcementMode } from "./config";
 import type { EffectiveEntitlements } from "@/lib/models/entitlement.model";
 import { FeatureDisabledError } from "./errors";
+import { logEntitlementError } from "./fail-open";
 import { logWouldDeny } from "./guard";
 import { getEntitlements } from "./resolver";
 
@@ -28,8 +29,8 @@ export async function firmModuleFlags(firmId: string): Promise<Record<ModuleKey,
     try {
         return (await getEntitlements(firmId)).modules;
     } catch (error) {
-        if (error instanceof Error && error.message === "Firm not found.") return allOn;
-        throw error;
+        if (!(error instanceof Error && error.message === "Firm not found.")) logEntitlementError("firmModuleFlags", error, `firm=${firmId}`);
+        return allOn;
     }
 }
 
@@ -39,8 +40,8 @@ async function entitlementsOrNull(firmId: unknown): Promise<EffectiveEntitlement
     try {
         return await getEntitlements(String(firmId));
     } catch (error) {
-        if (error instanceof Error && error.message === "Firm not found.") return null;
-        throw error;
+        if (!(error instanceof Error && error.message === "Firm not found.")) logEntitlementError("entitlementsOrNull", error, `firm=${firmId}`);
+        return null;
     }
 }
 

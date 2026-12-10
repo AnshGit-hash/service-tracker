@@ -58,6 +58,8 @@ async function rejection(promise: Promise<unknown>): Promise<unknown> {
     throw new Error("expected a rejection");
 }
 
+const NEUTRAL = "This firm is not accepting this request right now.";
+
 let open: FirmCase, portalOff: FirmCase, blocked: FirmCase, readOnly: FirmCase, trackingOff: FirmCase, scOff: FirmCase;
 let users: { customer: string; center: string };
 
@@ -78,6 +80,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
     delete process.env.ENTITLEMENTS_ENFORCEMENT;
+    delete process.env.LIMITS_ENFORCEMENT;
     vi.restoreAllMocks();
 });
 
@@ -88,9 +91,10 @@ describe("customers", () => {
 
     it("pre-RMA creation is refused for a portal-off, a blocked and a read-only firm, allowed for an open one", async () => {
         const err = await rejection(createPreServiceRequest({ servicedProducts: [] }, portalOff.id.toString(), users.customer));
-        expect(err).toMatchObject({ status: 403, extra: { code: "FEATURE_DISABLED", module: "customer-portal" } });
-        expect(await rejection(createPreServiceRequest({ servicedProducts: [] }, blocked.id.toString(), users.customer))).toMatchObject({ status: 403, extra: { code: "ACCESS_BLOCKED" } });
-        expect(await rejection(createPreServiceRequest({ servicedProducts: [] }, readOnly.id.toString(), users.customer))).toMatchObject({ status: 403, extra: { code: "ACCESS_READ_ONLY" } });
+        expect(err).toMatchObject({ status: 403, message: NEUTRAL, extra: {} });
+        // Blocked, read-only and portal-off look the same to a customer: nothing says why.
+        expect(await rejection(createPreServiceRequest({ servicedProducts: [] }, blocked.id.toString(), users.customer))).toMatchObject({ status: 403, message: NEUTRAL, extra: {} });
+        expect(await rejection(createPreServiceRequest({ servicedProducts: [] }, readOnly.id.toString(), users.customer))).toMatchObject({ status: 403, message: NEUTRAL, extra: {} });
         expect((await createPreServiceRequest({ servicedProducts: [] }, open.id.toString(), users.customer)).preRmaCode).toMatch(/^PRE-/);
         expect(await (await getDb()).collection("preServiceRequests").countDocuments()).toBe(1);
     });
@@ -128,9 +132,9 @@ describe("service centers", () => {
     });
 
     it("writes are refused for read-only, blocked and module-off firms, and allowed for an open one", async () => {
-        expect(await rejection(acceptProductForService(readOnly.requestId.toString(), "SN-ReadOnly", users.center))).toMatchObject({ status: 403, extra: { code: "ACCESS_READ_ONLY" } });
-        expect(await rejection(updateServiceCenterItemStatus(blocked.requestId.toString(), "SN-Blocked", users.center, "in_for_service", {}))).toMatchObject({ extra: { code: "ACCESS_BLOCKED" } });
-        expect(await rejection(acceptProductForService(scOff.requestId.toString(), "SN-ScOff", users.center))).toMatchObject({ extra: { code: "FEATURE_DISABLED", module: "service-centers" } });
+        expect(await rejection(acceptProductForService(readOnly.requestId.toString(), "SN-ReadOnly", users.center))).toMatchObject({ status: 403, message: NEUTRAL, extra: {} });
+        expect(await rejection(updateServiceCenterItemStatus(blocked.requestId.toString(), "SN-Blocked", users.center, "in_for_service", {}))).toMatchObject({ status: 403, message: NEUTRAL, extra: {} });
+        expect(await rejection(acceptProductForService(scOff.requestId.toString(), "SN-ScOff", users.center))).toMatchObject({ status: 403, message: NEUTRAL, extra: {} });
         expect(await acceptProductForService(open.requestId.toString(), "SN-Open", users.center)).toBe(true);
         const refused = await (await getDb()).collection("serviceRequests").findOne({ _id: readOnly.requestId });
         expect(refused?.serviceCenterStatusUpdates).toBeUndefined();
@@ -152,6 +156,7 @@ describe("service centers", () => {
 describe("rollout modes and Legacy", () => {
     it("shadow mode logs would-deny and serves as today", async () => {
         process.env.ENTITLEMENTS_ENFORCEMENT = "shadow";
+        process.env.LIMITS_ENFORCEMENT = "shadow"; // the lifecycle follows its own switch (default on)
         const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
         expect(await rmaCodes(users.customer)).toHaveLength(6);
         expect(await getServiceRequestByRma(blocked.rma)).toMatchObject({ rmaCode: blocked.rma });
@@ -165,8 +170,14 @@ describe("rollout modes and Legacy", () => {
 
     it("off mode checks nothing", async () => {
         process.env.ENTITLEMENTS_ENFORCEMENT = "off";
+        process.env.LIMITS_ENFORCEMENT = "off";
         expect(await rmaCodes(users.customer)).toHaveLength(6);
         expect(await getServiceRequestByRma(trackingOff.rma)).toMatchObject({ rmaCode: trackingOff.rma });
+    });
+
+    it("with the lifecycle switch on (the default) a blocked firm stays hidden even while module checks are in shadow", async () => {
+        process.env.ENTITLEMENTS_ENFORCEMENT = "shadow";
+        expect(await rmaCodes(users.customer)).toHaveLength(5);
     });
 
     it("with Legacy (everything on) nothing is hidden or refused", async () => {

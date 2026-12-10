@@ -1,21 +1,16 @@
 // lib/services/providerSettings.service.ts
 // The Founder's support contact (docs/ARCHITECTURE.md P2.2.5). Stored as one document in `systemSettings`:
 //   { _id: "provider", name: string, email: string | null, phone: string | null, updatedAt: Date, updatedBy: ObjectId }
-// `GET /api/me/entitlements` reads it with `getProviderContact`.
+// Reads go through `getProviderContact` in lib/entitlements/provider.ts (one parser, one cache); this file only writes it.
 
 import { ObjectId } from "mongodb";
 import { z } from "zod";
+import { getProviderContact, invalidateProvider, type ProviderContact } from "@/lib/entitlements/provider";
 import { connectToDatabase } from "@/lib/mongodb";
-import { recordAudit, type AuditContext } from "./entitlementAudit.service";
+import { inTransaction, recordAudit, type AuditContext } from "./entitlementAudit.service";
 import { validationError } from "./planHttp";
 
 const SETTINGS_ID = "provider";
-
-export interface ProviderContact {
-    name: string;
-    email: string | null;
-    phone: string | null;
-}
 
 const blankToNull = (value: unknown) => (typeof value === "string" && value.trim() === "" ? null : value);
 
@@ -36,17 +31,12 @@ interface ProviderDocument extends ProviderContact {
 
 const toContact = (doc: ProviderDocument): ProviderContact => ({ name: doc.name, email: doc.email ?? null, phone: doc.phone ?? null });
 
-/** The contact, or `null` before the Founder has set it. */
-export async function getProviderContact(): Promise<ProviderContact | null> {
-    const { db } = await connectToDatabase();
-    const doc = await db.collection<ProviderDocument>("systemSettings").findOne({ _id: SETTINGS_ID });
-    return doc ? toContact(doc) : null;
-}
-
 export async function getProviderSetting(): Promise<{ provider: ProviderContact | null; updatedAt: string | null }> {
+    const provider = await getProviderContact();
+    if (!provider) return { provider: null, updatedAt: null };
     const { db } = await connectToDatabase();
-    const doc = await db.collection<ProviderDocument>("systemSettings").findOne({ _id: SETTINGS_ID });
-    return { provider: doc ? toContact(doc) : null, updatedAt: doc ? doc.updatedAt.toISOString() : null };
+    const doc = await db.collection<ProviderDocument>("systemSettings").findOne({ _id: SETTINGS_ID }, { projection: { updatedAt: 1 } });
+    return { provider, updatedAt: doc?.updatedAt ? doc.updatedAt.toISOString() : null };
 }
 
 export async function setProviderSetting(rawBody: unknown, context: AuditContext): Promise<{ provider: ProviderContact; updatedAt: string }> {
@@ -56,9 +46,12 @@ export async function setProviderSetting(rawBody: unknown, context: AuditContext
     const { db } = await connectToDatabase();
     const updatedAt = new Date();
     const updatedBy = "id" in context.actor && ObjectId.isValid(context.actor.id) ? new ObjectId(context.actor.id) : undefined;
-    const previous = await db
-        .collection<ProviderDocument>("systemSettings")
-        .findOneAndUpdate({ _id: SETTINGS_ID }, { $set: { ...provider, updatedAt, ...(updatedBy ? { updatedBy } : {}) } }, { upsert: true, returnDocument: "before" });
-    await recordAudit(context, [{ action: "provider.set", item: "provider", before: previous ? toContact(previous) : null, after: provider }]);
+    await inTransaction(async (session) => {
+        const previous = await db
+            .collection<ProviderDocument>("systemSettings")
+            .findOneAndUpdate({ _id: SETTINGS_ID }, { $set: { ...provider, updatedAt, ...(updatedBy ? { updatedBy } : {}) } }, { upsert: true, returnDocument: "before", session });
+        await recordAudit(context, [{ action: "provider.set", item: "provider", before: previous ? toContact(previous) : null, after: provider }], session);
+    });
+    invalidateProvider();
     return { provider, updatedAt: updatedAt.toISOString() };
 }

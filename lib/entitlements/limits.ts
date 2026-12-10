@@ -1,17 +1,20 @@
 // lib/entitlements/limits.ts
 // The six plan limits (docs/ARCHITECTURE.md P2.5): record-count limits behind a short mutex, the monthly service-request
-// counter keyed by calendar month in the business timezone, and storage accounting. Enforcement follows the same
-// ENTITLEMENTS_ENFORCEMENT switch as the guard: `on` refuses with LIMIT_REACHED, `shadow` only logs `would-deny`, `off` skips.
+// counter keyed by calendar month in the business timezone, and storage accounting. Enforcement follows LIMITS_ENFORCEMENT
+// (default `on`: these caps exist in production today, review H1): `on` refuses with LIMIT_REACHED, `shadow` only logs
+// `would-deny`, `off` skips. An infrastructure error never refuses or fails the action: it is logged and the action goes on (H2).
 
 import { ObjectId, type Db, type Document } from "mongodb";
 import { connectToDatabase } from "@/lib/mongodb";
 import type { Usage } from "@/lib/models/entitlement.model";
 import { LIMIT_KEYS, type LimitKey } from "@/lib/modules/registry";
-import { enforcementMode } from "./config";
-import { LimitReachedError } from "./errors";
+import { limitsEnforcementMode } from "./config";
+import { EntitlementError, LimitReachedError } from "./errors";
+import { logEntitlementError } from "./fail-open";
 import { logWouldDeny } from "./guard";
 import { businessTimezone, dateInZone, startOfDayInZone } from "./lifecycle";
 import { getEntitlements } from "./resolver";
+import { HttpError } from "@/lib/security/validation";
 import { percentUsed, recordUsageAlerts } from "./usage-alerts";
 
 /** Limits counted by looking at existing records. */
@@ -43,19 +46,19 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** The limit that applies to a firm right now: `null` = do not limit (unlimited, checks off, or the firm is unknown). */
 async function limitFor(firmId: string, resource: LimitKey): Promise<number | null> {
-    if (enforcementMode() === "off") return null;
+    if (limitsEnforcementMode() === "off") return null;
     try {
         return (await getEntitlements(firmId)).limits[resource];
     } catch (error) {
-        if (error instanceof Error && error.message === "Firm not found.") return null;
-        throw error;
+        if (!(error instanceof Error && error.message === "Firm not found.")) logEntitlementError("limitFor", error, `firm=${firmId} resource=${resource}`);
+        return null;
     }
 }
 
 /** `on`: throws LIMIT_REACHED. `shadow`: logs the would-deny line and lets the action go ahead. */
 function refuse(firmId: string, resource: LimitKey, limit: number, used: number): void {
     const error = new LimitReachedError(resource, limit, used);
-    if (enforcementMode() === "on") throw error;
+    if (limitsEnforcementMode() === "on") throw error;
     logWouldDeny(error, { firmId, route: `limit:${resource}`, method: "CREATE" });
 }
 
@@ -71,8 +74,12 @@ function ensureIndexes(db: Db): Promise<void> {
     return indexesReady;
 }
 
-/** Takes the `<firmId>:<resource>` mutex: an upsert that only matches a missing or expired lock. Waits up to 2 s. */
-async function acquireLock(db: Db, lockId: string, owner: string): Promise<void> {
+/**
+ * Takes the `<firmId>:<resource>` mutex: an upsert that only matches a missing or expired lock. Waits up to 2 s.
+ * Returns false when the lock could not be had: with limits `on` that is a retryable 503 (never a 500); otherwise the
+ * action goes ahead unlocked (shadow and off refuse nothing).
+ */
+async function acquireLock(db: Db, lockId: string, owner: string): Promise<boolean> {
     const deadline = Date.now() + LOCK_WAIT_MS;
     for (;;) {
         const now = Date.now();
@@ -82,11 +89,17 @@ async function acquireLock(db: Db, lockId: string, owner: string): Promise<void>
                 { $set: { owner, expireAt: new Date(now + LOCK_TTL_MS) } },
                 { upsert: true },
             );
-            return;
+            return true;
         } catch (error) {
             if (!isDuplicateKey(error)) throw error;
         }
-        if (Date.now() >= deadline) throw new Error("The system is busy. Please try again in a moment.");
+        if (Date.now() >= deadline) {
+            if (limitsEnforcementMode() === "on") {
+                throw new HttpError("The system is busy. Please try again in a moment.", 503, { code: "TEMPORARILY_BUSY", retryable: true, retryAfterSeconds: 2 });
+            }
+            logEntitlementError("acquireLock", new Error("lock wait timed out; going ahead unlocked"), `lock=${lockId}`);
+            return false;
+        }
         await sleep(LOCK_RETRY_MS + Math.floor(Math.random() * LOCK_RETRY_MS));
     }
 }
@@ -104,7 +117,7 @@ export async function withLimitSlot<T>(firmId: string, resource: CountedLimit, a
     await ensureIndexes(db);
     const lockId = `${firmId}:${resource}`;
     const owner = new ObjectId().toString();
-    await acquireLock(db, lockId, owner);
+    const locked = await acquireLock(db, lockId, owner);
     try {
         const { collection, filter } = COUNTED[resource];
         const used = await db.collection(collection).countDocuments(filter(new ObjectId(firmId)));
@@ -113,7 +126,7 @@ export async function withLimitSlot<T>(firmId: string, resource: CountedLimit, a
         await recordUsageAlerts(firmId, resource, "all", used + adding, limit);
         return result;
     } finally {
-        await db.collection("limitLocks").deleteOne({ _id: lockId, owner } as never);
+        if (locked) await db.collection("limitLocks").deleteOne({ _id: lockId, owner } as never);
     }
 }
 
@@ -162,6 +175,22 @@ export interface MonthlyReservation {
  * Throws LIMIT_REACHED (mode `on`) when the month is full. Deleting a request does not free a slot.
  */
 export async function reserveMonthlyServiceRequest(firmId: string, now: Date = new Date()): Promise<MonthlyReservation> {
+    try {
+        return await reserve(firmId, now);
+    } catch (error) {
+        if (error instanceof EntitlementError) throw error;
+        // The counter is bookkeeping around a request that can still be stored: log and let the request through.
+        logEntitlementError("reserveMonthlyServiceRequest", error, `firm=${firmId}`);
+        return noReservation(now);
+    }
+}
+
+/** A reservation that counts nothing, used when the counter cannot be reached. */
+function noReservation(now: Date): MonthlyReservation {
+    return { period: currentPeriod(now), count: 0, commit: async () => {}, release: async () => {} };
+}
+
+async function reserve(firmId: string, now: Date): Promise<MonthlyReservation> {
     const limit = await limitFor(firmId, "monthlyServiceRequests");
     const { db } = await connectToDatabase();
     await ensureIndexes(db);
@@ -203,8 +232,13 @@ export async function reserveMonthlyServiceRequest(firmId: string, now: Date = n
         period,
         count,
         commit: async () => {
-            await db.collection("firms").updateOne({ _id: new ObjectId(firmId) }, { $set: { monthlyRequestCount: count } });
-            await recordUsageAlerts(firmId, "monthlyServiceRequests", period, count, limit);
+            // The request is already stored and the counter is already right: a failure here must not fail the request.
+            try {
+                await db.collection("firms").updateOne({ _id: new ObjectId(firmId) }, { $set: { monthlyRequestCount: count } });
+                await recordUsageAlerts(firmId, "monthlyServiceRequests", period, count, limit);
+            } catch (error) {
+                logEntitlementError("reservation.commit", error, `firm=${firmId} period=${period}`);
+            }
         },
         release: async () => {
             await counters.updateOne({ _id, count: { $gt: 0 } } as never, { $inc: { count: -1 } });
@@ -288,4 +322,20 @@ export async function getUsage(firmId: string, now: Date = new Date()): Promise<
             return { resource, limit, used, ...(period ? { period } : {}), percent: percentUsed(used, limit) };
         }),
     );
+}
+
+export interface MonthlyUsage {
+    used: number;
+    limit: number | null;
+    /** `YYYY-MM` in the business timezone. */
+    period: string;
+}
+
+/** This month's service-request usage for any firm role (GET /api/me/entitlements `usage`). Reads the same counter the limit uses. */
+export async function getMonthlyUsage(firmId: string, limit: number | null, now: Date = new Date()): Promise<MonthlyUsage> {
+    const { db } = await connectToDatabase();
+    const period = currentPeriod(now);
+    await ensureMonthlyCounter(db, firmId, period);
+    const doc = await db.collection("usageCounters").findOne({ _id: counterId(firmId, "monthlyServiceRequests", period) } as never);
+    return { used: (doc?.count as number | undefined) ?? 0, limit, period };
 }

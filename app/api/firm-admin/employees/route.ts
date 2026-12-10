@@ -1,3 +1,5 @@
+import { HttpError } from "@/lib/security/validation";
+import { errorResponse } from "@/lib/security/http";
 import { isEntitlementError } from "@/lib/entitlements/errors";
 import { type NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
@@ -47,6 +49,7 @@ const createEmployeeHandler = async (request: NextRequest, token: DecodedToken) 
         return NextResponse.json(newEmployee, { status: 201 });
 
     } catch (err) {
+        if (err instanceof HttpError) return errorResponse(err);
         if (isEntitlementError(err)) return NextResponse.json(err.toBody(), { status: err.status });
         console.error("Failed to create employee:", err);
         const errorMessage = err instanceof Error ? err.message : "An unknown error occurred";

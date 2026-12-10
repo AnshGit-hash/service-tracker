@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
     ent: null as unknown,
     entError: null as Error | null,
     provider: null as unknown,
+    usageError: null as Error | null,
 }));
 
 vi.mock("@/lib/mongodb", () => ({
@@ -18,6 +19,12 @@ vi.mock("@/lib/entitlements/resolver", () => ({
     getEntitlements: async () => {
         if (state.entError) throw state.entError;
         return state.ent;
+    },
+}));
+vi.mock("@/lib/entitlements/limits", () => ({
+    getMonthlyUsage: async (_firmId: string, limit: number | null) => {
+        if (state.usageError) throw state.usageError;
+        return { used: 42, limit, period: "2026-12" };
     },
 }));
 vi.mock("@/lib/entitlements/provider", () => ({ getProviderContact: async () => state.provider }));
@@ -53,10 +60,12 @@ beforeEach(() => {
     process.env.ENTITLEMENTS_ENFORCEMENT = "on";
     state.ent = ent();
     state.entError = null;
+    state.usageError = null;
     state.provider = { name: "SmartCare Support", email: "support@example.com", phone: null };
 });
 afterEach(() => {
     delete process.env.ENTITLEMENTS_ENFORCEMENT;
+    delete process.env.LIMITS_ENFORCEMENT;
 });
 
 describe("GET /api/me/entitlements", () => {
@@ -80,6 +89,37 @@ describe("GET /api/me/entitlements", () => {
         expect(body.modules.stock).toBe(true);
     });
 
+    it("M1: carries the server's rollout modes and whether this is an impersonation session", async () => {
+        signIn("firmAdmin");
+        process.env.ENTITLEMENTS_ENFORCEMENT = "shadow";
+        delete process.env.LIMITS_ENFORCEMENT;
+        expect(await (await get(getEntitlementsRoute, "/api/me/entitlements")).json()).toMatchObject({ enforcement: { modules: "shadow", limits: "on" }, masterOverride: false });
+        process.env.ENTITLEMENTS_ENFORCEMENT = "on";
+        process.env.LIMITS_ENFORCEMENT = "off";
+        state.token = { ...state.token, masterOverride: true };
+        expect(await (await get(getEntitlementsRoute, "/api/me/entitlements")).json()).toMatchObject({ enforcement: { modules: "on", limits: "off" }, masterOverride: true });
+        delete process.env.LIMITS_ENFORCEMENT;
+    });
+
+    it.each(["firmAdmin", "employee", "engineer", "branchManager"])("M3: %s gets this month's service-request usage, nothing else of /api/me/usage", async (role) => {
+        signIn(role);
+        const body = await (await get(getEntitlementsRoute, "/api/me/entitlements")).json();
+        expect(body.usage).toEqual({ monthlyServiceRequests: { used: 42, limit: 100, period: "2026-12" } });
+    });
+
+    it("M3: a failing usage read leaves the rest of the payload intact", async () => {
+        signIn("employee");
+        state.usageError = new Error("db down");
+        const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const response = await get(getEntitlementsRoute, "/api/me/entitlements");
+        expect(response.status).toBe(200);
+        const body = await response.json();
+        expect(body.usage).toBeUndefined();
+        expect(body.limits.monthlyServiceRequests).toBe(100);
+        expect(error).toHaveBeenCalledWith(expect.stringContaining("[entitlements] error where=me/entitlements.usage"));
+        error.mockRestore();
+    });
+
     it("omits provider when none is set", async () => {
         signIn("employee");
         state.provider = null;
@@ -99,7 +139,7 @@ describe("GET /api/me/entitlements", () => {
     it.each(["customer", "service-center"])("%s gets only edition and branding", async (role) => {
         signIn(role, null);
         const body = await (await get(getEntitlementsRoute, "/api/me/entitlements")).json();
-        expect(Object.keys(body).sort()).toEqual(["branding", "edition", "version"]);
+        expect(Object.keys(body).sort()).toEqual(["branding", "edition", "enforcement", "masterOverride", "version"]);
     });
 
     it("answers 200 for blocked and read-only firms and for off employee/mobile modules, never 403", async () => {
@@ -120,7 +160,7 @@ describe("GET /api/me/entitlements", () => {
         state.entError = new Error("Firm not found.");
         const response = await get(getEntitlementsRoute, "/api/me/entitlements");
         expect(response.status).toBe(200);
-        expect(Object.keys(await response.json()).sort()).toEqual(["branding", "edition", "version"]);
+        expect(Object.keys(await response.json()).sort()).toEqual(["branding", "edition", "enforcement", "masterOverride", "version"]);
     });
 });
 

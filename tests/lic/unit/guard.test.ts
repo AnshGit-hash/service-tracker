@@ -120,6 +120,7 @@ describe("withAuth step 6 (enforcement mode on)", () => {
     });
     afterEach(() => {
         delete process.env.ENTITLEMENTS_ENFORCEMENT;
+        delete process.env.LIMITS_ENFORCEMENT;
         vi.restoreAllMocks();
     });
 
@@ -204,10 +205,14 @@ describe("withAuth step 6 (enforcement mode on)", () => {
         expect(response.status).toBe(200);
     });
 
-    it("does not hide other lookup failures", async () => {
+    it("fails open on other lookup failures: the handler answers and one error line is logged (H2)", async () => {
         signIn("firmAdmin");
         state.entError = new Error("connection lost");
-        await expect(call(withAuth(ok, ["firmAdmin"]), "/api/stock")).rejects.toThrow("connection lost");
+        const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const response = await call(withAuth(ok, ["firmAdmin"]), "/api/stock", { method: "POST" });
+        expect(response.status).toBe(200);
+        expect(error.mock.calls.map((c) => String(c[0]))).toEqual([expect.stringContaining("[entitlements] error where=withAuth firm=")]);
+        error.mockRestore();
     });
 
     it("explicit options override the route table", async () => {
@@ -237,6 +242,7 @@ describe("withAuth step 6 (enforcement mode on)", () => {
 describe("enforcement modes", () => {
     afterEach(() => {
         delete process.env.ENTITLEMENTS_ENFORCEMENT;
+        delete process.env.LIMITS_ENFORCEMENT;
         vi.restoreAllMocks();
     });
     beforeEach(() => {
@@ -248,6 +254,7 @@ describe("enforcement modes", () => {
 
     it("defaults to shadow when unset: logs would-deny and lets the request through", async () => {
         delete process.env.ENTITLEMENTS_ENFORCEMENT;
+        delete process.env.LIMITS_ENFORCEMENT;
         const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
         const response = await call(withAuth(ok, ["employee"], "stock"), "/api/stock", { method: "POST" });
         expect(response.status).toBe(200);
@@ -269,6 +276,7 @@ describe("enforcement modes", () => {
 
     it("off skips every check and the lookup", async () => {
         process.env.ENTITLEMENTS_ENFORCEMENT = "off";
+        process.env.LIMITS_ENFORCEMENT = "off";
         const response = await call(withAuth(ok, ["employee"], "stock"), "/api/stock", { method: "POST" });
         expect(response.status).toBe(200);
         expect(state.entCalls).toBe(0);
@@ -282,6 +290,7 @@ describe("guardPublic", () => {
     });
     afterEach(() => {
         delete process.env.ENTITLEMENTS_ENFORCEMENT;
+        delete process.env.LIMITS_ENFORCEMENT;
         delete process.env.SMARTCARE_EDITION;
     });
 
@@ -302,6 +311,8 @@ describe("guardPublic", () => {
         state.entError = null;
         state.ent = makeEnt({ state: "blocked" });
         process.env.ENTITLEMENTS_ENFORCEMENT = "off";
+        expect(await guardPublic({ firmId: FIRM, route: "/api/auth/login" })).not.toBeNull(); // the lifecycle follows LIMITS_ENFORCEMENT
+        process.env.LIMITS_ENFORCEMENT = "off";
         expect(await guardPublic({ firmId: FIRM, route: "/api/auth/login" })).toBeNull();
     });
 

@@ -81,11 +81,11 @@ describe("pure helpers", () => {
         expect(change.skipped).toContain("modules.service-centers");
     });
 
-    it("currentFirmValues of a lazy Legacy firm follows its WhatsApp switch and marks it overridden", () => {
+    it("currentFirmValues of a lazy Legacy firm follows its WhatsApp switch and does not mark it overridden", () => {
         const firm = { _id: new ObjectId(), enableWhatsApp: false, subscriptionTier: "basic" as const };
         const values = currentFirmValues(firm, legacy);
         expect(values.modules["whatsapp-notifications"]).toBe(false);
-        expect(values.overrides.modules).toEqual(["whatsapp-notifications"]);
+        expect(values.overrides.modules).toEqual([]);
     });
 });
 
@@ -144,7 +144,7 @@ describe("plans", () => {
 describe("firm overrides", () => {
     it("materializes a lazy Legacy firm on first write, bumps the version and invalidates the cache", async () => {
         const firmId = await seedFirm("A");
-        firmCache.set(firmId, { _id: new ObjectId(firmId) });
+        firmCache.set(firmId, { _id: new ObjectId(firmId), planted: true } as never);
         const view = await setFirmOverrides(firmId, { modules: { "tally-billing": false }, limits: { employees: 10 }, note: "Upgraded", internalNote: "UPI" }, ctx);
         expect(view.version).toBe(1);
         expect(view.modules["tally-billing"]).toBe(false);
@@ -152,7 +152,7 @@ describe("firm overrides", () => {
         expect(view.overrides).toMatchObject({ modules: ["tally-billing"], limits: ["employees"], lifecycle: false });
         expect(view.templateValues).toMatchObject({ modules: { "tally-billing": true }, limits: { employees: 2 } });
         expect(view.plan).toMatchObject({ templateKey: "legacy-basic", name: "Legacy (Basic)" });
-        expect(firmCache.get(firmId)).toBeUndefined();
+        expect(firmCache.get(firmId)).not.toHaveProperty("planted");
         const doc = await firmDoc(firmId);
         expect(doc?.entitlements.version).toBe(1);
         expect(doc?.plan.templateKey).toBe("legacy-basic");

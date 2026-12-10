@@ -1,5 +1,4 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { invalidateProvider } from "@/lib/entitlements/provider";
 import { withAuth } from "@/lib/handlers/api-handler";
 import type { DecodedToken } from "@/lib/models/user.model";
 import { auditContextFrom } from "@/lib/services/entitlementAudit.service";
@@ -17,7 +16,6 @@ const getHandler = async () => {
 const putHandler = async (request: NextRequest, token: DecodedToken) => {
     try {
         const saved = await setProviderSetting(await readJson(request), auditContextFrom(request, token));
-        invalidateProvider();
         return NextResponse.json(saved);
     } catch (err) {
         return errorResponse(err, "set provider setting");
