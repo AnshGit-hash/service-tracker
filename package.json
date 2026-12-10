@@ -15,7 +15,9 @@
     "backfill-repair-cycles:execute": "node scripts/backfill-repair-cycles.js --execute",
     "test": "vitest run",
     "test:ws": "vitest run tests/ws",
-    "backfill-serial-anchors": "tsx scripts/backfill-serial-anchors.ts"
+    "backfill-serial-anchors": "tsx scripts/backfill-serial-anchors.ts",
+    "lic:usage-report": "tsx scripts/lic/usage-report.ts",
+    "lic:migrate-r1": "tsx scripts/lic/migrate-r1-legacy.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.9.1",
