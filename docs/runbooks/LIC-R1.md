@@ -10,7 +10,20 @@ Rules for the whole rollout:
 - All new data is additive, so the previous build keeps working at any point (see Rollback).
 - Use placeholders below: `<PROD_URI>` (connection string), `<PROD_DB>` (database name). Do not paste real credentials into tickets, logs or this file.
 
+## The two enforcement switches
+
+| Variable | Values (default) | What it governs |
+|---|---|---|
+| `LIMITS_ENFORCEMENT` | `on` / `shadow` / `off` (default `on`) | All plan limits plus expiry grace, read-only and blocked states. This is exactly how production behaves today. Keep it `on`. |
+| `ENTITLEMENTS_ENFORCEMENT` | `shadow` / `on` / `off` (default `shadow`) | Only feature-module gating (which modules a firm may use). This is the switch that goes `shadow` to `on` after the 7-day review. |
+
+An unset or unknown value gets the default shown. `shadow` logs what would be refused and refuses nothing.
+
 ## Step 0. Before you start (no production access needed)
+
+- [ ] **Founder pre-step:** save the real provider contact (name, email, phone) in master-admin Settings, Provider. Until it is saved, firms see "Contact your provider" with no details.
+- [ ] **Pre-deploy check:** run `lic:usage-report` (Step 3 command) against a copy of production and look for any firm whose `subscriptionExpiryDate` is not a valid date. Those firms are treated as "no expiry" and a line is logged. Fix or accept each one.
+- [ ] **Test note** (for rehearsals and CI): run vitest with `--no-file-parallelism` and a SHORT, unique `WS_TEST_MONGODB_DB` ending in `_test`. The backfill test builds a scratch database name from it, and the name must stay under MongoDB's length limit.
 
 - [ ] R1 branch merged to master with green CI (lint/tsc are report-only; vitest incl. tests/lic route-coverage, next build and flutter checks must be green).
 - [ ] Founder decisions D1, D2, D3, D5 recorded in docs/DECISIONS.md (PLAN T-162). Known question T-105: is anything calling the monthly reset cron today?
@@ -33,10 +46,10 @@ mongodump --uri "<PROD_URI>" --db <PROD_DB> --gzip --archive=smartcare-pre-lic-r
 
 - [ ] Founder sign-off to deploy: ____________  date: ________
 
-1. Set in the production environment: `ENTITLEMENTS_ENFORCEMENT=shadow`, `SMARTCARE_EDITION=saas`, `BUSINESS_TIMEZONE=Asia/Kolkata` (see `.env.example`). Shadow only logs; it refuses nothing. An unset or unknown value also behaves as shadow.
+1. Set in the production environment: `LIMITS_ENFORCEMENT=on`, `ENTITLEMENTS_ENFORCEMENT=shadow`, `SMARTCARE_EDITION=saas`, `BUSINESS_TIMEZONE=Asia/Kolkata` (see `.env.example`). Module gating in shadow only logs; limits and expiry keep working exactly as today.
 2. Deploy: `<FOUNDER: deploy command>`
 3. Smoke test: log in as master admin, firm admin and an employee; open a service request; confirm `GET /api/me/entitlements` returns data for a firm that has not been migrated yet (lazy Legacy default means behaviour is unchanged even before migration).
-4. Confirm the logs show startup without errors, and `[entitlements] would-deny` lines (if any) are being written. Log location: `<FOUNDER: where the app logs go (pm2 / docker / journald)>`.
+4. Confirm the logs show startup without errors, and the `[entitlements]` lines below are being written. Log location: `<FOUNDER: where the app logs go (pm2 / docker / journald)>`.
 
 ## Step 3. Usage report (before)
 
@@ -85,12 +98,17 @@ npm run lic:usage-report -- --compare reports/usage-before.json reports/usage-af
 
 - [ ] Founder sign-off to start the 7-day window: ____________  date: ________  (window ends: ________)
 
-Each day, search the application logs for the two shadow markers:
+Each day, search the application logs for these markers:
 
 ```
 grep "\[entitlements\] would-deny" <app log>
 grep "\[entitlements\] would-skip" <app log>
+grep "\[entitlements\] error where=" <app log>
+grep "\[entitlements\] unmapped route" <app log>
 ```
+
+- `error where=` means the entitlement code failed and the request was allowed anyway (fail-open). Investigate every one.
+- `unmapped route` means an API route is missing from the module table. Investigate every one.
 
 `would-deny` line format: `code=<CODE> firm=<id> route=<route> method=<M> role=<role>`. Group by code and firm.
 
@@ -124,7 +142,7 @@ Day log:
 - [ ] Release note with the P2.8.4 list approved by the Founder: ____________
 - [ ] Founder sign-off to enforce: ____________  date: ________
 
-1. Set `ENTITLEMENTS_ENFORCEMENT=on` in the production environment.
+1. Set `ENTITLEMENTS_ENFORCEMENT=on` in the production environment (leave `LIMITS_ENFORCEMENT=on`).
 2. Restart the process: `<FOUNDER: restart/redeploy command>`
 3. Smoke test as in Step 2.3. Watch error rates and support messages for the first day. Customers must not see blocked screens; if they do, use the kill switch below.
 
@@ -132,7 +150,8 @@ Day log:
 
 | Situation | Action | Notes |
 |---|---|---|
-| Enforcement is refusing something it should not | Set `ENTITLEMENTS_ENFORCEMENT=off` and restart (`<FOUNDER: restart command>`) | Instant kill switch, no redeploy. Use `shadow` to keep logging. |
+| Module gating is refusing something it should not | Soft option: set `ENTITLEMENTS_ENFORCEMENT=off` alone and restart (`<FOUNDER: restart command>`) | Keeps limits and expiry lockout as today. Use `shadow` instead to keep logging. |
+| Emergency: everything new must stop | Kill switch: set BOTH `ENTITLEMENTS_ENFORCEMENT=off` and `LIMITS_ENFORCEMENT=off`, then restart | Also removes today's caps (employee and request limits) and the expiry lockout. Emergencies only; restore `LIMITS_ENFORCEMENT=on` as soon as possible. |
 | One firm has the wrong plan or overrides | Master admin: firm plan panel, "Reset to Legacy" (API: `POST /api/master-admin/firms/[id]/entitlements/apply-template` with `{ templateKey: "legacy-...", clearOverrides: true }`) | One audited action per firm. |
 | The release itself must go | Redeploy the build noted in Step 1: `<FOUNDER: deploy command for previous build>` | New data is additive and ignored by old code. `enableWhatsApp`, `subscriptionTier` and `monthlyRequestCount` are mirrored, so the old build works. Caveat: old code deactivates users at login for firms past the 5-day grace, so re-enable R1 rather than running the old build for long. |
 | Data damage (not expected; the migration never writes `users`) | Restore from the Step 1 dump into a scratch database first, compare, then restore only what is needed | Founder decision required. |
