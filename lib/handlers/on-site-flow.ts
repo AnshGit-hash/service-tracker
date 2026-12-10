@@ -1,3 +1,4 @@
+import { isEntitlementError } from "@/lib/entitlements/errors";
 import { NextResponse } from "next/server";
 import { OnSiteFlowError } from "@/lib/services/on-site-flow-error";
 
@@ -8,6 +9,7 @@ import { OnSiteFlowError } from "@/lib/services/on-site-flow-error";
  * offline queue retries 5xx forever.
  */
 export function onSiteErrorResponse(error: any) {
+    if (isEntitlementError(error)) return NextResponse.json(error.toBody(), { status: error.status });
     if (error instanceof OnSiteFlowError) return NextResponse.json({ error: error.message, ...(error.code ? { code: error.code } : {}) }, { status: error.status });
     if (error?.name === "BSONError") return NextResponse.json({ error: "That id is not valid." }, { status: 400 });
     if (error instanceof SyntaxError) return NextResponse.json({ error: "Request body must be valid JSON." }, { status: 400 });

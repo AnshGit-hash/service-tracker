@@ -3,6 +3,12 @@ import { ObjectId } from "mongodb";
 import { connectToDatabase } from "@/lib/mongodb";
 import { verifyJwtToken } from "@/lib/services/auth.service";
 import { type DecodedToken } from "@/lib/models/user.model";
+import { currentEdition, enforcementMode } from "@/lib/entitlements/config";
+import { EditionNotAvailableError } from "@/lib/entitlements/errors";
+import { NO_FIRM_VERSION, applyEnforcement, evaluateGuard, withVersionHeader } from "@/lib/entitlements/guard";
+import { getEntitlements } from "@/lib/entitlements/resolver";
+import { FIRM_BOUND_ROLES, type Edition, type Requirement } from "@/lib/modules/registry";
+import { matchRoute } from "@/lib/modules/routes";
 
 // Define a type for our authenticated API route handlers
 type AuthenticatedApiHandler = (
@@ -13,6 +19,13 @@ type AuthenticatedApiHandler = (
 
 // Define a type for allowed roles
 type Role = 'masterAdmin' | 'firmAdmin' | 'employee' | 'customer' | "service-center" | "engineer" | "branchManager";
+
+/** Per-route override of the route table (lib/modules/routes.ts). `module: null` = core. */
+export interface WithAuthOptions {
+    module?: Requirement | null;
+    readOnlySafe?: boolean;
+    editions?: Edition[];
+}
 
 /**
  * A higher-order function to wrap API route handlers with authentication and role-based authorization.
@@ -25,9 +38,10 @@ type Role = 'masterAdmin' | 'firmAdmin' | 'employee' | 'customer' | "service-cen
  *   enforced for role 'employee' with an explicit `permissions` list on their token — firmAdmin
  *   always has full access, and legacy employee tokens with no `permissions` array (predating
  *   this field) are left unrestricted. Other roles (engineer, etc.) have their own gating.
+ * @param {WithAuthOptions} [options] - Overrides the module requirement from the route table. Absent = the route table decides.
  * @returns {Function} An API route handler function.
  */
-export function withAuth(handler: AuthenticatedApiHandler, allowedRoles: Role[], requiredPermission?: string | string[]) {
+export function withAuth(handler: AuthenticatedApiHandler, allowedRoles: Role[], requiredPermission?: string | string[], options?: WithAuthOptions) {
   return async (request: NextRequest, context: { params: any }) => {
     let tokenValue: string | undefined;
 
@@ -87,17 +101,57 @@ export function withAuth(handler: AuthenticatedApiHandler, allowedRoles: Role[],
         return NextResponse.json({ error: "Access denied. You do not have the required permissions." }, { status: 403 });
     }
 
-    // 5b. Per-module permission check (employee accounts with an explicit permissions
-    // list only — see JSDoc above)
+    // 5a. Which module, edition and read-only class this route has: the explicit options, else the route table.
+    // An unmapped path is treated as core (a missed mapping must not take production down) and logged.
+    const mode = enforcementMode();
+    const route = request.nextUrl.pathname;
+    const rule = options?.module !== undefined
+        ? { module: options.module, readOnlySafe: options.readOnlySafe ?? false, editions: options.editions, exempt: false }
+        : matchRoute(route, request.method);
+    if (!rule && mode !== "off") console.warn(`[entitlements] unmapped route ${request.method} ${route}`);
+    const guardContext = { firmId: decodedToken.firmId, route, method: request.method, role: decodedToken.role };
+    if (mode !== "off" && rule?.editions && !rule.editions.includes(currentEdition())) {
+        const refusal = applyEnforcement(new EditionNotAvailableError(), guardContext);
+        if (refusal) return refusal;
+    }
+
+    // 6. Firm entitlements: modules, login roles, mobile access and the subscription lifecycle (docs/ARCHITECTURE.md P2.3.1).
+    // masterAdmin, customers and service centers are not bound to a firm and are never gated here. A user whose firm
+    // document is missing is left as before (no entitlement checks).
+    let entitlementsVersion = NO_FIRM_VERSION;
+    if (mode !== "off" && decodedToken.firmId && FIRM_BOUND_ROLES.includes(decodedToken.role)) {
+        const entitlements = await getEntitlements(decodedToken.firmId).catch((error: unknown) => {
+            if (error instanceof Error && error.message === "Firm not found.") return null;
+            throw error;
+        });
+        if (entitlements) {
+            entitlementsVersion = entitlements.version;
+            const refusal = applyEnforcement(
+                evaluateGuard({
+                    ent: entitlements,
+                    role: decodedToken.role,
+                    requirement: rule?.module,
+                    method: request.method,
+                    readOnlySafe: rule?.readOnlySafe,
+                    mobileClient: !!authHeader?.startsWith("Bearer "),
+                    masterOverride: decodedToken.masterOverride,
+                    exempt: rule?.exempt,
+                }),
+                guardContext,
+            );
+            if (refusal) return withVersionHeader(refusal, entitlementsVersion);
+        }
+    }
+
+    // 6b. Per-module permission check (employee accounts with an explicit permissions list only — see JSDoc above).
+    // Runs after step 6 so a module that is off reports FEATURE_DISABLED rather than "no permission".
     if (requiredPermission && decodedToken.role === 'employee' && decodedToken.permissions) {
         const required = Array.isArray(requiredPermission) ? requiredPermission : [requiredPermission];
         const hasAccess = required.some((key) => decodedToken.permissions!.includes(key));
         if (!hasAccess) {
-            return NextResponse.json({ error: "Access denied. You do not have permission for this module." }, { status: 403 });
+            return withVersionHeader(NextResponse.json({ error: "Access denied. You do not have permission for this module." }, { status: 403 }), entitlementsVersion);
         }
     }
-
-    // 6. (Future) Subscription logic will go here
 
     // 7. Unwrap params (Next.js 15 Fix)
     // context.params is now a Promise. We await it here so the individual handlers 
@@ -106,6 +160,7 @@ export function withAuth(handler: AuthenticatedApiHandler, allowedRoles: Role[],
     const unwrappedContext = { ...context, params };
 
     // 8. If all checks pass, execute the actual handler with unwrapped context
-    return handler(request, decodedToken, unwrappedContext);
+    const response = await handler(request, decodedToken, unwrappedContext);
+    return mode === "off" ? response : withVersionHeader(response, entitlementsVersion);
   };
 }
