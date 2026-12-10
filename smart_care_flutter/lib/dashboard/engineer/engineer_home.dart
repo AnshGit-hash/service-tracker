@@ -69,8 +69,13 @@ class _EngineerHomeState extends State<EngineerHome> {
     }
     final session = context.read<AppSession>();
     try {
-      final res = await session.api.request('GET', '/api/on-site/requests');
-      setState(() => _jobs = normalizeItems(res.data));
+      // With On-Site Service off the firm has no on-site jobs (an engineer may still have installations).
+      if (session.moduleOn('on-site')) {
+        final res = await session.api.request('GET', '/api/on-site/requests');
+        setState(() => _jobs = normalizeItems(res.data));
+      } else if (mounted) {
+        setState(() => _jobs = []);
+      }
     } catch (e) {
       if (!quiet) setState(() => _error = friendlyError(e));
     } finally {
@@ -79,8 +84,10 @@ class _EngineerHomeState extends State<EngineerHome> {
     // A failure fetching installations shouldn't block the on-site jobs list
     // above, which is core to every engineer.
     try {
-      final res = await session.api.request('GET', '/api/installation/requests');
-      if (mounted) setState(() => _installations = normalizeItems(res.data));
+      if (session.moduleOn('installation')) {
+        final res = await session.api.request('GET', '/api/installation/requests');
+        if (mounted) setState(() => _installations = normalizeItems(res.data));
+      }
     } catch (_) {}
   }
 

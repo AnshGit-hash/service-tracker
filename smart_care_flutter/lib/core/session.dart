@@ -1,11 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 
 import 'alerts.dart';
 import 'api_client.dart';
+import 'entitlements.dart';
 import 'helpers.dart';
 import 'local_cleanup.dart';
+import 'modules.dart';
 import 'offline_queue.dart';
 
 /// A queued toast/snackbar request — lets any part of the app (including
@@ -24,6 +27,10 @@ class ToastRequest {
 class AppSession extends ChangeNotifier {
   final ApiClient api = ApiClient();
 
+  /// What the firm has switched on, cached per user and refreshed on launch,
+  /// foreground, a changed version header and module/access errors (T-140).
+  late final EntitlementsStore entitlementsStore = EntitlementsStore(api);
+
   /// Writes that couldn't reach the server (on-site status updates, ...).
   late final OfflineQueue queue = OfflineQueue(this);
 
@@ -38,6 +45,90 @@ class AppSession extends ChangeNotifier {
     api.onUnauthorized = _handleUnauthorized;
     api.onAccountInactive = _handleInactive;
     api.beforeWrite = _flushQueuedStepsFor;
+    api.onEntitlementsVersion = entitlementsStore.noteServerVersion;
+    api.onEntitlementError = entitlementsStore.noteErrorCode;
+    entitlementsStore.addListener(_entitlementsChanged);
+  }
+
+  bool _wasHeld = false;
+
+  void _entitlementsChanged() {
+    final held = writesHeld;
+    // Access is back: send what the queue kept while writes were held.
+    if (_wasHeld && !held) unawaited(queue.sync());
+    _wasHeld = held;
+    notifyListeners();
+  }
+
+  /// Writes are not sent while the firm's access is view-only or ended: the
+  /// offline queue keeps them and sends them when access is active again.
+  bool get writesHeld => isReadOnly || isBlocked;
+
+  /// The firm's entitlements, or null when the server sent none (an older
+  /// server, or a role without them). Null means every module is on.
+  Entitlements? get entitlements => entitlementsStore.value;
+
+  /// True when the firm itself has module [key] on (unknown or unrestricted: on).
+  bool moduleOn(String key) => entitlements?.isModuleOn(key) ?? true;
+
+  /// Whether the signed-in user can see and use module [key]: the firm has it
+  /// on AND the user's own permissions allow it (US-010). Employee permission
+  /// keys equal the module keys; modules without one are open to every role
+  /// the app already shows them to, except the admin-only ones, which an
+  /// employee never gets. Screens use this instead of `hasModuleAccess`.
+  bool canUse(String key) {
+    if (!moduleOn(key)) return false;
+    final u = user;
+    if (u == null) return true;
+    if (u.role == 'employee' && kAdminOnlyModules.contains(key)) return false;
+    final perm = permissionKeyFor(key);
+    return perm == null || u.hasModuleAccess(perm);
+  }
+
+  /// The current access state; `active` when unknown.
+  AccessState get accessState => entitlements?.state ?? AccessState.active;
+
+  /// View-only period: create/edit actions should be hidden and writes held back.
+  bool get isReadOnly => accessState == AccessState.readOnly;
+
+  /// Access has ended: the app should return to the blocked screen.
+  bool get isBlocked => accessState == AccessState.blocked;
+
+  /// Banner content for grace / read-only / blocked, or null while active.
+  AccessNotice? get accessNotice => entitlements?.notice;
+
+  /// The firm's limit for [key] (a `LimitKey`), null = unlimited or unknown.
+  int? limitOf(String key) => entitlements?.limitOf(key);
+
+  /// Refetches the entitlements now (shares an in-flight request). Never throws.
+  Future<void> refreshEntitlements() => entitlementsStore.refresh();
+
+  _ResumeObserver? _resumeObserver;
+
+  /// Foreground refresh. Registered lazily from [restore] because plain unit
+  /// tests that build an [AppSession] have no widgets binding.
+  void _watchLifecycle() {
+    if (_resumeObserver != null) return;
+    try {
+      final o = _ResumeObserver(() => unawaited(entitlementsStore.refresh(ifOlderThan: const Duration(seconds: 10))));
+      WidgetsBinding.instance.addObserver(o);
+      _resumeObserver = o;
+    } catch (_) {
+      // No binding (a pure unit test): there is no foreground to react to.
+    }
+  }
+
+  @override
+  void dispose() {
+    final o = _resumeObserver;
+    if (o != null) {
+      try {
+        WidgetsBinding.instance.removeObserver(o);
+      } catch (_) {}
+    }
+    entitlementsStore.removeListener(_entitlementsChanged);
+    entitlementsStore.dispose();
+    super.dispose();
   }
 
   // Guards against every in-flight request that was riding the same dead
@@ -98,19 +189,27 @@ class AppSession extends ChangeNotifier {
       user = UserSession.fromJson(stored.user!);
       _expiredHandled = false;
       await queue.load(user!.id);
+      await entitlementsStore.load(user!.id); // cached copy first, so offline start-up knows the modules
       unawaited(alerts.load(user!.id)); // fills in when the network answers; never blocks start-up
+      unawaited(entitlementsStore.refresh());
     }
+    _watchLifecycle();
     restoring = false;
     notifyListeners();
   }
 
-  Future<void> saveSession(String token, Map<String, dynamic> rawUser) async {
+  /// [entitlements] is the login response's `entitlements` object. When omitted
+  /// the one the [ApiClient] kept from the login call is used; when the server
+  /// sent none, every module counts as on.
+  Future<void> saveSession(String token, Map<String, dynamic> rawUser, {Map<String, dynamic>? entitlements}) async {
+    final rawEntitlements = entitlements ?? api.takeLoginEntitlements();
     api.token = token;
     await SessionStore.save(token: token, user: rawUser, baseUrl: api.baseUrl);
     user = UserSession.fromJson(rawUser);
     _expiredHandled = false;
     // Each account's unsent queue stays under its own key and is restored when they sign back in.
     await queue.load(user!.id);
+    await entitlementsStore.applyLogin(user!.id, rawEntitlements);
     unawaited(alerts.load(user!.id));
     notifyListeners();
   }
@@ -147,6 +246,7 @@ class AppSession extends ChangeNotifier {
   Future<void> logout({bool wipeQueue = true}) async {
     api.token = null;
     user = null;
+    entitlementsStore.reset(wipeCache: wipeQueue, notify: false); // the notify below covers it
     queue.reset();
     alerts.reset();
     // Tell the UI right away: nothing may build against a half signed-out
@@ -155,5 +255,16 @@ class AppSession extends ChangeNotifier {
     await SessionStore.clear();
     if (wipeQueue) await OfflineQueue.wipeStored();
     await LocalCleanup.clearTemp();
+  }
+}
+
+/// Tells [AppSession] when the app comes back to the foreground.
+class _ResumeObserver with WidgetsBindingObserver {
+  _ResumeObserver(this._onResume);
+  final void Function() _onResume;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _onResume();
   }
 }

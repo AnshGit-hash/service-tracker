@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../../core/modules.dart';
 import '../../../core/onsite_branch.dart';
 import '../../../theme/app_theme.dart';
 import '../../../theme/ph_icons.dart';
@@ -8,6 +9,7 @@ import '../../../widgets/common.dart';
 import '../../../widgets/dynamic_form_sheet.dart';
 import '../../../widgets/sheet_scaffold.dart';
 import '../firm_data.dart';
+import '../../shared/access_notice.dart';
 
 /// The firm's Team: employees and field engineers in one list, filtered by
 /// role. Both are accounts the firm admin creates and can deactivate; they
@@ -34,21 +36,10 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
   static const _ownTeam = "Firm's own engineers";
   static const _onSiteCreate = 'on-site-create';
 
-  // Must match lib/permissions.ts EMPLOYEE_MODULE_PERMISSIONS exactly — one per
-  // employee-dashboard tab. `undefined`/absent permissions on the server means
-  // legacy full access, which the website's forms also show as "everything checked".
-  static const _kModulePermissions = [
-    ('service-requests', 'Service Requests'),
-    ('on-site', 'On-Site Service'),
-    ('installation', 'Installation'),
-    ('contacts', 'Contacts'),
-    ('products', 'Products'),
-    ('companies', 'Companies'),
-    ('stock', 'Stock'),
-    ('tally-billing', 'Tally Billing'),
-    ('transport-challans', 'Transport Challans'),
-  ];
-  static const _kAllModulePermissionKeys = ['service-requests', 'on-site', 'installation', 'contacts', 'products', 'companies', 'stock', 'tally-billing', 'transport-challans'];
+  /// The permission keys the picker offers: only modules the firm has on (core/modules.dart holds the
+  /// full list, mirroring lib/permissions.ts). `undefined`/absent permissions on the server means legacy
+  /// full access, which the website's forms also show as "everything checked".
+  List<(String, String)> _offeredPermissions(FirmData d) => [for (final m in kEmployeePermissionModules) if (d.session.moduleOn(m.$1)) m];
   final _query = TextEditingController();
   String _filter = 'All';
 
@@ -62,9 +53,11 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
   Widget build(BuildContext context) {
     super.build(context);
     final d = context.watch<FirmData>();
+    final hasEmployees = !d.branchMode && d.session.moduleOn('employees');
+    final hasEngineers = d.session.moduleOn('engineers');
     final all = <_Member>[
-      if (!d.branchMode) for (final e in d.employees) (data: e, engineer: false),
-      for (final e in d.engineers) (data: e, engineer: true),
+      if (hasEmployees) for (final e in d.employees) (data: e, engineer: false),
+      if (hasEngineers) for (final e in d.engineers) (data: e, engineer: true),
     ];
     final q = _query.text.trim().toLowerCase();
     final list = all.where((m) {
@@ -85,10 +78,13 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
     return Scaffold(
       appBar: AppHeader(
         title: 'Team',
-        subtitle: d.branchMode ? engineerCount : '${d.employees.length} ${d.employees.length == 1 ? 'employee' : 'employees'} · $engineerCount',
+        subtitle: [
+          if (hasEmployees) '${d.employees.length} ${d.employees.length == 1 ? 'employee' : 'employees'}',
+          if (hasEngineers) engineerCount,
+        ].join(' · '),
         showBack: false,
       ),
-      floatingActionButton: FloatingActionButton(
+      floatingActionButton: WriteFab(
         onPressed: () => _add(d),
         child: const Icon(PhosphorIconsRegular.userPlus),
       ),
@@ -101,7 +97,7 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
             if (all.isNotEmpty) ...[
               ScSearchBar(controller: _query, hint: 'Name, phone or area', onChanged: (_) => setState(() {})),
               const SizedBox(height: 10),
-              FilterChips(options: d.branchMode ? _centerFilters : _firmFilters, value: _filter, onChanged: (v) => setState(() => _filter = v)),
+              FilterChips(options: d.branchMode ? _centerFilters : [for (final f in _firmFilters) if ((f != 'Employees' || hasEmployees) && (f != 'Engineers' || hasEngineers)) f], value: _filter, onChanged: (v) => setState(() => _filter = v)),
               const SizedBox(height: 12),
             ],
             if (list.isEmpty)
@@ -146,7 +142,14 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
 
   Future<void> _add(FirmData d) async {
     // A role filter already says what's being added; otherwise ask. A center only has engineers.
-    final kind = d.branchMode ? 'engineer' : _filter == 'Engineers' ? 'engineer' : _filter == 'Employees' ? 'employee' : await _pickKind();
+    final hasEmployees = !d.branchMode && d.session.moduleOn('employees');
+    final hasEngineers = d.session.moduleOn('engineers');
+    // Only what the firm has: with one kind switched off there is nothing to choose between.
+    final kind = d.branchMode || (hasEngineers && !hasEmployees)
+        ? 'engineer'
+        : (hasEmployees && !hasEngineers)
+            ? 'employee'
+            : _filter == 'Engineers' ? 'engineer' : _filter == 'Employees' ? 'employee' : await _pickKind();
     if (kind == null || !mounted) return;
     if (kind == 'engineer') {
       await _createEngineer(d);
@@ -178,8 +181,8 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
       FieldSpec('phone', 'Phone'),
     ]);
     if (body == null || !mounted) return;
-    // All modules checked by default, same as the website's create form.
-    final permissions = await _pickPermissions(initial: _kAllModulePermissionKeys);
+    // All offered modules checked by default, same as the website's create form.
+    final permissions = await _pickPermissions(d, initial: [for (final m in _offeredPermissions(d)) m.$1]);
     if (permissions == null) return;
     await d.send('POST', '/api/firm-admin/employees', body: {...body, 'permissions': permissions}, success: 'Employee added.', reloadKeys: ['employees']);
   }
@@ -191,10 +194,10 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
       title: 'Add engineer',
       submitLabel: 'Add',
       initial: teams == null ? const {} : {'team': _ownTeam},
-      fields: _engineerFields(creating: true, teams: teams),
+      fields: _engineerFields(creating: true, teams: teams, onSite: d.session.moduleOn('on-site')),
     );
     if (body == null) return;
-    await d.send('POST', '/api/firm-admin/engineers', body: _engineerBody(body, teams), success: 'Engineer added.', reloadKeys: ['engineers']);
+    await d.send('POST', '/api/firm-admin/engineers', body: _engineerBody(body, teams, onSite: d.session.moduleOn('on-site')), success: 'Engineer added.', reloadKeys: ['engineers']);
   }
 
   // ---- edit ----------------------------------------------------------------
@@ -216,7 +219,9 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
     // Absent permissions on a legacy account means full access — shown as
     // "everything checked" here too, same as the website's edit form.
     final existing = (e['permissions'] as List?)?.map((p) => '$p').toList();
-    final permissions = await _pickPermissions(initial: existing ?? _kAllModulePermissionKeys);
+    // Keys of modules that are off are neither shown nor sent: the server keeps what is stored for them
+    // (sending one would be refused with MODULE_NOT_ENABLED).
+    final permissions = await _pickPermissions(d, initial: existing ?? [for (final m in _offeredPermissions(d)) m.$1]);
     if (permissions == null) return;
     final id = e['id'] ?? e['_id'];
     // Stop at the first failed step so its real error stays on screen and
@@ -236,8 +241,10 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
 
   /// Module-access checklist, chip-toggle style like every other multi-select
   /// in this app. Returns null if the sheet was dismissed without saving.
-  Future<List<String>?> _pickPermissions({required List<String> initial}) {
-    final selected = {...initial};
+  Future<List<String>?> _pickPermissions(FirmData d, {required List<String> initial}) {
+    final offered = _offeredPermissions(d);
+    final offeredKeys = {for (final m in offered) m.$1};
+    final selected = {...initial.where(offeredKeys.contains)};
     return showScSheet<List<String>>(
       context,
       title: 'Module access',
@@ -249,7 +256,7 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
             Wrap(
               spacing: 8,
               runSpacing: 8,
-              children: _kModulePermissions.map((perm) {
+              children: offered.map((perm) {
                 final (key, label) = perm;
                 final sel = selected.contains(key);
                 return Material(
@@ -334,10 +341,10 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
       'canCreateOnSite': perms.contains(_onSiteCreate) ? 'Yes' : 'No',
       'status': currentStatus,
       if (teams != null) 'team': teams.firstWhere((t) => t.id == '${e['branchId'] ?? ''}', orElse: () => teams.first).label,
-    }, fields: _engineerFields(creating: false, teams: teams));
+    }, fields: _engineerFields(creating: false, teams: teams, onSite: d.session.moduleOn('on-site')));
     if (body == null) return;
     final id = e['id'] ?? e['_id'];
-    final ok = await d.send('PATCH', '/api/firm-admin/engineers/$id', body: _engineerBody(body, teams), success: null, refresh: false);
+    final ok = await d.send('PATCH', '/api/firm-admin/engineers/$id', body: _engineerBody(body, teams, onSite: d.session.moduleOn('on-site')), success: null, refresh: false);
     if (!ok) return;
     // Status has its own endpoint; only call it when it actually changed.
     if ((body['status'] ?? currentStatus) != currentStatus) {
@@ -364,7 +371,7 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
     return choices.length == 1 ? null : choices;
   }
 
-  List<FieldSpec> _engineerFields({required bool creating, List<({String id, String label})>? teams}) => [
+  List<FieldSpec> _engineerFields({required bool creating, List<({String id, String label})>? teams, required bool onSite}) => [
         const FieldSpec('name', 'Name', required: true),
         const FieldSpec('phone', 'Phone', required: true),
         const FieldSpec('email', 'Email (optional)'),
@@ -372,14 +379,14 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
         const FieldSpec('address', 'Address'),
         const FieldSpec('area', 'Area'),
         const FieldSpec('pincode', 'Pincode'),
-        const FieldSpec('canCreateOnSite', 'Can create on-site tickets', options: ['No', 'Yes']),
+        if (onSite) const FieldSpec('canCreateOnSite', 'Can create on-site tickets', options: ['No', 'Yes']),
         if (teams != null) FieldSpec('team', 'Team', options: [for (final t in teams) t.label]),
         if (!creating) const FieldSpec('status', 'Status', options: ['active', 'inactive']),
       ];
 
   /// Maps the form back to the API shape (`permissions` is a list; blanks the
   /// server would treat as "clear this" are left out unless the user typed them).
-  Map<String, dynamic> _engineerBody(Map<String, String> f, List<({String id, String label})>? teams) {
+  Map<String, dynamic> _engineerBody(Map<String, String> f, List<({String id, String label})>? teams, {required bool onSite}) {
     final team = teams?.where((t) => t.label == f['team']).firstOrNull;
     return {
       if (team != null) 'branchId': team.id.isEmpty ? null : team.id,
@@ -389,7 +396,8 @@ class _EmployeesTabState extends State<EmployeesTab> with AutomaticKeepAliveClie
       'address': f['address'] ?? '',
       'area': f['area'] ?? '',
       'pincode': f['pincode'] ?? '',
-      'permissions': f['canCreateOnSite'] == 'Yes' ? [_onSiteCreate] : <String>[],
+      // With on-site off the flag is not shown, so leave what is stored alone.
+      if (onSite) 'permissions': f['canCreateOnSite'] == 'Yes' ? [_onSiteCreate] : <String>[],
       if ((f['password'] ?? '').isNotEmpty) 'password': f['password'],
     };
   }

@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/offline_queue.dart';
+import '../core/session.dart';
+import '../dashboard/shared/access_notice.dart';
 import '../dashboard/shared/offline_queue_screen.dart';
 import 'common.dart';
 import 'polling_host.dart';
@@ -103,7 +105,9 @@ class NavShell extends StatelessWidget {
   Widget build(BuildContext context) {
     final queue = context.watch<OfflineQueue>();
     final showQueue = queue.count > 0;
-    final onTop = banner != null || showQueue;
+    final notice = context.watch<AppSession>().accessNotice;
+    final showAccess = notice != null && !context.watch<AppSession>().isBlocked;
+    final onTop = banner != null || showQueue || showAccess;
     return AlertsSync(
       onArrival: onAlertArrival,
       child: Scaffold(
@@ -126,6 +130,12 @@ class NavShell extends StatelessWidget {
                       onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const OfflineQueueScreen())),
                     ),
                   ),
+                ),
+              if (showAccess)
+                SafeArea(
+                  bottom: false,
+                  top: banner == null && !showQueue,
+                  child: const AccessBanner(),
                 ),
               // The banner already consumed the status-bar inset; without this each
               // tab's header would add it a second time.

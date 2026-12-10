@@ -13,8 +13,6 @@ import 'tabs/dashboard_tab.dart';
 import 'tabs/employees_tab.dart';
 import 'tabs/requests_tab.dart';
 import 'tabs/stock_tab.dart';
-import 'tabs/transactions_tab.dart';
-import '../../core/store_policy.dart';
 
 /// FirmAdmin/Employee dashboard shell — bottom-nav + `IndexedStack`,
 /// mirroring the original design's `AppShell`/`_BottomNav` (5 tabs, with
@@ -39,10 +37,9 @@ class _FirmShellState extends State<FirmShell> {
     super.dispose();
   }
 
-  // Same module keys the website gates its per-tab TabsTrigger on
-  // (lib/permissions.ts EMPLOYEE_MODULE_PERMISSIONS) — a restricted employee's
-  // permissions list, set from either client, now actually hides tabs here too.
-  bool _canSee(String key) => data.session.user?.hasModuleAccess(key) ?? true;
+  // A tab shows when the firm has its module on AND the person's permissions allow it
+  // (AppSession.canUse; the module keys are the website's per-tab keys, lib/permissions.ts).
+  bool _canSee(String key) => data.session.canUse(key);
 
   List<NavSpec> get _tabs => widget.employeeMode
       ? [
@@ -62,15 +59,19 @@ class _FirmShellState extends State<FirmShell> {
         ]
       : [
           NavSpec(icon: PhosphorIconsRegular.chartBar, iconFilled: PhosphorIconsFill.chartBar, label: 'Dash', screen: const DashboardTab(employeeMode: false)),
-          NavSpec(icon: PhosphorIconsRegular.clipboardText, iconFilled: PhosphorIconsFill.clipboardText, label: 'RMAs', screen: const RequestsTab()),
-          NavSpec(icon: PhosphorIconsRegular.usersThree, iconFilled: PhosphorIconsFill.usersThree, label: 'Team', screen: const EmployeesTab()),
-          if (!hideBusinessSubscriptionUi) NavSpec(icon: PhosphorIconsRegular.receipt, iconFilled: PhosphorIconsFill.receipt, label: 'Billing', screen: const TransactionsTab()),
+          if (_canSee('service-requests')) NavSpec(icon: PhosphorIconsRegular.clipboardText, iconFilled: PhosphorIconsFill.clipboardText, label: 'RMAs', screen: const RequestsTab()),
+          // Team holds employees and engineers: it stays while either module is on.
+          if (_canSee('employees') || _canSee('engineers')) NavSpec(icon: PhosphorIconsRegular.usersThree, iconFilled: PhosphorIconsFill.usersThree, label: 'Team', screen: const EmployeesTab()),
           NavSpec(icon: PhosphorIconsRegular.dotsThreeCircle, iconFilled: PhosphorIconsFill.dotsThreeCircle, label: 'More', screen: const MoreScreen(employeeMode: false)),
         ];
 
   @override
   Widget build(BuildContext context) {
+    // Rebuild when the firm's switches change, so a module turned off vanishes within the refresh window.
+    context.watch<AppSession>();
     final tabs = _tabs;
+    // A tab that disappeared must not leave the bar pointing past the end.
+    if (_index >= tabs.length) _index = tabs.length - 1;
     return ChangeNotifierProvider.value(
       value: data,
       child: Consumer<FirmData>(builder: (context, d, _) {

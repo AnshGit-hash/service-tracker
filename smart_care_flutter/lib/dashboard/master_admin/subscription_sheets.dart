@@ -7,33 +7,76 @@ import '../../widgets/common.dart';
 import '../../widgets/sheet_scaffold.dart';
 import 'master_admin_data.dart';
 
-/// Entry sheet for a firm/service-centre's subscription: settings (tier,
-/// expiry, WhatsApp, Tally collections) or record-payment, matching the
-/// original `_SubscriptionDialog`'s two sub-sections. Both act on
-/// `PUT /api/master-admin/firms/{id}/subscription` — confirmed this
-/// applies to service-centre firms too (they're the same `firms`
-/// collection, just `type: 'service-center'`).
+/// A firm's access state as the Founder reads it.
+String accessStateLabel(Object? state) {
+  switch ('$state') {
+    case 'grace':
+      return 'Grace period';
+    case 'readOnly':
+      return 'View only';
+    case 'blocked':
+      return 'Blocked';
+    case 'active':
+      return 'Active';
+  }
+  return '—';
+}
+
+/// "Pro" / "Pro (customized)" from a firm row's `plan` and `overridden` (GET /api/master-admin/firms).
+String firmTemplateLabel(Map<String, dynamic> firm) {
+  final plan = firm['plan'];
+  final name = plan is Map && '${plan['name'] ?? ''}'.isNotEmpty ? '${plan['name']}' : null;
+  if (name == null) return '—';
+  return firm['overridden'] == true ? '$name (customized)' : name;
+}
+
+/// "14 of 20 modules on" when the server sent the counts.
+String? firmModulesLabel(Map<String, dynamic> firm) {
+  final on = firm['modulesOn'];
+  final total = firm['modulesTotal'];
+  return on is num && total is num ? '${on.toInt()} of ${total.toInt()} modules on' : null;
+}
+
+/// The date the firm's access runs to, from `access.expiresOn` (new server) or the old expiry field.
+dynamic firmExpiry(Map<String, dynamic> firm) {
+  final access = firm['access'];
+  if (access is Map && access['expiresOn'] != null) return access['expiresOn'];
+  return firm['subscriptionExpiryDate'];
+}
+
+/// Entry sheet for a firm/service-centre's access: the expiry date, or a
+/// recorded payment (which extends it). Module and limit editing is web-only.
+///
+/// The expiry edit calls `PUT /api/master-admin/firms/{id}/access`, which sets the
+/// date and nothing else: no user is activated or deactivated (the old
+/// `/subscription` call used to switch every user of the firm).
 Future<void> showSubscriptionSheet(BuildContext context, MasterAdminData d, Map<String, dynamic> firm) {
+  final access = firm['access'];
+  final modules = firmModulesLabel(firm);
   return showScSheet(
     context,
     title: '${firm['name'] ?? ''}',
-    subtitle: 'Subscription',
+    subtitle: 'Access',
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         FactCard(rows: [
-          FactRow(k: 'Plan', v: labelize('${firm['subscriptionTier'] ?? '—'}')),
-          FactRow(k: 'Expires', v: formatDate(firm['subscriptionExpiryDate'])),
+          FactRow(k: 'Template', v: firmTemplateLabel(firm)),
+          FactRow(k: 'Access', v: accessStateLabel(access is Map ? access['state'] : null)),
+          FactRow(k: 'Expires', v: formatDate(firmExpiry(firm))),
+          if (modules != null) FactRow(k: 'Modules', v: modules),
           FactRow(k: 'Requests', v: '${firm['monthlyRequestCount'] ?? 0}'),
         ]),
+        const SizedBox(height: 10),
+        Text('Modules and limits are edited on the web dashboard, not in the app.', style: TextStyle(fontSize: 11.5, height: 1.4, color: AppColors.textMuted(0.55))),
         const SizedBox(height: 16),
         ScButton(
-          label: 'Update settings',
-          icon: PhosphorIconsRegular.crownSimple,
+          label: 'Change expiry date',
+          icon: PhosphorIconsRegular.calendarBlank,
           expand: true,
           onTap: () {
             Navigator.of(context).pop();
-            _showSettingsSheet(context, d, firm);
+            _showExpirySheet(context, d, firm);
           },
         ),
         const SizedBox(height: 9),
@@ -52,7 +95,21 @@ Future<void> showSubscriptionSheet(BuildContext context, MasterAdminData d, Map<
   );
 }
 
-Future<void> _showSettingsSheet(BuildContext context, MasterAdminData d, Map<String, dynamic> firm) async {
+final _ymd = RegExp(r'^\d{4}-\d{2}-\d{2}$');
+
+/// The body of `PUT /api/master-admin/firms/{id}/access` for what was typed: a `YYYY-MM-DD` date, or
+/// null for "no expiry" when empty. Returns null (not a body) when the text is not a real date.
+Map<String, dynamic>? accessUpdateBody(String text, {String? note}) {
+  final t = text.trim();
+  if (t.isNotEmpty) {
+    final parsed = DateTime.tryParse(t);
+    if (!_ymd.hasMatch(t) || parsed == null || parsed.toIso8601String().substring(0, 10) != t) return null;
+  }
+  return {'expiryDate': t.isEmpty ? null : t, if (note != null && note.trim().isNotEmpty) 'note': note.trim()};
+}
+
+Future<void> _showExpirySheet(BuildContext context, MasterAdminData d, Map<String, dynamic> firm) async {
+  final expiry = TextEditingController(text: dateInput(firmExpiry(firm)));
   List<String> collections = [];
   try {
     final res = await d.session.api.request('GET', '/api/master-admin/tally-collections');
@@ -60,45 +117,18 @@ Future<void> _showSettingsSheet(BuildContext context, MasterAdminData d, Map<Str
   } catch (_) {}
   if (!context.mounted) return;
 
-  String tier = '${firm['subscriptionTier'] ?? 'basic'}';
-  final expiry = TextEditingController(text: dateInput(firm['subscriptionExpiryDate']));
-  bool whatsapp = firm['enableWhatsApp'] != false;
-  final selectedCollections = <String>{...((firm['accessibleTallyCollections'] as List?)?.cast<String>() ?? [])};
+  final before = <String>{...((firm['accessibleTallyCollections'] as List?)?.cast<String>() ?? [])};
+  final selectedCollections = <String>{...before};
 
   await showScSheet(
     context,
-    title: 'Subscription settings',
+    title: 'Change expiry date',
+    subtitle: 'This only moves the date. No user is switched on or off.',
     child: StatefulBuilder(builder: (context, setState) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const SectionLabel('Plan'),
-          Row(children: [
-            Expanded(child: RadioRow(label: 'Basic', selected: tier == 'basic', onTap: () => setState(() => tier = 'basic'))),
-          ]),
-          const SizedBox(height: 8),
-          Row(children: [
-            Expanded(child: RadioRow(label: 'Advanced', selected: tier == 'advanced', onTap: () => setState(() => tier = 'advanced'))),
-          ]),
-          const SizedBox(height: 12),
-          ScField(label: 'Expiry date', controller: expiry, hint: 'YYYY-MM-DD'),
-          const SizedBox(height: 12),
-          Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: () => setState(() => whatsapp = !whatsapp),
-              borderRadius: BorderRadius.circular(AppRadius.md),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                decoration: BoxDecoration(border: Border.all(color: AppColors.divider), borderRadius: BorderRadius.circular(AppRadius.md)),
-                child: Row(children: [
-                  Icon(whatsapp ? PhosphorIconsFill.checkSquare : PhosphorIconsRegular.square, size: 18, color: whatsapp ? AppColors.accent : AppColors.textMuted(0.4)),
-                  const SizedBox(width: 10),
-                  const Text('WhatsApp notifications enabled', style: TextStyle(fontSize: 13)),
-                ]),
-              ),
-            ),
-          ),
+          ScField(label: 'Expiry date (empty = no expiry)', controller: expiry, hint: 'YYYY-MM-DD'),
           if (collections.isNotEmpty) ...[
             const SizedBox(height: 16),
             const SectionLabel('Tally collections'),
@@ -127,13 +157,17 @@ Future<void> _showSettingsSheet(BuildContext context, MasterAdminData d, Map<Str
             label: 'Save',
             expand: true,
             onTap: () async {
+              final body = accessUpdateBody(expiry.text);
+              if (body == null) {
+                d.session.showToast('Enter the date as YYYY-MM-DD, for example 2027-03-31.', error: true);
+                return;
+              }
               Navigator.of(context).pop();
-              await d.send('PUT', '/api/master-admin/firms/${recordId(firm)}/subscription', body: {
-                'subscriptionTier': tier,
-                'subscriptionExpiryDate': expiry.text.trim().isEmpty ? null : DateTime.tryParse(expiry.text.trim())?.toIso8601String(),
-                'enableWhatsApp': whatsapp,
-                'accessibleTallyCollections': selectedCollections.toList(),
-              }, success: 'Subscription updated.');
+              final ok = await d.send('PUT', '/api/master-admin/firms/${recordId(firm)}/access', body: body, success: 'Expiry updated.', refresh: selectedCollections.length == before.length && selectedCollections.containsAll(before));
+              // The Tally collections are a setting, not an access item; they keep their own call, only when changed.
+              if (ok && !(selectedCollections.length == before.length && selectedCollections.containsAll(before))) {
+                await d.send('PUT', '/api/master-admin/firms/${recordId(firm)}/subscription', body: {'accessibleTallyCollections': selectedCollections.toList()}, success: 'Tally collections updated.');
+              }
             },
           ),
         ],

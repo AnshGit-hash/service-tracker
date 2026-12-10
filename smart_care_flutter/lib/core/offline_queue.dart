@@ -215,12 +215,21 @@ class OfflineQueue extends ChangeNotifier {
     final id = '${DateTime.now().microsecondsSinceEpoch}';
     int attempts = 0;
     DateTime? nextAttemptAt;
-    if (!blocked) {
+    // While access is view-only (or ended) nothing is sent; the step waits in the queue.
+    if (!blocked && !_session.writesHeld) {
       try {
         await _session.api.request(method, path, body: body, timeout: _timeout, idempotencyKey: id, guard: false);
         return const QueueResult(QueueOutcome.sent);
       } on ApiException catch (e) {
         if (isAlreadyInRequestedState(e.message)) return const QueueResult(QueueOutcome.sent);
+        // The firm just went view-only: keep the step, it is not a failure.
+        if (e.isReadOnly || e.isBlocked) {
+          _items.add(QueuedAction(id: id, label: label, method: method, path: path, body: body, key: key, createdAt: DateTime.now()));
+          await _save();
+          _schedule();
+          notifyListeners();
+          return const QueueResult(QueueOutcome.queued);
+        }
         // Server trouble (bad gateway, 503, 429 ...) is not a real answer about
         // this step: keep it and try again later instead of making the user redo it.
         if (e.accountInactive || (!e.isRetryable && !e.sessionExpired)) return QueueResult(QueueOutcome.rejected, friendlyError(e));
@@ -275,6 +284,7 @@ class OfflineQueue extends ChangeNotifier {
       return;
     }
     if (pendingCount == 0) return;
+    if (_session.writesHeld) return; // view-only: hold everything until access is active again
     syncing = true;
     _syncDone = Completer<void>();
     notifyListeners();
@@ -294,6 +304,7 @@ class OfflineQueue extends ChangeNotifier {
           changed = true;
         } on ApiException catch (e) {
           if (e.sessionExpired || e.accountInactive) break; // the client is signing out; keep the work
+          if (e.isReadOnly || e.isBlocked) break; // view-only: keep every step, not a failure, nothing else would land either
           if (isAlreadyInRequestedState(e.message)) {
             _items.remove(a); // it did land the first time
             changed = true;

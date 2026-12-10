@@ -337,7 +337,7 @@ class _OnsiteTicketFormScreenState extends State<OnsiteTicketFormScreen> {
     _historyTimer = Timer(const Duration(milliseconds: 500), () async {
       try {
         final api = context.read<AppSession>().api;
-        final anchorFuture = fetchSerialAnchor(api, serial: serial, jobKind: 'on_site', jobId: widget.job == null ? null : recordId(widget.job!));
+        final anchorFuture = fetchSerialAnchor(api, serial: serial, jobKind: 'on_site', jobId: widget.job == null ? null : recordId(widget.job!), enabled: context.read<AppSession>().moduleOn('serial-anchors'));
         final res = await api.request('GET', '/api/on-site/serial-history', query: {
           'serial': serial,
           'phone': phone,

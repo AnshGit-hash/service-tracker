@@ -144,15 +144,18 @@ class _DoaCard extends StatelessWidget {
     final id = recordId(job);
     List<Map<String, dynamic>> options = const [];
     String? centerName;
-    try {
-      final res = await session.api.request('GET', '/api/on-site/requests/$id/doa/stock-options');
-      final data = res.data is Map ? res.data as Map : const {};
-      final raw = data['options'];
-      options = raw is List ? [for (final o in raw.whereType<Map>()) Map<String, dynamic>.from(o)] : const [];
-      if ('${data['source']}' == 'branch') centerName = '${data['branchName'] ?? ''}'.isEmpty ? 'This service center' : '${data['branchName']}';
-    } catch (e) {
-      session.showToast(friendlyError(e), error: true);
-      return false;
+    // Stock options come from firm stock (Stock) or a center's shelf (Branches); with neither on the unit is typed in by hand.
+    if (session.moduleOn('stock') || session.moduleOn('branches')) {
+      try {
+        final res = await session.api.request('GET', '/api/on-site/requests/$id/doa/stock-options');
+        final data = res.data is Map ? res.data as Map : const {};
+        final raw = data['options'];
+        options = raw is List ? [for (final o in raw.whereType<Map>()) Map<String, dynamic>.from(o)] : const [];
+        if ('${data['source']}' == 'branch') centerName = '${data['branchName'] ?? ''}'.isEmpty ? 'This service center' : '${data['branchName']}';
+      } catch (e) {
+        session.showToast(friendlyError(e), error: true);
+        return false;
+      }
     }
     if (!context.mounted) return false;
     final body = await _showApproveSheet(context, options: options, productName: '${(job['productDetails'] as Map?)?['name'] ?? ''}', centerName: centerName);

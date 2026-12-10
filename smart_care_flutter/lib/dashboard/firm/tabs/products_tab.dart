@@ -7,6 +7,7 @@ import '../../../theme/ph_icons.dart';
 import '../../../widgets/common.dart';
 import '../../../widgets/dynamic_form_sheet.dart';
 import '../firm_data.dart';
+import '../../shared/access_notice.dart';
 
 class ProductsTab extends StatefulWidget {
   const ProductsTab({super.key});
@@ -28,7 +29,7 @@ class _ProductsTabState extends State<ProductsTab> with AutomaticKeepAliveClient
 
     return Scaffold(
       appBar: AppHeader(title: 'Products', subtitle: '${d.products.length} models'),
-      floatingActionButton: FloatingActionButton(
+      floatingActionButton: WriteFab(
         onPressed: () => _create(d),
         child: const Icon(PhosphorIconsRegular.plus),
       ),

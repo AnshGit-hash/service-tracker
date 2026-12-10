@@ -51,7 +51,6 @@ class FirmData extends ChangeNotifier {
   List<Map<String, dynamic>> contacts = [];
   List<Map<String, dynamic>> serviceRequests = [];
   List<Map<String, dynamic>> deletionLogs = [];
-  List<Map<String, dynamic>> transactions = [];
 
   /// The firm's active on-site service centers (id, name, code, city, pincode), for routing a job.
   List<Map<String, dynamic>> branches = [];
@@ -67,7 +66,6 @@ class FirmData extends ChangeNotifier {
     'companies': 'companies',
     'contacts': 'contacts',
     'deleted': 'deletion log',
-    'transactions': 'billing',
     'firm': 'firm details',
   };
 
@@ -76,29 +74,33 @@ class FirmData extends ChangeNotifier {
     final firmId = session.user?.firmId;
     if (branchMode) {
       return {
-        'onSite': (path: '/api/on-site/requests', assign: (d) => onSiteRequests = normalizeItems(d)),
-        'engineers': (path: '/api/firm-admin/engineers', assign: (d) => engineers = normalizeItems(d)),
+        if (session.moduleOn('on-site')) 'onSite': (path: '/api/on-site/requests', assign: (d) => onSiteRequests = normalizeItems(d)),
+        if (session.moduleOn('engineers')) 'engineers': (path: '/api/firm-admin/engineers', assign: (d) => engineers = normalizeItems(d)),
       };
     }
+    // A list is only fetched when the firm has its module on: the server answers 403 FEATURE_DISABLED
+    // otherwise, and that would put a load-error banner on every screen. (Firm-level switch only; an
+    // employee's own permissions never changed what is fetched.)
+    bool on(String module) => session.moduleOn(module);
     return {
-      'requests': (
-        path: '/api/employee/service-requests',
-        assign: (d) => serviceRequests = normalizeItems(d)..sort((a, b) => '${b['updatedAt']}'.compareTo('${a['updatedAt']}')),
-      ),
-      'onSite': (path: '/api/on-site/requests', assign: (d) => onSiteRequests = normalizeItems(d)),
-      'engineers': (path: '/api/firm-admin/engineers', assign: (d) => engineers = normalizeItems(d)),
-      if (session.user?.hasModuleAccess('on-site') ?? false)
+      if (on('service-requests'))
+        'requests': (
+          path: '/api/employee/service-requests',
+          assign: (d) => serviceRequests = normalizeItems(d)..sort((a, b) => '${b['updatedAt']}'.compareTo('${a['updatedAt']}')),
+        ),
+      if (on('on-site')) 'onSite': (path: '/api/on-site/requests', assign: (d) => onSiteRequests = normalizeItems(d)),
+      if (on('engineers')) 'engineers': (path: '/api/firm-admin/engineers', assign: (d) => engineers = normalizeItems(d)),
+      if (session.canUse('on-site') && on('branches'))
         'branches': (
           path: '/api/on-site/branches/options',
           assign: (d) => branches = d is Map && d['branches'] is List ? normalizeItems(d['branches']) : [],
         ),
-      'products': (path: '/api/firm-admin/products', assign: (d) => products = normalizeItems(d)),
-      'companies': (path: '/api/firm-admin/companies', assign: (d) => companies = normalizeItems(d)),
-      'contacts': (path: '/api/firm-admin/contacts', assign: (d) => contacts = normalizeItems(d)),
+      if (on('products')) 'products': (path: '/api/firm-admin/products', assign: (d) => products = normalizeItems(d)),
+      if (on('companies')) 'companies': (path: '/api/firm-admin/companies', assign: (d) => companies = normalizeItems(d)),
+      if (on('contacts')) 'contacts': (path: '/api/firm-admin/contacts', assign: (d) => contacts = normalizeItems(d)),
       if (!employeeMode) ...{
-        'employees': (path: '/api/firm-admin/employees', assign: (d) => employees = normalizeItems(d)),
-        'deleted': (path: '/api/firm-admin/deleted-logs', assign: (d) => deletionLogs = normalizeItems(d)),
-        'transactions': (path: '/api/firm-admin/transactions', assign: (d) => transactions = normalizeItems(d)),
+        if (on('employees')) 'employees': (path: '/api/firm-admin/employees', assign: (d) => employees = normalizeItems(d)),
+        if (on('deleted-logs')) 'deleted': (path: '/api/firm-admin/deleted-logs', assign: (d) => deletionLogs = normalizeItems(d)),
       },
       if (firmId != null) 'firm': (path: '/api/firms/$firmId', assign: (d) => firm = d is Map ? Map<String, dynamic>.from(d) : null),
     };
@@ -123,7 +125,13 @@ class FirmData extends ChangeNotifier {
   Future<void> _load(Iterable<String> keys) async {
     final sections = _sections;
     final wanted = keys.where(sections.containsKey).toList();
-    if (wanted.isEmpty) return;
+    if (wanted.isEmpty) {
+      if (loading) {
+        loading = false;
+        notifyListeners();
+      }
+      return;
+    }
     final loaded = <String>{};
     await Future.wait(wanted.map((key) async {
       final section = sections[key]!;

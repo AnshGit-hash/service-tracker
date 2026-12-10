@@ -16,6 +16,7 @@ import '../mark_sent_sheet.dart';
 import '../receive_challan_screen.dart';
 import '../received_history_screen.dart';
 import '../firm_data.dart';
+import '../../shared/access_notice.dart';
 
 class ChallansTab extends StatefulWidget {
   const ChallansTab({super.key});
@@ -77,7 +78,7 @@ class _ChallansTabState extends State<ChallansTab> with AutomaticKeepAliveClient
           ScIconButton(icon: PhosphorIconsRegular.trayArrowDown, onTap: () => _receiveItems(d)),
         ],
       ),
-      floatingActionButton: FloatingActionButton(
+      floatingActionButton: WriteFab(
         onPressed: () => _createChallan(d),
         child: const Icon(PhosphorIconsRegular.plus),
       ),
