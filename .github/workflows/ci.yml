@@ -1,0 +1,143 @@
+name: CI
+
+# Runs on every pull request and on pushes to feature/** branches.
+# Blocking: vitest (tests/ws + tests/lic incl. the route-coverage test), next build, flutter analyze (errors) + flutter test.
+# Reported but NOT blocking: eslint and tsc (pre-existing errors; see docs/PLAN.md T-160).
+
+on:
+  pull_request:
+  push:
+    branches:
+      - "feature/**"
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "22"
+  # Flutter must ship Dart >= 3.11.1 (smart_care_flutter/pubspec.yaml: sdk ^3.11.1). Matches the version used locally.
+  FLUTTER_VERSION: "3.47.5"
+
+jobs:
+  web:
+    name: Web (vitest, lint/tsc report, next build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Throwaway MongoDB started below. vitest.config.mts requires a local host and a DB name ending in _test.
+      WS_TEST_MONGODB_URI: mongodb://127.0.0.1:27018/?replicaSet=rs0
+      WS_TEST_MONGODB_DB: smartcare_ci_test
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      # canvas needs cairo/pango at build time when no prebuilt binary matches; bcrypt/sharp normally use prebuilts.
+      - name: Install system packages for native modules
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential python3 pkg-config \
+            libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Single-node replica set (transactions need one), same shape as scripts/dev/start-test-replset.sh:
+      # port 27018, replica set rs0, member host 127.0.0.1:27018.
+      - name: Start MongoDB replica set
+        run: |
+          docker run -d --name mongo-rs --network host mongo:7 \
+            mongod --replSet rs0 --port 27018 --bind_ip 127.0.0.1
+          for _ in $(seq 1 30); do
+            if docker exec mongo-rs mongosh --quiet --port 27018 --eval 'db.adminCommand({ping:1}).ok' >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          docker exec mongo-rs mongosh --quiet --port 27018 --eval \
+            "try{rs.status().ok}catch(e){rs.initiate({_id:'rs0',members:[{_id:0,host:'127.0.0.1:27018'}]}).ok}"
+          for _ in $(seq 1 30); do
+            if [ "$(docker exec mongo-rs mongosh --quiet --port 27018 --eval 'db.hello().isWritablePrimary')" = "true" ]; then echo "primary ready"; exit 0; fi
+            sleep 2
+          done
+          echo "MongoDB replica set did not become primary" >&2
+          docker logs mongo-rs | tail -50
+          exit 1
+
+      # Reported, not blocking (pre-existing errors).
+      - name: ESLint (report only)
+        continue-on-error: true
+        run: npm run lint
+
+      - name: TypeScript (report only)
+        continue-on-error: true
+        run: npx tsc --noEmit
+
+      # Blocking. Runs whatever vitest.config.mts includes (tests/ws, and tests/lic once added), which includes
+      # tests/lic/unit/route-coverage.test.ts when present.
+      - name: Vitest
+        run: npx vitest run
+
+      - name: Route-coverage test is present and passing (blocking once the file exists)
+        run: |
+          if [ -f tests/lic/unit/route-coverage.test.ts ]; then
+            npx vitest run tests/lic/unit/route-coverage.test.ts
+          else
+            echo "tests/lic/unit/route-coverage.test.ts not present yet; skipping"
+          fi
+
+      # Dummy, non-secret values so build-time module evaluation does not fail. Nothing connects to them.
+      - name: Next build
+        run: npx next build
+        env:
+          NODE_ENV: production
+          NEXT_TELEMETRY_DISABLED: "1"
+          JWT_SECRET_KEY: ci-build-only-not-a-secret-ci-build-only-not-a-secret
+          CRON_SECRET: ci-build-only
+          CLIENT_IP_HEADER: x-real-ip
+          MONGODB_URI: mongodb://127.0.0.1:27018/?replicaSet=rs0
+          MONGODB_DB: smartcare_ci_build
+          MONGODB_TALLY_URI: mongodb://127.0.0.1:27018/?replicaSet=rs0
+          MONGODB_TALLY_DB: smartcare_ci_build_tally
+          MINIO_ENDPOINT: 127.0.0.1
+          MINIO_PORT: "9000"
+          MINIO_USE_SSL: "false"
+          MINIO_ACCESS_KEY: ci-build-only
+          MINIO_SECRET_KEY: ci-build-only
+          MINIO_PUBLIC_URL: http://127.0.0.1:9000
+          WHATSAPP_API_VERSION: v21.0
+
+      - name: Stop MongoDB
+        if: always()
+        run: docker rm -f mongo-rs || true
+
+  flutter:
+    name: Flutter (analyze, test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: smart_care_flutter
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - run: flutter pub get
+
+      # Fails on analyzer errors only; existing warnings/infos are reported.
+      - name: flutter analyze
+        run: flutter analyze --no-fatal-warnings --no-fatal-infos
+
+      - name: flutter test
+        run: flutter test
