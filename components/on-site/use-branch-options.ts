@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { apiCall } from "@/components/on-site/api"
+import { useEntitlements } from "@/components/entitlements/entitlements-provider"
 
 export interface BranchOption {
     id: string
@@ -16,7 +17,10 @@ export interface BranchOption {
  * Active on-site service centers, for pickers. Pass `enabled: false` to skip the request (e.g. for viewers who
  * can't choose a center). With a 6-digit `pincode`, `suggestions` maps a center id to why it fits that pincode.
  */
-export function useBranchOptions(enabled = true, pincode?: string) {
+export function useBranchOptions(enabledRequested = true, pincode?: string) {
+    // Branches and Transfers off: no request (it would answer 403 FEATURE_DISABLED) and no options.
+    const branchesOn = useEntitlements().isModuleOn("branches")
+    const enabled = enabledRequested && branchesOn
     const [branches, setBranches] = useState<BranchOption[]>([])
     const [suggestions, setSuggestions] = useState<Record<string, string>>({})
     const [loading, setLoading] = useState(enabled)

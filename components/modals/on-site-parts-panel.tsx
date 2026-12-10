@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { useToast } from "@/hooks/use-toast"
 import { Loader2, Package } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
+import { useEntitlements } from "@/components/entitlements/entitlements-provider"
 import { amountToCollect, effectiveWarrantyDecision, WARRANTY_REASON_LABELS, type WarrantyReason } from "@/lib/utils/on-site-warranty"
 
 /**
@@ -293,7 +294,10 @@ function DispatchDialog({ request, part, onClose, onDone }: { request: any; part
     const { toast } = useToast()
     const [expectedAt, setExpectedAt] = useState("")
     const [notes, setNotes] = useState("")
-    const [stockLoading, setStockLoading] = useState(!!request.branchId)
+    // A center's stock is a Branches feature: with Branches off, dispatch has no stock options.
+    const branchesOn = useEntitlements().isModuleOn("branches")
+    const branchStockOn = !!request.branchId && branchesOn
+    const [stockLoading, setStockLoading] = useState(branchStockOn)
     const [branchName, setBranchName] = useState<string | null>(request.branchName ?? null)
     const [stockParts, setStockParts] = useState<{ id: string; name: string; goodQty: number }[]>([])
     const [rows, setRows] = useState<StockRow[]>([])
@@ -301,7 +305,7 @@ function DispatchDialog({ request, part, onClose, onDone }: { request: any; part
 
     // Tickets handled by a service center can be fulfilled straight from that center's stock.
     useEffect(() => {
-        if (!request.branchId) return
+        if (!branchStockOn) return
         let cancelled = false
         fetch(`/api/on-site/requests/${request._id}/part-requests/${part._id}/stock-options`)
             .then((r) => r.json().then((d) => ({ ok: r.ok, d })))

@@ -16,10 +16,15 @@ import { InstallationBillUploadModal } from "@/components/modals/installation-bi
 import { InstallationPaymentModal } from "@/components/modals/installation-payment-modal"
 import { installationStatusColors, installationStatusLabels } from "@/components/modals/installation-details-modal"
 import { getOnSiteUrgency, compareOnSiteRequests } from "@/lib/utils/on-site"
+import { useEntitlements } from "@/components/entitlements/entitlements-provider"
 
 export function EngineerDashboard() {
     const { user, logout } = useAuth();
     const { toast } = useToast();
+    // US-010: an engineer sees only the modules the firm has. On-Site off + Installation on => installations only.
+    const { isModuleOn } = useEntitlements();
+    const onSiteOn = isModuleOn("on-site");
+    const installOn = isModuleOn("installation");
     const [requests, setRequests] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState("");
@@ -39,6 +44,7 @@ export function EngineerDashboard() {
     const [completingId, setCompletingId] = useState<string | null>(null);
 
     const fetchRequests = async () => {
+        if (!onSiteOn) { setLoading(false); return; }
         setLoading(true);
         try {
             const res = await fetch("/api/on-site/requests");
@@ -54,6 +60,7 @@ export function EngineerDashboard() {
     };
 
     const fetchInstallations = async () => {
+        if (!installOn) { setInstallationsLoading(false); return; }
         setInstallationsLoading(true);
         try {
             const res = await fetch("/api/installation/requests");
@@ -110,7 +117,8 @@ export function EngineerDashboard() {
     useEffect(() => {
         fetchRequests();
         fetchInstallations();
-    }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [onSiteOn, installOn]);
 
     const statusColors: any = {
         assigned: "bg-blue-500",
@@ -159,7 +167,7 @@ export function EngineerDashboard() {
                             <p className="text-sm text-gray-400">Welcome back, {user?.name}</p>
                         </div>
                         <div className="flex gap-2">
-                            {canCreateOnSite && (
+                            {canCreateOnSite && onSiteOn && (
                                 <Button size="icon" variant="outline" className="h-9 w-9 border-blue-500/40 bg-blue-500/10 hover:bg-blue-500/20" onClick={() => setShowCreateModal(true)} title="New On-Site Request">
                                     <Plus className="h-4 w-4 text-blue-300" />
                                 </Button>
@@ -172,7 +180,7 @@ export function EngineerDashboard() {
                             </Button>
                         </div>
                     </div>
-                    <div className="grid grid-cols-3 gap-3">
+                    {onSiteOn && <div className="grid grid-cols-3 gap-3">
                         <div className="rounded-2xl border border-white/10 bg-white/5 px-4 py-3">
                             <div className="text-[11px] uppercase tracking-wide text-gray-400">Active</div>
                             <div className="mt-1 text-2xl font-semibold text-white">{activeCount}</div>
@@ -185,12 +193,12 @@ export function EngineerDashboard() {
                             <div className="text-[11px] uppercase tracking-wide text-gray-400">On Hold</div>
                             <div className="mt-1 text-2xl font-semibold text-white">{holdCount}</div>
                         </div>
-                    </div>
+                    </div>}
                 </div>
             </header>
 
             <main className="p-4 space-y-4">
-                <div className="relative">
+                {onSiteOn && <div className="relative">
                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500" />
                     <Input
                         value={searchTerm}
@@ -198,8 +206,8 @@ export function EngineerDashboard() {
                         placeholder="Search by ticket, customer, phone, address, product, or issue..."
                         className="pl-10 bg-white/5 border-white/10 text-white placeholder:text-gray-500"
                     />
-                </div>
-                {loading ? (
+                </div>}
+                {onSiteOn && (loading ? (
                     <div className="text-center text-gray-500 mt-10">Loading tasks...</div>
                 ) : filteredRequests.length === 0 ? (
                     <div className="text-center p-10 border border-dashed border-white/10 rounded-2xl bg-white/5 text-gray-500 mt-4">
@@ -324,9 +332,9 @@ export function EngineerDashboard() {
                         </Card>
                         );
                     })
-                )}
+                ))}
 
-                {installations.length > 0 && (
+                {installOn && installations.length > 0 && (
                     <div className="pt-6 space-y-4">
                         <h2 className="text-lg font-semibold text-white">My Installations</h2>
                         {installationsLoading ? (

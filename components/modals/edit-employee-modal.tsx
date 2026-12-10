@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { X } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
-import { EMPLOYEE_MODULE_PERMISSIONS, ALL_EMPLOYEE_PERMISSION_KEYS } from "@/lib/permissions"
+import { useEntitlements, permissionPickerState } from "@/components/entitlements"
 
 interface Employee {
     id: string
@@ -28,6 +28,11 @@ interface EditEmployeeModalProps {
 
 export function EditEmployeeModal({ employee, onClose, onSubmit }: EditEmployeeModalProps) {
     const { toast } = useToast()
+    const { entitlements, describeError } = useEntitlements()
+    // Only keys of modules the firm has are offered. Stored keys of off modules are not sent and not
+    // shown: the server keeps them, so they work again if the module comes back.
+    const picker = permissionPickerState(entitlements)
+    const [formError, setFormError] = useState<string | null>(null)
     const [formData, setFormData] = useState({
         name: employee.name,
         email: employee.email,
@@ -37,7 +42,7 @@ export function EditEmployeeModal({ employee, onClose, onSubmit }: EditEmployeeM
     })
     // undefined permissions (legacy account) shows as "everything checked" here too —
     // saving without touching anything keeps that same full-access behavior explicit.
-    const [permissions, setPermissions] = useState<string[]>(employee.permissions ?? ALL_EMPLOYEE_PERMISSION_KEYS)
+    const [permissions, setPermissions] = useState<string[]>(() => (employee.permissions ?? permissionPickerState(entitlements).available.map((p) => p.key)).filter((k) => permissionPickerState(entitlements).available.some((p) => p.key === k)))
     const [loading, setLoading] = useState(false)
 
     const handleInputChange = (field: string, value: string) => {
@@ -67,6 +72,7 @@ export function EditEmployeeModal({ employee, onClose, onSubmit }: EditEmployeeM
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
         setLoading(true)
+        setFormError(null)
 
         try {
             const apiCalls = [];
@@ -76,7 +82,7 @@ export function EditEmployeeModal({ employee, onClose, onSubmit }: EditEmployeeM
                 name: formData.name,
                 email: formData.email,
                 phone: formData.phone,
-                permissions,
+                permissions: permissions.filter((k) => picker.available.some((p) => p.key === k)),
             };
             apiCalls.push(
                 fetch(`/api/firm-admin/employees/${employee.id}`, {
@@ -110,8 +116,10 @@ export function EditEmployeeModal({ employee, onClose, onSubmit }: EditEmployeeM
 
             for (const response of responses) {
                 if (!response.ok) {
-                    const errorData = await response.json();
-                    throw new Error(errorData.error || "An error occurred during the update.");
+                    const errorData = await response.json().catch(() => ({}));
+                    const described = describeError(errorData);
+                    if (described.code === "MODULE_NOT_ENABLED") { setFormError(described.message); return }
+                    throw new Error(described.code ? described.message : errorData.error || "An error occurred during the update.");
                 }
             }
 
@@ -177,7 +185,7 @@ export function EditEmployeeModal({ employee, onClose, onSubmit }: EditEmployeeM
                         <div className="space-y-2">
                             <Label className="text-white">Module Access</Label>
                             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 rounded-md border border-gray-700 bg-gray-900/40 p-3">
-                                {EMPLOYEE_MODULE_PERMISSIONS.map((perm) => (
+                                {picker.available.map((perm) => (
                                     <label key={perm.key} className="flex items-center gap-2 text-sm text-gray-200 cursor-pointer">
                                         <input
                                             type="checkbox"
@@ -189,6 +197,9 @@ export function EditEmployeeModal({ employee, onClose, onSubmit }: EditEmployeeM
                                     </label>
                                 ))}
                             </div>
+                            {picker.note && <p className="text-xs text-amber-200 rounded-md border border-amber-500/40 bg-amber-500/10 p-2">{picker.note}</p>}
+                            {picker.offKeys.length > 0 && <p className="text-xs text-gray-400">If a feature is later added back to your plan, {employee.name}&apos;s earlier choices are still here.</p>}
+                            {formError && <p role="alert" className="text-sm text-red-400">{formError}</p>}
                         </div>
                         <div className="flex justify-end space-x-4 pt-4">
                             <Button type="button" variant="outline" onClick={onClose} className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">Cancel</Button>

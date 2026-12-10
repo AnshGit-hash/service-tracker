@@ -3,6 +3,7 @@
 import { useState } from "react"
 import { CheckCircle2, Loader2, ShieldCheck } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
+import { useEntitlements } from "@/components/entitlements/entitlements-provider"
 import { Button } from "@/components/ui/button"
 import { anchorErrorMessage, type SerialAnchorView } from "@/hooks/use-serial-anchor"
 import { formatDateDisplay } from "@/lib/utils"
@@ -21,7 +22,8 @@ export function grandfatheredText(a: SerialAnchorView): string {
 }
 
 export function GrandfatheredNote({ anchor, className = "" }: { anchor: SerialAnchorView; className?: string }) {
-    if (!isGrandfathered(anchor)) return null
+    const { isModuleOn } = useEntitlements()
+    if (!isModuleOn("serial-anchors") || !isGrandfathered(anchor)) return null
     const g = anchor.grandfathered
     return (
         <p className={`flex items-start gap-1.5 text-emerald-200 ${className}`}>
@@ -40,6 +42,8 @@ export function GrandfatherReviewButton({ anchor, onReviewed }: { anchor: Serial
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const [done, setDone] = useState(false)
+    const { isModuleOn } = useEntitlements()
+    if (!isModuleOn("serial-anchors")) return null
     if (user?.role !== "firmAdmin" || !isGrandfathered(anchor)) return null
     if (anchor.grandfathered?.reviewed) return <p className="text-xs text-gray-400 flex items-center gap-1"><CheckCircle2 className="h-3 w-3" aria-hidden="true" /> Longer cover reviewed.</p>
     if (done) return <p role="status" className="text-xs text-green-300 flex items-center gap-1"><CheckCircle2 className="h-3 w-3" aria-hidden="true" /> Longer cover kept and marked as reviewed.</p>

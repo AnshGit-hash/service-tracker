@@ -132,7 +132,7 @@ export function LoginForm() {
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || "Verification failed")
 
-      applySession(data.token, data.user)
+      applySession(data.token, data.user, data.entitlements)
       toast({ title: "Login successful", description: "Welcome back to SmartCare Service Tracker." })
     } catch (error: any) {
       toast({ title: "Error", description: error.message, variant: "destructive" })

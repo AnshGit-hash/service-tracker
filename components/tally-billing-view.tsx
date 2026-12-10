@@ -35,7 +35,11 @@ const formatTallyDate = (dateString: string) => {
     return `${dateString.substring(6, 8)}/${dateString.substring(4, 6)}/${dateString.substring(0, 4)}`;
 };
 
-export function TallyBillingView() {
+/**
+ * `collectionsCount`: number of Tally collections connected to the firm (undefined = unknown, show the
+ * normal search screen). 0 shows "No Tally data connected" instead of a search that can never match.
+ */
+export function TallyBillingView({ collectionsCount }: { collectionsCount?: number } = {}) {
     const { toast } = useToast();
     const [searchTerm, setSearchTerm] = useState("");
     const [results, setResults] = useState<TallyVoucher[]>([]);
@@ -84,6 +88,21 @@ export function TallyBillingView() {
             setLoading(false);
         }
     };
+
+    if (collectionsCount === 0) {
+        return (
+            <Card className="bg-gray-800 border-gray-700">
+                <CardHeader>
+                    <CardTitle className="text-white">Tally Billing Data</CardTitle>
+                </CardHeader>
+                <CardContent className="py-10 text-center" role="status">
+                    <Package className="h-8 w-8 mx-auto mb-3 text-gray-500" aria-hidden />
+                    <p className="text-white font-medium">No Tally data connected</p>
+                    <p className="text-sm text-gray-400 mt-1">Your billing data has not been connected yet. Please contact your provider.</p>
+                </CardContent>
+            </Card>
+        );
+    }
 
     return (
         <Card className="bg-gray-800 border-gray-700">

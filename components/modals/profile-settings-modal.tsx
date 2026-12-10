@@ -9,6 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { X, Save, Loader2, Building2 } from "lucide-react"
 import { PlaceholderSerialsSettings } from "@/components/serial-anchor/placeholder-serials-settings"
 import { useToast } from "@/hooks/use-toast"
+import { useEntitlements } from "@/components/entitlements/entitlements-provider"
 
 interface ProfileSettingsModalProps {
     user: any; // Current User Data
@@ -136,6 +137,7 @@ export function ProfileSettingsModal({ user, firm, onClose, onSuccess }: Profile
     };
 
     const isFirmAdmin = user?.role === 'firmAdmin';
+    const serialsOn = useEntitlements().isModuleOn("serial-anchors");
 
     return (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50" onClick={onClose}>
@@ -151,10 +153,10 @@ export function ProfileSettingsModal({ user, firm, onClose, onSuccess }: Profile
                         <Tabs defaultValue="personal" className="w-full">
                             {/* FIX: Only show the Tab Switcher if the user is a Firm Admin */}
                             {isFirmAdmin && (
-                                <TabsList className="grid w-full grid-cols-3 bg-gray-900">
+                                <TabsList className={`grid w-full ${serialsOn ? "grid-cols-3" : "grid-cols-2"} bg-gray-900`}>
                                     <TabsTrigger value="personal">Personal Info</TabsTrigger>
                                     <TabsTrigger value="firm">Firm Details</TabsTrigger>
-                                    <TabsTrigger value="serials">Serial Numbers</TabsTrigger>
+                                    {serialsOn && <TabsTrigger value="serials">Serial Numbers</TabsTrigger>}
                                 </TabsList>
                             )}
 

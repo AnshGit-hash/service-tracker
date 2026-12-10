@@ -6,6 +6,10 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Plus, LogOut, Users, Settings, Package, Building2, Edit, Search, Eye, FileText, Printer, Download, X, RefreshCw, Trash2, ShieldAlert, MessageSquare, Phone, Mail, Bell, BellRing, AlertTriangle, Truck, MapPin, ArrowUpRight, CalendarClock }
   from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
+import { MyPlanPage } from "@/components/my-plan"
+import {
+  AccessBanner, Gated, LimitBanners, formatYmd, useDashboardTab, useEntitlements, useUsage, useWriteGate, visibleSubTabs,
+} from "@/components/entitlements"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -156,6 +160,13 @@ function PrintSelectionModal({ service, onClose }: { service: ServiceRequest; on
 export function FirmAdminDashboard() {
   const { user, logout } = useAuth();
   const { toast } = useToast();
+  const { entitlements, ready, isLegacyFallback, isModuleOn: moduleOn } = useEntitlements();
+  const { usage } = useUsage();
+  const gate = useWriteGate(usage);
+  // Tabs this firm admin may see. Off modules are hidden, not greyed. `?tab=<off module>` -> /not-included.
+  const { tab: activeTab, setTab: setActiveTab, tabs: visibleTabList, has } = useDashboardTab("requests", ["plan"]);
+  const onSiteSubTabs = useMemo(() => visibleSubTabs("firmAdmin", "on-site", undefined, entitlements), [entitlements]);
+  const subHas = (v: string) => onSiteSubTabs.includes(v);
 
   // --- REFRESH STATE ---
   const [refreshKey, setRefreshKey] = useState(0);
@@ -230,20 +241,22 @@ export function FirmAdminDashboard() {
 
   useEffect(() => {
     if (user?.firmId) {
-      fetchEmployees();
-      fetchEngineers();
-      fetchOnSiteRequests();
-      fetchInstallations();
-      fetchProducts();
-      fetchCompanies();
-      fetchContacts();
-      fetchServiceRequests();
+      // Skip calls into switched-off modules (they would answer 403 FEATURE_DISABLED).
+      if (moduleOn("employees")) fetchEmployees();
+      if (moduleOn("engineers")) fetchEngineers();
+      if (moduleOn("on-site")) fetchOnSiteRequests();
+      if (moduleOn("installation")) fetchInstallations();
+      if (moduleOn("products")) fetchProducts();
+      if (moduleOn("companies")) fetchCompanies();
+      if (moduleOn("contacts")) fetchContacts();
+      if (moduleOn("service-requests")) fetchServiceRequests();
       fetchFirmDetails();
-      fetchDeletionLogs();
+      if (moduleOn("deleted-logs")) fetchDeletionLogs();
       fetchTransactions();
       fetchNotifications();
     }
-  }, [user, refreshKey]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, refreshKey, entitlements.version, ready]);
 
   // ... (Filtering Logic)
   const filteredRequests = useMemo(() => {
@@ -523,16 +536,20 @@ export function FirmAdminDashboard() {
     }
   }
 
-  const isEmployeeLimitReached = useMemo(() => firmDetails?.subscriptionTier === 'basic' && employees.length >= 1, [firmDetails, employees]);
-  const requestLimit = firmDetails?.subscriptionTier === 'basic' ? 100 : 200;
-  const isRequestLimitReached = useMemo(() => (firmDetails?.monthlyRequestCount ?? 0) >= requestLimit, [firmDetails, requestLimit]);
+  // Limits come from the firm's entitlements and usage from GET /api/me/usage (no hard-coded caps).
+  const employeeLimit = entitlements.limits.employees;
+  const requestLimit = entitlements.limits.monthlyServiceRequests;
+  const employeesUsed = usage.find((u) => u.resource === "employees")?.used ?? employees.length;
+  const requestsUsed = usage.find((u) => u.resource === "monthlyServiceRequests")?.used ?? firmDetails?.monthlyRequestCount ?? 0;
+  const fmtLimit = (n: number | null) => (n === null ? "Unlimited" : String(n));
+  const tallyCollections = (firmDetails as (typeof firmDetails & { accessibleTallyCollections?: string[] }) | null)?.accessibleTallyCollections;
   const unreadCount = notifications.filter(n => !n.isRead).length;
 
   return (
     <div className="min-h-screen bg-gray-900">
 
-      {/* --- GRACE PERIOD BANNER --- */}
-      {user?.isGracePeriod && (
+      {/* --- GRACE PERIOD BANNER (older server without entitlements: unchanged) --- */}
+      {isLegacyFallback && user?.isGracePeriod && (
         <div className="bg-red-600/20 border-b border-red-600/50 p-3 text-center">
           <div className="flex items-center justify-center gap-2 text-red-200 text-sm font-medium">
             <AlertTriangle className="h-4 w-4 text-red-500" />
@@ -541,6 +558,14 @@ export function FirmAdminDashboard() {
               Your account will be locked on {user.gracePeriodEndDate ? new Date(user.gracePeriodEndDate).toLocaleDateString() : 'soon'}. Please renew immediately.
             </span>
           </div>
+        </div>
+      )}
+
+      {/* --- ACCESS / LIMIT BANNERS (grace, read-only, 80% and 100% of a limit) --- */}
+      {!isLegacyFallback && (
+        <div className="space-y-2 px-4 sm:px-6 lg:px-8 pt-4 empty:hidden">
+          <AccessBanner role={user?.role} />
+          <LimitBanners usage={usage} role={user?.role} />
         </div>
       )}
 
@@ -563,6 +588,17 @@ export function FirmAdminDashboard() {
               </Button>
 
               <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setActiveTab("plan")}
+                aria-pressed={activeTab === "plan"}
+                className="border-gray-600 text-gray-300 hover:text-white hover:bg-gray-700"
+              >
+                <FileText className="h-4 w-4 mr-2" />
+                My plan
+              </Button>
+
+              {moduleOn("reports") && <Button
                 variant="ghost"
                 size="icon"
                 title="Today's report"
@@ -570,7 +606,7 @@ export function FirmAdminDashboard() {
                 className="text-gray-300 hover:text-white hover:bg-gray-700"
               >
                 <CalendarClock className="h-5 w-5" />
-              </Button>
+              </Button>}
 
               <Popover open={notificationsOpen} onOpenChange={setNotificationsOpen}>
                 <PopoverTrigger asChild>
@@ -614,27 +650,30 @@ export function FirmAdminDashboard() {
 
       <main className=" px-4 sm:px-6 lg:px-8 py-8">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-          <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Subscription</CardTitle><FileText className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white capitalize">{firmDetails?.subscriptionTier}</div>{firmDetails?.subscriptionExpiryDate && <p className={`text-xs ${user?.isGracePeriod ? 'text-red-400 font-bold' : 'text-gray-400'}`}>Expires on {new Date(firmDetails.subscriptionExpiryDate).toLocaleDateString()}</p>}</CardContent></Card>
-          <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Employees</CardTitle><Users className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{employees.length} / {firmDetails?.subscriptionTier === 'basic' ? 2 : 5}</div><p className="text-xs text-gray-400">Active employees</p></CardContent></Card>
-          <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Service Requests</CardTitle><Package className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{firmDetails?.monthlyRequestCount ?? 0} / {requestLimit}</div><p className="text-xs text-gray-400">This month</p></CardContent></Card>
-          <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Companies</CardTitle><Building2 className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{companies.length}</div><p className="text-xs text-gray-400">Partner companies</p></CardContent></Card>
+          {entitlements.edition === "saas" && <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Subscription</CardTitle><FileText className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white capitalize">{entitlements.plan?.name ?? firmDetails?.subscriptionTier}</div>{(entitlements.access.expiresOn || firmDetails?.subscriptionExpiryDate) && <p className={`text-xs ${user?.isGracePeriod ? 'text-red-400 font-bold' : 'text-gray-400'}`}>Expires on {entitlements.access.expiresOn ? formatYmd(entitlements.access.expiresOn) : new Date(firmDetails!.subscriptionExpiryDate!).toLocaleDateString()}</p>}</CardContent></Card>}
+          {moduleOn("employees") && <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Employees</CardTitle><Users className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{employeesUsed} / {fmtLimit(employeeLimit)}</div><p className="text-xs text-gray-400">Active employees</p></CardContent></Card>}
+          {moduleOn("service-requests") && <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Service Requests</CardTitle><Package className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{requestsUsed} / {fmtLimit(requestLimit)}</div><p className="text-xs text-gray-400">This month</p></CardContent></Card>}
+          {moduleOn("companies") && <Card className="bg-gray-800 border-gray-700"><CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-white">Companies</CardTitle><Building2 className="h-4 w-4 text-red-500" /></CardHeader><CardContent><div className="text-2xl font-bold text-white">{companies.length}</div><p className="text-xs text-gray-400">Partner companies</p></CardContent></Card>}
         </div>
 
-        <Tabs defaultValue="requests" className="space-y-6">
+        {!ready ? (
+          <div className="h-10 rounded-md bg-gray-800 animate-pulse" role="status" aria-label="Loading your modules" />
+        ) : (
+        <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
           <TabsList className="bg-gray-800 border-gray-700 overflow-x-auto flex-wrap h-auto">
-            <TabsTrigger value="requests" className="data-[state=active]:bg-red-600">Service Requests</TabsTrigger>
-            <TabsTrigger value="on-site" className="data-[state=active]:bg-red-600">On-Site Service</TabsTrigger>
-            <TabsTrigger value="installation" className="data-[state=active]:bg-red-600">Installation</TabsTrigger>
-            <TabsTrigger value="stock" className="data-[state=active]:bg-red-600">Stock</TabsTrigger>
-            <TabsTrigger value="transport-challans" className="data-[state=active]:bg-red-600">Transport Challans</TabsTrigger>
-            <TabsTrigger value="billing" className="data-[state=active]:bg-red-600">Billing & History</TabsTrigger>
-            <TabsTrigger value="collections" className="data-[state=active]:bg-red-600">Collections</TabsTrigger>
-            <TabsTrigger value="employees" className="data-[state=active]:bg-red-600">Employees</TabsTrigger>
-            <TabsTrigger value="contacts" className="data-[state=active]:bg-red-600">Contacts</TabsTrigger>
-            <TabsTrigger value="products" className="data-[state=active]:bg-red-600">Products</TabsTrigger>
-            <TabsTrigger value="companies" className="data-[state=active]:bg-red-600">Companies</TabsTrigger>
-            <TabsTrigger value="tally-billing" className="data-[state=active]:bg-red-600">Tally Billing</TabsTrigger>
-            <TabsTrigger value="deletion-log" className="data-[state=active]:bg-red-600">Deletion Log</TabsTrigger>
+            {has("requests") && <TabsTrigger value="requests" className="data-[state=active]:bg-red-600">Service Requests</TabsTrigger>}
+            {has("on-site") && <TabsTrigger value="on-site" className="data-[state=active]:bg-red-600">On-Site Service</TabsTrigger>}
+            {has("installation") && <TabsTrigger value="installation" className="data-[state=active]:bg-red-600">Installation</TabsTrigger>}
+            {has("stock") && <TabsTrigger value="stock" className="data-[state=active]:bg-red-600">Stock</TabsTrigger>}
+            {has("transport-challans") && <TabsTrigger value="transport-challans" className="data-[state=active]:bg-red-600">Transport Challans</TabsTrigger>}
+            {has("billing") && <TabsTrigger value="billing" className="data-[state=active]:bg-red-600">Billing & History</TabsTrigger>}
+            {has("collections") && <TabsTrigger value="collections" className="data-[state=active]:bg-red-600">Collections</TabsTrigger>}
+            {has("employees") && <TabsTrigger value="employees" className="data-[state=active]:bg-red-600">Employees</TabsTrigger>}
+            {has("contacts") && <TabsTrigger value="contacts" className="data-[state=active]:bg-red-600">Contacts</TabsTrigger>}
+            {has("products") && <TabsTrigger value="products" className="data-[state=active]:bg-red-600">Products</TabsTrigger>}
+            {has("companies") && <TabsTrigger value="companies" className="data-[state=active]:bg-red-600">Companies</TabsTrigger>}
+            {has("tally-billing") && <TabsTrigger value="tally-billing" className="data-[state=active]:bg-red-600">Tally Billing</TabsTrigger>}
+            {has("deletion-log") && <TabsTrigger value="deletion-log" className="data-[state=active]:bg-red-600">Deletion Log</TabsTrigger>}
           </TabsList>
 
           <TabsContent value="requests" className="space-y-6">
@@ -665,7 +704,7 @@ export function FirmAdminDashboard() {
                   title="To date"
                 />
                 <Button onClick={handleExportXlsx} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent" disabled={filteredRequests.length === 0}><Download className="h-4 w-4 mr-2" />Export</Button>
-                <Button onClick={() => setShowCreateRequest(true)} className="bg-red-600 hover:bg-red-700" disabled={isRequestLimitReached}><Plus className="h-4 w-4 mr-2" />New Request</Button>
+                <Gated gate={gate("monthlyServiceRequests", requestsUsed)}><Button onClick={() => setShowCreateRequest(true)} className="bg-red-600 hover:bg-red-700" disabled={gate("monthlyServiceRequests", requestsUsed).disabled}><Plus className="h-4 w-4 mr-2" />New Request</Button></Gated>
               </div>
             </div>
             <Card className="bg-gray-800 border-gray-700">
@@ -695,7 +734,7 @@ export function FirmAdminDashboard() {
                             <div className="flex items-center justify-end space-x-2">
                               <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => handlePrintClick(req)} disabled={!req.rmaSlipUrl && !req.finalChallanUrl}><Printer className="h-4 w-4" /></Button>
                               <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setViewingService(req)}><Eye className="h-4 w-4" /></Button>
-                              <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setEditingService(req)} disabled={isLocked} title={isLocked ? "Digitally approved, cannot be edited" : "Edit Request"}><Edit className="h-4 w-4" /></Button>
+                              <Gated gate={gate()}><Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setEditingService(req)} disabled={isLocked || gate().disabled} title={isLocked ? "Digitally approved, cannot be edited" : "Edit Request"}><Edit className="h-4 w-4" /></Button></Gated>
                               <Button size="sm" variant="destructive" onClick={() => setRequestToDelete(req)}><Trash2 className="h-4 w-4" /></Button>
                             </div>
                           </TableCell>
@@ -711,11 +750,11 @@ export function FirmAdminDashboard() {
           <TabsContent value="on-site" className="space-y-6">
               <Tabs defaultValue="active-tasks" className="w-full">
                   <TabsList className="bg-gray-700">
-                      <TabsTrigger value="active-tasks">Active Tasks</TabsTrigger>
-                      <TabsTrigger value="schedule">Today&apos;s Schedule</TabsTrigger>
-                      <TabsTrigger value="engineers">Manage Engineers</TabsTrigger>
-                      <TabsTrigger value="centers">Service Centers</TabsTrigger>
-                      <TabsTrigger value="transfers">Transfers</TabsTrigger>
+                      {subHas("active-tasks") && <TabsTrigger value="active-tasks">Active Tasks</TabsTrigger>}
+                      {subHas("schedule") && <TabsTrigger value="schedule">Today&apos;s Schedule</TabsTrigger>}
+                      {subHas("engineers") && <TabsTrigger value="engineers">Manage Engineers</TabsTrigger>}
+                      {subHas("centers") && <TabsTrigger value="centers">Service Centers</TabsTrigger>}
+                      {subHas("transfers") && <TabsTrigger value="transfers">Transfers</TabsTrigger>}
                   </TabsList>
 
                   {/* ACTIVE TASKS SUB-TAB */}
@@ -743,7 +782,7 @@ export function FirmAdminDashboard() {
                                       ))}
                                   </SelectContent>
                               </Select>
-                              <Button onClick={() => setShowCreateOnSiteRequest(true)} className="bg-blue-600 hover:bg-blue-700"><Plus className="h-4 w-4 mr-2"/> New On-Site Request</Button>
+                              <Gated gate={gate()}><Button onClick={() => setShowCreateOnSiteRequest(true)} className="bg-blue-600 hover:bg-blue-700" disabled={gate().disabled}><Plus className="h-4 w-4 mr-2"/> New On-Site Request</Button></Gated>
                           </div>
                       </div>
                       <TicketViewControls view={onSiteView} onViewChange={setOnSiteView} center={onSiteCenterFilter} onCenterChange={setOnSiteCenterFilter} centerOptions={onSiteCenterOptions} />
@@ -914,7 +953,7 @@ export function FirmAdminDashboard() {
                                       </SelectContent>
                                   </Select>
                               )}
-                              <Button onClick={() => setShowCreateEngineer(true)} className="bg-green-600 hover:bg-green-700"><Plus className="h-4 w-4 mr-2"/> Enroll Engineer</Button>
+                              <Gated gate={gate("engineers", engineers.length)}><Button onClick={() => setShowCreateEngineer(true)} className="bg-green-600 hover:bg-green-700" disabled={gate("engineers", engineers.length).disabled}><Plus className="h-4 w-4 mr-2"/> Enroll Engineer</Button></Gated>
                           </div>
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -943,9 +982,9 @@ export function FirmAdminDashboard() {
                                           <div className="text-xs text-gray-500">{[eng.area, eng.pincode].filter(Boolean).join(" - ")}</div>
                                       )}
                                       <div className="grid grid-cols-3 gap-2">
-                                          <Button variant="outline" size="sm" className="border-gray-600 bg-gray-900/40 text-gray-200 hover:bg-gray-700" onClick={() => setEditingEngineer(eng)}>
+                                          <Gated gate={gate()}><Button variant="outline" size="sm" className="border-gray-600 bg-gray-900/40 text-gray-200 hover:bg-gray-700" onClick={() => setEditingEngineer(eng)} disabled={gate().disabled}>
                                               <Edit className="h-4 w-4 mr-1" /> Edit
-                                          </Button>
+                                          </Button></Gated>
                                           <Button variant="outline" size="sm" className={eng.status === 'active' ? "border-amber-600 text-amber-300 hover:bg-amber-900/30" : "border-green-600 text-green-300 hover:bg-green-900/30"} onClick={() => toggleEngineerStatus(eng._id, eng.status)}>
                                               {eng.status === 'active' ? 'Deactivate' : 'Reactivate'}
                                           </Button>
@@ -994,7 +1033,7 @@ export function FirmAdminDashboard() {
                               className="pl-10 bg-gray-800 border-gray-600 text-white"
                           />
                       </div>
-                      <Button onClick={() => setShowCreateInstallation(true)} className="bg-blue-600 hover:bg-blue-700"><Plus className="h-4 w-4 mr-2"/> New Installation</Button>
+                      <Gated gate={gate()}><Button onClick={() => setShowCreateInstallation(true)} className="bg-blue-600 hover:bg-blue-700" disabled={gate().disabled}><Plus className="h-4 w-4 mr-2"/> New Installation</Button></Gated>
                   </div>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -1083,7 +1122,7 @@ export function FirmAdminDashboard() {
           </TabsContent>
 
           <TabsContent value="employees" className="space-y-6">
-            <div className="flex justify-between items-center"><h2 className="text-xl font-semibold text-white">Employees</h2><Button onClick={() => setShowCreateEmployee(true)} className="bg-red-600 hover:bg-red-700" disabled={isEmployeeLimitReached}><Plus className="h-4 w-4 mr-2" />Add Employee</Button></div>
+            <div className="flex justify-between items-center"><h2 className="text-xl font-semibold text-white">Employees</h2><Gated gate={gate("employees", employees.length)}><Button onClick={() => setShowCreateEmployee(true)} className="bg-red-600 hover:bg-red-700" disabled={gate("employees", employees.length).disabled}><Plus className="h-4 w-4 mr-2" />Add Employee</Button></Gated></div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               {employees.map((employee) => (
                 <Card key={employee.id} className="bg-gray-800 border-gray-700 text-white">
@@ -1106,7 +1145,7 @@ export function FirmAdminDashboard() {
               <h2 className="text-xl font-semibold text-white">Contacts</h2>
               <div className="flex w-full md:w-auto items-center gap-4">
                 <div className="relative flex-1"><Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" /><Input placeholder="Search by name, phone, or email..." value={contactSearchTerm} onChange={(e) => setContactSearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" /></div>
-                <Button onClick={() => setShowCreateContact(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Contact</Button>
+                <Gated gate={gate()}><Button onClick={() => setShowCreateContact(true)} className="bg-red-600 hover:bg-red-700" disabled={gate().disabled}><Plus className="h-4 w-4 mr-2" />Add Contact</Button></Gated>
               </div>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1114,7 +1153,7 @@ export function FirmAdminDashboard() {
                 <Card key={contact._id} className="bg-gray-800 border-gray-700 text-white">
                   <CardHeader className="flex flex-row items-start justify-between pb-3">
                     <div><CardTitle className="text-base font-bold">{contact.name}</CardTitle><CardDescription className="text-xs text-gray-400 pt-1 capitalize">{contact.type.replace('_', ' ')}</CardDescription></div>
-                    <Button variant="ghost" size="icon" className="text-gray-400 hover:text-white hover:bg-gray-700 -mt-2 -mr-2" onClick={() => setEditingContact(contact)}><Edit className="h-4 w-4" /></Button>
+                    <Gated gate={gate()}><Button variant="ghost" size="icon" className="text-gray-400 hover:text-white hover:bg-gray-700 -mt-2 -mr-2" onClick={() => setEditingContact(contact)} disabled={gate().disabled}><Edit className="h-4 w-4" /></Button></Gated>
                   </CardHeader>
                   <CardContent className="text-sm space-y-3">
                     <div className="flex justify-between items-center border-t border-gray-700 pt-3"><span className="text-gray-400 flex items-center gap-2"><Phone className="h-3 w-3" /> Phone</span><span className="font-mono">{contact.phone}</span></div>
@@ -1131,7 +1170,7 @@ export function FirmAdminDashboard() {
               <h2 className="text-xl font-semibold text-white">Products</h2>
               <div className="flex w-full md:w-auto items-center gap-4">
                 <div className="relative flex-1"><Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" /><Input placeholder="Search by name or model..." value={productSearchTerm} onChange={(e) => setProductSearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" /></div>
-                <Button onClick={() => setShowCreateProduct(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Product</Button>
+                <Gated gate={gate("products", products.length)}><Button onClick={() => setShowCreateProduct(true)} className="bg-red-600 hover:bg-red-700" disabled={gate("products", products.length).disabled}><Plus className="h-4 w-4 mr-2" />Add Product</Button></Gated>
               </div>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1139,7 +1178,7 @@ export function FirmAdminDashboard() {
                 <Card key={product.id} className="bg-gray-800 border-gray-700 text-white flex flex-col justify-between">
                   <CardHeader className="flex flex-row items-start justify-between pb-3">
                     <div><CardTitle className="text-base font-bold">{product.name}</CardTitle><CardDescription className="text-xs text-gray-400 pt-1">{product.modelNo}</CardDescription></div>
-                    <Button variant="ghost" size="icon" className="text-gray-400 hover:text-white hover:bg-gray-700 -mt-2 -mr-2" onClick={() => setEditingProduct(product)}><Edit className="h-4 w-4" /></Button>
+                    <Gated gate={gate()}><Button variant="ghost" size="icon" className="text-gray-400 hover:text-white hover:bg-gray-700 -mt-2 -mr-2" onClick={() => setEditingProduct(product)} disabled={gate().disabled}><Edit className="h-4 w-4" /></Button></Gated>
                   </CardHeader>
                   <CardContent className="text-sm space-y-3">
                     <div className="flex justify-between items-center border-t border-gray-700 pt-3"><span className="text-gray-400">Company</span><span className="font-medium">{product.companyName}</span></div>
@@ -1156,7 +1195,7 @@ export function FirmAdminDashboard() {
               <h2 className="text-xl font-semibold text-white">Companies</h2>
               <div className="flex w-full md:w-auto items-center gap-4">
                 <div className="relative flex-1"><Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" /><Input placeholder="Search by name..." value={companySearchTerm} onChange={(e) => setCompanySearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" /></div>
-                <Button onClick={() => setShowCreateCompany(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Company</Button>
+                <Gated gate={gate()}><Button onClick={() => setShowCreateCompany(true)} className="bg-red-600 hover:bg-red-700" disabled={gate().disabled}><Plus className="h-4 w-4 mr-2" />Add Company</Button></Gated>
               </div>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1164,7 +1203,7 @@ export function FirmAdminDashboard() {
                 <Card key={company.id} className="bg-gray-800 border-gray-700 text-white">
                   <CardHeader className="flex flex-row items-start justify-between pb-3">
                     <div><CardTitle className="text-base font-bold">{company.name}</CardTitle><CardDescription className="text-xs text-gray-400 pt-1">{company.email}</CardDescription></div>
-                    <Button variant="ghost" size="icon" className="text-gray-400 hover:text-white hover:bg-gray-700 -mt-2 -mr-2" onClick={() => setEditingCompany(company)}><Edit className="h-4 w-4" /></Button>
+                    <Gated gate={gate()}><Button variant="ghost" size="icon" className="text-gray-400 hover:text-white hover:bg-gray-700 -mt-2 -mr-2" onClick={() => setEditingCompany(company)} disabled={gate().disabled}><Edit className="h-4 w-4" /></Button></Gated>
                   </CardHeader>
                   <CardContent className="text-sm space-y-3">
                     <div className="border-t border-gray-700 pt-3 space-y-1"><span className="text-gray-400 text-xs">Address</span><p className="font-medium leading-snug">{company.address}</p></div>
@@ -1179,7 +1218,7 @@ export function FirmAdminDashboard() {
             <StockView key={refreshKey} />
           </TabsContent>
           <TabsContent value="tally-billing" className="space-y-6">
-            <TallyBillingView />
+            <TallyBillingView collectionsCount={tallyCollections?.length} />
           </TabsContent>
           <TabsContent value="deletion-log" className="space-y-6">
             <h2 className="text-xl font-semibold text-white">Deletion Log</h2>
@@ -1211,7 +1250,12 @@ export function FirmAdminDashboard() {
               </CardContent>
             </Card>
           </TabsContent>
+          {/* My plan: opened from the header button or ?tab=plan; not part of the tab strip. */}
+          <TabsContent value="plan" className="space-y-6">
+            <MyPlanPage onClose={() => setActiveTab(visibleTabList[0] ?? "requests")} />
+          </TabsContent>
         </Tabs>
+        )}
       </main>
 
       {/* Modals */}

@@ -3,6 +3,7 @@
 import { useState } from "react"
 import { Pencil } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
+import { useEntitlements } from "@/components/entitlements/entitlements-provider"
 import { AnchorCorrectionDialog } from "@/components/serial-anchor/anchor-correction-dialog"
 import type { AnchorCorrectionResult, SerialAnchorView } from "@/hooks/use-serial-anchor"
 
@@ -20,6 +21,8 @@ interface Props {
 export function AnchorCorrectButton({ anchor, onCorrected, className = "" }: Props) {
     const { user } = useAuth()
     const [open, setOpen] = useState(false)
+    const { isModuleOn } = useEntitlements()
+    if (!isModuleOn("serial-anchors")) return null
     if (user?.role !== "firmAdmin" || !anchor || anchor.mode !== "on") return null
     if (anchor.state !== "anchored" && anchor.state !== "undated") return null
     const target = anchor.correctOn || anchor.serial
