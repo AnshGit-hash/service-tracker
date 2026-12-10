@@ -1,3 +1,4 @@
+import { moduleAllowsSideEffect, requireModuleForAction } from "@/lib/entitlements/firm-checks";
 import { ObjectId } from "mongodb";
 import { connectToDatabase } from "@/lib/mongodb";
 import type { DecodedToken } from "@/lib/models/user.model";
@@ -154,7 +155,10 @@ export async function listDoaStockOptions(requestId: string, actor: Actor) {
     const request = await load(requestId, actor);
     let branchName: string | null = null;
     let units: { id: string; serialNumber: string; productName: string; modelNo?: string; companyName?: string }[];
-    if (request.branchId) {
+    // The unit comes from the service center's shelf (Branches) or the firm's replacement stock (Stock); with that module off there is nothing to offer.
+    if (!(await moduleAllowsSideEffect(request.firmId, request.branchId ? "branches" : "stock", "doa-stock-options"))) {
+        units = [];
+    } else if (request.branchId) {
         const { db } = await connectToDatabase();
         branchName = (await db.collection("onSiteBranches").findOne({ _id: request.branchId }, { projection: { name: 1 } }))?.name ?? null;
         units = await availableBranchUnits(db, request.branchId, request.firmId);
@@ -190,6 +194,7 @@ export async function approveOnSiteDoa(requestId: string, doaId: string, actor: 
     const branchId = request.branchId ?? null;
 
     if (data.stockItemId) {
+        await requireModuleForAction(request.firmId, branchId ? "branches" : "stock", "doa-replacement-from-stock");
         const id = String(data.stockItemId);
         if (!ObjectId.isValid(id)) throw new OnSiteFlowError("Choose a unit from stock.");
         const unit = branchId

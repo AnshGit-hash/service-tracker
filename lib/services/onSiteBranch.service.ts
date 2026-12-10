@@ -1,3 +1,4 @@
+import { withLimitSlot } from "@/lib/entitlements/limits";
 import bcrypt from "bcryptjs";
 import { ObjectId, type Db } from "mongodb";
 import { connectToDatabase } from "@/lib/mongodb";
@@ -162,26 +163,29 @@ export async function createBranch(actor: BranchActor, input: BranchInput) {
         updatedAt: now,
         createdByUserId: new ObjectId(actor.id),
     };
-    await db.collection("onSiteBranches").insertOne(branch as any);
-    try {
-        await db.collection("users").insertOne({
-            _id: managerUserId,
-            name: managerName,
-            phone: managerPhone,
-            email: managerEmail,
-            password: await bcrypt.hash(password, 10),
-            role: "branchManager",
-            firmId,
-            branchId,
-            status: "active",
-            permissions: [],
-            createdAt: now,
-            updatedAt: now,
-        } as any);
-    } catch (error) {
-        await db.collection("onSiteBranches").deleteOne({ _id: branchId });
-        throw error;
-    }
+    const passwordHash = await bcrypt.hash(password, 10);
+    await withLimitSlot(firmId.toString(), "branches", 1, async () => {
+        await db.collection("onSiteBranches").insertOne(branch as any);
+        try {
+            await db.collection("users").insertOne({
+                _id: managerUserId,
+                name: managerName,
+                phone: managerPhone,
+                email: managerEmail,
+                password: passwordHash,
+                role: "branchManager",
+                firmId,
+                branchId,
+                status: "active",
+                permissions: [],
+                createdAt: now,
+                updatedAt: now,
+            } as any);
+        } catch (error) {
+            await db.collection("onSiteBranches").deleteOne({ _id: branchId });
+            throw error;
+        }
+    });
     return { id: branchId.toString(), managerId: managerUserId.toString() };
 }
 

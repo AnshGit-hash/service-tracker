@@ -4,6 +4,9 @@ import { DecodedToken } from "@/lib/models/user.model";
 import { createPreServiceRequest } from "@/lib/services/preServiceRequest.service";
 import { connectToDatabase } from "@/lib/mongodb"; // Added for GET
 import { ObjectId } from "mongodb"; // Added for GET
+import { HttpError } from "@/lib/security/validation";
+import { errorResponse } from "@/lib/security/http";
+import { allowedFirmIds } from "@/lib/services/crossTenantAccess";
 
 const postHandler = async (request: NextRequest, token: DecodedToken) => {
     try {
@@ -27,6 +30,7 @@ const postHandler = async (request: NextRequest, token: DecodedToken) => {
         });
 
     } catch (err) {
+        if (err instanceof HttpError) return errorResponse(err);
         const errorMessage = err instanceof Error ? err.message : "An unknown error occurred";
         return NextResponse.json({ error: errorMessage }, { status: 500 });
     }
@@ -36,10 +40,15 @@ const getHandler = async (request: NextRequest, token: DecodedToken) => {
     try {
         const { db } = await connectToDatabase();
         
+        // Only the customer's pre-requests at firms whose customer portal is on and that are not blocked.
+        const customerUserId = new ObjectId(token.id);
+        const firmIds = await db.collection("preServiceRequests").distinct("firmId", { customerUserId });
+        const allowed = await allowedFirmIds(firmIds, { module: "customer-portal", route: "customer/pre-service-requests", role: "customer" });
+
         // Fetch active pre-requests for this customer
         const requests = await db.collection("preServiceRequests")
             .aggregate([
-                { $match: { customerUserId: new ObjectId(token.id) } },
+                { $match: { customerUserId, firmId: { $in: firmIds.filter((id) => allowed.has(String(id))) } } },
                 { $lookup: { from: "firms", localField: "firmId", foreignField: "_id", as: "firm" } },
                 { $unwind: "$firm" },
                 { $project: { 

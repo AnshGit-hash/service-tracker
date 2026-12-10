@@ -1,4 +1,5 @@
 import * as Minio from "minio";
+import { assertStorageAvailable, recordStoredFile } from "@/lib/entitlements/limits";
 
 const MINIO_ACCESS_KEY = process.env.MINIO_ACCESS_KEY;
 const MINIO_SECRET_KEY = process.env.MINIO_SECRET_KEY;
@@ -26,16 +27,20 @@ export const PUBLIC_URL_BASE = `https://storage.smarttcare.com/${BUCKET_NAME}`;
  * Uploads a file to MinIO storage.
  * @param file - The file to upload.
  * @param type - The folder/category for the upload (e.g., 'bills', 'slips').
+ * @param firmId - The uploading firm. New uploads are stored under `<type>/<firmId>/` and counted against the firm's
+ *   storage limit; without it the file goes to `<type>/` as before. Existing URLs are unchanged.
  * @returns The public URL of the uploaded file.
  */
-export async function uploadFile(file: File, type: string): Promise<string> {
+export async function uploadFile(file: File, type: string, firmId?: string | null): Promise<string> {
     const fileBuffer = await file.arrayBuffer();
     const buffer = Buffer.from(fileBuffer);
     
     const uniqueFilename = `${Date.now()}-${file.name.replace(/\s/g, "_")}`;
-    const objectName = `${type}/${uniqueFilename}`;
+    const objectName = firmId ? `${type}/${firmId}/${uniqueFilename}` : `${type}/${uniqueFilename}`;
 
+    if (firmId) await assertStorageAvailable(firmId, buffer.length);
     await minioClient.putObject(BUCKET_NAME, objectName, buffer, buffer.length, { 'Content-Type': file.type });
+    if (firmId) await recordStoredFile(firmId, objectName, buffer.length, type);
 
     return `${PUBLIC_URL_BASE}/${objectName}`;
 }

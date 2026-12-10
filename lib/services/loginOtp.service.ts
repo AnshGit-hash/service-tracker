@@ -94,7 +94,7 @@ export async function sendLoginOtp(identifier: string, selectedUserId: string | 
     };
 }
 
-export async function verifyLoginOtp(params: { selectedUserId: unknown; otp: unknown; ip: string }) {
+export async function verifyLoginOtp(params: { selectedUserId: unknown; otp: unknown; ip: string; mobileClient?: boolean }) {
     const selectedUserId = requireString(params.selectedUserId, "User", 300);
     const otp = requireString(params.otp, "OTP", 12);
 
@@ -126,5 +126,5 @@ export async function verifyLoginOtp(params: { selectedUserId: unknown; otp: unk
 
     // A plain self-login — never masterOverride/impersonation, that only ever
     // happens through the password path in login.service.ts.
-    return createTokenAndUserPayload(user, db, {});
+    return createTokenAndUserPayload(user, db, { mobileClient: params.mobileClient });
 }

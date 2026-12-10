@@ -1,7 +1,7 @@
 import { connectToDatabase } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
 import { type Product } from "@/lib/models/product.model";
-// import { canAddResource } from "./subscription.service"; // For future subscription checks
+import { withLimitSlot } from "@/lib/entitlements/limits";
 
 /**
  * Fetches all products for a given firm, joining company details.
@@ -39,12 +39,6 @@ export async function getProductsByFirm(firmId: string) {
  * @returns The newly created product document.
  */
 export async function createProduct(productData: any, firmId: string) {
-    // // Example of a future subscription check
-    // const canAdd = await canAddResource(firmId, 'product');
-    // if (!canAdd) {
-    //     throw new Error("You have reached the maximum number of products for your plan. Please upgrade.");
-    // }
-    
     const { db } = await connectToDatabase();
     const { name, modelNo, category, companyId, warranty, serviceCharge } = productData;
 
@@ -68,7 +62,7 @@ export async function createProduct(productData: any, firmId: string) {
       createdAt: new Date(),
     };
 
-    const result = await db.collection('products').insertOne(newProduct as any);
+    const result = await withLimitSlot(firmId, 'products', 1, () => db.collection('products').insertOne(newProduct as any));
     return { id: result.insertedId.toString(), ...newProduct };
 }
 
@@ -130,12 +124,13 @@ export async function createProductWithCompany(productData: any, companyData: an
         throw new Error("Company information (either an ID or new company details) is required.");
     }
 
-    let finalCompanyId: ObjectId;
+    let existingCompanyId: ObjectId | null = null;
+    let newCompany: Record<string, unknown> | null = null;
 
     if (companyData.id) {
         // Use existing company
-        finalCompanyId = new ObjectId(companyData.id);
-        const existingCompany = await db.collection('companies').findOne({ _id: finalCompanyId, firmId: new ObjectId(firmId) });
+        existingCompanyId = new ObjectId(companyData.id);
+        const existingCompany = await db.collection('companies').findOne({ _id: existingCompanyId, firmId: new ObjectId(firmId) });
         if (!existingCompany) {
             throw new Error("The selected company does not exist or does not belong to your firm.");
         }
@@ -144,7 +139,7 @@ export async function createProductWithCompany(productData: any, companyData: an
         if (!companyData.name || !companyData.email || !companyData.contact || !companyData.address) {
             throw new Error("Missing required fields for new company: name, email, contact, address.");
         }
-        const newCompany = {
+        newCompany = {
             name: companyData.name,
             email: companyData.email,
             contact: companyData.contact,
@@ -153,24 +148,26 @@ export async function createProductWithCompany(productData: any, companyData: an
             firmId: new ObjectId(firmId),
             createdAt: new Date(),
         };
-        const companyResult = await db.collection('companies').insertOne(newCompany);
-        finalCompanyId = companyResult.insertedId;
     }
 
-    // --- Create the product ---
-    const newProduct = {
-        name: productData.name,
-        modelNo: productData.modelNo,
-        category: productData.category,
-        warranty: Number(productData.warranty),
-        serviceCharge: Number(productData.serviceCharge) || 0,
-        companyId: finalCompanyId,
-        firmId: new ObjectId(firmId),
-        createdAt: new Date(),
-    };
+    // --- Create the product (and the company) inside one limit slot, so a refused product leaves no company behind ---
+    const created = await withLimitSlot(firmId, 'products', 1, async () => {
+        const finalCompanyId = existingCompanyId ?? (await db.collection('companies').insertOne(newCompany!)).insertedId;
+        const newProduct = {
+            name: productData.name,
+            modelNo: productData.modelNo,
+            category: productData.category,
+            warranty: Number(productData.warranty),
+            serviceCharge: Number(productData.serviceCharge) || 0,
+            companyId: finalCompanyId,
+            firmId: new ObjectId(firmId),
+            createdAt: new Date(),
+        };
+        const productResult = await db.collection('products').insertOne(newProduct as any);
+        return { productResult, newProduct };
+    });
+    const { productResult, newProduct } = created;
 
-    const productResult = await db.collection('products').insertOne(newProduct as any);
-    
     return { 
         id: productResult.insertedId.toString(), 
         ...newProduct 

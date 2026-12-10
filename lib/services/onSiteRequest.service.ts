@@ -1,3 +1,4 @@
+import { canSendFirmWhatsApp } from "@/lib/entitlements/firm-checks";
 import { connectToDatabase } from "@/lib/mongodb";
 import {
     notifyOnSiteAssigned,
@@ -97,7 +98,7 @@ async function getFirmWhatsAppState(firmId: ObjectId | string): Promise<{ enable
     if (!firm) {
         return { enabled: false, reason: "Firm details not found." };
     }
-    if (!firm.enableWhatsApp) {
+    if (!(await canSendFirmWhatsApp(firm._id, "on-site", firm.enableWhatsApp))) {
         return { enabled: false, reason: "WhatsApp messages are disabled for this firm.", firmName: firm.name };
     }
     return { enabled: true, firmName: firm.name };

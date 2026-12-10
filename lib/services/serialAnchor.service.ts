@@ -9,6 +9,7 @@
 //   shadow  anchors and links are written, the view is returned, jobs keep the typed date; differences are logged.
 //   on      enforced: the anchored date is the job's date, the field is locked, a missing date is a 400.
 
+import { moduleAllowsSideEffect } from "@/lib/entitlements/firm-checks";
 import { ObjectId, type ClientSession, type Collection, type Db, type Filter, type MongoClient } from "mongodb";
 import { connectToDatabase } from "@/lib/mongodb";
 import { HttpError } from "@/lib/security/validation";
@@ -183,6 +184,8 @@ export function parseMode(value: unknown): SerialAnchorMode | null {
 /** The mode for a firm: its own override when set (off|shadow|on), else SERIAL_ANCHOR_MODE, else off. */
 export async function getAnchorMode(firmId: string, ctx?: AnchorCtx): Promise<SerialAnchorMode> {
     if (ctx?.mode) return ctx.mode;
+    // Serial Purchase-Date Tracking switched off for the firm: the existing off path (P2.1.4). Shadow only logs it.
+    if (!(await moduleAllowsSideEffect(firmId, "serial-anchors", "serial-anchor"))) return "off";
     const { db } = await getStore(ctx);
     const firm = await db.collection("firms").findOne({ _id: new ObjectId(firmId) }, { projection: { serialAnchorMode: 1 } });
     return parseMode(firm?.serialAnchorMode) ?? parseMode(process.env.SERIAL_ANCHOR_MODE) ?? "off";

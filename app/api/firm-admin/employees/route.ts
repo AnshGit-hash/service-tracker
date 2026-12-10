@@ -1,3 +1,4 @@
+import { isEntitlementError } from "@/lib/entitlements/errors";
 import { type NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
 import { getEmployeesByFirm, createEmployee } from "@/lib/services/employee.service";
@@ -46,6 +47,7 @@ const createEmployeeHandler = async (request: NextRequest, token: DecodedToken) 
         return NextResponse.json(newEmployee, { status: 201 });
 
     } catch (err) {
+        if (isEntitlementError(err)) return NextResponse.json(err.toBody(), { status: err.status });
         console.error("Failed to create employee:", err);
         const errorMessage = err instanceof Error ? err.message : "An unknown error occurred";
         if (errorMessage.includes("already exists")) {

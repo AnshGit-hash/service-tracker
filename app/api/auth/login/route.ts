@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { handleLogin } from '@/lib/services/login.service';
+import { isEntitlementError } from '@/lib/entitlements/errors';
+import { isMobileClient } from '@/lib/services/login.service';
 import { getClientIp } from '@/lib/security/client-ip';
 import { errorResponse } from '@/lib/security/http';
 import { clearRateLimit, enforceRateLimits } from '@/lib/security/rate-limit';
@@ -24,7 +26,7 @@ export async function POST(request: Request) {
             { scope: 'login:identifier', subject: identifierKey(identifier), ...PER_IDENTIFIER },
         ], 'Too many sign-in attempts. Please wait a few minutes and try again.');
 
-        const result = await handleLogin(identifier, password, selectedUserId);
+        const result = await handleLogin(identifier, password, selectedUserId, { mobileClient: isMobileClient(request) });
 
         if ('action' in result && result.action === 'select_user') {
             return NextResponse.json(result, { status: 200 });
@@ -32,7 +34,7 @@ export async function POST(request: Request) {
 
         if ('user' in result && 'token' in result) {
             await clearRateLimit('login:identifier', identifierKey(identifier));
-            const response = NextResponse.json({ user: result.user, token: result.token });
+            const response = NextResponse.json({ user: result.user, token: result.token, ...('entitlements' in result && result.entitlements ? { entitlements: result.entitlements } : {}) });
             setSessionCookie(response, result.token);
             return response;
         }
@@ -41,6 +43,7 @@ export async function POST(request: Request) {
         throw new Error('An unexpected error occurred during login.');
 
     } catch (error) {
+        if (isEntitlementError(error)) return NextResponse.json(error.toBody(), { status: error.status });
         return errorResponse(error, 'Login failed due to an internal error');
     }
 }

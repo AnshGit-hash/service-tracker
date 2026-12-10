@@ -4,6 +4,16 @@ import { ServiceRequest, StatusUpdate, ServiceStatus } from "@/lib/models/servic
 import { notifyServiceCentreActivity } from "@/lib/services/notification-events";
 import { phoneMatchFilter } from "@/lib/utils/phone";
 import { HttpError } from "@/lib/security/validation";
+import { allowedFirmIds, assertFirmAllowed, type FirmAccessCheck } from "@/lib/services/crossTenantAccess";
+
+/** Service centers are free tenants: only the firm's plan matters. It needs service centers on and must not be blocked (writes: not read-only). */
+const scCheck = (route: string, write = false): FirmAccessCheck => ({ module: "service-centers", write, route, role: "service-center" });
+
+/** Refuses a write on a request of a firm that does not allow it. Called after the claim check, so a stranger still sees 404. */
+async function assertFirmAllowsWrite(db: Database, requestId: ObjectId, route: string): Promise<void> {
+    const request = await db.collection("serviceRequests").findOne({ _id: requestId }, { projection: { firmId: 1 } });
+    await assertFirmAllowed(request?.firmId, scCheck(route, true));
+}
 
 type Database = Awaited<ReturnType<typeof connectToDatabase>>["db"];
 
@@ -127,6 +137,7 @@ export async function findServiceRequestBySerialNumber(serialNumber: string, use
         .limit(1)
         .next();
     if (!request) return null;
+    if (!(await allowedFirmIds([request.firmId], scCheck("service-center/find-by-serial"))).has(String(request.firmId))) return null;
 
     const view = publicRequest(request, userId, (item) => item.serialNumber === serialNumber);
     return { ...view, item: view.servicedProducts[0]?.items[0] ?? null };
@@ -149,6 +160,7 @@ export async function acceptProductForService(serviceId: string, serialNumber: s
     if (!(await canAccessItem(db, serviceCenterUserId, requestId, serialNumber))) {
         throw new HttpError("Service request or item not found.", 404);
     }
+    await assertFirmAllowsWrite(db, requestId, "service-center/accept");
 
     const newLogEntry: StatusUpdate = {
         _id: new ObjectId(),
@@ -221,6 +233,7 @@ export async function updateServiceCenterItemStatus(
     if (!(await canAccessItem(db, userId, requestId, serialNumber))) {
         throw new HttpError("Service request or item not found.", 404);
     }
+    await assertFirmAllowsWrite(db, requestId, "service-center/status");
 
     const newLogEntry: StatusUpdate = {
         _id: new ObjectId(),
@@ -288,6 +301,7 @@ export async function getIncomingChallans(serviceCenterUserId: string) {
         {
             $project: {
                 _id: 1,
+                firmId: 1,
                 challanNumber: 1,
                 firmName: { $ifNull: ['$firm.name', 'N/A'] },
                 items: 1,
@@ -301,7 +315,10 @@ export async function getIncomingChallans(serviceCenterUserId: string) {
         }
     ]).toArray();
 
-    return challans.map(c => ({ ...c, id: c._id.toString(), _id: undefined }));
+    const allowed = await allowedFirmIds(challans.map((c) => c.firmId), scCheck("service-center/challans"));
+    return challans
+        .filter((c) => !c.firmId || allowed.has(String(c.firmId)))
+        .map(({ firmId: _firmId, ...c }) => ({ ...c, id: c._id.toString(), _id: undefined }));
 }
 
 /**
@@ -318,7 +335,8 @@ export async function getServiceCenterRequests(serviceCenterUserId: string) {
         "servicedProducts.items.acceptedByServiceCenterId": me
     }).toArray();
 
-    return requests.map(request =>
+    const allowed = await allowedFirmIds(requests.map((request) => request.firmId), scCheck("service-center/requests"));
+    return requests.filter((request) => !request.firmId || allowed.has(String(request.firmId))).map(request =>
         publicRequest(request, serviceCenterUserId, (item) => item.acceptedByServiceCenterId?.toString() === serviceCenterUserId)
     );
 }

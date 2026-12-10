@@ -1,6 +1,7 @@
 import { connectToDatabase } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
 import { PreServiceRequest } from "@/lib/models/preServiceRequest.model";
+import { assertFirmAllowed } from "@/lib/services/crossTenantAccess";
 
 // Helper to generate a short, readable code
 function generatePreRmaCode(): string {
@@ -27,6 +28,8 @@ export async function createPreServiceRequest(
     if (!firm) {
         throw new Error("Selected firm not found.");
     }
+    // The firm needs the customer portal and must be active (not blocked, not read-only): P2.3.5.
+    await assertFirmAllowed(firmId, { module: "customer-portal", write: true, route: "customer/pre-service-requests", role: "customer" });
 
     // Generate a unique code
     let code = generatePreRmaCode();
