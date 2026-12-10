@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>7. Mobile: Connect to your company - SmartCare</title>
+<link rel="stylesheet" href="assets/style.css"><link rel="stylesheet" href="assets/mobile.css">
+</head><body>
+<div class="proto-top"><a href="index.html">&larr; All prototypes</a><span>Screen <b>7. Mobile connect screen</b> (iOS + Android, Nocturne). No plan, price or purchase wording anywhere.</span></div>
+<div style="max-width:1100px;margin:0 auto;padding:16px">
+  <div class="proto-bar">Jump to a state:
+    <button class="btn sm outline" data-go="connect">First launch</button>
+    <button class="btn sm outline" data-go="company">Company options</button>
+    <button class="btn sm outline" data-go="scan">Scan QR</button>
+    <button class="btn sm outline" data-go="connecting">Connecting</button>
+    <button class="btn sm outline" data-go="login-company">Company sign-in</button>
+    <button class="btn sm outline" data-go="login-company-wl">Sign-in (white-label)</button>
+    <button class="btn sm outline" data-go="login-cloud">SmartCare cloud sign-in</button>
+    <button class="btn sm outline" data-go="switch">Switch company</button>
+    <span style="margin-left:8px">Errors:</span>
+    <button class="btn sm outline" data-go="err-notfound">Not found</button>
+    <button class="btn sm outline" data-go="err-insecure">Not secure</button>
+    <button class="btn sm outline" data-go="err-license">License</button>
+    <button class="btn sm outline" data-go="err-offline">Offline</button>
+  </div>
+  <p class="muted small" style="text-align:center">Clickable. In "Company options" try typing: <b>ACME-4821</b> (works), <b>nothing</b> (not found), <b>http://acme.test</b> (not secure), <b>LICENSE</b> (license problem).</p>
+</div>
+<div class="phones"><div class="phone-wrap"><div class="phone"><div class="notch"></div><div class="screen" id="scr"></div><div class="home-ind"></div></div>
+  <div class="phone-cap"><b id="cap-t"></b><span id="cap-d"></span></div></div></div>
+
+<script src="assets/app.js"></script>
+<script>
+(function(){
+  var scr=document.getElementById('scr'), timer;
+  var SB='<div class="status"><span>9:41</span><span>5G &nbsp;100%</span></div>';
+  function logoCloud(){ return '<div class="m-logo">S</div>'; }
+  function back(to){ return '<div class="m-appbar"><button class="back" aria-label="Back" data-go="'+to+'">'+icon('left','lg')+'</button></div>'; }
+  var V={
+    connect:{t:'First launch',d:'The cloud choice is already selected, so most people just tap Continue.',h:function(){
+      return SB+'<div class="m-body" style="justify-content:center;gap:18px"><div class="m-center col" style="gap:10px">'+logoCloud()+'<h1 class="m-h1">SmartCare</h1><p class="m-sub">Where do you sign in?</p></div>'+
+      '<button class="m-option sel" data-opt="cloud" aria-pressed="true"><span class="ic-wrap">'+icon('cloud','lg')+'</span><span><span class="t">SmartCare cloud</span><span class="d">Your firm uses SmartCare online.</span></span></button>'+
+      '<button class="m-option" data-opt="company" aria-pressed="false"><span class="ic-wrap">'+icon('building','lg')+'</span><span><span class="t">My company\'s own SmartCare</span><span class="d">Scan a QR code or type a company code.</span></span></button>'+
+      '<button class="m-btn" id="cont">Continue</button><p class="m-note">You can change this later from the sign-in screen.</p></div>'; },
+      b:function(){ var sel='cloud'; scr.querySelectorAll('[data-opt]').forEach(function(o){ o.onclick=function(){ sel=o.dataset.opt; scr.querySelectorAll('[data-opt]').forEach(function(x){ var a=x===o; x.classList.toggle('sel',a); x.setAttribute('aria-pressed',a); }); }; }); scr.querySelector('#cont').onclick=function(){ go(sel==='cloud'?'login-cloud':'company'); }; }},
+    company:{t:'Connect to your company',d:'Two ways in: scan the QR code from Settings on the web, or type the company code or web address.',h:function(err){
+      return SB+back('connect')+'<div class="m-body"><h1 class="m-h2" style="font-size:26px">Connect to your company</h1><p class="m-sub">Ask your administrator for the QR code or company code.</p>'+
+      '<button class="m-btn" data-go="scan">'+icon('qr','lg')+'Scan QR code</button><div class="m-sep">or</div>'+
+      '<div><label class="m-lbl" for="code">Company code or web address</label><input class="m-input" id="code" placeholder="ACME-4821 or service.acmefirm.com" autocapitalize="none" autocomplete="off"></div>'+
+      '<button class="m-btn ghost" id="conn">Connect</button><p class="m-note">Only connect to a company you work for.</p></div>'; },
+      b:function(){ var c=scr.querySelector('#code'); function run(){ var v=c.value.trim().toLowerCase(); go('connecting'); clearTimeout(timer); timer=setTimeout(function(){ go(!v||v.indexOf('nothing')>-1?'err-notfound':v.indexOf('http:')===0?'err-insecure':v.indexOf('licen')>-1?'err-license':'login-company'); },1100); } scr.querySelector('#conn').onclick=run; c.onkeydown=function(e){ if(e.key==='Enter') run(); }; }},
+    scan:{t:'Scan QR code',d:'Camera permission is asked the first time. If it is refused, show a link to type the code instead.',h:function(){
+      return SB+'<div class="m-appbar"><button class="back" aria-label="Close" data-go="company">'+icon('x','lg')+'</button><span class="ttl">Scan QR code</span></div><div class="scan"><div class="frame"></div><div class="hint">Point at the QR code in your company\'s<br>SmartCare, under Settings.</div></div><div style="padding:16px 20px 36px"><button class="m-btn text" data-go="company">Type a code instead</button></div>'; },
+      b:function(){ clearTimeout(timer); timer=setTimeout(function(){ go('connecting'); timer=setTimeout(function(){ go('login-company'); },1100); },2200); }},
+    connecting:{t:'Connecting',d:'Checks the server is a genuine SmartCare server over a secure connection, and that its license is valid.',h:function(){
+      return SB+'<div class="m-body m-center" style="justify-content:center;gap:16px"><div class="spinner"></div><p class="m-h2" style="font-size:18px">Connecting...</p><p class="m-sub">Checking the company. This takes a few seconds.</p><button class="m-btn text" data-go="company">Cancel</button></div>'; }},
+    'login-company':{t:'Sign in to your company',d:'After connecting, the company name and logo appear. "Powered by SmartCare" shows unless the license is white-label.',h:function(wl){
+      return SB+'<div class="m-body" style="gap:14px"><div class="m-center col" style="gap:10px;padding-top:18px"><div class="m-logo firm">AA</div><h1 class="m-h1" style="font-size:26px">Acme Appliances</h1><span class="m-chip">'+icon('shield')+' Secure connection &middot; service.acmeappliances.in</span></div>'+
+      '<div><label class="m-lbl" for="u">Mobile number</label><input class="m-input" id="u" inputmode="tel" placeholder="98260 11223"></div><div><label class="m-lbl" for="p">Password</label><input class="m-input" id="p" type="password"></div>'+
+      '<button class="m-btn" data-toast="Prototype: sign-in is not wired.">Sign in</button><div class="row" style="justify-content:space-between"><button class="m-link">Sign in with WhatsApp code</button><button class="m-link" style="color:#8a8a8a">Forgot?</button></div>'+
+      '<div style="margin-top:auto" class="m-center col"><button class="m-link" data-go="switch">Not your company? Switch company</button>'+(wl?'':'<p class="m-note">Powered by SmartCare</p>')+'</div></div>'; }},
+    'login-company-wl':{t:'Sign-in, white-label company',d:'No "Powered by SmartCare" line when the license has the white-label flag.',h:function(){ return V['login-company'].h(true); }},
+    'login-cloud':{t:'SmartCare cloud sign-in',d:'The usual login. A small chip shows where you are connected, and lets you change it.',h:function(){
+      return SB+'<div class="m-body" style="gap:14px"><div class="m-center col" style="gap:10px;padding-top:30px">'+logoCloud()+'<h1 class="m-h1">SmartCare</h1><button class="m-chip" data-go="switch" style="border:0;cursor:pointer;min-height:44px">'+icon('cloud')+' SmartCare cloud &middot; Change</button></div>'+
+      '<div><label class="m-lbl" for="u">Mobile number</label><input class="m-input" id="u" inputmode="tel"></div><div><label class="m-lbl" for="p">Password</label><input class="m-input" id="p" type="password"></div>'+
+      '<button class="m-btn" data-toast="Prototype: sign-in is not wired.">Sign in</button><div class="row" style="justify-content:space-between"><button class="m-link">Track a repair without signing in</button><button class="m-link" style="color:#8a8a8a">Forgot?</button></div></div>'; }},
+    'switch':{t:'Switch company',d:'Opened from "Switch company" on the sign-in screen, and from Profile once signed in. Signing out clears cached data from the old company.',h:function(){
+      return V['login-company'].h(false).replace('<div class="m-body"','<div class="m-body" style="filter:brightness(.5)"')+'<div class="m-sheet-dim"><div class="m-sheet"><div class="m-grab"></div><h2 class="m-h2">Switch company?</h2><p class="m-sub">You will be signed out of Acme Appliances. Saved data from that company is removed from this phone.</p><button class="m-btn" data-go="connect">Switch company</button><button class="m-btn ghost" data-go="login-company">Cancel</button></div></div>'; }},
+    'err-notfound':{t:'Error: company not found',d:'Wrong code, typo, or the company has not set the app up.',h:function(){ return errScreen('We could not find that company','Check the code or web address and try again. Ask your administrator if you are not sure.','Try again','company','search'); }},
+    'err-insecure':{t:'Error: connection not secure',d:'Plain http or an invalid certificate. The app never connects insecurely; there is no "continue anyway".',h:function(){ return errScreen('This connection is not secure','For your safety, SmartCare will not connect. Ask your administrator to check the company\'s web address.','Go back','company','lock'); }},
+    'err-license':{t:'Error: company unavailable',d:'The server is genuine but its license is not valid right now. Neutral wording, no plan or purchase text.',h:function(){ return errScreen('Not available right now','This company\'s SmartCare is not available right now. Please contact your administrator.','Go back','company','alert'); }},
+    'err-offline':{t:'Error: offline',d:'No internet when connecting. Nothing is saved.',h:function(){ return errScreen('No internet connection','Connect to Wi-Fi or mobile data, then try again.','Try again','company','wifi'); }}
+  };
+  function errScreen(t,d,btn,to,ic){ return SB+back('company')+'<div class="m-body m-center" style="justify-content:center;gap:14px"><div class="m-logo" style="color:var(--m-danger-text);background:var(--m-danger-ground);border-color:var(--m-danger-line)">'+icon(ic==='search'?'eye':ic,'lg')+'</div><h1 class="m-h2">'+t+'</h1><p class="m-sub">'+d+'</p><button class="m-btn" data-go="'+to+'">'+btn+'</button><button class="m-btn text" data-go="login-cloud">Use SmartCare cloud instead</button></div>'; }
+  function go(k){ clearTimeout(timer); var v=V[k]; scr.innerHTML=v.h(); document.getElementById('cap-t').textContent=v.t; document.getElementById('cap-d').textContent=v.d; if(v.b) v.b(); }
+  document.addEventListener('click',function(e){ var t=e.target.closest('[data-go]'); if(t){ go(t.dataset.go); } });
+  go('connect');
+})();
+</script>
+</body></html>

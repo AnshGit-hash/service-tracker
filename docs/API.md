@@ -1,0 +1,435 @@
+# SmartCare API index
+
+**The authoritative endpoint reference is the root file [`API_REFERENCE.md`](../API_REFERENCE.md).** It is maintained and covers request/response shapes, errors and side effects. This file does not repeat it. It gives:
+
+1. a map of the 161 route files in `app/api/` grouped by module and role, with the `API_REFERENCE.md` section (line number at `11ac843`) to read;
+2. the routes that exist in code but are **not documented** in `API_REFERENCE.md`, plus stale entries found while comparing.
+
+Module keys in the first column are the proposals from `docs/MODULES.md`. Roles and permission keys are taken from the `withAuth(...)` call in each `route.ts` (code wins over the reference when they disagree).
+
+Conventions (all in `API_REFERENCE.md` section 1, lines 7-152): Bearer JWT or `token` cookie; JSON errors `{ error }`; `withAuth` re-reads role/status/permissions/firmId from the DB on every call; employee module permission keys from `lib/permissions.ts`.
+
+Abbreviations: MA masterAdmin, FA firmAdmin, EMP employee, ENG engineer, BM branchManager, SC service-center, CU customer. `perm:` = employee permission key (any-of).
+
+---
+
+## 1. Platform and auth (all roles)
+
+| Module | Route folder(s) | Roles | Reference |
+|---|---|---|---|
+| core-auth | `auth/login`, `auth/logout`, `auth/register`, `auth/send-otp`, `auth/login-otp/{send,verify}`, `auth/forgot-password/{lookup,send-otp,reset}` | public | Auth section 1 (l.12-107), `auth` (l.156-214) |
+| core-auth (profile) | `profile/update`, `profile/phone-otp`, `profile/delete-account` | all signed-in (MA excluded from delete) | `profile` (l.598-611); delete-account **missing** |
+| notifications | `notifications`, `notifications/[id]/read`, `notifications/read-all`, `notifications/unread-count` | all 7 roles | Notifications (l.128-152) |
+| notifications (legacy) | `firm-admin/notifications` | FA | l.385 |
+| file-uploads | `upload` (types `bills`, `onsite`) | MA, FA, EMP, CU, ENG, BM | `upload` (l.703) |
+| firm details | `firms/[id]` (own firm only; MA any) | MA, FA, EMP, CU | `firms` (l.436) |
+| subscription-billing (cron) | `cron/reset-monthly-counts` | `Bearer CRON_SECRET` | `cron` (l.216) |
+
+## 2. Master admin (platform operator)
+
+| Module | Route folder(s) | Roles | Reference |
+|---|---|---|---|
+| firm-management | `master-admin/firms`, `firms/[id]`, `admins` (+`[id]`, `[id]/password`, `[id]/status`), `service-centers`, `customers` (+`[id]`, `/password`, `/status`), `users` (search), `users/[id]/password` | MA | `master-admin` (l.446-493) |
+| firm-management (sign-ups) | `master-admin/pending-registrations`, `pending-registrations/[userId]`, `approve-registration` | MA | l.456; pending-registrations described in section 1 (l.89) |
+| subscription-billing | `master-admin/firms/[id]/subscription`, `master-admin/transactions`, `master-admin/notifications` (payment reminder), `firm-admin/transactions` (FA view) | MA (FA for its own transactions) | l.467-488, l.420 |
+| tally-billing (admin side) | `master-admin/tally-collections` | MA | l.482 |
+| public-inquiries | `master-admin/inquiries` | MA | l.472 |
+| whatsapp-inbox | `master-admin/whatsapp/{conversations, conversations/[waId], directory, media/[mediaId], send-template, send-text, templates, webhook-health}`, `master-admin/settings/whatsapp`, `whatsapp/webhook` | MA; webhook is signature-authenticated | Only `whatsapp/webhook` (l.613-622) and `conversations` (l.622) are documented; see README "WhatsApp inbox" |
+
+## 3. Firm office (firm admin and employees)
+
+| Module | Route folder(s) | Roles / perm | Reference |
+|---|---|---|---|
+| service-requests | `employee/service-requests` (+`[id]`, `[id]/batch-status-update`, `[id]/items/[serialNumber]/status`, `[id]/payment`, `[id]/resend-notification`, `[id]/send-otp`, `[id]/status/[statusUpdateId]`, `bulk-update-pdfs`), `firm-admin/service-requests/[id]` (DELETE), `firm-admin/service-requests/replacement-lineage`, `firm-admin/service-requests/installation-lineage`, `firm-admin/products-with-company`, `firm-admin/companies/[id]/common-details` | FA, EMP perm:`service-requests` | `employee` (l.243-343), l.417 |
+| pre-service-requests | `firm-admin/pre-service-requests/[code]`; `customer/pre-service-requests` | FA, EMP perm:`service-requests`; CU | l.389, l.229-241 |
+| contacts | `firm-admin/contacts` | FA, EMP perm:`contacts` or `service-requests` | l.356 |
+| products | `firm-admin/products`, `products/[id]` | FA, EMP perm:`products` (GET also `service-requests`) | l.392 |
+| companies | `firm-admin/companies`, `companies/[id]` | FA, EMP perm:`companies` (GET also `service-requests`) | l.349 |
+| employees | `firm-admin/employees` (+`[id]`, `/password`, `/status`) | FA | l.371 |
+| engineers | `firm-admin/engineers` (GET also EMP perm:`on-site`), `engineers/[id]`, `engineers/[id]/status` | FA, BM | l.378 |
+| stock | `stock` | FA, EMP perm:`stock` | `stock` (l.683) |
+| replacement-stock | `firm-admin/replacement-stock`, `replacement-stock/[id]` | FA, EMP perm:`stock` (GET also `service-requests`) | l.398 |
+| direct-stock-bills | `firm-admin/direct-stock-bills`, `direct-stock-bills/[id]` | FA, EMP perm:`stock` | l.364 |
+| transport-challans | `firm-admin/transport-challans` (+`[id]`, `[id]/status`, `[id]/regenerate-pdf`, `receive`, `reverse-receive` (FA only), `stock`), `firm-admin/service-contacts` | FA, EMP perm:`transport-challans` (service-contacts also `service-requests`) | l.413, l.423-434 |
+| daily-report, collections-report | `firm-admin/reports/daily`, `firm-admin/reports/collections` | FA only | l.403-412 |
+| deleted-logs | `firm-admin/deleted-logs`, `deleted-logs/[id]` | FA | l.361 (`[id]` **missing**) |
+| tally-billing | `tally/billing-data` | FA, EMP perm:`tally-billing` | `tally` (l.692) |
+| serial-anchors | `serial-anchors` (FA, EMP, ENG, BM perm:`service-requests`/`on-site`), `firm-admin/serial-anchors/{correct (FA), exceptions, grandfathered/review, placeholders (FA, MA)}` | as listed | l.716-806 |
+
+## 4. On-site, branches and installation
+
+| Module | Route folder(s) | Roles / perm | Reference |
+|---|---|---|---|
+| on-site | `on-site/requests` (+`options`, `duplicates`), `requests/[id]` (PATCH), `[id]/assign`, `[id]/status`, `[id]/check-in` (ENG), `[id]/otp`, `[id]/close`, `[id]/resend-notification`, `[id]/closed-correction` (FA), `on-site/serial-history` | FA, EMP, ENG, BM perm:`on-site` (per route) | `on-site` (l.495-596), l.788 |
+| on-site-parts | `on-site/requests/[id]/warranty` (ENG), `warranty/override`, `part-requests` (ENG), `part-requests/[partId]/{quote, dispatch, received, cancel, stock-options}` | perm:`on-site` | l.582-596 (`stock-options` **missing**) |
+| on-site-doa | `on-site/requests/[id]/doa` (ENG), `doa/stock-options`, `doa/[doaId]/{approve, reject, cancel}` | perm:`on-site` | **missing** |
+| on-site-branches | `on-site/branches` (POST FA), `branches/[id]` (FA), `branches/options`, `on-site/requests/[id]/branch` | FA, EMP, BM perm:`on-site` | **missing** |
+| branch-stock | `on-site/branch-stock/{parts, parts/[id], parts/[id]/adjust, units, units/[id], movements}` | FA, EMP, BM perm:`on-site` | **missing** |
+| branch-transfers | `on-site/transfers` (+`[id]`, `[id]/receive`, `[id]/cancel`, `firm-stock`) | FA, EMP, BM perm:`on-site` (`firm-stock` FA, EMP) | **missing** |
+| installation | `installation/requests` (+`[id]`, `[id]/{assign, bill, complete, items, payment, status}`) | FA, EMP, ENG perm:`installation` | **missing** |
+
+## 5. External service centers, customers, public
+
+| Module | Route folder(s) | Roles | Reference |
+|---|---|---|---|
+| service-center-portal | `service-center/requests`, `requests/[id]/items/[serialNumber]/{accept, status}`, `service-center/find-by-serial`, `service-center/challans` | SC | `service-center` (l.653-681); `challans` **missing** |
+| customer-portal | `customer/service-requests`, `customer/pre-service-requests`, `public/service-requests` (CU, own RMAs) | CU | l.227-241, l.637 |
+| public-tracking | `public/service-requests/[rma]` | public | l.644 |
+| public-inquiries / sign-up | `public/inquiries`, `public/firms` | public | l.626-635 |
+
+---
+
+## 6. Routes in `app/api/` missing from `API_REFERENCE.md`
+
+Found by normalising every `route.ts` path and every `/api/...` string in `API_REFERENCE.md`. 41 of the 161 route files are not mentioned at all:
+
+| # | Route (folder under `app/api/`) | Methods | Roles (perm) |
+|---|---|---|---|
+| 1 | `firm-admin/deleted-logs/[id]` | GET | FA |
+| 2 | `firm-admin/service-requests/installation-lineage` | GET | FA, EMP (`service-requests`) |
+| 3 | `installation/requests` | GET, POST | GET FA/EMP/ENG, POST FA/EMP (`installation`) |
+| 4 | `installation/requests/[id]` | GET, PATCH | GET ENG/FA/EMP, PATCH FA/EMP |
+| 5 | `installation/requests/[id]/assign` | POST | FA, EMP |
+| 6 | `installation/requests/[id]/bill` | POST | ENG, FA, EMP |
+| 7 | `installation/requests/[id]/complete` | POST | ENG, FA, EMP |
+| 8 | `installation/requests/[id]/items` | POST | ENG, FA, EMP |
+| 9 | `installation/requests/[id]/payment` | POST | ENG, FA, EMP |
+| 10 | `installation/requests/[id]/status` | POST | ENG, FA, EMP |
+| 11 | `master-admin/settings/whatsapp` | GET, PUT | MA |
+| 12 | `master-admin/whatsapp/conversations/[waId]` | GET, POST | MA |
+| 13 | `master-admin/whatsapp/directory` | GET | MA |
+| 14 | `master-admin/whatsapp/media/[mediaId]` | GET | MA |
+| 15 | `master-admin/whatsapp/send-template` | POST | MA |
+| 16 | `master-admin/whatsapp/send-text` | POST | MA |
+| 17 | `master-admin/whatsapp/templates` | GET | MA |
+| 18 | `master-admin/whatsapp/webhook-health` | POST | MA |
+| 19 | `on-site/branch-stock/movements` | GET | FA, EMP, BM (`on-site`) |
+| 20 | `on-site/branch-stock/parts` | GET, POST | FA, EMP, BM |
+| 21 | `on-site/branch-stock/parts/[id]` | PATCH, DELETE | FA, EMP, BM |
+| 22 | `on-site/branch-stock/parts/[id]/adjust` | POST | FA, EMP, BM |
+| 23 | `on-site/branch-stock/units` | GET, POST | FA, EMP, BM |
+| 24 | `on-site/branch-stock/units/[id]` | DELETE | FA, EMP, BM |
+| 25 | `on-site/branches` | GET, POST | GET FA/EMP/BM, POST FA |
+| 26 | `on-site/branches/options` | GET | FA, EMP, BM |
+| 27 | `on-site/branches/[id]` | PATCH, DELETE | FA |
+| 28 | `on-site/requests/[id]/branch` | POST | FA, EMP |
+| 29 | `on-site/requests/[id]/doa` | POST | ENG |
+| 30 | `on-site/requests/[id]/doa/stock-options` | GET | FA, EMP, BM |
+| 31 | `on-site/requests/[id]/doa/[doaId]/approve` | POST | FA, EMP, BM |
+| 32 | `on-site/requests/[id]/doa/[doaId]/cancel` | POST | ENG, FA, EMP, BM |
+| 33 | `on-site/requests/[id]/doa/[doaId]/reject` | POST | FA, EMP, BM |
+| 34 | `on-site/requests/[id]/part-requests/[partId]/stock-options` | GET | FA, EMP, BM |
+| 35 | `on-site/transfers` | GET, POST | FA, EMP, BM |
+| 36 | `on-site/transfers/firm-stock` | GET | FA, EMP |
+| 37 | `on-site/transfers/[id]` | GET | FA, EMP, BM |
+| 38 | `on-site/transfers/[id]/cancel` | POST | FA, EMP, BM |
+| 39 | `on-site/transfers/[id]/receive` | POST | FA, EMP, BM |
+| 40 | `profile/delete-account` | POST | FA, EMP, CU, SC, ENG, BM |
+| 41 | `service-center/challans` | GET | SC |
+
+### Stale or inaccurate entries in `API_REFERENCE.md`
+
+- `POST /api/on-site/requests/{id}/escalate` (l.549-554) is documented but **no such route exists** in code; `/resend-notification` still lists `'escalated'` as an event (l.564).
+- On-site role lists omit `branchManager` everywhere the code allows it (e.g. `PATCH /api/on-site/requests/{id}` l.525 says FA/EMP; code is FA/EMP/BM; part-request quote/dispatch l.590-591 likewise).
+- Section "Roles" (l.47-57) lists 6 roles; `branchManager` (on-site service center manager, `lib/models/user.model.ts:10`) is missing.
+
+Recommended owner for updating `API_REFERENCE.md`: backend-engineer (it is code-adjacent and changes with routes).
+
+---
+---
+
+# LIC API changes (contract for R1-R3)
+
+Status: 2026-12-10, architect (T-106). Design: `docs/ARCHITECTURE.md` Part 2. Tasks: `docs/PLAN.md`. **This section is the contract that backend, web and mobile build against.** If the code disagrees with it, fix the code or update this section in the same PR. After implementation, backend-engineer mirrors the final shapes into `API_REFERENCE.md`.
+
+Conventions added by LIC (in addition to the ones above):
+- **Errors** keep `{ error }` and add a stable `code` plus details (ARCHITECTURE P2.3.8): `FEATURE_DISABLED {module}`, `LIMIT_REACHED {resource, limit, usage}`, `ACCESS_READ_ONLY {readOnlyEndsOn}`, `ACCESS_BLOCKED`, `MODULE_DEPENDENCY {missing, dependants}`, `MODULE_NOT_ENABLED {keys}`, `EDITION_NOT_AVAILABLE` (404), `SETUP_REQUIRED` (503), `LICENSE_INVALID {reason}` (503), `VALIDATION` (400, `{ fields }`).
+- **Every authenticated response** carries header `X-SC-Entitlements-Version`. When it changes, clients refetch `GET /api/me/entitlements`.
+- **Mobile requests** send `X-SC-Client: mobile/<appVersion>` (new app versions). Old versions don't send it and still work.
+- **Editions:** "SaaS" = `SMARTCARE_EDITION=saas` build, "SF" = single-firm build. An endpoint called on the wrong edition returns `404 EDITION_NOT_AVAILABLE`.
+- Role `owner` (SF only) is accepted wherever `firmAdmin` is. Abbreviation: OW.
+- Dates are `YYYY-MM-DD` (business timezone `Asia/Kolkata`). Timestamps are ISO-8601 UTC.
+- Limit values: integer ≥ 0, or `null` = unlimited.
+
+Shared types (referenced below):
+
+```ts
+type ModuleKey = 'service-requests'|'customer-portal'|'public-tracking'|'on-site'|'engineers'|'branches'|'products'|'companies'|'stock'|'installation'|'service-centers'|'transport-challans'|'reports'|'tally-billing'|'contacts'|'deleted-logs'|'whatsapp-notifications'|'serial-anchors'|'mobile-app'|'employees';
+type LimitKey = 'employees'|'engineers'|'monthlyServiceRequests'|'products'|'storageGb'|'branches';
+type AccessState = 'active'|'grace'|'readOnly'|'blocked';
+
+interface Entitlements {
+  edition: 'saas'|'single-firm';
+  firmId: string;
+  version: string;
+  source: 'plan'|'legacy-default'|'license';
+  plan?: { templateKey: string; name: string; overridden: boolean };      // SaaS, FA only
+  modules: Record<ModuleKey, boolean>;
+  limits: Record<LimitKey, number|null>;
+  access: { state: AccessState; expiresOn?: string; graceEndsOn?: string; readOnlyEndsOn?: string };  // SaaS; SF always {state:'active'}
+  setupNeeded: ModuleKey[];                                                 // SF: licensed but integration missing
+  license?: { lid: string; seq: number; updatesUntil: string; whiteLabel: boolean; problem?: { code: string; lockoutOn?: string } };  // SF, OW/FA only
+  branding: { firmName: string; logoUrl: string|null; poweredBy: boolean };
+}
+interface Usage { resource: LimitKey; limit: number|null; used: number; period?: string; percent: number|null }
+```
+
+## L1. Entitlements for the signed-in user (R1; all clients)
+
+### `GET /api/me/entitlements`
+- Auth: any signed-in role. For firm roles (FA, EMP, ENG, BM, OW) it returns the firm's effective entitlements. `plan` and `license` appear only for FA/OW. MA (SaaS) gets `{ edition, modules: all true, limits: all null, access: {state:'active'} }` with no `firmId`. CU and SC get `{ edition, branding }` only.
+- Errors: 401 (token). Never 403 for module or lifecycle reasons, so a blocked or read-only firm can still read its state.
+- Example 200 (Legacy Basic firm, employee):
+```json
+{
+  "edition": "saas", "firmId": "65f0c2a9e4b0a1b2c3d4e5f6", "version": "3.1", "source": "plan",
+  "modules": { "service-requests": true, "customer-portal": true, "public-tracking": true, "on-site": true, "engineers": true,
+    "branches": true, "products": true, "companies": true, "stock": true, "installation": true, "service-centers": true,
+    "transport-challans": true, "reports": true, "tally-billing": true, "contacts": true, "deleted-logs": true,
+    "whatsapp-notifications": false, "serial-anchors": true, "mobile-app": true, "employees": true },
+  "limits": { "employees": 2, "engineers": null, "monthlyServiceRequests": 100, "products": null, "storageGb": null, "branches": null },
+  "access": { "state": "grace", "expiresOn": "2026-12-05", "graceEndsOn": "2026-12-10", "readOnlyEndsOn": "2027-01-09" },
+  "setupNeeded": [],
+  "branding": { "firmName": "Acme Electronics", "logoUrl": null, "poweredBy": true }
+}
+```
+
+### Login responses (changed, additive)
+- `POST /api/auth/login`, `POST /api/auth/login-otp/verify` (and the `select_user` follow-up) add `entitlements: Entitlements` next to `user` and `token` for firm roles.
+- New refusals (no user document is ever changed): `403 ACCESS_BLOCKED`. `403 FEATURE_DISABLED` with module `employees` / `engineers` / `branches` for the matching role. `403 FEATURE_DISABLED {module:'mobile-app'}` when the request has `X-SC-Client: mobile/*`. In SF, `masterAdmin` accounts get `401 Invalid credentials`.
+- The token keeps `isGracePeriod` / `gracePeriodEndDate`, which are now set in both `grace` and `readOnly`.
+
+### `GET /api/me/usage`
+- Auth: FA, OW. 200 `{ "usage": Usage[] }`. Counts are computed on request.
+```json
+{ "usage": [
+  { "resource": "employees", "limit": 2, "used": 2, "percent": 100 },
+  { "resource": "monthlyServiceRequests", "limit": 100, "used": 81, "period": "2026-12", "percent": 81 },
+  { "resource": "storageGb", "limit": null, "used": 3.42, "percent": null }
+] }
+```
+
+### `GET /api/meta/modules`
+- Auth: any signed-in role (registry data, no firm data). Also used by the Founder screens and the license issuer.
+```json
+{ "registryVersion": 1,
+  "modules": [ { "key": "transport-challans", "prdCode": "M12", "name": "Transport Challans",
+                 "description": "Create, send, receive, reverse and print delivery challans to service centers",
+                 "requires": ["service-centers", "stock"], "permissionKey": "transport-challans", "editions": ["saas","single-firm"] },
+               { "key": "engineers", "prdCode": "M5", "name": "Engineers", "description": "…",
+                 "requires": [ { "anyOf": ["on-site", "installation"] } ], "editions": ["saas","single-firm"] } ],
+  "limits": [ { "key": "monthlyServiceRequests", "label": "New service requests per month", "unit": "requests", "period": "month" } ] }
+```
+
+### Changed: `GET /api/notifications` (and `unread-count`)
+Alerts whose `kind` belongs to an off module are filtered out (data kept).
+
+### Changed: employee permissions
+`POST /api/firm-admin/employees`, `PUT /api/firm-admin/employees/[id]`: a `permissions` array containing a key whose module is off → `400 MODULE_NOT_ENABLED { keys: ["tally-billing"] }`. On update, stored keys of off modules are kept (ARCHITECTURE P2.4). `GET` returns the stored list unchanged, and clients hide off keys.
+
+### Changed: creation endpoints with limits
+Creating an employee, engineer, product, branch or service request, or uploading a file (`/api/upload`, PDFs) can return `403 LIMIT_REACHED`:
+```json
+{ "error": "Your organization has reached its limit of 2 employees. Ask your administrator to contact the provider.",
+  "code": "LIMIT_REACHED", "resource": "employees", "limit": 2, "usage": 2 }
+```
+
+### Changed: firm-scoped endpoints
+Any route of an off module → `403 FEATURE_DISABLED`. Any non-GET in read-only → `403 ACCESS_READ_ONLY`. Everything after the access end → `403 ACCESS_BLOCKED`.
+```json
+{ "error": "This feature is not available for your organization. Please contact your administrator.", "code": "FEATURE_DISABLED", "module": "transport-challans" }
+```
+
+### `GET /api/firm-admin/plan-history`
+- Auth: FA (SaaS), OW/FA (SF). Query `?from&to&limit=50&cursor`. Returns the firm's own audit entries without `internalNote` or actor emails.
+```json
+{ "items": [ { "at": "2026-12-11T05:30:00Z", "action": "module.set", "item": "tally-billing", "before": true, "after": false, "by": "SmartCare", "note": "Moved to Pro plan" } ], "nextCursor": null }
+```
+
+## L2. Master admin: plans, overrides, lifecycle, audit (R1; SaaS only; MA)
+
+### `GET /api/master-admin/plans`
+200 `{ "plans": PlanTemplate[] }`. Each item has `firmCount` and `firmsWithOverrides`.
+```json
+{ "plans": [ { "id": "6750…", "key": "legacy-basic", "name": "Legacy (Basic)", "system": true, "archived": false, "version": 1,
+  "modules": { "service-requests": true, "…": true }, "limits": { "monthlyServiceRequests": 100, "employees": 2, "engineers": null, "products": null, "storageGb": null, "branches": null },
+  "lifecycle": { "graceDays": 5, "readOnlyDays": 30 }, "firmCount": 37, "firmsWithOverrides": 0 } ] }
+```
+
+### `POST /api/master-admin/plans`
+Body `{ key, name, description?, modules, limits, lifecycle }`. `key` is `^[a-z0-9-]{2,32}$` and unique. 201 `{ plan }`. Errors: 400 VALIDATION, 409 key exists, 422 MODULE_DEPENDENCY.
+
+### `PUT /api/master-admin/plans/[id]`
+Body `{ name?, description?, modules?, limits?, lifecycle?, applyTo: "new-only" | "firms-on-template", note? }` (default `new-only`). With `firms-on-template`, the new values are written to every firm on this template **except items that firm has overridden**, with one audit entry per firm. 200 `{ plan, affectedFirms: number }`. System templates can be edited but not renamed or deleted. 422 MODULE_DEPENDENCY.
+- `GET /api/master-admin/plans/[id]/impact?modules=…&limits=…` (dry run) → `{ firmCount, firmsAffected, firmsSkippedItems: [{ firmId, name, items }] }` for the confirmation dialog.
+
+### `POST /api/master-admin/plans/[id]/archive` / `…/unarchive`
+200 `{ plan }`. Archived templates stay attached to their firms and cannot be applied to new firms. System templates cannot be archived (409).
+
+### `GET /api/master-admin/firms` (changed, additive per item)
+Adds `plan: { templateKey, name }`, `modulesOn`, `modulesTotal: 20`, `overridden: boolean`, `access: { state, expiresOn, graceEndsOn, readOnlyEndsOn }`, `limitAlerts: number`.
+
+### `GET /api/master-admin/firms/[id]/entitlements`
+```json
+{ "firmId": "65f0…", "plan": { "templateId": "6750…", "templateKey": "pro", "name": "Pro", "templateVersion": 3 },
+  "modules": { "…": true }, "limits": { "…": 10 }, "lifecycle": { "graceDays": 5, "readOnlyDays": 30 },
+  "overrides": { "modules": ["tally-billing"], "limits": ["employees"], "lifecycle": false },
+  "templateValues": { "modules": { "tally-billing": false }, "limits": { "employees": 5 } },
+  "usage": [ { "resource": "employees", "limit": 10, "used": 4, "percent": 40 } ],
+  "access": { "state": "active", "expiresOn": "2027-03-31" },
+  "version": 7 }
+```
+
+### `PUT /api/master-admin/firms/[id]/entitlements`
+Partial override: body `{ modules?: Partial<Record<ModuleKey,boolean>>, limits?: Partial<Record<LimitKey,number|null>>, lifecycle?: { graceDays, readOnlyDays }, clearOverrides?: { modules?: ModuleKey[], limits?: LimitKey[], lifecycle?: boolean }, note?: string, internalNote?: string, expectedVersion?: number }`.
+- Any item that differs from the template is marked overridden. `clearOverrides` resets items to the template values.
+- `expectedVersion` mismatch → 409 (someone else changed the firm). 422 MODULE_DEPENDENCY:
+```json
+{ "error": "These modules depend on each other.", "code": "MODULE_DEPENDENCY",
+  "missing": [ { "module": "transport-challans", "requires": ["service-centers"] } ],
+  "dependants": [] }
+```
+- 200 → same shape as GET. Takes effect on that node immediately and on others within 30 s.
+
+### `POST /api/master-admin/firms/[id]/entitlements/apply-template`
+Body `{ templateKey: string, clearOverrides: boolean, note?: string }`. "Reset to Legacy" is `{ templateKey: "legacy-basic"|"legacy-advanced", clearOverrides: true }`. 200 → GET shape. 422 if the template is archived.
+
+### `PUT /api/master-admin/firms/[id]/access` (renewal; replaces the user-status cascade)
+Body `{ expiryDate: "YYYY-MM-DD" | null, note?: string, reactivateUserIds?: string[] }`.
+- Sets `subscriptionExpiryDate` (stored as the end of that day in IST) and the display `subscriptionStatus`. **No user document is changed**, except the users listed in `reactivateUserIds`, which must be a subset of `firms.legacyExpiryDeactivation.userIds` (anything else → 400). After use, the field is cleared.
+- 200 `{ access: { state, expiresOn, graceEndsOn, readOnlyEndsOn }, reactivated: number }`.
+- `GET /api/master-admin/firms/[id]/access` → `{ access, legacyExpiryDeactivation: { detectedAt, users: [{ id, name, role, email }] } | null }` for the renewal dialog.
+
+### Changed: `PUT /api/master-admin/firms/[id]/subscription` (legacy adapter, kept for old Android builds)
+Same body as today `{ subscriptionTier, subscriptionExpiryDate, enableWhatsApp, accessibleTallyCollections }`.
+- Expiry is handled as in `/access`.
+- `enableWhatsApp` sets the M18 override (when present).
+- `accessibleTallyCollections` is set (when present). Omitted fields are **no longer** reset to false/empty.
+- `subscriptionTier` switches between `legacy-basic` and `legacy-advanced` only when the firm is on a Legacy template, and is ignored otherwise.
+- **Never** changes users. 200 as today.
+
+### `GET /api/master-admin/audit`
+Query `firmId?, actorId?, action?, from?, to?, licenseId?, limit=100, cursor?, format=json|csv`. JSON 200 `{ items: AuditEntry[], nextCursor }`. CSV is `text/csv` with columns `at,firm,actor,action,item,before,after,note,internalNote`. Read-only: no POST/PUT/DELETE exists.
+```json
+{ "items": [ { "id": "6759…", "at": "2026-12-11T05:30:00Z", "actor": { "id": "64aa…", "name": "Raj", "role": "masterAdmin" },
+  "firmId": "65f0…", "firmName": "Acme Electronics", "action": "limit.set", "item": "employees", "before": 5, "after": 10,
+  "note": "Upgraded", "internalNote": "Paid via UPI 11 Dec", "source": "web" } ], "nextCursor": "6758…" }
+```
+
+### `GET /api/master-admin/limit-alerts`
+Firms that hit 100% (or 80%) of a limit this period. Query `?unreadOnly=true`. 200 `{ items: [{ firmId, firmName, resource, threshold, period, at, read }] }`. `POST /api/master-admin/limit-alerts/read-all` → 200 `{ updated }`.
+
+### Unchanged but noted
+`POST /api/master-admin/transactions` still extends the expiry, now through the same code path as `/access`, with an audit entry and no user changes.
+
+## L3. License issuer, directory, revocation (R2-R3; SaaS only)
+
+### `GET /api/master-admin/licenses` / `POST /api/master-admin/licenses`
+- GET 200 `{ items: [{ lid, firmLegalName, domains, hosting, status, currentSeq, issuedAt, updatesUntil, directoryCode }] }`.
+- POST body (dry run with `?preview=true` returns the summary without signing):
+```json
+{ "firm": { "legalName": "Acme Electronics Pvt Ltd", "contactName": "Sunil Verma", "email": "it@acme.example", "phone": "+919800000000", "address": "12 MG Road, Pune" },
+  "domains": ["service.acme.example"], "hosting": "self",
+  "modules": ["service-requests","contacts","products","companies","stock","on-site","engineers","whatsapp-notifications","mobile-app","employees"],
+  "limits": { "employees": 25, "engineers": 15, "monthlyServiceRequests": null, "products": null, "storageGb": 50, "branches": 0 },
+  "updatesUntil": "2027-12-10", "whiteLabel": false, "revocationCheck": false, "warnDays": 7,
+  "directory": { "enabled": true, "code": "ACME7Q" }, "notes": "Deal #12" }
+```
+- 201 `{ lid, seq: 1, licenseText, summary }`. `licenseText` is the two-block file (ARCHITECTURE P2.10.1). Errors: 400 VALIDATION (domains must be hostnames; `updatesUntil` ≥ today), 409 directory code taken, 422 MODULE_DEPENDENCY, 503 `SIGNING_KEY_MISSING`.
+
+### `GET /api/master-admin/licenses/[lid]`
+200 `{ lid, firm, domains, hosting, status, directoryCode, versions: [{ seq, issuedAt, issuedBy, state, payload, note }] }`.
+- `GET /api/master-admin/licenses/[lid]/download?seq=n` → `text/plain` license file.
+
+### `POST /api/master-admin/licenses/[lid]/reissue`
+Body: the same fields as POST (any subset) plus `reduce: boolean`. Lowering modules or limits without `reduce: true` → 409 `REDUCTION_NOT_CONFIRMED { reduced: [...] }`. 201 `{ lid, seq, licenseText, summary }`. The previous version becomes `superseded`.
+
+### `POST /api/master-admin/licenses/[lid]/revoke`
+Body `{ note }`. 200 `{ status: "revoked" }`. Only copies with `revocationCheck` notice it.
+
+### `POST /api/master-admin/licenses/[lid]/recovery-token`
+Body `{ verifiedHow: string }` (stored in the audit entry). 201 `{ token, expiresAt }`. The token is a JWS of `typ: smartcare-recovery+jws`, valid for 48 h and single use.
+
+### `GET /api/licenses/status?lid=&seq=&v=` (public, rate-limited)
+200 `text/plain`: a JWS (`typ: smartcare-revocation+jws`) of `{ lid, seq, status: "active"|"revoked"|"unknown", checkedAt }`.
+
+### `GET /api/directory/[code]` (public, rate-limited; R3)
+200 `{ "serverUrl": "https://service.acme.example", "firmName": "Acme Electronics" }`. 404 `{ error: "Unknown company code." }` (the same body for inactive codes). Entries are written by the issuer (`directory` field).
+
+## L4. Single-firm install: instance, setup wizard, license, owner (R2; SF unless noted)
+
+### `GET /api/instance` (public; both editions)
+Used by the web login and branding, and by the mobile connect flow.
+```json
+{ "edition": "single-firm", "firmName": "Acme Electronics", "logoUrl": "https://files.acme.example/smart-care/branding/logo.png",
+  "poweredBy": true, "publicUrl": "https://service.acme.example", "setupComplete": true,
+  "instanceCert": "eyJhbGciOiJFZERTQSIsImtpZCI6InNjLWxpYy0yMDI2LTEiLCJ0eXAiOiJzbWFydGNhcmUtaW5zdGFuY2UrandzIn0.…",
+  "apiVersion": 1, "appVersion": "2027.1.0" }
+```
+SaaS returns `firmName: "SmartCare"`, `instanceCert` from `SMARTCARE_INSTANCE_CERT`, `poweredBy: false`.
+
+### `GET /api/health` (public; both)
+200 `{ ok: true, version, edition, db: "ok", storage: "ok", license: "ok"|"problem"|"n/a" }`, otherwise 503 with the same body. It reveals no business data.
+
+### Setup wizard (only while setup is incomplete; every call needs header `X-Setup-Code`)
+| Method + path | Body | 200 response | Errors |
+|---|---|---|---|
+| `GET /api/setup/state` | none (no setup code needed) | `{ setupComplete: false, steps: { license: "done"\|"todo", domain, owner, firm, integrations, health }, appPublicUrl }` | 404 once complete |
+| `POST /api/setup/license` | `{ licenseText }` | `{ lid, seq, firmLegalName, domains, modules, limits, updatesUntil, whiteLabel }` | 400 `LICENSE_INVALID { reason: "MALFORMED"\|"BAD_SIGNATURE"\|"UNKNOWN_KEY"\|"WRONG_EDITION" }`, 401 bad setup code |
+| `POST /api/setup/domain` | `{ confirm: true }` | `{ appPublicUrl, licensed: true }` | 400 `LICENSE_INVALID { reason: "WRONG_DOMAIN", appPublicHost, licensedDomains }` |
+| `POST /api/setup/owner` | `{ name, email, phone, password }` (≥12 chars, letters + digits) | `{ ownerId }` | 400 VALIDATION, 409 owner exists |
+| `PUT /api/setup/firm` | multipart: `name, address, phone, email, website?, logo?` | `{ firmId }` | 400 |
+| `PUT /api/setup/integrations/whatsapp` | `{ phoneNumberId, accessToken, businessAccountId, appSecret, verifyToken, templateMap? }` or `{ skip: true }` | `{ configured: boolean }` | 400 |
+| `PUT /api/setup/integrations/email` | `{ host, port, secure, user, password, from }` or `{ skip: true }` | `{ configured }` | 400 |
+| `POST /api/setup/integrations/{whatsapp\|email\|storage}/test` | `{ to? }` | `{ ok: boolean, detail: string }` | none |
+| `GET /api/setup/health` | none | `{ checks: [{ name: "db"\|"replicaSet"\|"storage"\|"license"\|"clock"\|"whatsapp"\|"email", ok, detail }] }` | none |
+| `POST /api/setup/complete` | none | `{ redirect: "/login" }` | 409 if license, owner or firm is missing |
+
+After completion every `/api/setup/*` returns 404. Before completion every other API returns `503 SETUP_REQUIRED`.
+
+### `GET /api/license` (OW, FA read-only view)
+```json
+{ "lid": "LIC-2026-0007", "seq": 2, "issuedAt": "2026-12-10", "firmLegalName": "Acme Electronics Pvt Ltd",
+  "domains": ["service.acme.example"], "modules": { "service-requests": true, "transport-challans": false, "…": false },
+  "limits": [ { "resource": "employees", "limit": 25, "used": 9, "percent": 36 } ],
+  "updatesUntil": "2027-12-10", "updatesActive": true, "whiteLabel": false, "appVersion": "2027.1.0",
+  "problem": null, "tamperEvents": 0 }
+```
+
+### `POST /api/license` (OW; paste new key, add-ons)
+Body `{ licenseText }`. 200 → the `GET /api/license` shape (modules apply within seconds, no restart). Errors: 400 `LICENSE_INVALID { reason: "MALFORMED"|"BAD_SIGNATURE"|"UNKNOWN_KEY"|"WRONG_EDITION"|"WRONG_FIRM"|"OLDER_THAN_INSTALLED"|"WRONG_DOMAIN" }`. When the install is in license-problem state, this route and `POST /api/auth/login` (owner) remain reachable.
+
+### `POST /api/license/recover` (public, rate-limited)
+Body `{ token, newPassword, newEmail?, newPhone? }`. 200 `{ ok: true }`. 400 `{ code: "RECOVERY_INVALID", reason: "BAD_SIGNATURE"|"WRONG_LICENSE"|"WRONG_DOMAIN"|"EXPIRED"|"USED" }`.
+
+### Owner administration (OW)
+| Method + path | Purpose | Body → response |
+|---|---|---|
+| `GET/POST /api/owner/admins`, `PUT /api/owner/admins/[id]`, `PUT /api/owner/admins/[id]/status`, `PUT /api/owner/admins/[id]/password` | firm-admin accounts | same shapes as `firm-admin/employees` (name, email, phone, password) |
+| `GET /api/owner/settings/integrations` | integration status | `{ whatsapp: { configured, phoneNumberId, tokenLast4, templateMap }, email: { configured, host, from }, storage: { ok, publicUrl } }` (secrets are never returned) |
+| `PUT /api/owner/settings/integrations/{whatsapp\|email}` + `POST …/test` | same bodies as the setup endpoints | `{ configured }` / `{ ok, detail }` |
+| `PUT /api/owner/settings/branding` | multipart `firmName?, logo?` | `{ branding }` (`poweredBy` follows the license and cannot be set) |
+| `PUT /api/owner/settings/tally` | `{ collections: string[] \| "all" }` | `{ collections }` |
+| `POST /api/firm-admin/service-center-accounts` (OW, FA; SF) | SC login for an address-book partner | `{ serviceContactId, name, phone, email?, password }` → 201 `{ userId }` |
+| `GET /api/firm-admin/inquiries`, `PUT /api/firm-admin/inquiries/[id]` (OW, FA; SF, M3) | firm's own inquiries inbox | same shapes as `master-admin/inquiries` |
+| `/api/firm-admin/whatsapp/*` (OW, FA; SF, M18) | firm's own WhatsApp inbox | same shapes as `master-admin/whatsapp/*` |
+
+### Data export (both editions; FA, OW; allowed in read-only)
+- `POST /api/firm-admin/exports` → 202 `{ id, status: "queued" }`. Only one export can run per firm (409 if one is running).
+- `GET /api/firm-admin/exports/[id]` → `{ id, status: "queued"|"running"|"ready"|"failed", bytes?, downloadUrl?, expiresAt?, counts?: Record<string, number> }`.
+
+### Mobile connect helper (OW, FA; both editions)
+`GET /api/firm-admin/connect-qr` → `{ "qrText": "https://service.acme.example/connect?s=https%3A%2F%2Fservice.acme.example&c=ACME7Q", "directoryCode": "ACME7Q" }`. On SaaS it returns the smarttcare.com origin with no code.
+
+## L5. Unchanged-route behaviour by edition (summary)
+
+| Routes | SaaS | Single-firm |
+|---|---|---|
+| `master-admin/*` (all 30 route files), `firm-admin/transactions`, `cron/*` | as today, plus L2 | 404 `EDITION_NOT_AVAILABLE` |
+| `auth/register` firm/SC paths, `public/inquiries` → Founder | as today | 404 / goes to the firm's own inquiries (M3) |
+| `auth/register` customer path, `customer/*` | as today, filtered by firm M2 | needs M2 |
+| `service-center/*` | filtered to firms with M11 | needs M11 |
+| `whatsapp/webhook` | Founder WABA | firm WABA (M18) |
+| `public/firms` | firms with M2, not blocked | the single firm |
+| `public/service-requests/[rma]` | firm needs M3, not blocked | needs M3 |
+| `setup/*`, `license*`, `owner/*`, `firm-admin/{inquiries,whatsapp,service-center-accounts}` | 404 | as L4 |

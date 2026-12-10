@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>4. Firm admin: Your plan - SmartCare</title>
+<link rel="stylesheet" href="assets/style.css">
+</head><body data-view="requests" data-banner="none">
+<div class="proto-top"><a href="index.html">&larr; All prototypes</a><span>Screen <b>4. Firm admin: Your plan, banners, disabled modules, permissions</b> (SaaS firm)</span></div>
+
+<!-- Banners (shown above everything, as in the real app) -->
+<div data-when="banner:limit80"><div class="alert warning banner"><i data-i="alert"></i><div><span class="a-t">You have used 412 of 500 service requests this month (82%).</span>You can keep adding requests. If you need more, ask your provider.</div><div class="alert-act"><button class="btn sm outline" data-view-go="plan">See usage</button></div></div></div>
+<div data-when="banner:limitfull"><div class="alert danger banner"><i data-i="alert"></i><div><span class="a-t">You have reached your limit of 500 service requests this month.</span>You can still view, update and close existing requests. New requests can be added from 1 January, or when your provider raises the limit.</div><div class="alert-act"><button class="btn sm outline" data-view-go="plan">See usage</button></div></div></div>
+<div data-when="banner:grace"><div class="alert warning banner"><i data-i="clock"></i><div><span class="a-t">Your plan ended on 08 Dec 2026.</span>Everything keeps working until 13 Dec 2026. After that you can only view and export. Please contact your provider to renew.</div><div class="alert-act"><button class="btn sm outline" data-view-go="plan">See my plan</button></div></div></div>
+<div data-when="banner:readonly"><div class="alert danger banner" style="border-left:0"><i data-i="lock"></i><div><span class="a-t">View and export only.</span>Your plan ended on 20 Nov 2026. You can view and download your records, but you cannot add or change anything. Sign-in stops on 25 Dec 2026. Please contact your provider.</div><div class="alert-act"><button class="btn sm outline" data-view-go="plan">See my plan</button></div></div></div>
+
+<div data-when="view:requests,plan,notincluded,perms">
+<div class="app" style="min-height:auto">
+  <aside class="sidebar">
+    <div class="brand"><span class="logo firm">SE</span><div>Sharma Electronics<small>Firm admin</small></div></div>
+    <nav class="nav" aria-label="Main">
+      <a href="#" data-view-go="requests" id="n-req"><i data-i="clipboard"></i>Service Requests</a>
+      <a href="#" data-view-go="requests"><i data-i="tool"></i>Installation</a>
+      <a href="#" data-view-go="requests"><i data-i="box"></i>Stock</a>
+      <a href="#" data-view-go="requests"><i data-i="truck"></i>Transport Challans</a>
+      <a href="#" data-view-go="requests"><i data-i="file"></i>Collections</a>
+      <a href="#" data-view-go="requests"><i data-i="users"></i>Contacts</a>
+      <a href="#" data-view-go="requests"><i data-i="box"></i>Products</a>
+      <a href="#" data-view-go="perms" id="n-team"><i data-i="user"></i>Employees</a>
+      <div class="nav-label">Account</div>
+      <a href="#" data-view-go="plan" id="n-plan"><i data-i="shield"></i>Your plan</a>
+    </nav>
+    <p class="help" style="padding:8px 10px">On-Site Service, Engineers and Tally Billing are not in this plan, so they are not shown at all.</p>
+    <div class="sidebar-foot">Sharma Electronics<br>Meera Sharma</div>
+  </aside>
+  <div class="main"><div class="content">
+    <div class="proto-bar">Prototype: banner <div class="seg" id="banner-seg"><button aria-pressed="true" data-set="banner=none">None</button><button aria-pressed="false" data-set="banner=limit80">80% used</button><button aria-pressed="false" data-set="banner=limitfull">Limit reached</button><button aria-pressed="false" data-set="banner=grace">Grace</button><button aria-pressed="false" data-set="banner=readonly">Read-only</button><button aria-pressed="false" data-view-go="blocked">Blocked</button></div>
+      <span style="margin-left:12px">Try a link to an off module:</span><button class="btn sm outline" data-view-go="notincluded">/on-site</button></div>
+
+    <!-- REQUESTS mock: shows view/export-only behavior -->
+    <section data-when="view:requests">
+      <div class="page-head"><div><h1>Service Requests</h1><p>412 this month</p></div>
+        <div class="right row"><button class="btn outline" data-toast="Exported service-requests.xlsx"><i data-i="download"></i>Export to Excel</button>
+          <span id="newbtn-wrap" title=""><button class="btn" id="newbtn"><i data-i="plus"></i>New service request</button></span></div></div>
+      <div class="alert info mb" id="blk-note" hidden><i data-i="info"></i><div id="blk-msg"></div></div>
+      <div class="card"><div class="table-wrap"><table>
+        <thead><tr><th>Code</th><th>Customer</th><th>Product</th><th>Status</th><th>Received</th></tr></thead>
+        <tbody>
+          <tr><td><b>RMA-48213</b></td><td>Rohit Mehta</td><td>Samsung 1.5 ton split AC</td><td><span class="badge warning">Gone for service</span></td><td>09 Dec 2026</td></tr>
+          <tr><td><b>RMA-48212</b></td><td>Anita Desai</td><td>LG 55" smart TV</td><td><span class="badge info">In for service</span></td><td>09 Dec 2026</td></tr>
+          <tr><td><b>RMA-48199</b></td><td>Kiran Traders</td><td>Havells ceiling fan, 4 units</td><td><span class="badge success">Back from service</span></td><td>07 Dec 2026</td></tr>
+        </tbody></table></div></div>
+    </section>
+
+    <!-- YOUR PLAN -->
+    <section data-when="view:plan" class="stack">
+      <div class="page-head"><div><h1>Your plan</h1><p>What your firm can use and how much you have used. Your provider sets this.</p></div></div>
+      <div class="grid g3">
+        <div class="card card-b stat"><div class="l">Plan</div><div class="v">Pro</div><div class="l">Set by SmartCare</div></div>
+        <div class="card card-b stat"><div class="l">Plan ends on</div><div class="v" id="p-exp">14 Mar 2027</div><div class="l" id="p-left">in 94 days</div></div>
+        <div class="card card-b stat"><div class="l">Status</div><div class="v" id="p-status"><span class="badge success">Active</span></div><div class="l" id="p-status-l">Everything is on.</div></div>
+      </div>
+      <div class="card"><div class="card-h"><h3>Usage</h3><span class="muted small">Updated when you open this page.</span></div><div class="card-b" id="usage"></div></div>
+      <div>
+        <div class="row mb"><h2>Features</h2><span class="muted small right">16 included, 5 not included</span></div>
+        <div id="mods"></div>
+      </div>
+      <div class="card card-b"><h3>Need something changed?</h3><p class="muted mt-s">Contact your provider. They can change features and limits for you.</p>
+        <div class="row mt-s wrap"><span><i data-i="user"></i> SmartCare support</span><span class="muted">&middot;</span><a href="#">support@smarttcare.com</a><span class="muted">&middot;</span><a href="#">+91 99999 00000</a></div></div>
+      <div class="card"><div class="card-h"><h3>Plan history</h3></div><div class="table-wrap"><table><thead><tr><th>When</th><th>What changed</th></tr></thead><tbody>
+        <tr><td>04 Dec 2026</td><td>Employees limit changed from 10 to 15</td></tr><tr><td>19 Nov 2026</td><td>Tally Billing turned on</td></tr><tr><td>14 Mar 2026</td><td>Plan end date set to 14 Mar 2027</td></tr></tbody></table></div></div>
+    </section>
+
+    <!-- NOT INCLUDED page (deep link) -->
+    <section data-when="view:notincluded">
+      <div class="fullscreen-msg"><div class="box">
+        <div class="big"><i data-i="lock"></i></div>
+        <h1>On-Site Service is not in your plan</h1>
+        <p class="muted mt-s">Your firm does not have this feature. Your records are safe and nothing has been lost. Please contact your provider if you need it.</p>
+        <div class="row mt" style="justify-content:center"><button class="btn" data-view-go="requests">Go to Service Requests</button><button class="btn outline" data-view-go="plan">See your plan</button></div>
+        <p class="help mt">SmartCare support: support@smarttcare.com, +91 99999 00000</p></div></div>
+    </section>
+
+    <!-- PERMISSIONS -->
+    <section data-when="view:perms" class="stack">
+      <div class="crumbs">Employees / Rahul Singh</div>
+      <div class="page-head"><div><h1>Rahul Singh: what can he use?</h1><p>Switch on the parts of SmartCare this employee may open.</p></div></div>
+      <div class="alert lock"><i data-i="info"></i><div>Only features in your plan are shown. On-Site Service and Tally Billing are not in your plan, so they cannot be given to anyone.</div></div>
+      <div class="card">
+        <div class="mod"><label class="switch"><input type="checkbox" checked aria-label="Service Requests"><span></span></label><div><div class="nm">Service Requests</div><div class="ds">Log, track and close repair jobs</div></div></div>
+        <div class="mod"><label class="switch"><input type="checkbox" checked aria-label="Contacts"><span></span></label><div><div class="nm">Contacts</div><div class="ds">Customer and service contacts</div></div></div>
+        <div class="mod"><label class="switch"><input type="checkbox" aria-label="Products"><span></span></label><div><div class="nm">Products</div><div class="ds">Product catalogue and serial numbers</div></div></div>
+        <div class="mod"><label class="switch"><input type="checkbox" aria-label="Companies"><span></span></label><div><div class="nm">Companies</div><div class="ds">Brands and their common details</div></div></div>
+        <div class="mod"><label class="switch"><input type="checkbox" checked aria-label="Stock"><span></span></label><div><div class="nm">Stock</div><div class="ds">Replacement stock and direct stock bills</div></div></div>
+        <div class="mod"><label class="switch"><input type="checkbox" aria-label="Installation"><span></span></label><div><div class="nm">Installation</div><div class="ds">Installation jobs and billing</div></div></div>
+        <div class="mod"><label class="switch"><input type="checkbox" aria-label="Transport Challans"><span></span></label><div><div class="nm">Transport Challans</div><div class="ds">Send items to service centers and receive them back</div></div></div>
+      </div>
+      <p class="help">If a feature is later removed from your plan and added back, Rahul's earlier choices are still here.</p>
+      <div class="savebar"><button class="btn outline right" data-view-go="requests">Cancel</button><button class="btn" data-toast="Saved. Rahul's access is updated.">Save</button></div>
+    </section>
+  </div>
+  <div class="footer-brand">Powered by SmartCare</div></div>
+</div></div>
+
+<!-- BLOCKED full screen -->
+<div data-when="view:blocked">
+  <div class="center-page" style="justify-content:center">
+    <div class="center-card" style="max-width:480px;text-align:center">
+      <div class="brand" style="justify-content:center"><span class="logo firm">SE</span><div>Sharma Electronics</div></div>
+      <div class="card card-b mt" style="padding:32px 24px">
+        <div class="big" style="width:64px;height:64px;border-radius:50%;background:var(--muted);display:grid;place-items:center;margin:0 auto 16px;color:var(--primary)"><i data-i="lock" data-c="lg"></i></div>
+        <h1>Your plan has ended</h1>
+        <p class="muted mt-s">Sign-in is paused for your firm. Your records are safe and are kept. Please contact your provider to start again.</p>
+        <div class="row mt" style="justify-content:center"><a class="btn" href="#">Email support</a><a class="btn outline" href="#">Call +91 99999 00000</a></div>
+        <p class="help mt">Customers can still track their repairs with a code.</p>
+        <p class="mt"><button class="btn sm ghost" data-view-go="requests">Back to prototype</button></p>
+      </div></div></div>
+</div>
+
+<script src="assets/app.js"></script><script src="assets/modules.js"></script>
+<script>
+(function(){
+  var on = new Set(MOD.PLANS.pro); on.delete('M4'); on.delete('M5');
+  MOD.render(document.getElementById('mods'),{on:on,mode:'view',offLabel:'Not included. Contact your provider.'});
+  var USE=[['Employees',12,15,''],['Engineers',0,0,''],['Service requests this month',412,500,''],['Products',188,500,''],['File storage',31.4,100,' GB'],['Branches',0,0,'']];
+  var h=''; USE.forEach(function(u){ var off=u[2]===0; var pct=off?0:Math.min(100,Math.round(u[1]/u[2]*100)); var cls=!off&&u[1]>=u[2]?'full':(!off&&pct>=80?'warn':'');
+    h+='<div class="usage"><b>'+u[0]+'</b>'+(off?'<span class="muted">Not in your plan</span>':'<div class="bar '+cls+'" role="progressbar" aria-label="'+u[0]+'" aria-valuenow="'+u[1]+'" aria-valuemin="0" aria-valuemax="'+u[2]+'"><i style="width:'+pct+'%"></i></div>')+'<span class="'+(cls?'':'muted')+'">'+(off?'':u[1]+' of '+u[2]+u[3]+' ('+pct+'%)'+(cls==='warn'?' - nearly full':cls==='full'?' - full':''))+'</span></div>'; });
+  document.getElementById('usage').innerHTML=h;
+
+  function show(v){ if(v==='blocked') setState('banner','none'); setState('view',v); window.scrollTo(0,0); }
+  document.addEventListener('click',function(e){ var t=e.target.closest('[data-view-go]'); if(t){ e.preventDefault(); show(t.dataset.viewGo);
+    document.querySelectorAll('.nav a').forEach(function(a){ a.removeAttribute('aria-current'); });
+    var m={requests:'n-req',plan:'n-plan',perms:'n-team'}[t.dataset.viewGo]; if(m) document.getElementById(m).setAttribute('aria-current','page'); } });
+  function sync(){
+    var b=document.body.dataset.banner, btn=document.getElementById('newbtn'), note=document.getElementById('blk-note'), msg=document.getElementById('blk-msg');
+    var ro = b==='readonly', full = b==='limitfull';
+    btn.disabled=ro||full; btn.classList.toggle('disabled',ro||full); btn.setAttribute('aria-disabled',ro||full);
+    note.hidden=!(ro||full);
+    msg.textContent = ro ? 'View and export only. Your plan ended, so you cannot add or change requests.' : 'You have reached 500 of 500 service requests this month. Existing requests can still be updated and closed.';
+    var st={none:['<span class="badge success">Active</span>','Everything is on.','14 Mar 2027','in 94 days'],limit80:['<span class="badge success">Active</span>','Everything is on.','14 Mar 2027','in 94 days'],limitfull:['<span class="badge success">Active</span>','Service requests are at their limit.','14 Mar 2027','in 94 days'],
+      grace:['<span class="badge warning">Grace period</span>','Works until 13 Dec 2026, then view and export only.','08 Dec 2026','ended 2 days ago'],readonly:['<span class="badge danger">View and export only</span>','Sign-in stops on 25 Dec 2026.','20 Nov 2026','ended 20 days ago']}[b]||[];
+    if(st.length){ document.getElementById('p-status').innerHTML=st[0]; document.getElementById('p-status-l').textContent=st[1]; document.getElementById('p-exp').textContent=st[2]; document.getElementById('p-left').textContent=st[3]; }
+  }
+  document.addEventListener('click',function(e){ if(e.target.closest('[data-set^="banner"]')) setTimeout(sync,0); });
+  document.getElementById('banner-seg').lastElementChild.addEventListener('click',function(){ /* blocked is a full page */ });
+  sync();
+})();
+</script>
+</body></html>

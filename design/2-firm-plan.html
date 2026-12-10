@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>2. Firm plan and features - SmartCare master admin</title>
+<link rel="stylesheet" href="assets/style.css">
+</head><body data-fstate="active">
+<div class="proto-top"><a href="index.html">&larr; All prototypes</a><span>Screen <b>2. Firm detail: Plan and features</b> (master admin, SaaS)</span></div>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand"><span class="logo">S</span><div>SmartCare<small>Master admin</small></div></div>
+    <nav class="nav" aria-label="Main">
+      <a href="#"><i data-i="home"></i>Overview</a>
+      <a href="#" aria-current="page"><i data-i="building"></i>Firms</a>
+      <a href="1-plans.html"><i data-i="sliders"></i>Plans</a>
+      <a href="3-license-issuer.html"><i data-i="key"></i>Licenses</a>
+      <a href="#"><i data-i="list"></i>Audit log</a>
+      <a href="#"><i data-i="users"></i>Customers</a>
+      <a href="#"><i data-i="msg"></i>WhatsApp</a>
+    </nav>
+  </aside>
+  <div class="main"><div class="content">
+    <div class="crumbs"><a href="#">Firms</a> / Sharma Electronics Pvt Ltd</div>
+    <div class="page-head">
+      <div><h1>Sharma Electronics Pvt Ltd</h1><p>Admin: Meera Sharma, +91 98765 43210</p></div>
+      <span class="right badge success" data-when="fstate:active">Active</span>
+      <span class="right badge warning" data-when="fstate:grace">Grace period</span>
+      <span class="right badge" style="background:rgba(224,122,58,.16);color:#f5a56f" data-when="fstate:ro">Read-only</span>
+      <span class="right badge danger" data-when="fstate:blocked">Blocked</span>
+    </div>
+    <div class="tabs" role="tablist"><button role="tab" aria-selected="false" data-toast="Other tabs are not part of this prototype.">Details</button><button role="tab" aria-selected="true">Plan and features</button><button role="tab" aria-selected="false" data-toast="Other tabs are not part of this prototype.">Staff</button><button role="tab" aria-selected="false" data-toast="Other tabs are not part of this prototype.">Payments</button></div>
+
+    <div class="proto-bar">Prototype: preview state <div class="seg"><button aria-pressed="true" data-set="fstate=active">Active</button><button aria-pressed="false" data-set="fstate=grace">Grace</button><button aria-pressed="false" data-set="fstate=ro">Read-only</button><button aria-pressed="false" data-set="fstate=blocked">Blocked</button></div>
+      <span style="margin-left:12px">Page</span><div class="seg"><button aria-pressed="true" data-set="pstate=ok">Loaded</button><button aria-pressed="false" data-set="pstate=loading">Loading</button><button aria-pressed="false" data-set="pstate=error">Error</button></div></div>
+
+    <div data-when="pstate:loading"><div class="card card-b col"><div class="skel" style="width:40%"></div><div class="skel"></div><div class="skel"></div><div class="skel" style="width:60%"></div></div></div>
+    <div data-when="pstate:error"><div class="alert danger"><i data-i="alert"></i><div><span class="a-t">Could not load this firm's plan.</span>Nothing was changed. Try again.</div><div class="alert-act"><button class="btn sm outline" data-set="pstate=ok">Try again</button></div></div></div>
+
+    <div data-when="pstate:ok" class="stack">
+
+      <!-- Current state -->
+      <div class="card">
+        <div class="card-h"><h3>Access state</h3><span class="muted small">Worked out from the expiry date. Times are end of day, India time.</span></div>
+        <div class="card-b">
+          <div class="state-track" id="track"></div>
+          <p class="mt-s" id="state-msg"></p>
+          <div class="alert warning mt-s" data-when="fstate:grace,ro,blocked"><i data-i="clock"></i><div><span class="a-t">Setting a new expiry date in the future makes this firm Active again straight away.</span>Staff the firm switched off on purpose stay switched off.</div></div>
+        </div>
+      </div>
+
+      <!-- Plan + expiry -->
+      <div class="card">
+        <div class="card-h"><h3>Plan and expiry</h3></div>
+        <div class="card-b grid g3">
+          <div><label class="lbl" for="tpl">Plan</label>
+            <select class="input" id="tpl"><option value="pro" selected>Pro</option><option value="basic">Basic</option><option value="enterprise">Enterprise</option><option value="legacy">Legacy (everything on)</option></select>
+            <div class="help" id="ovr-count"></div></div>
+          <div><label class="lbl" for="exp">Plan ends on</label><input class="input" id="exp" type="date" value="2027-03-14"><div class="help">Renewals are set by hand. Record the payment under Payments.</div></div>
+          <div><label class="lbl">Reset</label><button class="btn outline" id="reset"><i data-i="refresh"></i>Reset to plan</button><div class="help">Removes every override on this firm.</div></div>
+        </div>
+      </div>
+
+      <!-- Features -->
+      <div>
+        <div class="row mb"><h2>Features</h2><span class="badge warning" id="diff-badge" hidden></span><span class="muted small right">Rows marked <b>Differs from plan</b> are overrides.</span></div>
+        <div id="mods"></div>
+      </div>
+
+      <!-- Limits + usage -->
+      <div>
+        <h2 class="mb">Limits and usage</h2>
+        <div class="card">
+          <div class="limit-row" style="color:var(--muted-fg);font-size:12px;border-bottom:1px solid var(--border)"><span>Limit</span><span>This firm</span><span>Plan value</span><span>Used now</span></div>
+          <div id="limits"></div>
+        </div>
+        <p class="help mt-s">A limit set below current use is allowed. The firm is then over its limit: nothing is deleted, but it cannot add more until it is under again.</p>
+      </div>
+
+      <!-- Change history -->
+      <div class="card">
+        <div class="card-h"><h3>Change history</h3><span class="muted small">Read-only. Kept for 2 years.</span><button class="btn sm outline right" data-toast="Exported change-history.csv">Export CSV</button></div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>When</th><th>Who</th><th>What changed</th><th>Note</th></tr></thead>
+          <tbody>
+            <tr><td>04 Dec 2026, 4:12 pm</td><td>Raj (Founder)</td><td>Employees limit <span class="muted">10</span> &rarr; <b>15</b></td><td>Asked for 5 more staff</td></tr>
+            <tr><td>04 Dec 2026, 4:12 pm</td><td>Raj (Founder)</td><td>Storage limit <span class="muted">50 GB</span> &rarr; <b>100 GB</b></td><td>Asked for 5 more staff</td></tr>
+            <tr><td>19 Nov 2026, 11:30 am</td><td>Raj (Founder)</td><td>Tally Billing <span class="muted">Off</span> &rarr; <b>On</b></td><td>Has Tally collection "SHARMA-24"</td></tr>
+            <tr><td>14 Mar 2026, 10:05 am</td><td>Raj (Founder)</td><td>Plan ends <span class="muted">14 Mar 2026</span> &rarr; <b>14 Mar 2027</b></td><td>Payment received, receipt SC-0412</td></tr>
+            <tr><td>02 Jan 2026, 9:40 am</td><td>System</td><td>Plan set to <b>Pro</b></td><td>Moved from Advanced tier</td></tr>
+          </tbody></table></div>
+      </div>
+
+      <div class="savebar" id="savebar"><span id="dirty" class="muted">No changes yet.</span><button class="btn outline right" id="discard" disabled>Discard</button><button class="btn" id="review" disabled>Review and save</button></div>
+    </div>
+  </div><div class="footer-brand">SmartCare master admin</div></div>
+</div>
+
+<div class="overlay" id="confirm" role="dialog" aria-modal="true" aria-labelledby="c-t"><div class="modal wide">
+  <div class="modal-h"><h2 id="c-t">Save these changes for Sharma Electronics?</h2></div>
+  <div class="modal-b"><ul class="diff-list" id="c-list"></ul>
+    <div class="alert info mt-s"><i data-i="info"></i><div>Takes effect for the firm's users within 60 seconds. Nothing is deleted. Turned-off modules keep their data and come back if you turn them on again.</div></div>
+    <div class="alert warning mt-s" id="c-over" hidden><i data-i="alert"></i><div></div></div>
+    <div class="field mt"><label class="lbl" for="note">Note (optional)</label><input class="input" id="note" placeholder="Why are you changing this?"></div></div>
+  <div class="modal-f"><button class="btn outline" data-close>Keep editing</button><button class="btn" id="c-ok">Confirm and save</button></div></div></div>
+
+<script src="assets/app.js"></script><script src="assets/modules.js"></script>
+<script>
+(function(){
+  var TPL = {
+    basic:{n:'Basic',lim:{employees:3,engineers:0,requests:100,products:50,storage:5,branches:0}},
+    pro:{n:'Pro',lim:{employees:10,engineers:15,requests:500,products:500,storage:50,branches:3}},
+    enterprise:{n:'Enterprise',lim:{employees:null,engineers:null,requests:null,products:null,storage:null,branches:null}},
+    legacy:{n:'Legacy',lim:{employees:null,engineers:null,requests:100,products:null,storage:null,branches:null}}};
+  var USE = {employees:12,engineers:9,requests:412,products:188,storage:31.4,branches:2};
+  var DATES = {
+    active:{exp:'14 Mar 2027',grace:'19 Mar 2027',ro:'18 Apr 2027',cur:0,msg:'The plan is running. It ends on 14 Mar 2027.'},
+    grace:{exp:'08 Dec 2026',grace:'13 Dec 2026',ro:'12 Jan 2027',cur:1,msg:'The plan ended on 08 Dec 2026. Everything still works until 13 Dec 2026. Admins see a banner every day.'},
+    ro:{exp:'20 Nov 2026',grace:'25 Nov 2026',ro:'25 Dec 2026',cur:2,msg:'The firm can view and export only. Creating or changing anything is refused until 25 Dec 2026, then sign-in is blocked.'},
+    blocked:{exp:'01 Oct 2026',grace:'06 Oct 2026',ro:'05 Nov 2026',cur:3,msg:'Sign-in has been refused since 05 Nov 2026. All data is kept and comes back when you set a new date.'}};
+  var tplId='pro', baseTpl='pro';
+  var on=new Set(MOD.PLANS.pro); on.add('M15'); // existing override: Tally Billing on
+  var lim={employees:15,engineers:15,requests:500,products:500,storage:100,branches:3};
+  var origOn=new Set(on), origLim=JSON.parse(JSON.stringify(lim)), origTpl='pro', origExp='2027-03-14';
+
+  function fmt(v,l){ return v===null?'Unlimited':v+(l&&l.unit?' '+l.unit:''); }
+  function tplSet(){ return new Set(MOD.PLANS[tplId]); }
+
+  function drawTrack(){
+    var s=document.body.dataset.fstate||'active', d=DATES[s];
+    var items=[['s-active','Active','Until '+d.exp],['s-grace','Grace','5 days, to '+d.grace],['s-ro','Read-only','30 days, to '+d.ro],['s-blocked','Blocked','After '+d.ro]];
+    document.getElementById('track').innerHTML=items.map(function(x,i){return '<div class="'+x[0]+(i===d.cur?' cur':'')+'"><b>'+x[1]+(i===d.cur?' (now)':'')+'</b>'+x[2]+'</div>';}).join('');
+    document.getElementById('state-msg').textContent=d.msg;
+  }
+  document.addEventListener('click',function(e){ if(e.target.closest('[data-set^="fstate"]')) setTimeout(drawTrack,0); });
+
+  function drawMods(){ MOD.render(document.getElementById('mods'),{on:on,base:tplSet(),mode:'edit',prefix:'f',onChange:update}); }
+  function drawLimits(){
+    var t=TPL[tplId].lim, h='';
+    MOD.LIMITS.forEach(function(l){
+      var v=lim[l.id], un=v===null, u=USE[l.id], diff=v!==t[l.id];
+      var pct = un?Math.min(100,u/Math.max(u,1)*10):Math.min(100,Math.round(u/Math.max(v,1)*100)); if(!un&&v===0) pct=u>0?100:0;
+      var cls = (!un && u>=v && v>0) || (!un&&v===0&&u>0) ? 'full' : (!un && v>0 && u/v>=.8 ? 'warn':'');
+      var over = !un && u>v;
+      h+='<div class="limit-row'+(diff?' diff':'')+'"><div><b>'+l.name+'</b>'+(diff?' <span class="badge warning">Differs from plan</span>':'')+'</div>'+
+        '<input class="input num" data-l="'+l.id+'" type="number" min="0" value="'+(un?'':v)+'" '+(un?'disabled':'')+' aria-label="'+l.name+' limit">'+
+        '<div class="col" style="gap:2px"><label class="check"><input type="checkbox" data-u="'+l.id+'" '+(un?'checked':'')+'><span>Unlimited</span></label><span class="help" style="margin:0">Plan: '+fmt(t[l.id],l)+'</span></div>'+
+        '<div><div class="bar '+cls+'" role="progressbar" aria-label="'+l.name+' used" aria-valuenow="'+u+'" aria-valuemin="0"><i style="width:'+pct+'%"></i></div><span class="small muted">'+u+' of '+(un?'unlimited':v+(l.unit?' '+l.unit:''))+(over?' ':'')+'</span> '+(over?'<span class="badge over">Over limit</span>':'')+'</div></div>';
+    });
+    var el=document.getElementById('limits'); el.innerHTML=h;
+    el.querySelectorAll('[data-l]').forEach(function(i){ i.addEventListener('input',function(){ lim[i.dataset.l]=i.value===''?0:parseFloat(i.value); update(); }); i.addEventListener('change',drawLimits); });
+    el.querySelectorAll('[data-u]').forEach(function(c){ c.addEventListener('change',function(){ lim[c.dataset.u]=c.checked?null:(TPL[tplId].lim[c.dataset.u]===null?100:TPL[tplId].lim[c.dataset.u]); drawLimits(); update(); }); });
+  }
+  function changes(){
+    var out=[];
+    if(tplId!==origTpl) out.push(['Plan',TPL[origTpl].n,TPL[tplId].n]);
+    var ex=document.getElementById('exp').value; if(ex!==origExp) out.push(['Plan ends',origExp,ex]);
+    MOD.ALL.forEach(function(id){ if(on.has(id)!==origOn.has(id)) out.push([MOD.BY[id].name,origOn.has(id)?'On':'Off',on.has(id)?'On':'Off']); });
+    MOD.LIMITS.forEach(function(l){ if(lim[l.id]!==origLim[l.id]) out.push([l.name+' limit',fmt(origLim[l.id],l),fmt(lim[l.id],l)]); });
+    return out;
+  }
+  function overrides(){ var n=0,b=tplSet(); MOD.ALL.forEach(function(id){ if(b.has(id)!==on.has(id)) n++; }); MOD.LIMITS.forEach(function(l){ if(lim[l.id]!==TPL[tplId].lim[l.id]) n++; }); return n; }
+  function update(){
+    var c=changes(); document.getElementById('dirty').textContent=c.length?c.length+' unsaved change'+(c.length>1?'s':''):'No changes yet.';
+    document.getElementById('review').disabled=!c.length; document.getElementById('discard').disabled=!c.length;
+    var o=overrides(); var b=document.getElementById('diff-badge'); b.hidden=!o; b.textContent=o+' override'+(o>1?'s':'');
+    document.getElementById('ovr-count').textContent=o?o+' item'+(o>1?'s':'')+' differ from '+TPL[tplId].n+'.':'Matches '+TPL[tplId].n+' exactly.';
+    drawLimitsLight();
+  }
+  function drawLimitsLight(){ /* refresh only "differs" markers without losing focus */
+    var t=TPL[tplId].lim; document.querySelectorAll('#limits .limit-row').forEach(function(r,i){ var l=MOD.LIMITS[i]; r.classList.toggle('diff',lim[l.id]!==t[l.id]); });
+  }
+  document.getElementById('tpl').addEventListener('change',function(e){
+    tplId=e.target.value; on=tplSet(); MOD.LIMITS.forEach(function(l){ lim[l.id]=TPL[tplId].lim[l.id]; }); drawMods(); drawLimits(); update();
+    toast('Plan applied. Features and limits now match '+TPL[tplId].n+'. Review before saving.');
+  });
+  document.getElementById('exp').addEventListener('change',update);
+  document.getElementById('reset').addEventListener('click',function(){ on=tplSet(); MOD.LIMITS.forEach(function(l){ lim[l.id]=TPL[tplId].lim[l.id]; }); drawMods(); drawLimits(); update(); toast('Overrides removed. Review before saving.'); });
+  document.getElementById('discard').addEventListener('click',function(){ tplId=origTpl; document.getElementById('tpl').value=tplId; on=new Set(origOn); lim=JSON.parse(JSON.stringify(origLim)); document.getElementById('exp').value=origExp; drawMods(); drawLimits(); update(); });
+  document.getElementById('review').addEventListener('click',function(){
+    var ul=document.getElementById('c-list'); ul.innerHTML='';
+    changes().forEach(function(c){ var li=document.createElement('li'); li.innerHTML='<b>'+c[0]+'</b> <span class="from">'+c[1]+'</span> <span aria-hidden="true">&rarr;</span> <span class="to">'+c[2]+'</span>'; ul.appendChild(li); });
+    var over=[]; MOD.LIMITS.forEach(function(l){ if(lim[l.id]!==null && USE[l.id]>lim[l.id]) over.push(l.name+' ('+USE[l.id]+' used, limit '+lim[l.id]+')'); });
+    var o=document.getElementById('c-over'); o.hidden=!over.length; if(over.length) o.lastElementChild.textContent='Over limit after saving: '+over.join('; ')+'. The firm keeps its records but cannot add more.';
+    openModal('confirm');
+  });
+  document.getElementById('c-ok').addEventListener('click',function(){
+    closeModal(document.getElementById('confirm')); origTpl=tplId; origOn=new Set(on); origLim=JSON.parse(JSON.stringify(lim)); origExp=document.getElementById('exp').value;
+    update(); toast('Saved. The firm sees the change within 60 seconds.');
+  });
+  setState('pstate','ok'); drawTrack(); drawMods(); drawLimits(); update();
+})();
+</script>
+</body></html>
