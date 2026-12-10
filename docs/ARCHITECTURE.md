@@ -354,6 +354,7 @@ export interface ModuleDef {
   areas: string[];              // technical areas from docs/MODULES.md (documentation + route table)
   requires: Requirement[];      // hard dependencies, validated on every save
   permissionKey?: string;       // employee permission key from lib/permissions.ts, if any
+  adminOnly?: boolean;          // true = never grantable to employees (reports, deleted-logs, employees)
   loginRoles?: Role[];          // roles that cannot sign in when this module is off
   integration?: 'whatsapp' | 'tally-db';   // "Setup needed" when not configured (single-firm)
   editions: Edition[];          // all 20 are in both editions
@@ -387,14 +388,14 @@ Unknown keys (in a stored firm document, a template or a license made by a newer
 | `installation` | M10 | Installation | installation (22) | `installation` | none | `engineers`, `products`, `contacts` |
 | `service-centers` | M11 | Service Centers | service-center-portal (15), service-center address book (`service_contacts`, part of 14) | (address book via `transport-challans`) | none (SC accounts are separate tenants; see P2.3.5) | `service-requests` |
 | `transport-challans` | M12 | Transport Challans | transport-challans (14), challan exports (26) | `transport-challans` | none | `service-centers`, `stock` |
-| `reports` | M14 | Collections and Reports | collections-report (24), daily-report (25) | none (admin only, as today) | none | `service-requests` |
+| `reports` | M14 | Collections and Reports | collections-report (24), daily-report (25) | none; `adminOnly: true` (as today) | none | `service-requests` |
 | `tally-billing` | M15 | Tally Billing | tally-billing (23) | `tally-billing` | none | none (needs a Tally DB: integration `tally-db`) |
 | `contacts` | M16 | Contacts | contacts (6) | `contacts` | none | none |
-| `deleted-logs` | M17 | Deletion Log | deleted-logs (29) | none (admin only) | none | `service-requests` |
+| `deleted-logs` | M17 | Deletion Log | deleted-logs (29) | none; `adminOnly: true` | none | `service-requests` |
 | `whatsapp-notifications` | M18 | WhatsApp Notifications | whatsapp-notifications (28); in single-firm also the firm's own inbox (36) | none | none | none (integration `whatsapp`) |
 | `serial-anchors` | M19 | Serial Purchase-Date Tracking | serial-anchors (27) | (uses `service-requests` / `on-site`) | none | `products`, anyOf(`service-requests`, `on-site`) |
 | `mobile-app` | M20 | Mobile App Access | Bearer-token API use by firm roles (all Flutter firm screens) | none | firm roles on mobile | none |
-| `employees` | M21 | Employees | employees (9) (the permission screen itself is core) | none (admin only) | `employee` | none |
+| `employees` | M21 | Employees | employees (9) (the permission screen itself is core) | none; `adminOnly: true` | `employee` | none |
 
 **Always-on core (both editions, not switchable):** `core-auth` (1), `core-notifications` (2), `core-uploads` (3), users and roles (permission screen, password resets, owner/firm-admin management), firm profile and settings, the firm's own plan/license view and plan history, full data export (Q11), audit log.
 
@@ -482,6 +483,7 @@ interface EffectiveEntitlements {
   access: { state: 'active' | 'grace' | 'readOnly' | 'blocked'; expiresOn?: string; graceEndsOn?: string; readOnlyEndsOn?: string };
   setupNeeded: ModuleKey[];        // single-firm: licensed but integration not configured
   license?: { lid: string; seq: number; updatesUntil: string; whiteLabel: boolean; problem?: { code: string; lockoutOn?: string } };
+  provider?: { name: string; email: string | null; phone: string | null };   // support contact for 'Not included' / plan pages; web only
 }
 ```
 
@@ -523,9 +525,16 @@ Why Legacy-basic keeps `employees: 2`: the API enforces 2 today (`employee.servi
 
 - An in-process cache in `lib/entitlements/cache.ts`: `Map<firmId, { value, loadedAt }>`, TTL **30 s**, LRU cap 5,000 firms. Templates are cached with the same TTL.
 - **Write path invalidates immediately on the node that wrote.** Every write increments `firms.entitlements.version`. In SaaS this covers the Founder's override, applying a template, a template applied to firms, and an expiry change. In single-firm it covers a license install. Other processes (if PM2 cluster mode is ever used) pick the change up within 30 s.
-- **Clients learn about changes on their next API call.** `withAuth` adds the response header `X-SC-Entitlements-Version: <version>` to every authenticated response. Web and Flutter keep the last version they saw. When it differs, they refetch `GET /api/me/entitlements`. Web also refetches on window focus and every 60 s while visible. Flutter refetches on launch, on foreground, and after any `FEATURE_DISABLED` error. Old clients ignore the header; the server still enforces.
+- **Clients learn about changes on their next API call.** `withAuth` adds the response header `X-SC-Entitlements-Version: <version>` to every authenticated response. Its value is exactly the same string as `EffectiveEntitlements.version` (opaque; compare by string equality, never parse). Web and Flutter keep the last version they saw. When it differs, they refetch `GET /api/me/entitlements`. Web also refetches on window focus and every 60 s while visible. Flutter refetches on launch, on foreground, and after any `FEATURE_DISABLED` error. Old clients ignore the header; the server still enforces.
 - Access state (active/grace/read-only/blocked) is computed per request from the cached dates. A cached value can never leave a firm "active" after its date has passed.
 - Cost per request: one map lookup plus the existing `users` read in `withAuth`. A cache miss adds one indexed `findOne` by `_id` (about 1 ms on the same VPS).
+
+### P2.2.5 Provider contact (shown on "Not included" and "My plan" pages)
+
+- What it is: the support contact firms are told to call for features or limits: name, email, phone. There are no prices. The Founder sets it once.
+- **SaaS:** stored in `systemSettings` as `{ _id: 'provider', name, email, phone, updatedAt, updatedBy }`. The master admin edits it with `GET/PUT /api/master-admin/settings/provider` (audited as `provider.set`). It is the same for every firm.
+- **Single-firm:** carried in the signed license as `provider: { name, email, phone }`. The issuer pre-fills it from the SaaS provider setting, and it can be edited per license (a reseller deal, for example). If it is absent, the contact embedded in the build is used. The owner cannot edit it. With `whiteLabel: true` the Founder may set the firm's own IT contact here.
+- **Returned in** `GET /api/me/entitlements` and the login `entitlements` as `provider` for every firm role. The web shows it. Mobile never shows it (PRD US-002 wording "contact your administrator").
 
 ## P2.3 Enforcement points
 
@@ -557,7 +566,10 @@ New order inside the wrapper (existing steps 1-4b unchanged):
 7-8 unwrap params, call handler; set header X-SC-Entitlements-Version on the response
 ```
 
-- **Enforcement mode** `ENTITLEMENTS_ENFORCEMENT=off|shadow|on` (default `on`). This mirrors the existing `SERIAL_ANCHOR_MODE`. In `shadow`, every would-be denial is logged (`[entitlements] would-deny code=... firm=... route=...`) and the request proceeds. R1 ships to production in `shadow` first (P2.8). Limits and lifecycle follow the same mode.
+- **Enforcement mode** `ENTITLEMENTS_ENFORCEMENT=off|shadow|on` (default `shadow`; unset or unknown = shadow). This mirrors the existing `SERIAL_ANCHOR_MODE`. In `shadow`, every would-be denial is logged (`[entitlements] would-deny code=... firm=... route=...`) and the request proceeds. R1 ships to production in `shadow` first (P2.8). It governs only the new module and feature gating (FEATURE_DISABLED, MODULE_NOT_ENABLED, mobile-app, edition, side-effect skips).
+- **Limits and lifecycle mode** `LIMITS_ENFORCEMENT=on|shadow|off` (default `on`; unset or unknown = on). It governs the six limits and the lifecycle refusals (`ACCESS_READ_ONLY`, `ACCESS_BLOCKED`, in the guard and at login), which replace rules production enforces today (Basic employee cap 2, monthly 100/200, post-expiry lockout). They therefore stay on during the shadow week. `GET /api/me/entitlements` and the login block report both modes as `enforcement: { modules, limits }` and `masterOverride`; clients gate only when the matching value is `on` and the session is not an override.
+- **Fail open:** an entitlement check that cannot run (database error, bad data) never fails the request: it is logged as `[entitlements] error where=...` and the request goes on unchecked. An invalid `BUSINESS_TIMEZONE` falls back to Asia/Kolkata (logged), an invalid stored expiry date means no expiry (logged once a day), and a limit lock that cannot be had is a retryable `503 TEMPORARILY_BUSY` with limits `on` and goes ahead unlocked otherwise.
+- **Path matching:** the route table matches the percent-decoded path with double and trailing slashes removed.
 - `masterAdmin` (SaaS) is not firm-bound and is never gated by a firm's modules. A master-override session (`token.masterOverride`, minted at login, `login.service.ts:98`) is the impersonated user's session: modules still apply, so the Founder sees what the firm sees. Lifecycle blocks are skipped, as the current login code does (`:56`).
 - "Bearer" means the token came from the `Authorization` header. The web app only uses the cookie (verified: no `Authorization` header is set anywhere in `components/`, `hooks/` or `app/` pages); Flutter only uses Bearer (`core/api_client.dart:205,328`).
 
@@ -633,7 +645,7 @@ An ordered list of `{ pattern, methods?, module, readOnlySafe?, editions? }`. Th
 
 - `core/entitlements.dart` (new) is the model, cache and refresh logic. It is fetched with the login response and from `GET /api/me/entitlements`, cached per user with `SecureStore`/prefs (offline screens keep working), and refreshed on launch, foreground, a version-header change and `FEATURE_DISABLED`.
 - `UserSession.hasModuleAccess(key)` (`core/api_client.dart:496`) keeps its meaning (employee permissions). The new `AppSession.canUse(moduleKey)` combines it with firm modules. `firm_shell.dart:45-67`, `more_screen.dart:44-95`, `branch_shell.dart`, `engineer_home.dart`, `customer_home.dart` and `service_center_home.dart` filter on it.
-- Error handling: `FEATURE_DISABLED` → "This feature is not available for your organization. Please contact your administrator." (PRD US-002 wording, identical on iOS and Android). `ACCESS_READ_ONLY`/`ACCESS_BLOCKED` → neutral access notices. The new messages never contain the phrase "account is inactive", which `core/api_client.dart` treats as a forced sign-out.
+- Error handling: `FEATURE_DISABLED` → "This feature is not available for your organization. Please contact your administrator." (PRD US-002 wording, identical on iOS and Android). `ACCESS_READ_ONLY`/`ACCESS_BLOCKED` → neutral access notices. **Decided (2026-12-11): the mobile app never shows expiry, grace or read-only end dates** (PRD US-002, App Store 3.1.1). The `access.*On` dates in the payload are for web only, and the app also ignores `provider`. The new messages never contain the phrase "account is inactive", which `core/api_client.dart` treats as a forced sign-out.
 - No screen on either store shows a plan, price, upgrade or expiry detail for firm users. The firm-admin Transactions tab (`firm_shell.dart:67`) and the expiry cards (`dashboard_tab.dart:80-98`) are removed on Android too (PRD US-002/US-020: identical across stores). Master-admin (Founder) expiry editing on Android stays, using the new endpoint. Module and plan editing is web-only.
 
 ### P2.3.8 Error contract (all additive: existing `{ error }` plus `code` and details)
@@ -654,7 +666,7 @@ The web can show stronger wording for firm admins ("Not included in your plan. C
 
 ## P2.4 Employee permissions × firm entitlements
 
-- **Rule (US-010):** `canUse(user, module) = firmModuleOn(module) AND roleAllowed AND (role != 'employee' OR permissions === undefined OR permissions.includes(module.permissionKey))`. Modules without a `permissionKey` (reports, deleted-logs, employees) stay admin-only, exactly as today (they are role-gated routes).
+- **Rule (US-010):** `canUse(user, module) = firmModuleOn(module) AND roleAllowed AND (role != 'employee' OR permissions === undefined OR permissions.includes(module.permissionKey))`. Modules flagged `adminOnly: true` in the registry (reports, deleted-logs, employees) have no `permissionKey` and are never grantable to employees, exactly as today (they are role-gated routes). `branches` uses permission key `on-site`, so an employee needs `on-site` plus M6 on.
 - **Stored data is never rewritten.** `users.permissions` keeps any keys of modules that are off. They have no effect while the module is off and work again when it comes back on. `undefined` (legacy full access) stays `undefined`.
 - **Granting:** create/update employee (`firm-admin/employees/**`, `employee.service.ts`) rejects keys of off modules with `400 MODULE_NOT_ENABLED`. On update the server stores `(requested ∩ onKeys) ∪ (previous ∩ offKeys)`, so hidden keys survive an edit made while they were invisible.
 - **Picker:** web `create-employee-modal.tsx`/`edit-employee-modal.tsx` and Flutter `employees_tab.dart:40-51` show only keys whose module is on. Flutter's duplicated key list moves to `core/modules.dart` and is covered by the contract test.
@@ -709,7 +721,7 @@ blocked   : after that
 | State | Sign-in | Reads / export / PDFs | Writes | Customers track | Web | Mobile |
 |---|---|---|---|---|---|---|
 | active | yes | yes | yes | yes (M3) | expiry shown on "My plan" | nothing |
-| grace | yes | yes | yes | yes | daily banner for admins with end date | neutral "Your organization's access ends on <date>" |
+| grace | yes | yes | yes | yes | daily banner for admins with end date | neutral notice with **no date**: "Your organization's access will end soon. Please contact your administrator." |
 | readOnly | yes | yes | `403 ACCESS_READ_ONLY` | yes | read-only banner; create/edit disabled | neutral read-only notice |
 | blocked | `403 ACCESS_BLOCKED` | no | no | no | login error | login error |
 
@@ -729,8 +741,8 @@ Today's data cannot tell users deactivated by expiry from users a firm admin dea
 
 ## P2.7 Audit log (US-011)
 
-- Collection `entitlementAudit`: `{ _id, at (server time), actor: { id, name, role } | { system: 'migration' | 'license' }, firmId | null, licenseId | null, action, item, before, after, note (visible to firm), internalNote (Founder only), requestIp, source: 'web' | 'mobile' | 'script' }`.
-- Actions: `module.set`, `limit.set`, `lifecycle.set`, `template.apply`, `template.create`, `template.update`, `template.archive`, `template.propagate` (one entry per affected firm), `expiry.set`, `users.reactivate` (P2.6.3), `license.issue`, `license.reissue`, `license.revoke`, `license.install` (single-firm), `recovery.issue`, `recovery.redeem`, `tamper.detected`, `migration.legacy`.
+- Collection `entitlementAudit`: `{ _id, at (server time), actor: { id, name, role } (system writes: { id: null, name: 'system:migration', role: 'system' }), firmId | null, licenseId | null, action, item, before, after, note (visible to firm), internalNote (Founder only), requestIp, source: 'web' | 'mobile' | 'script' }`.
+- Actions: `module.set`, `limit.set`, `lifecycle.set`, `template.apply`, `template.create`, `template.update`, `template.archive`, `template.propagate` (one entry per affected firm), `expiry.set`, `users.reactivate` (P2.6.3), `license.issue`, `license.reissue`, `license.revoke`, `license.install` (single-firm), `recovery.issue`, `recovery.redeem`, `tamper.detected`, `migration.legacy`, `provider.set`.
 - **Append-only:** the API has no update or delete; the service layer only calls `insertOne`. Indexes `{ firmId: 1, at: -1 }`, `{ at: -1 }`, `{ 'actor.id': 1, at: -1 }`, `{ licenseId: 1 }`. Retained at least 2 years (no TTL).
 - Readers: Founder `GET /api/master-admin/audit` (filters + CSV). Firm admin/owner `GET /api/firm-admin/plan-history` (own firm, no `internalNote`). Single-firm owner sees the license and tamper entries on the license page.
 - Refused attempts (dependency break, permission for an off module) are not audit entries. They are logged to the server log (`[entitlements] refused ...`), per US-011.
@@ -768,6 +780,7 @@ Today's data cannot tell users deactivated by expiry from users a firm admin dea
 5. Expiry is measured to the end of the expiry day in IST, not the exact time stored. This adds less than one day of leniency.
 6. Android firm admins no longer see the subscription Transactions tab or plan/expiry cards (PRD US-002: identical stores). The web still shows them.
 7. Firms with M15 on and no Tally collections see a "not connected" notice instead of an error tab.
+8. Rejected employees are not counted toward the employee limit (the old Basic cap counted them). Slightly more permissive.
 
 ## P2.9 Editions and single-firm mode
 
@@ -839,6 +852,7 @@ License payload:
   "modules": ["service-requests", "contacts", "products", "companies", "stock", "on-site", "engineers", "whatsapp-notifications", "mobile-app", "employees"],
   "limits": { "employees": 25, "engineers": 15, "monthlyServiceRequests": null, "products": null, "storageGb": 50, "branches": 0 },
   "whiteLabel": false,
+  "provider": { "name": "SmartCare Support", "email": "support@smarttcare.com", "phone": "+91 90000 00000" },
   "updatesUntil": "2027-12-10",
   "revocationCheck": false,
   "warnDays": 7,
@@ -882,7 +896,7 @@ The instance-cert payload is a public subset that is safe to serve to anyone: `{
 | Unknown module names in key | verify | ignored | ignored (US-015) |
 | DB edited (firm entitlements, users.role masterAdmin, limits) | resolver, login | n/a | no effect; `tamper.detected` audited (PRD NFR) |
 
-The License problem page (`app/license-problem/page.tsx`) shows one plain-language reason, the reason code, the Founder's contact (from the license issuer settings embedded in the build) and, for the owner, a "Paste new key" form. No data is touched or deleted in any case. `problem.since` is stored in `installState` and can be edited, which would only extend the warning. That is accepted.
+The License problem page (`app/license-problem/page.tsx`) shows one plain-language reason, the reason code, the provider contact (`license.provider`, falling back to the contact embedded in the build) and, for the owner, a "Paste new key" form. No data is touched or deleted in any case. `problem.since` is stored in `installState` and can be edited, which would only extend the warning. That is accepted.
 
 ### P2.10.6 Issuer (SaaS master admin only, US-012/016)
 
@@ -1045,7 +1059,8 @@ No new paid service is required for any release.
 |---|---|---|
 | `SMARTCARE_EDITION` | build time | `saas` (default) or `single-firm`; inlined |
 | `SMARTCARE_TRUST_TEST_KEY` | build time | `1` only for CI/dev builds |
-| `ENTITLEMENTS_ENFORCEMENT` | both | `off` / `shadow` / `on` (default `on`) |
+| `ENTITLEMENTS_ENFORCEMENT` | both | `off` / `shadow` / `on` (default `shadow`; unset or unknown = shadow). Modules and feature gating only |
+| `LIMITS_ENFORCEMENT` | both | `off` / `shadow` / `on` (default `on`; unset or unknown = on). The six limits and the lifecycle |
 | `BUSINESS_TIMEZONE` | both | default `Asia/Kolkata` |
 | `APP_PUBLIC_URL` | both (required single-firm) | public origin for links, QR, domain check |
 | `TRUSTED_HOST_HEADER` | single-firm | e.g. `x-forwarded-host` behind a proxy |

@@ -144,7 +144,7 @@ Status: 2026-12-10, architect (T-106). Design: `docs/ARCHITECTURE.md` Part 2. Ta
 
 Conventions added by LIC (in addition to the ones above):
 - **Errors** keep `{ error }` and add a stable `code` plus details (ARCHITECTURE P2.3.8): `FEATURE_DISABLED {module}`, `LIMIT_REACHED {resource, limit, usage}`, `ACCESS_READ_ONLY {readOnlyEndsOn}`, `ACCESS_BLOCKED`, `MODULE_DEPENDENCY {missing, dependants}`, `MODULE_NOT_ENABLED {keys}`, `EDITION_NOT_AVAILABLE` (404), `SETUP_REQUIRED` (503), `LICENSE_INVALID {reason}` (503), `VALIDATION` (400, `{ fields }`).
-- **Every authenticated response** carries header `X-SC-Entitlements-Version`. When it changes, clients refetch `GET /api/me/entitlements`.
+- **Every authenticated response** carries header `X-SC-Entitlements-Version`. Its value is **exactly the same string as `entitlements.version`**. It is opaque: compare by string equality and never parse it. When it differs from the last seen value, clients refetch `GET /api/me/entitlements`.
 - **Mobile requests** send `X-SC-Client: mobile/<appVersion>` (new app versions). Old versions don't send it and still work.
 - **Editions:** "SaaS" = `SMARTCARE_EDITION=saas` build, "SF" = single-firm build. An endpoint called on the wrong edition returns `404 EDITION_NOT_AVAILABLE`.
 - Role `owner` (SF only) is accepted wherever `firmAdmin` is. Abbreviation: OW.
@@ -170,6 +170,10 @@ interface Entitlements {
   setupNeeded: ModuleKey[];                                                 // SF: licensed but integration missing
   license?: { lid: string; seq: number; updatesUntil: string; whiteLabel: boolean; problem?: { code: string; lockoutOn?: string } };  // SF, OW/FA only
   branding: { firmName: string; logoUrl: string|null; poweredBy: boolean };
+  provider?: { name: string; email: string|null; phone: string|null };      // support contact; firm roles only; web shows it, mobile never does (ARCHITECTURE P2.2.5)
+  enforcement: { modules: 'off'|'shadow'|'on'; limits: 'off'|'shadow'|'on' }; // server rollout modes; clients gate only on 'on' (modules: module/mobile-app gating; limits: limits and read-only/blocked)
+  masterOverride: boolean;                                                  // Founder impersonation session: the server skips the lifecycle, so clients must not hold or disable writes
+  usage?: { monthlyServiceRequests: { used: number; limit: number|null; period: string } }; // GET /api/me/entitlements only, firm roles; the other limits stay on GET /api/me/usage (FA only)
 }
 interface Usage { resource: LimitKey; limit: number|null; used: number; period?: string; percent: number|null }
 ```
@@ -178,6 +182,8 @@ interface Usage { resource: LimitKey; limit: number|null; used: number; period?:
 
 ### `GET /api/me/entitlements`
 - Auth: any signed-in role. For firm roles (FA, EMP, ENG, BM, OW) it returns the firm's effective entitlements. `plan` and `license` appear only for FA/OW. MA (SaaS) gets `{ edition, modules: all true, limits: all null, access: {state:'active'} }` with no `firmId`. CU and SC get `{ edition, branding }` only.
+- `provider` is the support contact for the "Not included" and plan pages: name, email and phone, no prices. In SaaS it comes from the master-admin setting below. In single-firm it comes from the signed license (`license.provider`), falling back to the contact built into the app. It is optional and may be absent (for example, before the Founder sets it), so clients read it defensively.
+- **Mobile rule (decided 2026-12-11):** the app shows no expiry, grace or read-only dates and no `provider` contact. It shows only the neutral notices (PRD US-002, App Store 3.1.1). The `access.*On` dates are for web.
 - Errors: 401 (token). Never 403 for module or lifecycle reasons, so a blocked or read-only firm can still read its state.
 - Example 200 (Legacy Basic firm, employee):
 ```json
@@ -190,14 +196,18 @@ interface Usage { resource: LimitKey; limit: number|null; used: number; period?:
   "limits": { "employees": 2, "engineers": null, "monthlyServiceRequests": 100, "products": null, "storageGb": null, "branches": null },
   "access": { "state": "grace", "expiresOn": "2026-12-05", "graceEndsOn": "2026-12-10", "readOnlyEndsOn": "2027-01-09" },
   "setupNeeded": [],
-  "branding": { "firmName": "Acme Electronics", "logoUrl": null, "poweredBy": true }
+  "branding": { "firmName": "Acme Electronics", "logoUrl": null, "poweredBy": true },
+  "provider": { "name": "SmartCare Support", "email": "support@smarttcare.com", "phone": "+91 90000 00000" }
 }
 ```
 
 ### Login responses (changed, additive)
-- `POST /api/auth/login`, `POST /api/auth/login-otp/verify` (and the `select_user` follow-up) add `entitlements: Entitlements` next to `user` and `token` for firm roles.
-- New refusals (no user document is ever changed): `403 ACCESS_BLOCKED`. `403 FEATURE_DISABLED` with module `employees` / `engineers` / `branches` for the matching role. `403 FEATURE_DISABLED {module:'mobile-app'}` when the request has `X-SC-Client: mobile/*`. In SF, `masterAdmin` accounts get `401 Invalid credentials`.
-- The token keeps `isGracePeriod` / `gracePeriodEndDate`, which are now set in both `grace` and `readOnly`.
+*As built in T-116.*
+- `POST /api/auth/login`, `POST /api/auth/login-otp/verify` (and the `select_user` follow-up) **may** include `entitlements: Entitlements` next to `user` and `token` for firm roles. It is optional, so clients fall back to `GET /api/me/entitlements`.
+- Login refuses **only blocked firms** for lifecycle reasons: `403 ACCESS_BLOCKED`. Grace and read-only firms sign in normally. No user document is ever changed.
+- Role-module refusals (`403 FEATURE_DISABLED` with module `employees` / `engineers` / `branches` for the matching role) and the mobile-app refusal (`403 FEATURE_DISABLED {module:'mobile-app'}` when the request has `X-SC-Client: mobile/*`) follow `ENTITLEMENTS_ENFORCEMENT`. In `shadow` they are logged only; in `off` they are skipped. In SF, `masterAdmin` accounts get `401 Invalid credentials`.
+- `user.isGracePeriod` (and the token claim) is `true` in **both** `grace` and `readOnly`.
+- `user.gracePeriodEndDate` is now a **`"YYYY-MM-DD"` string**: `graceEndsOn` during grace and `readOnlyEndsOn` during read-only, otherwise `null`. **Changed format:** it used to be an ISO timestamp. Clients that parse it as a date-time must accept a plain date.
 
 ### `GET /api/me/usage`
 - Auth: FA, OW. 200 `{ "usage": Usage[] }`. Counts are computed on request.
@@ -248,6 +258,8 @@ Any route of an off module → `403 FEATURE_DISABLED`. Any non-GET in read-only 
 
 ## L2. Master admin: plans, overrides, lifecycle, audit (R1; SaaS only; MA)
 
+*T-114 error shapes (as built):* validation failures on all L2 plan and entitlement endpoints return `400 { error, code: "VALIDATION", fields: { <field>: <message> } }`. Version conflicts return `409 { error, currentVersion }`.
+
 ### `GET /api/master-admin/plans`
 200 `{ "plans": PlanTemplate[] }`. Each item has `firmCount` and `firmsWithOverrides`.
 ```json
@@ -261,7 +273,7 @@ Body `{ key, name, description?, modules, limits, lifecycle }`. `key` is `^[a-z0
 
 ### `PUT /api/master-admin/plans/[id]`
 Body `{ name?, description?, modules?, limits?, lifecycle?, applyTo: "new-only" | "firms-on-template", note? }` (default `new-only`). With `firms-on-template`, the new values are written to every firm on this template **except items that firm has overridden**, with one audit entry per firm. 200 `{ plan, affectedFirms: number }`. System templates can be edited but not renamed or deleted. 422 MODULE_DEPENDENCY.
-- `GET /api/master-admin/plans/[id]/impact?modules=…&limits=…` (dry run) → `{ firmCount, firmsAffected, firmsSkippedItems: [{ firmId, name, items }] }` for the confirmation dialog.
+- `GET /api/master-admin/plans/[id]/impact?modules=<JSON>&limits=<JSON>` (dry run). Both query params are **URL-encoded JSON strings**, e.g. `modules=%7B%22tally-billing%22%3Afalse%7D`. → `{ firmCount, firmsAffected, firmsSkippedItems: [{ firmId, name, items }] }` for the confirmation dialog.
 
 ### `POST /api/master-admin/plans/[id]/archive` / `…/unarchive`
 200 `{ plan }`. Archived templates stay attached to their firms and cannot be applied to new firms. System templates cannot be archived (409).
@@ -283,7 +295,7 @@ Adds `plan: { templateKey, name }`, `modulesOn`, `modulesTotal: 20`, `overridden
 ### `PUT /api/master-admin/firms/[id]/entitlements`
 Partial override: body `{ modules?: Partial<Record<ModuleKey,boolean>>, limits?: Partial<Record<LimitKey,number|null>>, lifecycle?: { graceDays, readOnlyDays }, clearOverrides?: { modules?: ModuleKey[], limits?: LimitKey[], lifecycle?: boolean }, note?: string, internalNote?: string, expectedVersion?: number }`.
 - Any item that differs from the template is marked overridden. `clearOverrides` resets items to the template values.
-- `expectedVersion` mismatch → 409 (someone else changed the firm). 422 MODULE_DEPENDENCY:
+- `expectedVersion` mismatch → `409 { error, currentVersion }` (someone else changed the firm; reload and retry). 422 MODULE_DEPENDENCY:
 ```json
 { "error": "These modules depend on each other.", "code": "MODULE_DEPENDENCY",
   "missing": [ { "module": "transport-challans", "requires": ["service-centers"] } ],
@@ -292,24 +304,29 @@ Partial override: body `{ modules?: Partial<Record<ModuleKey,boolean>>, limits?:
 - 200 → same shape as GET. Takes effect on that node immediately and on others within 30 s.
 
 ### `POST /api/master-admin/firms/[id]/entitlements/apply-template`
-Body `{ templateKey: string, clearOverrides: boolean, note?: string }`. "Reset to Legacy" is `{ templateKey: "legacy-basic"|"legacy-advanced", clearOverrides: true }`. 200 → GET shape. 422 if the template is archived.
+Body `{ templateKey: string, clearOverrides: boolean, note?: string }`. "Reset to Legacy" is `{ templateKey: "legacy-basic"|"legacy-advanced", clearOverrides: true }`. 200 → GET shape. An archived template → `422 { error }` **with no `code`**.
 
 ### `PUT /api/master-admin/firms/[id]/access` (renewal; replaces the user-status cascade)
 Body `{ expiryDate: "YYYY-MM-DD" | null, note?: string, reactivateUserIds?: string[] }`.
-- Sets `subscriptionExpiryDate` (stored as the end of that day in IST) and the display `subscriptionStatus`. **No user document is changed**, except the users listed in `reactivateUserIds`, which must be a subset of `firms.legacyExpiryDeactivation.userIds` (anything else → 400). After use, the field is cleared.
+- Sets `subscriptionExpiryDate`, stored as the end of that day in the business timezone (`BUSINESS_TIMEZONE`, default IST). `null` means no expiry. Also sets the display `subscriptionStatus`.
+- **No user document is changed**, except the users listed in `reactivateUserIds`. Those must be a subset of `firms.legacyExpiryDeactivation.userIds`; anything else → 400.
+- Sending `reactivateUserIds`, **even `[]`**, clears `legacyExpiryDeactivation`. Omitting it leaves the field unchanged.
 - 200 `{ access: { state, expiresOn, graceEndsOn, readOnlyEndsOn }, reactivated: number }`.
 - `GET /api/master-admin/firms/[id]/access` → `{ access, legacyExpiryDeactivation: { detectedAt, users: [{ id, name, role, email }] } | null }` for the renewal dialog.
 
 ### Changed: `PUT /api/master-admin/firms/[id]/subscription` (legacy adapter, kept for old Android builds)
-Same body as today `{ subscriptionTier, subscriptionExpiryDate, enableWhatsApp, accessibleTallyCollections }`.
-- Expiry is handled as in `/access`.
-- `enableWhatsApp` sets the M18 override (when present).
-- `accessibleTallyCollections` is set (when present). Omitted fields are **no longer** reset to false/empty.
-- `subscriptionTier` switches between `legacy-basic` and `legacy-advanced` only when the firm is on a Legacy template, and is ignored otherwise.
-- **Never** changes users. 200 as today.
+*As built in T-116.* Body as today, `{ subscriptionTier?, subscriptionExpiryDate?, enableWhatsApp?, accessibleTallyCollections? }`, but **only the fields present are applied**. Omitted fields are never reset to false or empty.
+- `subscriptionExpiryDate` is handled as in `/access`.
+- `subscriptionTier` is **optional**. It switches between `legacy-basic` and `legacy-advanced` only when the firm is on a Legacy template, and is ignored otherwise.
+- `enableWhatsApp` sets the M18 value. If it equals the firm's current M18 value, **no override is created** (and no audit entry).
+- `accessibleTallyCollections` replaces the setting.
+- Unknown firm → `404`. **Never** changes users. 200 as today.
+
+### `GET /api/master-admin/settings/provider` / `PUT /api/master-admin/settings/provider`
+Auth: MA (SaaS). Body for PUT: `{ name: string (1-80), email?: string|null, phone?: string|null }`. At least one of email or phone is required. 200 `{ provider: { name, email, phone }, updatedAt }`. The change is audited (`provider.set`) and reaches firms within the cache TTL. Also used to pre-fill the license issuer's `provider` field. In single-firm there is no endpoint (404): the value comes from the license.
 
 ### `GET /api/master-admin/audit`
-Query `firmId?, actorId?, action?, from?, to?, licenseId?, limit=100, cursor?, format=json|csv`. JSON 200 `{ items: AuditEntry[], nextCursor }`. CSV is `text/csv` with columns `at,firm,actor,action,item,before,after,note,internalNote`. Read-only: no POST/PUT/DELETE exists.
+Query `firmId?, actorId?, action?, from?, to?, licenseId?, limit=100, cursor?, format=json|csv`. **`actor` always has the shape `{ id, name, role }`.** System writes use `{ id: null, name: "system:migration", role: "system" }` (as built; the same shape applies to other system actors, with `name: "system:<source>"`). JSON 200 `{ items: AuditEntry[], nextCursor }`. CSV is `text/csv` with columns `at,firm,actor,action,item,before,after,note,internalNote`. Read-only: no POST/PUT/DELETE exists.
 ```json
 { "items": [ { "id": "6759…", "at": "2026-12-11T05:30:00Z", "actor": { "id": "64aa…", "name": "Raj", "role": "masterAdmin" },
   "firmId": "65f0…", "firmName": "Acme Electronics", "action": "limit.set", "item": "employees", "before": 5, "after": 10,
@@ -333,7 +350,8 @@ Firms that hit 100% (or 80%) of a limit this period. Query `?unreadOnly=true`. 2
   "modules": ["service-requests","contacts","products","companies","stock","on-site","engineers","whatsapp-notifications","mobile-app","employees"],
   "limits": { "employees": 25, "engineers": 15, "monthlyServiceRequests": null, "products": null, "storageGb": 50, "branches": 0 },
   "updatesUntil": "2027-12-10", "whiteLabel": false, "revocationCheck": false, "warnDays": 7,
-  "directory": { "enabled": true, "code": "ACME7Q" }, "notes": "Deal #12" }
+  "directory": { "enabled": true, "code": "ACME7Q" }, "notes": "Deal #12",
+  "provider": { "name": "SmartCare Support", "email": "support@smarttcare.com", "phone": "+91 90000 00000" } }
 ```
 - 201 `{ lid, seq: 1, licenseText, summary }`. `licenseText` is the two-block file (ARCHITECTURE P2.10.1). Errors: 400 VALIDATION (domains must be hostnames; `updatesUntil` ≥ today), 409 directory code taken, 422 MODULE_DEPENDENCY, 503 `SIGNING_KEY_MISSING`.
 
