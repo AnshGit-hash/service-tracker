@@ -19,8 +19,8 @@ export interface BranchOption {
  */
 export function useBranchOptions(enabledRequested = true, pincode?: string) {
     // Branches and Transfers off: no request (it would answer 403 FEATURE_DISABLED) and no options.
-    const branchesOn = useEntitlements().isModuleOn("branches")
-    const enabled = enabledRequested && branchesOn
+    const { isModuleOn, ready } = useEntitlements()
+    const enabled = enabledRequested && ready && isModuleOn("branches")
     const [branches, setBranches] = useState<BranchOption[]>([])
     const [suggestions, setSuggestions] = useState<Record<string, string>>({})
     const [loading, setLoading] = useState(enabled)

@@ -31,6 +31,15 @@ class OfflineQueueScreen extends StatelessWidget {
           else
             for (final a in q.items) ...[_ActionRow(action: a), const SizedBox(height: 8)],
           const SizedBox(height: 10),
+          if (q.staleHeldCount > 0) ...[
+            ScButton(
+              label: 'Send all held updates (${q.staleHeldCount})',
+              kind: ScButtonKind.secondary,
+              expand: true,
+              onTap: q.syncing ? null : q.sendAllHeld,
+            ),
+            const SizedBox(height: 9),
+          ],
           ScButton(
             label: q.syncing ? 'Syncing…' : 'Sync now',
             icon: PhosphorIconsRegular.arrowsClockwise,
@@ -51,6 +60,7 @@ class _ActionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final q = context.read<OfflineQueue>();
     final failed = action.state == QueuedState.failed;
+    final stale = q.isStaleHeld(action);
     return Container(
       padding: const EdgeInsets.fromLTRB(13, 12, 13, 12),
       decoration: BoxDecoration(
@@ -70,10 +80,22 @@ class _ActionRow extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(left: 28),
             child: Text(
-              failed ? (action.error ?? 'The server could not apply this update.') : 'Saved ${DateFormat('d MMM, HH:mm').format(action.createdAt.toLocal())}${action.attempts > 0 ? ' · server busy, retrying automatically' : ''}',
+              failed
+                  ? (action.error ?? 'The server could not apply this update.')
+                  : stale
+                      ? 'Saved ${DateFormat('d MMM, HH:mm').format(action.createdAt.toLocal())} · held while access was view-only. It is old, so it was not sent automatically. Send it or discard it.'
+                      : 'Saved ${DateFormat('d MMM, HH:mm').format(action.createdAt.toLocal())}${action.attempts > 0 ? ' · server busy, retrying automatically' : ''}',
               style: TextStyle(fontSize: 10.5, color: failed ? AppColors.dangerFg.withValues(alpha: 0.8) : AppColors.textMuted(0.4)),
             ),
           ),
+          if (stale) ...[
+            const SizedBox(height: 10),
+            Row(children: [
+              Expanded(child: ScButton(label: 'Send', kind: ScButtonKind.secondary, dense: true, expand: true, onTap: () => q.sendHeld(action.id))),
+              const SizedBox(width: 8),
+              Expanded(child: ScButton(label: 'Discard', kind: ScButtonKind.danger, dense: true, expand: true, onTap: () => q.discard(action.id))),
+            ]),
+          ],
           if (failed) ...[
             const SizedBox(height: 10),
             Row(children: [

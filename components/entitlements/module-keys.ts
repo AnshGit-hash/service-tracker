@@ -16,4 +16,4 @@ export const moduleDescription = (key: ModuleKey): string => MODULES[key].descri
 export const modulePermissionKey = (key: ModuleKey): string | undefined => MODULES[key].permissionKey;
 /** Plural noun used in "reached its limit of 2 employees". */
 export const limitLabel = (key: LimitKey): string =>
-  key === "monthlyServiceRequests" ? "service requests this month" : LIMITS[key].unit;
+  key === "monthlyServiceRequests" ? "service requests this month" : key === "storageGb" ? "GB of storage" : LIMITS[key].unit;

@@ -18,7 +18,7 @@ import { readEntitlementsCache, writeEntitlementsCache } from "./cache";
 import { describeApiError, readApiError, shouldRefreshEntitlements, type ApiErrorBody, type DescribedError } from "./error-codes";
 import { LEGACY_ENTITLEMENTS, normalizeEntitlements } from "./legacy";
 import type { LimitKey, ModuleKey } from "./module-keys";
-import { PROVIDER_CONTACT_PLACEHOLDER, type Entitlements, type ProviderContact } from "./types";
+import { NO_PROVIDER_CONTACT, type Entitlements, type ProviderContact } from "./types";
 
 export const ENTITLEMENTS_URL = "/api/me/entitlements";
 export const VERSION_HEADER = "x-sc-entitlements-version";
@@ -39,6 +39,8 @@ export interface EntitlementsContextValue {
   isModuleOn: (key: ModuleKey) => boolean;
   /** Module on AND the user's role/permissions allow it. */
   canUse: (key: ModuleKey) => boolean;
+  /** Read-only / limit disabling applies: server limits enforcement is "on" and this is not a Founder override session. */
+  writesEnforced: boolean;
   /** null = unlimited. */
   limitOf: (key: LimitKey) => number | null;
   provider: ProviderContact;
@@ -57,8 +59,9 @@ const DEFAULT_VALUE: EntitlementsContextValue = {
   isLegacyFallback: true,
   isModuleOn: () => true,
   canUse: () => true,
+  writesEnforced: false,
   limitOf: () => null,
-  provider: PROVIDER_CONTACT_PLACEHOLDER,
+  provider: NO_PROVIDER_CONTACT,
   refresh: noop,
   describeError: (b) => describeApiError(b),
   notifyApiError: async () => "",
@@ -226,11 +229,12 @@ export function EntitlementsProvider({ children }: { children: React.ReactNode }
       isLegacyFallback: legacyFallback,
       isModuleOn: (key) => isModuleOn(entitlements, key),
       canUse: (key) => canUseFn(u, entitlements, key),
+      writesEnforced: entitlements.enforcement.limits === "on" && !entitlements.masterOverride,
       limitOf: (key) => entitlements.limits[key] ?? null,
       provider: {
-        name: prov?.name || PROVIDER_CONTACT_PLACEHOLDER.name,
-        email: prov?.email || PROVIDER_CONTACT_PLACEHOLDER.email,
-        phone: prov?.phone || PROVIDER_CONTACT_PLACEHOLDER.phone,
+        name: prov?.name || null,
+        email: prov?.email || null,
+        phone: prov?.phone || null,
       },
       refresh,
       describeError,

@@ -1,19 +1,14 @@
 // components/master-admin/api.ts
 // The ONE module the master-admin screens call. Each method is the typed L2 endpoint of docs/API.md.
 //
-// Fixtures vs real: when NEXT_PUBLIC_MASTER_ADMIN_FIXTURES === "1" every method is answered by ./fixtures
-// (in memory, nothing is sent). Otherwise the real endpoint is called. To go live, unset the variable (it is
-// read at build time); no screen code changes. Delete ./fixtures.ts afterwards.
+// Always the real endpoints. (Fixture mode was removed: the in-memory stand-in lives in tests/lic/unit/master-admin-fixtures.ts
+// and is only used by the contract test.)
 
-import { fixtureApi } from "./fixtures";
 import { MasterAdminApiError } from "./errors";
-import { auditToCsv } from "./logic";
 import type {
   AuditEntry, AuditQuery, EntitlementsPatch, FirmAccess, FirmEntitlements, FirmSummary, LimitAlert, ModuleFlagMap,
   LimitMap, PlanImpact, PlanInput, PlanTemplate, PlanUpdateInput, ProviderContact, ProviderSetting, RenewalInput, TallySettingsInput,
 } from "./types";
-
-export const USE_FIXTURES = process.env.NEXT_PUBLIC_MASTER_ADMIN_FIXTURES === "1";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
@@ -75,20 +70,17 @@ const real = {
   putProvider: (p: ProviderContact) => send<{ provider: ProviderContact; updatedAt: string }>("PUT", `${base}/settings/provider`, p),
 };
 
-const impl = USE_FIXTURES ? fixtureApi : real;
 
 export const masterAdminApi = {
-  ...impl,
-  /** CSV text of the audit log for the same filters (server CSV, or built from the fixtures). */
+  ...real,
+  /** CSV text of the audit log for the same filters (server CSV). */
   async auditCsv(q: AuditQuery): Promise<string> {
-    if (USE_FIXTURES) return auditToCsv((await fixtureApi.audit({ ...q, limit: 10000, cursor: undefined })).items);
     const res = await fetch(`${base}/audit${qs({ ...q, limit: undefined, cursor: undefined, format: "csv" })}`);
     if (!res.ok) throw new MasterAdminApiError(res.status, undefined, "Could not export the audit log.");
     return res.text();
   },
   /** Tally collections stay a firm setting; saved through the legacy adapter (API.md L2). */
   async saveTallySettings(firmId: string, input: TallySettingsInput): Promise<void> {
-    if (USE_FIXTURES) return;
     await send("PUT", `${base}/firms/${firmId}/subscription`, input); // only the collections: the adapter leaves omitted fields alone
   },
 } as typeof real & { auditCsv(q: AuditQuery): Promise<string>; saveTallySettings(firmId: string, input: TallySettingsInput): Promise<void> };

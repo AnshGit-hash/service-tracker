@@ -5,6 +5,7 @@ import type { LimitKey, ModuleKey } from "./module-keys";
 
 export type AccessState = "active" | "grace" | "readOnly" | "blocked";
 export type Edition = "saas" | "single-firm";
+export type EnforcementMode = "on" | "shadow" | "off";
 
 export interface Entitlements {
   edition: Edition;
@@ -19,11 +20,17 @@ export interface Entitlements {
   setupNeeded: ModuleKey[];
   license?: { lid: string; seq: number; updatesUntil: string; whiteLabel: boolean; problem?: { code: string; lockoutOn?: string } };
   branding: { firmName: string; logoUrl: string | null; poweredBy: boolean };
+  /** How the server applies modules and limits/lifecycle. Missing => { modules: "shadow", limits: "on" }. */
+  enforcement: { modules: EnforcementMode; limits: EnforcementMode };
+  /** Founder impersonation session: never write-blocked by lifecycle or limits. Missing => false. */
+  masterOverride: boolean;
+  /** Current-period monthly service requests used, when the server sends it (employees cannot read /api/me/usage). null = unknown. */
+  monthlyRequestsUsed: number | null;
   /**
    * NOT in API.md L1 yet (contract question): where the provider contact comes from.
-   * Read defensively; when absent the UI shows PROVIDER_CONTACT_PLACEHOLDER.
+   * Read defensively; when absent the UI shows only "Contact your provider" (no made-up details).
    */
-  provider?: { name?: string; email?: string; phone?: string };
+  provider?: { name?: string | null; email?: string | null; phone?: string | null };
 }
 
 export interface Usage {
@@ -34,15 +41,11 @@ export interface Usage {
   percent: number | null;
 }
 
+/** The provider contact the Founder saved. Every field is optional: nothing is ever invented. */
 export interface ProviderContact {
-  name: string;
-  email: string;
-  phone: string;
+  name: string | null;
+  email: string | null;
+  phone: string | null;
 }
 
-/** Placeholder until the payload carries the provider (see Entitlements.provider). */
-export const PROVIDER_CONTACT_PLACEHOLDER: ProviderContact = {
-  name: "SmartCare support",
-  email: "support@smarttcare.com",
-  phone: "+91 99999 00000",
-};
+export const NO_PROVIDER_CONTACT: ProviderContact = { name: null, email: null, phone: null };

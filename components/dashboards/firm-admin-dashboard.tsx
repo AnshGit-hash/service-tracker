@@ -240,7 +240,8 @@ export function FirmAdminDashboard() {
   };
 
   useEffect(() => {
-    if (user?.firmId) {
+    // Hold every module-gated fetch until the entitlements are loaded (BUG-006: no 403s before they arrive).
+    if (user?.firmId && ready) {
       // Skip calls into switched-off modules (they would answer 403 FEATURE_DISABLED).
       if (moduleOn("employees")) fetchEmployees();
       if (moduleOn("engineers")) fetchEngineers();
@@ -540,7 +541,9 @@ export function FirmAdminDashboard() {
   const employeeLimit = entitlements.limits.employees;
   const requestLimit = entitlements.limits.monthlyServiceRequests;
   const employeesUsed = usage.find((u) => u.resource === "employees")?.used ?? employees.length;
-  const requestsUsed = usage.find((u) => u.resource === "monthlyServiceRequests")?.used ?? firmDetails?.monthlyRequestCount ?? 0;
+  // Current-period usage only: firms.monthlyRequestCount is a mirror that is not reset each month.
+  const requestsUsedKnown = usage.find((u) => u.resource === "monthlyServiceRequests")?.used ?? entitlements.monthlyRequestsUsed ?? undefined;
+  const requestsUsed = requestsUsedKnown ?? 0;
   const fmtLimit = (n: number | null) => (n === null ? "Unlimited" : String(n));
   const tallyCollections = (firmDetails as (typeof firmDetails & { accessibleTallyCollections?: string[] }) | null)?.accessibleTallyCollections;
   const unreadCount = notifications.filter(n => !n.isRead).length;
@@ -704,7 +707,7 @@ export function FirmAdminDashboard() {
                   title="To date"
                 />
                 <Button onClick={handleExportXlsx} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent" disabled={filteredRequests.length === 0}><Download className="h-4 w-4 mr-2" />Export</Button>
-                <Gated gate={gate("monthlyServiceRequests", requestsUsed)}><Button onClick={() => setShowCreateRequest(true)} className="bg-red-600 hover:bg-red-700" disabled={gate("monthlyServiceRequests", requestsUsed).disabled}><Plus className="h-4 w-4 mr-2" />New Request</Button></Gated>
+                <Gated gate={gate("monthlyServiceRequests", requestsUsedKnown)}><Button onClick={() => setShowCreateRequest(true)} className="bg-red-600 hover:bg-red-700" disabled={gate("monthlyServiceRequests", requestsUsedKnown).disabled}><Plus className="h-4 w-4 mr-2" />New Request</Button></Gated>
               </div>
             </div>
             <Card className="bg-gray-800 border-gray-700">

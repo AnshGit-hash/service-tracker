@@ -22,7 +22,7 @@ export function EngineerDashboard() {
     const { user, logout } = useAuth();
     const { toast } = useToast();
     // US-010: an engineer sees only the modules the firm has. On-Site off + Installation on => installations only.
-    const { isModuleOn } = useEntitlements();
+    const { isModuleOn, ready } = useEntitlements();
     const onSiteOn = isModuleOn("on-site");
     const installOn = isModuleOn("installation");
     const [requests, setRequests] = useState<any[]>([]);
@@ -115,10 +115,11 @@ export function EngineerDashboard() {
     };
 
     useEffect(() => {
+        if (!ready) return; // hold module-gated fetches until entitlements are loaded
         fetchRequests();
         fetchInstallations();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [onSiteOn, installOn]);
+    }, [onSiteOn, installOn, ready]);
 
     const statusColors: any = {
         assigned: "bg-blue-500",

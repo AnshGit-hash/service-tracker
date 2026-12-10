@@ -68,6 +68,12 @@ void main() {
       expect(Entitlements.fromJson(sample(access: {'state': 'quarantined'})).access.state, AccessState.active);
     });
 
+    test('reads usage.monthlyServiceRequests as a number or {used}, and tolerates its absence', () {
+      expect(Entitlements.fromJson({...sample(), 'usage': {'monthlyServiceRequests': 81}}).monthlyRequestsUsed, 81);
+      expect(Entitlements.fromJson({...sample(), 'usage': {'monthlyServiceRequests': {'used': 7, 'limit': 100}}}).monthlyRequestsUsed, 7);
+      expect(Entitlements.fromJson(sample()).monthlyRequestsUsed, isNull);
+    });
+
     test('toJson round-trips through fromJson', () {
       final e = Entitlements.fromJson(sample());
       expect(jsonEncode(Entitlements.fromJson(e.toJson()).toJson()), jsonEncode(e.toJson()));

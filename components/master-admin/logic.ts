@@ -2,6 +2,7 @@
 // Pure logic for the master-admin plan screens: dependency prompts, override markers, old -> new diffs,
 // save patches, limit parsing and CSV. No React, no fetch. Module rules come from lib/modules (not duplicated).
 
+import { DEFAULT_BUSINESS_TIMEZONE, addDays, dateInZone, lifecycle } from "@/lib/entitlements/lifecycle";
 import {
   LIMITS,
   LIMIT_KEYS,
@@ -429,42 +430,24 @@ export function describeAuditChange(e: AuditEntry): string {
   }
 }
 
-/** Spreadsheet formula guard: a cell that starts with = + - @ is quoted, as the server does. */
-function csvCell(v: unknown): string {
-  let s = v === null || v === undefined ? "" : typeof v === "string" ? v : JSON.stringify(v);
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
-
-/** Same format as the server CSV (CRLF; columns at,firm,actor,action,item,before,after,note,internalNote). Used by the fixtures. */
-export function auditToCsv(items: AuditEntry[]): string {
-  const rows = items.map((e) => [e.at, e.firmName ?? "", e.actor.name, e.action, e.item, e.before, e.after, e.note, e.internalNote].map(csvCell).join(","));
-  return ["at,firm,actor,action,item,before,after,note,internalNote", ...rows].join("\r\n") + "\r\n";
-}
-
 export function describeAccessState(state: string): string {
   return state === "readOnly" ? "Read-only" : state === "grace" ? "Grace period" : state === "blocked" ? "Blocked" : "Active";
 }
 
 // ---------------------------------------------------------------- access preview (client side; the server decides)
 
-export function addDaysIso(date: string, days: number): string {
-  const [y, m, d] = date.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
-}
+/** Calendar-day arithmetic and the lifecycle rule come from the server's pure module (lib/entitlements/lifecycle.ts). */
+export const addDaysIso = addDays;
 
-/** Today in India (business timezone) as YYYY-MM-DD. */
-export function todayIst(now: Date = new Date()): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
-}
+/** Today in the business timezone (India) as YYYY-MM-DD. */
+export const todayIst = (now: Date = new Date()): string => dateInZone(now, DEFAULT_BUSINESS_TIMEZONE);
 
-/** Same rule as the server lifecycle: active through the expiry day, then grace, read-only, blocked. */
+/** The server's own `lifecycle()` applied to an expiry day, for the renewal preview. The saved state comes from the server. */
 export function previewAccess(expiresOn: string | null | undefined, cfg: Lifecycle, today: string = todayIst()): import("./types").AccessInfo {
   if (!expiresOn) return { state: "active" };
-  const graceEndsOn = addDaysIso(expiresOn, cfg.graceDays);
-  const readOnlyEndsOn = addDaysIso(graceEndsOn, cfg.readOnlyDays);
-  const state = today <= expiresOn ? "active" : today <= graceEndsOn ? "grace" : today <= readOnlyEndsOn ? "readOnly" : "blocked";
-  return { state, expiresOn, graceEndsOn, readOnlyEndsOn };
+  // Noon on the expiry day, India time: the same calendar day under the server's day arithmetic.
+  const access = lifecycle(new Date(`${expiresOn}T12:00:00+05:30`), cfg, new Date(`${today}T12:00:00+05:30`), DEFAULT_BUSINESS_TIMEZONE);
+  return access as import("./types").AccessInfo;
 }
 
 export function formatDay(iso?: string): string {

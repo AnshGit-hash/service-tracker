@@ -117,6 +117,22 @@ class AccessInfo {
   };
 }
 
+/// How the server applies entitlements: `on`, `shadow` (logs only) or `off`.
+/// Missing means modules `shadow`, limits `on` (the contract defaults).
+class EnforcementModes {
+  const EnforcementModes({this.modules = 'shadow', this.limits = 'on'});
+  final String modules;
+  final String limits;
+
+  factory EnforcementModes.fromJson(Object? json) {
+    if (json is! Map) return const EnforcementModes();
+    String mode(Object? v, String fallback) => v is String && const ['on', 'shadow', 'off'].contains(v) ? v : fallback;
+    return EnforcementModes(modules: mode(json['modules'], 'shadow'), limits: mode(json['limits'], 'on'));
+  }
+
+  Map<String, dynamic> toJson() => {'modules': modules, 'limits': limits};
+}
+
 class EntitlementsBranding {
   const EntitlementsBranding({this.firmName, this.logoUrl, this.poweredBy = true});
   final String? firmName;
@@ -157,6 +173,9 @@ class Entitlements {
     this.access = const AccessInfo(),
     this.setupNeeded = const [],
     this.branding = const EntitlementsBranding(),
+    this.enforcement = const EnforcementModes(),
+    this.masterOverride = false,
+    this.monthlyRequestsUsed,
   });
 
   final String edition;
@@ -174,6 +193,21 @@ class Entitlements {
   final List<String> setupNeeded;
   final EntitlementsBranding branding;
 
+  /// How the server enforces modules and limits/lifecycle (see [EnforcementModes]).
+  final EnforcementModes enforcement;
+
+  /// A Founder signed in as this user: the server skips the lifecycle for them.
+  final bool masterOverride;
+
+  /// Service requests used this month (`usage.monthlyServiceRequests`), or null when the server sent none.
+  /// Display only: the server enforces the limit, so a missing value never blocks anything.
+  final int? monthlyRequestsUsed;
+
+  /// Whether the server actually refuses writes for view-only / ended access: limits enforcement is
+  /// `on` and nobody is signed in with a master override. Otherwise the app must not hold or block
+  /// what the server would allow.
+  bool get accessEnforced => enforcement.limits == 'on' && !masterOverride;
+
   /// Nothing restricted, as with a server that sends no entitlements.
   static const Entitlements unrestricted = Entitlements();
 
@@ -183,14 +217,15 @@ class Entitlements {
 
   int? limitOf(String key) => limits[key];
 
-  AccessState get state => access.state;
-  bool get isReadOnly => access.state == AccessState.readOnly;
-  bool get isBlocked => access.state == AccessState.blocked;
-  bool get isGrace => access.state == AccessState.grace;
+  /// The access state the app acts on: the server's, but `active` while the server is not enforcing it.
+  AccessState get state => accessEnforced ? access.state : AccessState.active;
+  bool get isReadOnly => state == AccessState.readOnly;
+  bool get isBlocked => state == AccessState.blocked;
+  bool get isGrace => state == AccessState.grace;
 
   /// Banner content for grace, read-only and blocked; null while active.
   AccessNotice? get notice {
-    switch (access.state) {
+    switch (state) {
       case AccessState.active:
         return null;
       case AccessState.grace:
@@ -228,7 +263,16 @@ class Entitlements {
       access: AccessInfo.fromJson(json['access']),
       setupNeeded: setup is List ? [for (final s in setup) if (isKnownModule('$s')) '$s'] : const [],
       branding: EntitlementsBranding.fromJson(json['branding']),
+      enforcement: EnforcementModes.fromJson(json['enforcement']),
+      masterOverride: json['masterOverride'] == true,
+      monthlyRequestsUsed: _usedFrom(json['usage'] is Map ? (json['usage'] as Map)['monthlyServiceRequests'] : null),
     );
+  }
+
+  static int? _usedFrom(Object? v) {
+    if (v is num) return v.toInt();
+    if (v is Map && v['used'] is num) return (v['used'] as num).toInt();
+    return null;
   }
 
   /// Our own cache format (a subset of the server shape, so [fromJson] reads it back).
@@ -241,6 +285,9 @@ class Entitlements {
     'access': access.toJson(),
     'setupNeeded': setupNeeded,
     'branding': branding.toJson(),
+    'enforcement': enforcement.toJson(),
+    'masterOverride': masterOverride,
+    if (monthlyRequestsUsed != null) 'usage': {'monthlyServiceRequests': monthlyRequestsUsed},
   };
 }
 

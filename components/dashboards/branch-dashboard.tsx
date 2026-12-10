@@ -63,7 +63,7 @@ export function BranchDashboard() {
 
   // Tabs follow the firm's modules (tickets/schedule: On-Site, engineers: Engineers, stock/transfers: Branches).
   const { tab, setTab, has } = useDashboardTab("tickets")
-  const { isModuleOn, isLegacyFallback } = useEntitlements()
+  const { isModuleOn, isLegacyFallback, ready } = useEntitlements()
   const gate = useWriteGate()
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
@@ -113,12 +113,12 @@ export function BranchDashboard() {
   }, [])
 
   useEffect(() => {
-    if (!user) return
+    if (!user || !ready) return // hold module-gated fetches until entitlements are loaded
     if (isModuleOn("on-site")) fetchRequests()
     if (isModuleOn("engineers")) fetchEngineers()
     fetchNotifications()
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, refreshKey, fetchRequests, fetchEngineers, fetchNotifications, isModuleOn("on-site"), isModuleOn("engineers")])
+  }, [user, refreshKey, fetchRequests, fetchEngineers, fetchNotifications, isModuleOn("on-site"), isModuleOn("engineers"), ready])
 
   const handleRefresh = () => {
     setIsRefreshing(true)

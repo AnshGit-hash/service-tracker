@@ -4,7 +4,7 @@
 // as the base when a payload omits keys (customers / service centers get only branding).
 
 import { LIMIT_KEYS, MODULE_KEYS, isLimitKey, isModuleKey, type LimitKey, type ModuleKey } from "./module-keys";
-import type { AccessState, Entitlements } from "./types";
+import type { AccessState, Entitlements, EnforcementMode } from "./types";
 
 export function allModules(on = true): Record<ModuleKey, boolean> {
   const out = {} as Record<ModuleKey, boolean>;
@@ -27,7 +27,18 @@ export const LEGACY_ENTITLEMENTS: Entitlements = Object.freeze({
   access: { state: "active" },
   setupNeeded: [],
   branding: { firmName: "", logoUrl: null, poweredBy: true },
+  enforcement: { modules: "shadow", limits: "on" },
+  masterOverride: false,
+  monthlyRequestsUsed: null,
 }) as Entitlements;
+
+const mode = (v: unknown, fallback: EnforcementMode): EnforcementMode => (v === "on" || v === "shadow" || v === "off" ? v : fallback);
+/** Accepts `usage.monthlyServiceRequests` as a number or `{ used }`. Anything else = unknown (never blocks). */
+function monthlyUsed(usage: unknown): number | null {
+  const v = (usage as { monthlyServiceRequests?: unknown } | null | undefined)?.monthlyServiceRequests;
+  const n = typeof v === "number" ? v : (v as { used?: unknown } | null | undefined)?.used;
+  return typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : null;
+}
 
 const STATES: AccessState[] = ["active", "grace", "readOnly", "blocked"];
 
@@ -42,6 +53,7 @@ export function normalizeEntitlements(raw: unknown): Entitlements {
   if (!raw || typeof raw !== "object") return LEGACY_ENTITLEMENTS;
   const r = raw as {
     modules?: unknown; limits?: unknown; access?: unknown; setupNeeded?: unknown; edition?: unknown; firmId?: unknown;
+    enforcement?: unknown; masterOverride?: unknown; usage?: unknown;
     version?: unknown; source?: unknown; plan?: unknown; license?: unknown; branding?: unknown; provider?: unknown;
   };
 
@@ -78,6 +90,12 @@ export function normalizeEntitlements(raw: unknown): Entitlements {
       logoUrl: str(b.logoUrl) ?? null,
       poweredBy: b.poweredBy !== false,
     },
+    enforcement: {
+      modules: mode((r.enforcement as Record<string, unknown> | undefined)?.modules, "shadow"),
+      limits: mode((r.enforcement as Record<string, unknown> | undefined)?.limits, "on"),
+    },
+    masterOverride: r.masterOverride === true,
+    monthlyRequestsUsed: monthlyUsed(r.usage),
     provider: r.provider && typeof r.provider === "object" ? (r.provider as Entitlements["provider"]) : undefined,
   };
 }

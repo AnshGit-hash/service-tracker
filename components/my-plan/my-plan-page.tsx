@@ -8,27 +8,32 @@ import { CheckCircle2, Clock, Lock, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useEntitlements, useUsage } from "@/components/entitlements";
 import { formatYmd } from "@/components/entitlements/error-codes";
-import { LIMIT_KEYS, MODULE_KEYS, limitLabel, moduleDescription, moduleName, type LimitKey } from "@/components/entitlements/module-keys";
+import { LIMIT_KEYS, MODULE_KEYS, moduleDescription, moduleName, type LimitKey } from "@/components/entitlements/module-keys";
 import type { AccessState, Usage } from "@/components/entitlements/types";
 import { daysUntil } from "./history-format";
 import { PlanHistory } from "./plan-history";
 
+const ROW_LABEL: Record<LimitKey, string> = {
+  employees: "Employees", engineers: "Engineers", monthlyServiceRequests: "Service requests this month",
+  products: "Products", storageGb: "Storage", branches: "Branches",
+};
+
 const STATE_VIEW: Record<AccessState, { label: string; line: string; cls: string; Icon: typeof Clock }> = {
-  active: { label: "Active", line: "Everything in your plan is on.", cls: "bg-green-500/15 text-green-300", Icon: CheckCircle2 },
+  active: { label: "Active", line: "", cls: "bg-green-500/15 text-green-300", Icon: CheckCircle2 },
   grace: { label: "Grace period", line: "Everything keeps working for now. Please contact your provider to renew.", cls: "bg-amber-500/15 text-amber-200", Icon: Clock },
   readOnly: { label: "View only", line: "You can view and export records, but not add or change anything.", cls: "bg-red-500/15 text-red-300", Icon: Lock },
   blocked: { label: "Ended", line: "Sign-in is paused. Please contact your provider.", cls: "bg-red-500/15 text-red-300", Icon: Lock },
 };
 
 function UsageRow({ k, limit, usage }: { k: LimitKey; limit: number | null; usage?: Usage }) {
-  const name = limitLabel(k);
-  const label = name.charAt(0).toUpperCase() + name.slice(1);
+  const label = ROW_LABEL[k];
+  const unit = k === "storageGb" ? " GB" : "";
   const used = usage?.used;
   if (limit === 0) {
     return <div className="flex justify-between py-2 text-sm"><span className="text-gray-200">{label}</span><span className="text-gray-400">Not in your plan</span></div>;
   }
   if (limit === null) {
-    return <div className="flex justify-between py-2 text-sm"><span className="text-gray-200">{label}</span><span className="text-gray-300">{used === undefined ? "" : `${used} used, `}Unlimited</span></div>;
+    return <div className="flex justify-between py-2 text-sm"><span className="text-gray-200">{label}</span><span className="text-gray-300">{used === undefined ? "" : `${used}${unit} used, `}Unlimited</span></div>;
   }
   const pct = used === undefined ? 0 : Math.min(100, Math.round((used / limit) * 100));
   const word = used === undefined ? "" : used >= limit ? " - full" : pct >= 80 ? " - nearly full" : "";
@@ -36,7 +41,7 @@ function UsageRow({ k, limit, usage }: { k: LimitKey; limit: number | null; usag
     <div className="py-2">
       <div className="flex justify-between text-sm">
         <span className="text-gray-200">{label}</span>
-        <span className="text-gray-300">{used === undefined ? `of ${limit}` : `${used} of ${limit} (${pct}%)${word}`}</span>
+        <span className="text-gray-300">{used === undefined ? `of ${limit}${unit}` : `${used} of ${limit}${unit} (${pct}%)${word}`}</span>
       </div>
       <div role="progressbar" aria-label={`${label} used`} aria-valuemin={0} aria-valuemax={limit} aria-valuenow={used ?? 0}
         className="mt-1 h-2 w-full rounded-full bg-gray-700 overflow-hidden">
@@ -70,7 +75,7 @@ export function MyPlanPage({ onClose }: { onClose?: () => void }) {
         <div className="rounded-lg border border-gray-700 bg-gray-800 p-4">
           <div className="text-xs text-gray-400">{license ? "License" : "Plan"}</div>
           <div className="text-2xl font-bold text-white">{ent.plan?.name ?? (license ? "Lifetime" : "Standard")}</div>
-          <div className="text-xs text-gray-400">Set by {provider.name}</div>
+          <div className="text-xs text-gray-400">Set by {provider.name ?? "your provider"}</div>
         </div>
         <div className="rounded-lg border border-gray-700 bg-gray-800 p-4">
           <div className="text-xs text-gray-400">{license ? "Free updates until" : "Plan ends on"}</div>
@@ -80,7 +85,7 @@ export function MyPlanPage({ onClose }: { onClose?: () => void }) {
         <div className="rounded-lg border border-gray-700 bg-gray-800 p-4">
           <div className="text-xs text-gray-400">Status</div>
           <div className="mt-1"><span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-sm font-medium ${view.cls}`}><view.Icon className="h-4 w-4" aria-hidden />{view.label}</span></div>
-          <div className="mt-1 text-xs text-gray-400">{view.line}</div>
+          <div className="mt-1 text-xs text-gray-400">{ent.access.state === "active" ? (notIncluded === 0 ? "Everything is on." : "Your plan is active.") : view.line}</div>
           {ent.access.state === "grace" && ent.access.graceEndsOn && <div className="text-xs text-amber-200">Full access until {formatYmd(ent.access.graceEndsOn)}.</div>}
           {ent.access.state === "readOnly" && ent.access.readOnlyEndsOn && <div className="text-xs text-red-300">Sign-in stops on {formatYmd(ent.access.readOnlyEndsOn)}.</div>}
         </div>
@@ -125,11 +130,11 @@ export function MyPlanPage({ onClose }: { onClose?: () => void }) {
       <section aria-labelledby="help-h" className="rounded-lg border border-gray-700 bg-gray-800 p-4">
         <h3 id="help-h" className="text-white font-semibold">Need something changed?</h3>
         <p className="mt-1 text-sm text-gray-400">Contact your provider. They can change features and limits for you.</p>
-        <p className="mt-2 text-sm text-gray-200 flex flex-wrap gap-x-3 gap-y-1">
-          <span>{provider.name}</span>
-          <a className="text-red-400 underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500" href={`mailto:${provider.email}`}>{provider.email}</a>
+        {(provider.name || provider.email || provider.phone) && <p className="mt-2 text-sm text-gray-200 flex flex-wrap gap-x-3 gap-y-1">
+          {provider.name && <span>{provider.name}</span>}
+          {provider.email && <a className="text-red-400 underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500" href={`mailto:${provider.email}`}>{provider.email}</a>}
           {provider.phone && <a className="text-red-400 underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500" href={`tel:${provider.phone.replace(/\s+/g, "")}`}>{provider.phone}</a>}
-        </p>
+        </p>}
       </section>
 
       <PlanHistory />

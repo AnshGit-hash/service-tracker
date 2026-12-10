@@ -34,13 +34,14 @@ const today = () => new Date().toISOString().slice(0, 10);
 
 /** Grace (dismissible, returns daily) and read-only (always shown). Nothing for active/blocked. */
 export function AccessBanner({ role }: { role?: string }) {
-  const { entitlements: ent, provider } = useEntitlements();
+  const { entitlements: ent, provider, writesEnforced } = useEntitlements();
   const [dismissed, setDismissed] = useState(() => {
     try { return typeof window !== "undefined" && localStorage.getItem(DISMISS_KEY) === today(); } catch { return false; }
   });
   const { state, expiresOn, graceEndsOn, readOnlyEndsOn } = ent.access;
   const admin = isAdmin(role);
 
+  if (ent.masterOverride) return null; // Founder session: no lifecycle notices
   if (state === "grace" && !dismissed) {
     return (
       <Banner
@@ -50,12 +51,12 @@ export function AccessBanner({ role }: { role?: string }) {
           className="rounded px-2 py-1 text-xs underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500">Dismiss for today</button>}
       >
         {admin
-          ? `Everything keeps working until ${formatYmd(graceEndsOn)}. After that you can only view and export. Please contact your provider to renew (${provider.email}).`
+          ? `Everything keeps working until ${formatYmd(graceEndsOn)}. After that you can only view and export. Please contact your provider to renew${provider.email ? ` (${provider.email})` : ""}.`
           : `Your organization's access ends on ${formatYmd(graceEndsOn)}.`}
       </Banner>
     );
   }
-  if (state === "readOnly") {
+  if (state === "readOnly" && writesEnforced) {
     return (
       <Banner tone="danger" icon={<Lock className="h-4 w-4" />} title="View and export only.">
         {admin
@@ -69,7 +70,8 @@ export function AccessBanner({ role }: { role?: string }) {
 
 /** True in read-only: dashboards disable create/edit and show the reason. */
 export function useIsReadOnly(): boolean {
-  return useEntitlements().entitlements.access.state === "readOnly";
+  const { entitlements, writesEnforced } = useEntitlements();
+  return writesEnforced && entitlements.access.state === "readOnly";
 }
 
 // ---- Limits -----------------------------------------------------------------------------
@@ -109,9 +111,39 @@ export function useUsage(): { usage: Usage[]; loading: boolean; error: boolean; 
   return { usage: result?.usage ?? [], loading: eligible && result?.key !== key, error: !!result?.error, reload };
 }
 
+/**
+ * Current-period monthly service-request count for any firm role. Uses `usage.monthlyServiceRequests` from the
+ * entitlements payload when present, else the monthlyServiceRequests row of GET /api/me/usage. Unknown => null,
+ * and callers must not block (the server enforces). Never reads the stale `firms.monthlyRequestCount` mirror.
+ */
+export function useMonthlyRequestsUsed(): number | null {
+  const { entitlements, status } = useEntitlements();
+  const [fetched, setFetched] = useState<{ version: string; used: number | null } | null>(null);
+  const known = entitlements.monthlyRequestsUsed;
+  const need = known === null && status === "ready" && !!entitlements.firmId;
+
+  useEffect(() => {
+    if (!need) return;
+    let cancelled = false;
+    fetch("/api/me/usage", { cache: "no-store" })
+      .then(async (r) => {
+        if (!r.ok) throw new Error(String(r.status));
+        const d = await r.json();
+        const row = Array.isArray(d?.usage) ? d.usage.find((u: Usage) => u.resource === "monthlyServiceRequests") : null;
+        if (!cancelled) setFetched({ version: entitlements.version, used: typeof row?.used === "number" ? row.used : null });
+      })
+      .catch(() => { if (!cancelled) setFetched({ version: entitlements.version, used: null }); }); // not allowed / not there: do not block
+    return () => { cancelled = true; };
+  }, [need, entitlements.version]);
+
+  if (known !== null) return known;
+  return fetched && fetched.version === entitlements.version ? fetched.used : null;
+}
+
 /** One banner per limit at 80% / 100% (DESIGN copy `limit.reached`). Admins only. */
 export function LimitBanners({ usage, role }: { usage: Usage[]; role?: string }) {
-  if (!isAdmin(role)) return null;
+  const { writesEnforced } = useEntitlements();
+  if (!isAdmin(role) || !writesEnforced) return null;
   return (
     <div className="space-y-2">
       {LIMIT_KEYS.map((k: LimitKey) => {

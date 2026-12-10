@@ -62,9 +62,9 @@ final List<String> kEmployeePermissionKeys = List.unmodifiable([for (final m in 
 /// Founder-facing module names (PRD 5.2), for neutral notices such as the
 /// "not available" page. Never shown with plan or price wording.
 const Map<String, String> kModuleNames = {
-  'service-requests': 'Service Requests',
+  'service-requests': 'Service Requests (RMA)',
   'customer-portal': 'Customer Portal',
-  'public-tracking': 'Public Tracking',
+  'public-tracking': 'Public Tracking and Inquiry Pages',
   'on-site': 'On-Site Service',
   'engineers': 'Engineers',
   'branches': 'Branches and Transfers',

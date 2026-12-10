@@ -13,7 +13,9 @@ import 'package:smart_care_flutter/core/offline_queue.dart';
 import 'package:smart_care_flutter/core/secure_store.dart';
 import 'package:smart_care_flutter/core/serial_anchor.dart';
 import 'package:smart_care_flutter/core/session.dart';
+import 'package:smart_care_flutter/core/entitlements.dart';
 import 'package:smart_care_flutter/dashboard/dashboard_shell.dart';
+import 'package:smart_care_flutter/dashboard/shared/offline_queue_screen.dart';
 import 'package:smart_care_flutter/dashboard/firm/firm_data.dart';
 import 'package:smart_care_flutter/dashboard/firm/firm_shell.dart';
 import 'package:smart_care_flutter/dashboard/firm/tabs/employees_tab.dart';
@@ -44,7 +46,7 @@ class FakeApi {
 }
 
 /// Entitlements as the server sends them; [off] switches modules off.
-Map<String, dynamic> ent({List<String> off = const [], String state = 'active'}) => {
+Map<String, dynamic> ent({List<String> off = const [], String state = 'active', Map<String, dynamic>? enforcement, bool? masterOverride}) => {
   'edition': 'saas',
   'firmId': 'f1',
   'version': '1.1',
@@ -53,6 +55,8 @@ Map<String, dynamic> ent({List<String> off = const [], String state = 'active'})
   'access': {'state': state},
   'setupNeeded': <String>[],
   'branding': {'firmName': 'Acme', 'logoUrl': null, 'poweredBy': true},
+  'enforcement': ?enforcement,
+  'masterOverride': ?masterOverride,
 };
 
 AppSession sessionFor(String role, {List<String>? permissions, Map<String, dynamic>? entitlements}) {
@@ -483,6 +487,188 @@ void main() {
         expect(put.body, {'expiryDate': '2027-03-31'});
         expect(api.hit('/api/master-admin/firms/f1/subscription'), isFalse);
       });
+    });
+  });
+
+  group('enforcement mode and master override (M1)', () {
+    test('missing fields mean modules shadow, limits on, no override', () {
+      final e = Entitlements.fromJson(ent(state: 'readOnly'));
+      expect(e.enforcement.modules, 'shadow');
+      expect(e.enforcement.limits, 'on');
+      expect(e.masterOverride, isFalse);
+      expect(e.isReadOnly, isTrue);
+    });
+
+    test('the fields survive the cache round trip', () {
+      final e = Entitlements.fromJson(ent(enforcement: {'modules': 'on', 'limits': 'shadow'}, masterOverride: true));
+      final back = Entitlements.fromJson(e.toJson());
+      expect(back.enforcement.modules, 'on');
+      expect(back.enforcement.limits, 'shadow');
+      expect(back.masterOverride, isTrue);
+    });
+
+    for (final c in [
+      (name: 'limits in shadow', enf: {'modules': 'shadow', 'limits': 'shadow'}, override: false),
+      (name: 'limits off', enf: {'modules': 'on', 'limits': 'off'}, override: false),
+      (name: 'a master override', enf: {'modules': 'on', 'limits': 'on'}, override: true),
+    ]) {
+      test('read-only and blocked are not enforced with ${c.name}', () async {
+        final session = sessionFor('firmAdmin');
+        await session.entitlementsStore.applyLogin('u1', ent(state: 'readOnly', enforcement: c.enf, masterOverride: c.override));
+        expect(session.isReadOnly, isFalse);
+        expect(session.writesHeld, isFalse);
+        expect(session.accessNotice, isNull);
+        await session.entitlementsStore.applyLogin('u1', ent(state: 'blocked', enforcement: c.enf, masterOverride: c.override));
+        expect(session.isBlocked, isFalse);
+        expect(session.writesHeld, isFalse);
+      });
+    }
+
+    test('with limits on and no override the lifecycle is enforced', () async {
+      final session = sessionFor('firmAdmin');
+      await session.entitlementsStore.applyLogin('u1', ent(state: 'readOnly', enforcement: {'modules': 'shadow', 'limits': 'on'}, masterOverride: false));
+      expect(session.writesHeld, isTrue);
+    });
+
+    test('hiding off modules does not depend on the mode', () async {
+      for (final mode in ['on', 'shadow', 'off']) {
+        final session = sessionFor('firmAdmin');
+        await session.entitlementsStore.applyLogin('u1', ent(off: ['stock'], enforcement: {'modules': mode, 'limits': mode}));
+        expect(session.canUse('stock'), isFalse, reason: mode);
+      }
+    });
+
+    testWidgets('create buttons stay normal and no banner shows while the server only logs', (tester) async {
+      final session = sessionFor('firmAdmin');
+      await session.entitlementsStore.applyLogin('u1', ent(state: 'readOnly', enforcement: {'modules': 'shadow', 'limits': 'shadow'}));
+      await FakeApi().run(() async {
+        await pumpApp(tester, session, const FirmShell(employeeMode: false));
+        expect(find.text('View only'), findsNothing);
+        final fab = tester.widget<FloatingActionButton>(find.byType(FloatingActionButton).first);
+        expect(fab.backgroundColor, isNull, reason: 'not greyed');
+        expect(fab.tooltip, isNull);
+        expect(session.writesHeld, isFalse);
+      });
+    });
+
+    testWidgets('a blocked state is ignored with a master override', (tester) async {
+      final session = sessionFor('firmAdmin');
+      await session.entitlementsStore.applyLogin('u1', ent(state: 'blocked', masterOverride: true));
+      await FakeApi().run(() async {
+        await pumpApp(tester, session, const DashboardShell());
+        expect(find.byType(BlockedAccessScreen), findsNothing);
+      });
+    });
+  });
+
+  group('old held writes wait for the user (M2)', () {
+    const path = '/api/on-site/requests/j1/status';
+
+    Future<(AppSession, FakeApi)> heldSession({String key = 'j1'}) async {
+      SharedPreferences.setMockInitialValues({});
+      final api = FakeApi();
+      final session = sessionFor('engineer');
+      await session.queue.load('u1');
+      await session.entitlementsStore.applyLogin('u1', ent(state: 'readOnly'));
+      await api.run(() async {
+        await session.queue.perform(label: 'Start work', method: 'PUT', path: path, body: {'status': 'in_progress'}, key: key);
+      });
+      return (session, api);
+    }
+
+    test('a write held for under 72 hours replays by itself when access returns', () async {
+      final (session, api) = await heldSession();
+      session.queue.clock = () => DateTime.now().add(const Duration(hours: 71));
+      await api.run(() async {
+        await session.entitlementsStore.applyLogin('u1', ent());
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      expect(api.hit(path), isTrue);
+      expect(session.queue.count, 0);
+    });
+
+    test('a write held for over 72 hours is not replayed; Send replays it', () async {
+      final (session, api) = await heldSession();
+      session.queue.clock = () => DateTime.now().add(const Duration(hours: 73));
+      await api.run(() async {
+        await session.entitlementsStore.applyLogin('u1', ent());
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await session.queue.sync(force: true);
+        expect(api.hit(path), isFalse, reason: 'not even a manual Sync now sends a stale held write');
+        expect(session.queue.staleHeldCount, 1);
+        expect(session.queue.items.single.state, QueuedState.pending);
+        await session.queue.sendHeld(session.queue.items.single.id);
+      });
+      expect(api.hit(path), isTrue);
+      expect(session.queue.count, 0);
+    });
+
+    test('Discard removes it and Send all sends every held write', () async {
+      final (session, api) = await heldSession();
+      await api.run(() async {
+        await session.queue.perform(label: 'Other', method: 'PUT', path: '/api/on-site/requests/j2/status', body: {'status': 'x'}, key: 'j2');
+        await session.queue.perform(label: 'Third', method: 'PUT', path: '/api/on-site/requests/j3/status', body: {'status': 'x'}, key: 'j3');
+        session.queue.clock = () => DateTime.now().add(const Duration(hours: 100));
+        await session.entitlementsStore.applyLogin('u1', ent());
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(session.queue.staleHeldCount, 3);
+        await session.queue.discard(session.queue.items.first.id);
+        expect(session.queue.count, 2);
+        await session.queue.sendAllHeld();
+      });
+      expect(api.hit('/api/on-site/requests/j2/status'), isTrue);
+      expect(api.hit('/api/on-site/requests/j3/status'), isTrue);
+      expect(api.hit(path), isFalse, reason: 'the discarded one is gone');
+      expect(session.queue.count, 0);
+    });
+
+    test('a later step on the same record stays behind a stale one', () async {
+      final (session, api) = await heldSession();
+      await api.run(() async {
+        await session.queue.perform(label: 'Next step', method: 'PUT', path: path, body: {'status': 'done'}, key: 'j1');
+        session.queue.clock = () => DateTime.now().add(const Duration(hours: 80));
+        await session.entitlementsStore.applyLogin('u1', ent());
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      expect(api.hit(path), isFalse);
+      expect(session.queue.count, 2);
+    });
+
+    test('a write queued because of the network is not held back by age', () async {
+      SharedPreferences.setMockInitialValues({});
+      final session = sessionFor('engineer');
+      await session.queue.load('u1');
+      final offline = http.runWithClient(() => session.queue.perform(label: 'Offline', method: 'PUT', path: path, body: {'status': 'x'}, key: 'j1'), () => MockClient((_) async => throw http.ClientException('no route')));
+      await offline;
+      expect(session.queue.items.single.heldForAccess, isFalse);
+      session.queue.clock = () => DateTime.now().add(const Duration(days: 10));
+      final api = FakeApi();
+      await api.run(() => session.queue.sync(force: true));
+      expect(api.hit(path), isTrue);
+    });
+
+    test('the held flag is saved and read back', () async {
+      await heldSession();
+      final again = AppSession();
+      await again.queue.load('u1');
+      expect(again.queue.items.single.heldForAccess, isTrue);
+    });
+
+    testWidgets('the queue screen offers Send and Discard on a stale held write', (tester) async {
+      final (session, api) = await heldSession();
+      session.queue.clock = () => DateTime.now().add(const Duration(hours: 90));
+      await api.run(() async {
+        await pumpApp(tester, session, const OfflineQueueScreen());
+        expect(find.textContaining('not sent automatically'), findsOneWidget);
+        expect(find.text('Send'), findsOneWidget);
+        expect(find.text('Discard'), findsOneWidget);
+        expect(find.textContaining('Send all held updates'), findsOneWidget);
+        await session.entitlementsStore.applyLogin('u1', ent());
+        await tester.tap(find.text('Send'));
+        await settle(tester);
+      });
+      expect(api.hit(path), isTrue);
+      expect(session.queue.count, 0);
     });
   });
 }

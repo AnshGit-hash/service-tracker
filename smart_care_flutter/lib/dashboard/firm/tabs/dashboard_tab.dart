@@ -65,7 +65,7 @@ class DashboardTab extends StatelessWidget {
         if (showRma) KpiTile(label: 'Ready to hand over', value: '${readyToHandOver.length}', sub: 'call customer'),
         if (showOnSite) KpiTile(label: 'Open on-site', value: '$openOnSite', sub: '${onSite.length} total'),
       ] else ...[
-        if (showRma) KpiTile(label: 'RMAs this month', value: '${d.firm?['monthlyRequestCount'] ?? requests.length}', sub: 'this month'),
+        if (showRma) KpiTile(label: 'RMAs this month', value: '${session.entitlements?.monthlyRequestsUsed ?? d.firm?['monthlyRequestCount'] ?? requests.length}', sub: 'this month'),
         if (showRma) KpiTile(label: 'Open RMAs', value: '${requests.length - closed}', sub: '$closed closed'),
         if (showOnSite) KpiTile(label: 'Open on-site', value: '$openOnSite', sub: '${onSite.length} total'),
         if (showRma) KpiTile(label: 'Collectible due', value: formatRupees(collectibleDue), sub: 'across all RMAs'),

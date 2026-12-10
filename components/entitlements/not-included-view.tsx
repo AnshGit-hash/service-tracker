@@ -60,11 +60,14 @@ export function NotIncludedView() {
             )}
           </div>
         )}
-        <p className="mt-6 text-sm text-gray-400">
-          {provider.name}:{" "}
-          <a className={`text-red-400 underline ${focus}`} href={`mailto:${provider.email}`}>{provider.email}</a>
-          {provider.phone ? <>, <a className={`text-red-400 underline ${focus}`} href={`tel:${provider.phone.replace(/\s+/g, "")}`}>{provider.phone}</a></> : null}
-        </p>
+        {(provider.email || provider.phone) && (
+          <p className="mt-6 text-sm text-gray-400">
+            {provider.name ? `${provider.name}: ` : "Contact: "}
+            {provider.email && <a className={`text-red-400 underline ${focus}`} href={`mailto:${provider.email}`}>{provider.email}</a>}
+            {provider.email && provider.phone ? ", " : null}
+            {provider.phone && <a className={`text-red-400 underline ${focus}`} href={`tel:${provider.phone.replace(/\s+/g, "")}`}>{provider.phone}</a>}
+          </p>
+        )}
       </div>
     </main>
   );

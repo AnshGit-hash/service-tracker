@@ -53,7 +53,7 @@ import { ServiceCentersPanel } from "@/components/on-site/service-centers-panel"
 import { TransfersPanel } from "@/components/on-site/transfers-panel"
 import { TicketViewControls, centerOptionsFromRequests, matchesCenterFilter, ALL_CENTERS, type TicketView } from "@/components/on-site/ticket-view-controls"
 import { useBranchOptions } from "@/components/on-site/use-branch-options"
-import { AccessBanner, Gated, useDashboardTab, useEntitlements, useWriteGate, visibleSubTabs } from "@/components/entitlements"
+import { AccessBanner, Gated, useMonthlyRequestsUsed, useDashboardTab, useEntitlements, useWriteGate, visibleSubTabs } from "@/components/entitlements"
 import type { ModuleKey } from "@/components/entitlements"
 import { CreateInstallationModal } from "@/components/modals/create-installation-modal"
 import { AssignInstallationEngineersModal } from "@/components/modals/assign-installation-engineers-modal"
@@ -201,7 +201,8 @@ export function EmployeeDashboard() {
   };
 
   useEffect(() => {
-    if (user?.firmId) {
+    // Hold module-gated fetches until entitlements are loaded (no 403s before they arrive).
+    if (user?.firmId && ready) {
       // Products/companies/contacts are also needed as dropdown data by the Service
       // Requests tab, so fetch them whenever either the owning tab or Service Requests
       // is permitted — otherwise a billing-only employee gets spurious 403s on load.
@@ -455,9 +456,10 @@ export function EmployeeDashboard() {
     }
   }
 
-  // The limit comes from the firm's entitlements (no hard-coded caps). Employees cannot read
-  // /api/me/usage, so the count is the one already on the firm record.
-  const requestsGate = gate("monthlyServiceRequests", firmDetails?.monthlyRequestCount ?? 0);
+  // The limit comes from the firm's entitlements (no hard-coded caps). The count is the current-period usage,
+  // never the per-firm counter mirror (it is not reset each month).
+  const requestsUsed = useMonthlyRequestsUsed(); // current period; null = unknown => not blocked (server enforces)
+  const requestsGate = gate("monthlyServiceRequests", requestsUsed ?? undefined);
 
   return (
     <div className="min-h-screen bg-gray-900">
