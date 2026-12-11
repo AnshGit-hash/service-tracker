@@ -165,6 +165,128 @@ jobs:
           done
           rm .next/server/ci-selftest.js
 
+  # Docker package (T-230). Runs only on pull requests that touch the image inputs. Builds locally on the runner, never pushes
+  # to a registry, uses no secrets and only the default read-only token. The build itself runs scripts/check-edition-build.mjs
+  # and the image-listing check, so it fails on a wrong edition, test key material, sources, tests or source maps.
+  docker-image:
+    name: Docker image (build, verify, compose config)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Did the image inputs change?
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if git diff --name-only "$BASE_SHA...$HEAD_SHA" | grep -Eq '^(Dockerfile|\.dockerignore|docker/|next\.config\.mjs$|package(-lock)?\.json$|scripts/check-edition-build\.mjs$|scripts/lic/|lib/services/firmTransfer\.service\.ts$)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "No image inputs changed; skipping."
+          fi
+
+      - name: Shell and listing-rule checks
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          shellcheck docker/smartcare docker/*.sh
+          node docker/verify-image-listing.mjs --self-test
+
+      - name: docker build (single-firm, local only)
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          docker build \
+            --build-arg VERSION=0.0.0-ci --build-arg FEATURE_LINE=ci --build-arg FEATURE_LINE_DATE=1970-01-01 \
+            --build-arg GIT_SHA="${GITHUB_SHA::7}" --build-arg BUILD_DATE="$(date -u +%FT%TZ)" \
+            -t smartcare/app:ci .
+
+      - name: Verify the image (no sources, tests or maps; canvas draws)
+        if: steps.changes.outputs.run == 'true'
+        run: docker/verify-image.sh smartcare/app:ci
+
+      - name: docker compose config with a dummy .env
+        if: steps.changes.outputs.run == 'true'
+        working-directory: docker
+        run: |
+          cat > .env <<'EOF'
+          SMARTCARE_IMAGE=smartcare/app:ci
+          SMARTCARE_DOMAIN=localhost
+          JWT_SECRET_KEY=ci-dummy
+          CRON_SECRET=ci-dummy
+          SETTINGS_ENCRYPTION_KEY=ci-dummy
+          MONGO_ROOT_PASSWORD=ci-dummy
+          MONGO_APP_PASSWORD=ci-dummy
+          MINIO_ROOT_USER=ci-dummy
+          MINIO_ROOT_PASSWORD=ci-dummy-password
+          MINIO_APP_USER=ci-dummy-app
+          MINIO_APP_PASSWORD=ci-dummy-app-password
+          EOF
+          docker compose config -q
+          docker compose --profile tools config -q
+          rm -f .env
+
+      # L12: start the real stack on the runner (no secrets: install generates throwaway ones), check it end to end, then clean up.
+      - name: Compose smoke-up (install, health through Caddy, private bucket, app user, backup, restore)
+        if: steps.changes.outputs.run == 'true'
+        working-directory: docker
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          ./smartcare install --domain localhost --yes --image smartcare/app:ci
+          # Through Caddy (localhost uses Caddy's internal CA, hence -k). The license is not set up, so only db/storage must be ok.
+          health="$(curl -ksS --retry 10 --retry-delay 3 --retry-connrefused https://localhost/api/health)"
+          echo "$health"
+          echo "$health" | grep -q '"db":"ok"'
+          echo "$health" | grep -q '"storage":"ok"'
+          # The private bucket is not reachable from outside and has no anonymous policy.
+          code="$(curl -ks -o /dev/null -w '%{http_code}' https://localhost/storage/smart-care-private/x)"
+          test "$code" != 200
+          # The app uses the bucket-scoped user, not the Silo root account, and that user cannot change bucket policies.
+          app_key="$(docker compose exec -T app printenv MINIO_ACCESS_KEY)"
+          root_key="$(grep '^MINIO_ROOT_USER=' .env | cut -d= -f2-)"
+          test -n "$app_key" && test "$app_key" != "$root_key"
+          app_secret="$(grep '^MINIO_APP_PASSWORD=' .env | cut -d= -f2-)"
+          if docker compose run --rm -T -e "MC_HOST_app=http://$app_key:$app_secret@minio:9000" mc -c 'mc anonymous set download app/smart-care-private' ; then
+            echo "app user could change a bucket policy" >&2; exit 1
+          fi
+          # Setup code is available, backup works and verifies, restore works.
+          ./smartcare setup-code | head -n1 | grep -Eq '^[A-Z0-9]{5}-[A-Z0-9]{5}'
+          # Importer (N6): the packaged bundle runs through the CLI as the folder's owner. A fixture folder (0700, owned by the
+          # runner) has no usable export, so the importer must REFUSE for that reason, not fail on permissions or a missing module.
+          # The app stays up (dry run does not stop it).
+          fixture="$(mktemp -d)"; chmod 700 "$fixture"; echo '{}' > "$fixture/manifest.json"; chmod 600 "$fixture/manifest.json"
+          set +e; out="$(./smartcare import --from "$fixture" 2>&1)"; rc=$?; set -e
+          echo "$out"; echo "import exit code: $rc"
+          test "$rc" -ne 0
+          # A permission problem must FAIL the job: the folder is 0700 and read as its owner, so none of these may appear.
+          if echo "$out" | grep -qiE 'EACCES|permission denied|cannot read|Cannot find module|ERR_MODULE_NOT_FOUND'; then echo "importer could not start or read the folder" >&2; exit 1; fi
+          # And it must refuse for the RIGHT reason: the fixture manifest is {} (firmTransfer.service.ts: "Unsupported export version").
+          echo "$out" | grep -q 'Unsupported export version'
+          test "$(docker compose ps --status running --format '{{.Service}}' | grep -c '^app$')" = 1
+          rm -rf "$fixture"
+          ./smartcare backup
+          latest="$(ls -1d backups/*/ | sort | tail -n1)"
+          test -s "$latest/mongo.archive.gz"
+          ./smartcare restore "$latest" --yes
+          curl -ksS https://localhost/api/health | grep -q '"db":"ok"'
+
+      - name: Show logs on failure
+        if: failure() && steps.changes.outputs.run == 'true'
+        working-directory: docker
+        run: docker compose logs --tail=80 || true
+
+      - name: Tear down
+        if: always() && steps.changes.outputs.run == 'true'
+        working-directory: docker
+        run: docker compose --profile tools down -v --remove-orphans || true
+
   flutter:
     name: Flutter (analyze, test)
     runs-on: ubuntu-latest

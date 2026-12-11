@@ -1,0 +1,156 @@
+# SmartCare single-firm stack: app, MongoDB (single-node replica set), Silo (MinIO-compatible object storage, service name `minio`), Caddy (automatic HTTPS).
+# Third-party images are pinned by tag@digest and bundled in each release (docker/THIRD_PARTY.md). Service names and the env vars stay MINIO_* for compatibility.
+# Run through the `smartcare` script next to this file; `smartcare install` writes the .env this file reads.
+# Minimum server: 2 vCPU, 4 GB RAM, 40 GB disk. Only Caddy publishes ports (80, 443). Mongo and MinIO stay on the internal network.
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+name: ${COMPOSE_PROJECT_NAME:-smartcare}
+
+services:
+  app:
+    image: ${SMARTCARE_IMAGE:-smartcare/app:latest}
+    # Never build on a firm's server: the image comes from smartcare-image.tar (or a registry via `smartcare install --image`).
+    # Developers build with: docker compose -f docker-compose.yml -f docker-compose.build.yml build app
+    pull_policy: never
+    restart: unless-stopped
+    depends_on:
+      mongo: { condition: service_healthy }
+      minio-init: { condition: service_completed_successfully }
+    environment:
+      NODE_ENV: production
+      APP_PUBLIC_URL: https://${SMARTCARE_DOMAIN:?run ./smartcare install first}
+      # Caddy overwrites X-Real-IP with the real client address (see Caddyfile).
+      CLIENT_IP_HEADER: x-real-ip
+      BUSINESS_TIMEZONE: ${BUSINESS_TIMEZONE:-Asia/Kolkata}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?}
+      CRON_SECRET: ${CRON_SECRET:?}
+      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:?}
+      MONGODB_URI: mongodb://smartcare:${MONGO_APP_PASSWORD:?}@mongo:27017/?authSource=admin&replicaSet=rs0
+      MONGODB_DB: smartcare
+      MONGODB_TALLY_URI: mongodb://smartcare:${MONGO_APP_PASSWORD}@mongo:27017/?authSource=admin&replicaSet=rs0
+      MONGODB_TALLY_DB: smartcare_tally
+      MINIO_ENDPOINT: minio
+      MINIO_PORT: "9000"
+      STORAGE_USE_SSL: "false"
+      # The app uses a service user limited to the two buckets (created by minio-init), never the Silo root account.
+      MINIO_ACCESS_KEY: ${MINIO_APP_USER:?}
+      MINIO_SECRET_KEY: ${MINIO_APP_PASSWORD:?}
+      # Browsers fetch public files through Caddy: https://<domain>/storage/<bucket>/<object>
+      STORAGE_PUBLIC_URL: https://${SMARTCARE_DOMAIN}/storage
+      STORAGE_BUCKET: ${STORAGE_BUCKET:-smart-care}
+      STORAGE_PRIVATE_BUCKET: ${STORAGE_BUCKET:-smart-care}-private
+      SETUP_CODE_FILE: /data/setup-code.txt
+    volumes:
+      - app-data:/data
+    networks: [internal]
+    logging: *logging
+
+  mongo:
+    image: ${MONGO_IMAGE:-mongo:8.0.40@sha256:a41c17abd625b1417858c7c316906cf295f219a8d2fa19340b96be04b3233908}
+    restart: unless-stopped
+    # The wrapper copies the keyfile to a path owned by the mongodb user (Mongo refuses group/world readable keyfiles).
+    entrypoint: ["bash", "/scripts/mongo-entrypoint.sh"]
+    command: ["mongod", "--replSet", "rs0", "--keyFile", "/data/keyfile.rs", "--bind_ip_all", "--wiredTigerCacheSizeGB", "1"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?}
+      MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD:?}
+    volumes:
+      - mongo-data:/data/db
+      - ./secrets/mongo-keyfile:/run/secrets/mongo-keyfile:ro
+      - ./mongo-entrypoint.sh:/scripts/mongo-entrypoint.sh:ro
+      - ./mongo-health.js:/scripts/mongo-health.js:ro
+      - ./mongo-init-app-user.sh:/docker-entrypoint-initdb.d/10-app-user.sh:ro
+    healthcheck:
+      # No credentials in the process arguments: the script reads the root password from the container environment, and only
+      # when it has to initiate the replica set (first start). Healthy = this node is primary of rs0.
+      test: ["CMD", "mongosh", "--quiet", "/scripts/mongo-health.js"]
+      interval: 5s
+      timeout: 10s
+      retries: 40
+      start_period: 20s
+    networks: [internal]
+    logging: *logging
+
+  minio:
+    image: ${MINIO_IMAGE:-pgsty/silo:RELEASE.2026-12-07T07-00-00Z@sha256:03a0c8c46c8d171499b7a7765aaea4e868b1efa6c2706b792f863ceffcf3a293}
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", "127.0.0.1:9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?}
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "silo", "healthcheck", "ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 5s
+    networks: [internal]
+    logging: *logging
+
+  # One-shot: creates both buckets and sets their policies. Re-runs on every `up` (idempotent).
+  #  - <bucket>          anonymous read of single objects only (no listing); public files and logos are served this way.
+  #  - <bucket>-private  NO anonymous access (data export archives).
+  minio-init:
+    image: ${MC_IMAGE:-pgsty/mc:RELEASE.2026-12-07T07-00-00Z@sha256:a06865b0188e26e91e710f38ade6025c71de209a90035607822f1518f949e6b9}
+    depends_on:
+      minio: { condition: service_healthy }
+    restart: "no"
+    entrypoint: ["/bin/sh", "/scripts/minio-init.sh"]
+    environment:
+      # mc reads the alias "local" from this variable, so no password is passed as a command-line argument.
+      MC_HOST_local: http://${MINIO_ROOT_USER:?}:${MINIO_ROOT_PASSWORD:?}@minio:9000
+      MINIO_APP_USER: ${MINIO_APP_USER:?}
+      MINIO_APP_PASSWORD: ${MINIO_APP_PASSWORD:?}
+      STORAGE_BUCKET: ${STORAGE_BUCKET:-smart-care}
+    volumes:
+      - ./minio-init.sh:/scripts/minio-init.sh:ro
+    networks: [internal]
+    logging: *logging
+
+  caddy:
+    image: ${CADDY_IMAGE:-caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7}
+    restart: unless-stopped
+    depends_on:
+      app: { condition: service_healthy }
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SMARTCARE_DOMAIN: ${SMARTCARE_DOMAIN:?}
+      STORAGE_BUCKET: ${STORAGE_BUCKET:-smart-care}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy-global.d:/etc/caddy/global.d:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [internal]
+    logging: *logging
+
+  # Tools profile, used by `smartcare backup` and `smartcare restore` (never started by `up`).
+  mc:
+    image: ${MC_IMAGE:-pgsty/mc:RELEASE.2026-12-07T07-00-00Z@sha256:a06865b0188e26e91e710f38ade6025c71de209a90035607822f1518f949e6b9}
+    profiles: ["tools"]
+    depends_on:
+      minio: { condition: service_healthy }
+    entrypoint: ["/bin/sh"]
+    environment:
+      MC_HOST_local: http://${MINIO_ROOT_USER:?}:${MINIO_ROOT_PASSWORD:?}@minio:9000
+      STORAGE_BUCKET: ${STORAGE_BUCKET:-smart-care}
+    networks: [internal]
+
+networks:
+  internal: {}
+
+volumes:
+  app-data: {}
+  mongo-data: {}
+  minio-data: {}
+  caddy-data: {}
+  caddy-config: {}

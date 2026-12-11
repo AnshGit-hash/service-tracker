@@ -1,0 +1,35 @@
+# Optional global options written by `smartcare install --email` (ACME account email, for certificate expiry notices).
+# The folder may be empty: an import glob with no match is not an error.
+{
+	import /etc/caddy/global.d/*.caddy
+}
+
+# Automatic HTTPS (Let's Encrypt) for the firm's domain. DNS A/AAAA must point at this server and ports 80 and 443 must be open.
+# SMARTCARE_DOMAIN and STORAGE_BUCKET come from the compose environment.
+{$SMARTCARE_DOMAIN} {
+	encode zstd gzip
+
+	request_body {
+		max_size 100MB
+	}
+
+	# Public files: only GET/HEAD of single objects in the public bucket. The private export bucket and the MinIO API
+	# are never reachable from outside.
+	@files path /storage/{$STORAGE_BUCKET}/*
+	handle @files {
+		@notread not method GET HEAD
+		respond @notread 405
+		uri strip_prefix /storage
+		reverse_proxy minio:9000 {
+			header_up Host {upstream_hostport}
+		}
+	}
+
+	# Everything else is the app. X-Real-IP is OVERWRITTEN with the real client address, so rate limits cannot be spoofed.
+	# Behind Cloudflare instead: use `header_up X-Real-IP {header.CF-Connecting-IP}`.
+	handle {
+		reverse_proxy app:3000 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+}

@@ -1,0 +1,492 @@
+#!/usr/bin/env bash
+# smartcare - install and operate a SmartCare single-firm server (Docker Compose).
+#
+#   ./smartcare install --domain service.example.com [--email admin@example.com] [--timezone Asia/Kolkata] [--image smartcare/app:1.0.0-single-firm]
+#   ./smartcare status
+#   ./smartcare logs [service] [--no-follow]
+#   ./smartcare backup [--keep N]
+#   ./smartcare restore <backup-folder> [--yes]
+#   ./smartcare setup-code [--new]
+#   ./smartcare import --from <export-folder> [--execute] [--undo <id>]
+#
+# Run it from the folder it ships in (next to docker-compose.yml). Needs Docker Engine with the compose plugin, openssl and curl.
+# Secrets are generated here, on this server, into .env (mode 600). They are never part of the package.
+set -euo pipefail
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ENV_FILE="$DIR/.env"
+COMPOSE_FILE="$DIR/docker-compose.yml"
+BACKUP_ROOT="$DIR/backups"
+
+say() { printf '%s\n' "$*"; }
+warn() { printf 'warning: %s\n' "$*" >&2; }
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+
+dc() { docker compose --project-directory "$DIR" -f "$COMPOSE_FILE" "$@"; }
+
+env_get() { # env_get KEY -> value from .env (empty when missing)
+  [ -f "$ENV_FILE" ] || return 0
+  grep -E "^$1=" "$ENV_FILE" | head -n1 | cut -d= -f2- || true
+}
+
+# Strict input checks for values that are written into .env, the Caddyfile or command lines (review L2). No newlines, ever.
+no_newline() { case "$2" in *$'\n'*|*$'\r'*) die "$1 must not contain a line break." ;; esac; }
+valid_email() { [[ "$1" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] && [ "${#1}" -le 254 ]; }
+valid_timezone() {
+  [[ "$1" =~ ^[A-Za-z_]+(/[A-Za-z0-9_+-]+){0,2}$ ]] || return 1
+  [ ! -d /usr/share/zoneinfo ] || [ -f "/usr/share/zoneinfo/$1" ]
+}
+valid_image() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._:/@-]*$ ]] && [ "${#1}" -le 300 ]; }
+
+need() { command -v "$1" >/dev/null 2>&1 || die "$1 is required but not installed."; }
+
+preflight() {
+  need docker; need openssl; need curl
+  docker compose version >/dev/null 2>&1 || die "the Docker compose plugin (docker compose v2) is required."
+  docker info >/dev/null 2>&1 || die "cannot talk to the Docker daemon. Is it running, and are you in the docker group (or root)?"
+}
+
+if command -v sha256sum >/dev/null 2>&1; then SHA=(sha256sum); else SHA=(shasum -a 256); fi
+
+service_health() { # service_health SERVICE -> healthy | unhealthy | starting | none | missing
+  local id
+  id="$(dc ps -q "$1" 2>/dev/null | head -n1)"
+  [ -n "$id" ] || { echo missing; return; }
+  docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$id" 2>/dev/null || echo missing
+}
+
+wait_healthy() { # wait_healthy SERVICE SECONDS
+  local svc="$1" limit="$2" waited=0 state
+  while [ "$waited" -lt "$limit" ]; do
+    state="$(service_health "$svc")"
+    [ "$state" = healthy ] && return 0
+    sleep 3; waited=$((waited + 3))
+  done
+  return 1
+}
+
+public_url() { local d; d="$(env_get SMARTCARE_DOMAIN)"; [ -n "$d" ] && echo "https://$d"; }
+
+read_setup_code() { # read_setup_code [--new]: prints the setup code (compiled scripts/lic/print-setup-code), returns 1 when setup is complete or the app is down
+  dc exec -T app node /app/bin/print-setup-code.mjs "$@" 2>/dev/null
+}
+
+# MongoDB 8 needs AVX on x86-64 and ARMv8.2-A on ARM. Without them mongod dies with "Illegal instruction", so stop early.
+check_cpu() {
+  local arch flags; arch="$(uname -m)"
+  case "$arch" in
+    x86_64|amd64)
+      flags="$(grep -m1 '^flags' /proc/cpuinfo 2>/dev/null || true)"
+      [ -n "$flags" ] || { warn "cannot read /proc/cpuinfo, so the AVX check was skipped."; return 0; }
+      if ! printf '%s' "$flags" | grep -qw avx; then
+        die "this server's CPU has no AVX support, which MongoDB 8 requires. On a virtual machine, set the CPU type to 'host' (or enable AVX passthrough) or choose another server/plan, then run install again. Nothing was changed."
+      fi ;;
+    aarch64|arm64)
+      # ARMv8.2-A shows up as the 'asimdhp' (half-precision) / 'atomics' features.
+      flags="$(grep -m1 '^Features' /proc/cpuinfo 2>/dev/null || true)"
+      [ -n "$flags" ] || { warn "cannot read /proc/cpuinfo, so the ARM check was skipped."; return 0; }
+      if ! { printf '%s' "$flags" | grep -qw atomics && printf '%s' "$flags" | grep -qw asimdhp; }; then
+        warn "this ARM CPU may not be ARMv8.2-A or newer, which MongoDB 8 requires. If the database container keeps restarting with 'Illegal instruction', use a newer ARM server (for example AWS Graviton2 or newer, Ampere Altra) or an x86-64 server."
+      fi ;;
+    *) warn "unrecognised CPU type '$arch'; MongoDB 8 supports x86-64 (with AVX) and ARM64 (ARMv8.2-A) only." ;;
+  esac
+}
+
+cmd_install() {
+  local domain="" email="" email_given=0 tz="Asia/Kolkata" image="${SMARTCARE_IMAGE:-}" assume_yes=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --domain) domain="${2:?--domain needs a value}"; shift 2 ;;
+      --email) email="${2:?--email needs a value}"; email_given=1; shift 2 ;;
+      --timezone) tz="${2:?--timezone needs a value}"; shift 2 ;;
+      --image) image="${2:?--image needs a value}"; shift 2 ;;
+      --yes|-y) assume_yes=1; shift ;;
+      *) die "unknown option for install: $1" ;;
+    esac
+  done
+  no_newline "--domain" "$domain"; no_newline "--email" "$email"; no_newline "--timezone" "$tz"; no_newline "--image" "$image"
+  valid_timezone "$tz" || die "'$tz' is not a valid timezone (examples: Asia/Kolkata, Europe/London, UTC)."
+  [ -z "$image" ] || valid_image "$image" || die "'$image' is not a valid image name."
+  preflight
+  [ ! -f "$ENV_FILE" ] || die ".env already exists ($ENV_FILE). This server is already installed. Use 'status'. To reinstall from scratch, remove the stack and its volumes yourself first; the install will not overwrite secrets."
+
+  if [ -z "$domain" ]; then
+    [ -t 0 ] || die "pass --domain <your.domain> (no terminal to ask on)."
+    read -r -p "Domain name for this server (for example service.example.com): " domain
+  fi
+  domain="$(printf '%s' "$domain" | tr '[:upper:]' '[:lower:]')"
+  [[ "$domain" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || die "'$domain' is not a valid domain name (no https://, no path)."
+
+  # ACME account email (optional): certificate expiry notices go there. Asked only on a terminal and without --yes.
+  if [ "$email_given" -eq 0 ] && [ "$assume_yes" -ne 1 ] && [ -t 0 ]; then
+    read -r -p "Email for HTTPS certificate notices (optional, press Enter to skip): " email
+  fi
+  no_newline "email" "$email"
+  if [ -n "$email" ]; then valid_email "$email" || die "'$email' is not a valid email address (letters, digits and . _ % + - only)."; fi
+
+  check_cpu
+
+  # Soft checks: only warnings, the install goes on.
+  local mem_kb
+  mem_kb="$(awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)"
+  if [ "${mem_kb:-0}" -gt 0 ] && [ "$mem_kb" -lt 3500000 ]; then warn "this server has less than 4 GB RAM; SmartCare may be slow or be stopped by the system."; fi
+  if [ "$domain" != localhost ] && ! getent hosts "$domain" >/dev/null 2>&1; then
+    warn "$domain does not resolve yet. Point its DNS A/AAAA record at this server before you open the site; HTTPS certificates are only issued once DNS is right and ports 80 and 443 are reachable."
+    if [ "$assume_yes" -ne 1 ] && [ -t 0 ]; then
+      read -r -p "Continue anyway? [y/N] " ans; [[ "$ans" =~ ^[Yy] ]] || die "stopped. Fix DNS and run install again."
+    fi
+  fi
+
+  # Image: a tarball shipped next to this script is loaded, otherwise the named image must exist or be pullable.
+  local tarball="$DIR/smartcare-image.tar"
+  if [ -f "$tarball" ]; then
+    say "Loading the image from $(basename "$tarball") ..."
+    local loaded
+    loaded="$(docker load -i "$tarball" | sed -n 's/^Loaded image: //p' | tail -n1)"
+    [ -n "$image" ] || image="$loaded"
+  fi
+  [ -n "$image" ] || die "no image. Put smartcare-image.tar next to this script or pass --image <name>."
+  if ! docker image inspect "$image" >/dev/null 2>&1; then
+    say "Pulling $image ..."
+    docker pull "$image" >/dev/null || die "image $image is not available locally and could not be pulled."
+  fi
+  local version
+  version="$(docker image inspect -f '{{index .Config.Labels "version"}}' "$image" 2>/dev/null || true)"
+
+  say "Generating secrets on this server ..."
+  umask 077
+  mkdir -p "$DIR/secrets" "$BACKUP_ROOT" "$DIR/caddy-global.d"
+  if [ -n "$email" ]; then printf 'email %s\n' "$email" > "$DIR/caddy-global.d/email.caddy"; fi
+  openssl rand -base64 96 > "$DIR/secrets/mongo-keyfile"
+  chmod 600 "$DIR/secrets/mongo-keyfile"
+  {
+    echo "# SmartCare server configuration. Generated by 'smartcare install' on $(date -u +%Y-%m-%dT%H:%M:%SZ). Keep this file private (mode 600)"
+    echo "# and keep a copy OFF this server: SETTINGS_ENCRYPTION_KEY cannot be recovered, and without it saved SMTP/WhatsApp secrets are lost."
+    echo "COMPOSE_PROJECT_NAME=smartcare"
+    echo "SMARTCARE_IMAGE=$image"
+    echo "SMARTCARE_VERSION=${version:-unknown}"
+    echo "SMARTCARE_DOMAIN=$domain"
+    echo "BUSINESS_TIMEZONE=$tz"
+    echo "ACME_EMAIL=$email"
+    echo "STORAGE_BUCKET=smart-care"
+    echo "JWT_SECRET_KEY=$(openssl rand -hex 32)"
+    echo "CRON_SECRET=$(openssl rand -hex 24)"
+    echo "SETTINGS_ENCRYPTION_KEY=$(openssl rand -base64 32)"
+    echo "MONGO_ROOT_PASSWORD=$(openssl rand -hex 24)"
+    echo "MONGO_APP_PASSWORD=$(openssl rand -hex 24)"
+    echo "MINIO_ROOT_USER=sc$(openssl rand -hex 6)"
+    echo "MINIO_ROOT_PASSWORD=$(openssl rand -hex 24)"
+    echo "MINIO_APP_USER=smartcare-app"
+    echo "MINIO_APP_PASSWORD=$(openssl rand -hex 24)"
+  } > "$ENV_FILE"
+  chmod 600 "$ENV_FILE"
+
+  say "Starting the stack (first start can take a few minutes) ..."
+  dc up -d --remove-orphans
+  wait_healthy mongo 240 || { dc logs --tail=40 mongo >&2 || true; die "MongoDB did not become healthy. See: ./smartcare logs mongo"; }
+  wait_healthy app 300 || { dc logs --tail=60 app >&2 || true; die "the app did not become healthy. See: ./smartcare logs app"; }
+
+  local code=""
+  for _ in $(seq 1 20); do
+    if code="$(read_setup_code)"; then break; fi
+    code=""; sleep 3
+  done
+
+  local url; url="$(public_url)"
+  say ""
+  say "SmartCare is running."
+  say "  Open:        $url"
+  if [ -n "$code" ]; then
+    say "  Setup code:  $(printf '%s' "$code" | head -n1)"
+    printf '%s' "$code" | sed -n '2p' | sed 's/^/               /'
+
+  else
+    say "  Setup code:  not found yet. Run './smartcare setup-code' in a minute, or look in './smartcare logs app'."
+  fi
+  say ""
+  say "Enter the setup code on that page to start the setup wizard. The first HTTPS certificate can take up to a minute."
+  say "If the page does not open: DNS for $domain must point at this server and ports 80 and 443 must be open."
+  say ""
+  say "IMPORTANT: copy these two items to a safe place OFF this server now. Without them a backup cannot be restored on a new server:"
+  say "  $ENV_FILE"
+  say "  $DIR/secrets/mongo-keyfile"
+}
+
+cmd_status() {
+  preflight
+  [ -f "$ENV_FILE" ] || die "not installed here yet (no .env). Run './smartcare install'."
+  dc ps
+  say ""
+  local url; url="$(public_url)"
+  say "URL: $url"
+  local health
+  if health="$(dc exec -T app node -e "fetch('http://127.0.0.1:'+process.env.PORT+'/api/health').then(r=>r.text()).then(t=>{console.log(t)}).catch(e=>{console.error(e.message);process.exit(1)})" 2>&1)"; then
+    say "Health: $health"
+  else
+    say "Health: app not answering ($health)"
+  fi
+  say ""
+  say "Disk (this folder):"; df -h "$DIR" | tail -n1
+  local n; n="$(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l | tr -d ' ')"
+  say "Backups: $n in $BACKUP_ROOT$([ "$n" -gt 0 ] && echo " (latest: $(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d | sort | tail -n1 | xargs basename))")"
+  if read_setup_code >/dev/null 2>&1; then say "Setup: NOT finished (a setup code is waiting; run './smartcare setup-code')."; else say "Setup: finished, or the app is still starting."; fi
+}
+
+cmd_logs() {
+  preflight
+  local follow=(-f) args=()
+  for a in "$@"; do if [ "$a" = "--no-follow" ]; then follow=(); else args+=("$a"); fi; done
+  dc logs --tail=200 "${follow[@]}" "${args[@]}"
+}
+
+cmd_setup_code() {
+  preflight
+  case "${1:-}" in ""|--new) ;; *) die "usage: ./smartcare setup-code [--new]" ;; esac
+  local out
+  if out="$(read_setup_code "$@")"; then
+    printf '%s\n' "$out"
+  else
+    say "No setup code found. Either the setup wizard is already finished, or the app is still starting ('./smartcare status')."
+    say "If the code was lost or expired, issue a new one (the old one stops working): ./smartcare setup-code --new"
+    return 1
+  fi
+}
+
+cmd_backup() {
+  local keep=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --keep) keep="${2:?--keep needs a number}"; shift 2 ;;
+      *) die "unknown option for backup: $1" ;;
+    esac
+  done
+  [[ "$keep" =~ ^[0-9]+$ ]] || die "--keep must be a number"
+  preflight
+  [ -f "$ENV_FILE" ] || die "not installed here yet (no .env)."
+  [ "$(service_health mongo)" = healthy ] || die "MongoDB is not running/healthy. Start the stack first ('docker compose up -d' in $DIR)."
+
+  umask 077
+  local ts dir; ts="$(date -u +%Y%m%dT%H%M%SZ)"; dir="$BACKUP_ROOT/$ts"
+  mkdir -p "$dir/minio"
+  # Any exit (die, error, Ctrl-C) before the end removes the partial folder (review L9).
+  BACKUP_PARTIAL="$dir"
+  trap 'if [ -n "${BACKUP_PARTIAL:-}" ]; then rm -rf "$BACKUP_PARTIAL" "$BACKUP_PARTIAL.sums"; echo "backup failed, partial folder removed" >&2; fi' EXIT
+  trap 'exit 130' INT TERM
+
+  say "1/4 Database ..."
+  # shellcheck disable=SC2016  # $MONGO_INITDB_ROOT_PASSWORD is expanded inside the container on purpose
+  dc exec -T mongo sh -c 'umask 077; trap "rm -f /tmp/mdb.yml" EXIT; printf "password: %s\n" "$MONGO_INITDB_ROOT_PASSWORD" > /tmp/mdb.yml; mongodump --config /tmp/mdb.yml -u root --authenticationDatabase admin --archive --gzip --quiet --nsInclude="smartcare.*" --nsInclude="smartcare_tally.*"' > "$dir/mongo.archive.gz"
+  [ -s "$dir/mongo.archive.gz" ] || die "the database dump is empty"
+
+  say "2/4 Files (storage buckets) ..."
+  # shellcheck disable=SC2016  # variables are expanded inside the mc container on purpose
+  dc run --rm -T -v "$dir/minio:/backup" mc -c '
+    set -e
+    for b in "$STORAGE_BUCKET" "$STORAGE_BUCKET-private"; do mkdir -p "/backup/$b"; mc mirror --quiet "local/$b" "/backup/$b"; done'
+
+  say "3/4 App data and secrets ..."
+  dc exec -T app tar -C /data -cf - . > "$dir/app-data.tar"
+  cp "$ENV_FILE" "$dir/env"
+  cp "$DIR/secrets/mongo-keyfile" "$dir/mongo-keyfile"
+  {
+    echo "created=$ts"
+    echo "image=$(env_get SMARTCARE_IMAGE)"
+    echo "version=$(env_get SMARTCARE_VERSION)"
+    echo "domain=$(env_get SMARTCARE_DOMAIN)"
+  } > "$dir/manifest.txt"
+
+  say "4/4 Checksums ..."
+  ( cd "$dir" && find . -type f -exec "${SHA[@]}" {} + > "$dir.sums" )
+  mv "$dir.sums" "$dir/SHA256SUMS"
+  BACKUP_PARTIAL=""; trap - EXIT INT TERM
+
+  if [ "$keep" -gt 0 ]; then
+    find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d | sort | head -n -"$keep" | while read -r old; do rm -rf "$old"; echo "removed old backup $(basename "$old")"; done
+  fi
+  say ""
+  say "Backup written: $dir ($(du -sh "$dir" | cut -f1))"
+  say "It holds your data AND your secrets (.env, keyfile). Copy it off this server and keep it private/encrypted."
+}
+
+cmd_restore() {
+  local src="" assume_yes=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --yes|-y) assume_yes=1; shift ;;
+      -*) die "unknown option for restore: $1" ;;
+      *) [ -z "$src" ] || die "give one backup folder"; src="$1"; shift ;;
+    esac
+  done
+  [ -n "$src" ] || die "usage: ./smartcare restore <backup-folder> [--yes]"
+  if [ ! -d "$src" ] && [ -d "$BACKUP_ROOT/$src" ]; then src="$BACKUP_ROOT/$src"; fi
+  [ -d "$src" ] || die "backup folder not found: $src"
+  src="$(cd "$src" && pwd)"
+  local f
+  for f in mongo.archive.gz app-data.tar env mongo-keyfile SHA256SUMS; do [ -f "$src/$f" ] || die "$src is not a complete backup (missing $f)"; done
+  [ -d "$src/minio" ] || die "$src is not a complete backup (missing minio folder)"
+  preflight
+
+  say "Checking backup checksums ..."
+  ( cd "$src" && "${SHA[@]}" -c --quiet SHA256SUMS ) || die "checksum mismatch: the backup is damaged. Nothing was changed."
+
+  local fresh=0
+  if [ ! -f "$ENV_FILE" ]; then
+    fresh=1
+    say "No .env here: restoring onto a new server. The secrets stored in the backup will be used."
+  else
+    local cur bak
+    cur="$(env_get SETTINGS_ENCRYPTION_KEY)"; bak="$(grep -E '^SETTINGS_ENCRYPTION_KEY=' "$src/env" | cut -d= -f2-)"
+    [ "$cur" = "$bak" ] || die "this backup was made with different secrets than the ones installed here. Restore it on a fresh folder (no .env) so its own secrets are used, or reinstall from the backup's env file."
+  fi
+
+  if [ "$assume_yes" -ne 1 ]; then
+    [ -t 0 ] || die "need a terminal to confirm, or pass --yes"
+    say "This REPLACES all data on this server (database, files, app data) with the backup from $(sed -n 's/^created=//p' "$src/manifest.txt")."
+    read -r -p "Type 'restore' to continue: " ans; [ "$ans" = restore ] || die "cancelled. Nothing was changed."
+  fi
+
+  if [ "$fresh" -eq 1 ]; then
+    umask 077
+    mkdir -p "$DIR/secrets"
+    cp "$src/env" "$ENV_FILE"; chmod 600 "$ENV_FILE"
+    cp "$src/mongo-keyfile" "$DIR/secrets/mongo-keyfile"; chmod 600 "$DIR/secrets/mongo-keyfile"
+    local image; image="$(env_get SMARTCARE_IMAGE)"
+    if [ -f "$DIR/smartcare-image.tar" ]; then docker load -i "$DIR/smartcare-image.tar" >/dev/null; fi
+    docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image" >/dev/null || die "image $image is not available. Put smartcare-image.tar next to this script and run again."
+  fi
+
+  say "Starting database and storage ..."
+  dc up -d mongo minio minio-init
+  wait_healthy mongo 240 || die "MongoDB did not become healthy"
+  dc stop app caddy >/dev/null 2>&1 || true
+
+  say "1/3 Database ..."
+  # shellcheck disable=SC2016
+  dc exec -T mongo sh -c 'umask 077; trap "rm -f /tmp/mdb.yml" EXIT; printf "password: %s\n" "$MONGO_INITDB_ROOT_PASSWORD" > /tmp/mdb.yml; mongorestore --config /tmp/mdb.yml -u root --authenticationDatabase admin --archive --gzip --drop --quiet --nsInclude="smartcare.*" --nsInclude="smartcare_tally.*"' < "$src/mongo.archive.gz"
+
+  say "2/3 Files ..."
+  # shellcheck disable=SC2016
+  dc run --rm -T -v "$src/minio:/backup:ro" mc -c '
+    set -e
+    for b in "$STORAGE_BUCKET" "$STORAGE_BUCKET-private"; do
+      if [ -n "$(ls -A "/backup/$b" 2>/dev/null)" ]; then mc mirror --quiet --overwrite --remove "/backup/$b" "local/$b"
+      else mc rm --recursive --force --quiet "local/$b" >/dev/null 2>&1 || true; fi
+    done'
+
+  say "3/3 App data ..."
+  dc run --rm -T --no-deps -v "$src/app-data.tar:/in.tar:ro" --entrypoint sh app -c 'find /data -mindepth 1 -delete 2>/dev/null; tar -C /data -xf /in.tar'
+
+  say "Starting the app ..."
+  dc up -d
+  wait_healthy app 300 || die "restored, but the app is not healthy yet. See: ./smartcare logs app"
+  say "Restore finished. Open $(public_url)"
+}
+
+# smartcare import --from <export-folder> [--execute] [--undo <id>] [other importer flags]
+# Runs the compiled importer (/app/bin/import-firm.mjs) in a one-off app container on the internal network. The export folder is
+# mounted read-only. Every other argument is passed through unchanged (the script owns its flags); --db defaults to "smartcare".
+# smartcare start: bring the whole stack up (and wait for the app) after a stop, for example after an interrupted import was undone.
+cmd_start() {
+  preflight
+  [ -f "$ENV_FILE" ] || die "not installed here yet (no .env)."
+  dc up -d
+  wait_healthy app 300 || die "the app did not become healthy. See: ./smartcare logs app"
+  say "Running: $(public_url)"
+}
+
+cmd_import() {
+  preflight
+  [ -f "$ENV_FILE" ] || die "not installed here yet (no .env)."
+  local from="" args=() have_db=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --from) from="${2:?--from needs a folder}"; shift 2 ;;
+      --db) have_db=1; args+=("$1" "${2:?--db needs a value}"); shift 2 ;;
+      *) args+=("$1"); shift ;;
+    esac
+  done
+  [ "$have_db" -eq 1 ] || args=(--db smartcare "${args[@]}")
+  local run=(run --rm --no-deps -e SMARTCARE_EDITION=single-firm)
+  [ -t 0 ] || run+=(-T)
+  if [ -n "$from" ]; then
+    [ -d "$from" ] || die "export folder not found: $from"
+    from="$(cd "$from" && pwd)"
+    # The export folder is private (0700/0600) and owned by whoever made or copied it. Run as that owner so it can be read.
+    local owner mode
+    owner="$(stat -c '%u:%g' "$from" 2>/dev/null || stat -f '%u:%g' "$from")"
+    mode="$(stat -c '%a' "$from" 2>/dev/null || stat -f '%Lp' "$from")"
+    if [ "${owner%%:*}" = 0 ]; then
+      # Running the importer as root is not offered. A root-owned folder works only if other users may read it.
+      local unreadable=""
+      case "${mode: -1}" in 5|7) ;; *) unreadable="the folder itself" ;; esac
+      [ -n "$unreadable" ] || unreadable="$(find "$from" \( -type f ! -perm -004 -o -type d ! -perm -005 \) -print -quit 2>/dev/null)"
+      [ -z "$unreadable" ] || die "the export folder is owned by root and not readable by other users (for example: $unreadable). Give it to a normal user first: sudo chown -R $(id -u):$(id -g) '$from'  (or copy it to your home folder), then run import again."
+    else
+      run+=(--user "$owner")
+    fi
+    run+=(-v "$from:/import:ro")
+    args=(--from /import "${args[@]}")
+  fi
+  [ "$(service_health mongo)" = healthy ] || die "MongoDB is not running/healthy. Start the stack first."
+
+  # A run that writes (--execute, with or without --undo, or --force-undo) stops the app first so nobody writes during it.
+  # --undo alone is a dry run and leaves the app running. The app is started again ONLY after a clean finish; after a failure or an
+  # interruption it stays stopped, so nobody uses half-imported data.
+  local writes=0 a
+  for a in "${args[@]}"; do case "$a" in --execute|--force-undo) writes=1 ;; esac; done
+  local rc=0
+  if [ "$writes" -eq 1 ]; then
+    say "Stopping the app while the import runs (the site is unavailable until it finishes) ..."
+    dc stop app >/dev/null
+    IMPORT_APP_STOPPED=1
+    trap import_finish EXIT
+    trap 'exit 130' INT TERM
+  fi
+  dc "${run[@]}" app node /app/bin/import-firm.mjs "${args[@]}" || rc=$?
+  IMPORT_RC=$rc
+  return "$rc"
+}
+
+# EXIT handler of a write import. Exit 0 = finished and verified. Exit 3 = the importer refused or rolled back cleanly without leaving
+# data behind (convention proposed to backend; today the importer exits 2 for every refusal, which is treated as "unknown").
+import_finish() {
+  [ "${IMPORT_APP_STOPPED:-0}" -eq 1 ] || return 0
+  local rc="${IMPORT_RC:-130}"
+  case "$rc" in
+    0|3) say "Starting the app again ..."; dc start app >/dev/null || warn "could not start the app; run: ./smartcare start" ;;
+    *) printf '%s\n' "The app was left stopped because the import did not finish. Run './smartcare import --undo <id> --execute' (the id is printed above), then './smartcare start'." >&2 ;;
+  esac
+}
+
+usage() {
+  cat <<'USAGE'
+smartcare - install and operate a SmartCare server
+
+  install --domain <name> [--email <addr>] [--timezone <IANA>] [--image <name>] [--yes]   set up this server
+  start                                     start the stack again (after a stopped import)
+  status                                    containers, health, disk, backups
+  logs [service] [--no-follow]              service: app, mongo, minio, caddy
+  backup [--keep N]                         database + files + app data + secrets into ./backups/<time>
+  restore <backup-folder> [--yes]           replace this server's data with a backup
+  import --from <export-folder> [--execute] [--undo <id>]   SaaS -> this server (dry run unless --execute)
+  setup-code [--new]                        show the one-time setup code (until setup is finished); --new issues a fresh one
+USAGE
+}
+
+main() {
+  local cmd="${1:-help}"; [ $# -eq 0 ] || shift
+  case "$cmd" in
+    install) cmd_install "$@" ;;
+    status) cmd_status "$@" ;;
+    logs) cmd_logs "$@" ;;
+    backup) cmd_backup "$@" ;;
+    restore) cmd_restore "$@" ;;
+    setup-code) cmd_setup_code "$@" ;;
+    import) cmd_import "$@" ;;
+    start) cmd_start "$@" ;;
+    upgrade) die "'upgrade' is added by task T-231." ;;
+    help|-h|--help) usage ;;
+    *) usage >&2; exit 2 ;;
+  esac
+}
+main "$@"
