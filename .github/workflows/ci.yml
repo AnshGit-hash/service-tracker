@@ -97,10 +97,11 @@ jobs:
         run: docker rm -f mongo-rs || true
 
   # Builds both editions (docs/ARCHITECTURE.md P2.9.1). SMARTCARE_EDITION is inlined by next.config.mjs.
-  # After each build, scripts/check-edition-build.mjs checks the inlined edition and fails if the placeholder marker
-  # SMARTCARE_TEST_LICENSE_KEY_FINGERPRINT appears in .next. The test license key is only registered when NODE_ENV is test,
-  # so neither the marker nor the key id sc-lic-test-1 may ever be in a build. The marker must be embedded by the test key module
-  # once it exists (T-186); until then the check passes trivially.
+  # After each build, scripts/check-edition-build.mjs proves the edition is inlined (no runtime read of
+  # process.env.SMARTCARE_EDITION survives, instrumentation and proxy included) and fails if the test license key
+  # material appears in .next: the marker SMARTCARE_TEST_LICENSE_KEY_FINGERPRINT, the key id sc-lic-test-1, or the body of
+  # tests/lic/fixtures/test-keys/test-public.pem. The test key is only registered when NODE_ENV is test, so none of these may
+  # ever be in a build. The marker is a placeholder that the test key module may embed.
   build:
     name: Build (${{ matrix.edition }})
     runs-on: ubuntu-latest
@@ -152,15 +153,16 @@ jobs:
       - name: Check inlined edition and test-key fingerprint
         run: node scripts/check-edition-build.mjs ${{ matrix.edition }}
 
-      - name: Self-test, the check detects the marker and the test key id
+      - name: Self-test, the check detects test key material and a runtime edition read
         run: |
-          for needle in SMARTCARE_TEST_LICENSE_KEY_FINGERPRINT sc-lic-test-1; do
-            echo "$needle" > .next/server/ci-marker-selftest.txt
+          key_line=$(grep -v -e '-----' tests/lic/fixtures/test-keys/test-public.pem | head -n 1)
+          for needle in SMARTCARE_TEST_LICENSE_KEY_FINGERPRINT sc-lic-test-1 "$key_line" "process.env.SMARTCARE_EDITION"; do
+            echo "$needle" > .next/server/ci-selftest.js
             if node scripts/check-edition-build.mjs ${{ matrix.edition }}; then
-              echo "check did not fail on $needle" >&2; exit 1
+              echo "check did not fail on planted: $needle" >&2; exit 1
             fi
           done
-          rm .next/server/ci-marker-selftest.txt
+          rm .next/server/ci-selftest.js
 
   flutter:
     name: Flutter (analyze, test)
