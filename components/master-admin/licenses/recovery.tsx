@@ -25,6 +25,7 @@ export function Recovery({ initialLid, signingMissing, onSigningMissing }: { ini
   if (seenLid !== initialLid) { setSeenLid(initialLid); if (initialLid) setLid(initialLid); }
   const [domain, setDomain] = useState("");
   const [how, setHow] = useState("");
+  const [password, setPassword] = useState("");
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -38,13 +39,13 @@ export function Recovery({ initialLid, signingMissing, onSigningMissing }: { ini
     if (!chosen) return;
     setBusy(true); setProblem(null);
     try {
-      const r = await licenseAdminApi.recoveryToken(chosen.lid, { verifiedHow: how.trim(), ...(domain ? { domain } : {}) });
+      const r = await licenseAdminApi.recoveryToken(chosen.lid, { verifiedHow: how.trim(), password, ...(domain ? { domain } : {}) });
       setIssued({ ...r, lid: chosen.lid });
       setChecked(false); setHow("");
       toast({ title: "Recovery token created", description: "It was written to the audit log." });
     } catch (e) {
       if (isSigningKeyMissing(e)) onSigningMissing(); else setProblem(issueErrorText(e));
-    } finally { setBusy(false); }
+    } finally { setBusy(false); setPassword(""); } // the password never stays in the form, whatever the answer
   }
 
   return (
@@ -72,13 +73,18 @@ export function Recovery({ initialLid, signingMissing, onSigningMissing }: { ini
             <Label htmlFor="rc-how" className="text-white">How did you check it is really the owner?</Label>
             <Input id="rc-how" value={how} onChange={(e) => setHow(e.target.value)} className={INPUT} maxLength={500} autoComplete="off" />
           </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="rc-pw" className="text-white">Your password</Label>
+            <Input id="rc-pw" type="password" value={password} onChange={(e) => setPassword(e.target.value)} className={`${INPUT} sm:max-w-md`} autoComplete="current-password" required aria-required="true" />
+            <p className={`text-xs ${MUTED}`}>Your own sign-in password, checked again before a token is made. It is not stored.</p>
+          </div>
           <div className="flex items-start gap-2">
             <Checkbox id="rc-ok" checked={checked} onCheckedChange={(c) => setChecked(c === true)} className="mt-0.5 border-gray-400" />
             <label htmlFor="rc-ok" className="text-sm text-white">I have checked that I am speaking to the firm&apos;s owner.</label>
           </div>
           {signingMissing && <SigningKeyNotice />}
           {problem && <p role="alert" className="text-sm text-red-400">{problem}</p>}
-          <Button className={PRIMARY_BTN} onClick={create} disabled={busy || !chosen || !checked || !howOk || signingMissing}>
+          <Button className={PRIMARY_BTN} onClick={create} disabled={busy || !chosen || !checked || !howOk || !password || signingMissing}>
             {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />}Create recovery token
           </Button>
         </div>

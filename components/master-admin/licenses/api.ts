@@ -24,7 +24,7 @@ export const licenseAdminApi = {
   issue: (body: IssueBody) => post<IssueResult>(base, body),
   reissue: (lid: string, body: ReissueBody) => post<IssueResult>(`${base}/${encodeURIComponent(lid)}/reissue`, body),
   revoke: (lid: string, note?: string) => post<{ status: "revoked" }>(`${base}/${encodeURIComponent(lid)}/revoke`, note ? { note } : {}),
-  recoveryToken: (lid: string, body: { verifiedHow: string; domain?: string }) =>
+  recoveryToken: (lid: string, body: { verifiedHow: string; password: string; domain?: string }) =>
     post<{ token: string; expiresAt: string }>(`${base}/${encodeURIComponent(lid)}/recovery-token`, body),
   /** text/plain license file of one version (default: current). */
   download: (lid: string, seq?: number) => request<string>(`${base}/${encodeURIComponent(lid)}/download${seq ? `?seq=${seq}` : ""}`, undefined, "text"),

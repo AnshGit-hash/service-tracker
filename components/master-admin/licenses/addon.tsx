@@ -154,7 +154,7 @@ function Draft({ detail, signingMissing, onSigningMissing, onIssued, onReload }:
       {shown.length > 0 && (
         <div role="alert" className="space-y-2 rounded-md border border-yellow-700 bg-yellow-950/40 p-3 text-sm text-yellow-100">
           <p className="font-medium">This lowers what the firm already has. Reducing a license is unusual. Confirm with the firm first.</p>
-          <ul className="list-disc pl-5">{shown.map((r) => <li key={r.kind === "module" ? `m-${r.key}` : `l-${r.key}`}>{reductionText(r)}</li>)}</ul>
+          <ul className="list-disc pl-5">{shown.map((r, i) => <li key={`${r.kind}-${r.key}-${i}`}>{reductionText(r)}</li>)}</ul>
           <div className="flex items-start gap-2">
             <Checkbox id="ad-reduce" checked={confirmReduce} onCheckedChange={(c) => setConfirmReduce(c === true)} className="mt-0.5 border-yellow-300" />
             <label htmlFor="ad-reduce">I understand this version takes these away and I have checked with the firm.</label>

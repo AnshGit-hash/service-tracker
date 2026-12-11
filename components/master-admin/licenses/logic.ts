@@ -4,7 +4,7 @@
 
 import { LIMIT_KEYS, MODULE_KEYS } from "@/lib/modules";
 import { MasterAdminApiError } from "../errors";
-import { limitLabel, moduleName } from "../logic";
+import { formatDay, limitLabel, moduleName } from "../logic";
 import type { LimitKey, LimitMap, ModuleFlagMap, ModuleKey } from "../types";
 import type { Hosting, IssueBody, LicenseDetail, LicensePayloadView, ReissueBody, Reduction } from "./types";
 
@@ -118,6 +118,11 @@ export function findReductions(before: LicensePayloadView, d: ReissueDraft): Red
     const to = d.limits[key];
     if (to !== null && (from === null || to < from)) out.push({ kind: "limit", key, from, to });
   }
+  // Settings the draft can change that the server also counts as a reduction (revocationCheck and warnDays are not editable here;
+  // if the server reports them, they come back in the 409 and are shown from there).
+  if (d.updatesUntil < before.updatesUntil) out.push({ kind: "setting", key: "updatesUntil", from: before.updatesUntil, to: d.updatesUntil });
+  if (before.whiteLabel && !d.whiteLabel) out.push({ kind: "setting", key: "whiteLabel", from: true, to: false });
+  for (const domain of before.domains) if (!d.domains.includes(domain)) out.push({ kind: "setting", key: "domain", from: domain, to: null });
   return out;
 }
 
@@ -153,6 +158,15 @@ export const hasChanges = (b: ReissueBody) => Object.keys(b).some((k) => k !== "
 
 export function reductionText(r: Reduction): string {
   if (r.kind === "module") return `${moduleName(r.key)} will be removed`;
+  if (r.kind === "setting") {
+    switch (r.key) {
+      case "updatesUntil": return `Free updates will end earlier, on ${formatDay(String(r.to))} instead of ${formatDay(String(r.from))}`;
+      case "whiteLabel": return "White-label will be switched off, so \"Powered by SmartCare\" will show again";
+      case "domain": return `The web address ${String(r.from)} will be removed, so this copy will stop working there`;
+      case "revocationCheck": return "The key will be checked for revocation, so it can be switched off remotely";
+      case "warnDays": return `The warning time before a license problem locks the app will be shorter, ${String(r.to)} days instead of ${String(r.from)}`;
+    }
+  }
   const f = (v: number | null) => (v === null ? "Unlimited" : String(v));
   return `${limitLabel(r.key)} lowered from ${f(r.from)} to ${r.to}`;
 }
@@ -192,6 +206,8 @@ export const SIGNING_KEY_BODY = "Keys and recovery tokens cannot be created unti
 export function issueErrorText(e: unknown): string {
   if (e instanceof MasterAdminApiError) {
     if (e.code === "DIRECTORY_CODE_TAKEN") return "That company code is already used by another license. Pick a different one, or leave it blank to generate one.";
+    if (e.status === 403 && e.code === "PASSWORD_INCORRECT") return "Wrong password.";
+    if (e.status === 429 && e.code === "RATE_LIMITED") return e.message;
     if (e.code === "LICENSE_REVOKED") return "This license is revoked, so it cannot be changed or given a recovery token.";
     if (e.code === "VERSION_CONFLICT") return "This license was changed by someone else while you were editing. Reload and try again.";
     if (e.status === 422 && e.code === "MODULE_DEPENDENCY") return "These modules depend on each other. Fix the feature list and try again.";

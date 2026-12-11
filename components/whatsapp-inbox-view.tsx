@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
-  AlertTriangle, ArrowLeft, Building2, Check, CheckCheck, Clock, FileText, Image as ImageIcon, Loader2, Lock, MessageSquarePlus,
+  AlertTriangle, ArrowLeft, Building2, Check, CheckCheck, Clock, FileText, Loader2, Lock, MessageSquarePlus,
   Paperclip, RefreshCw, Search, Send, User, UserCog, Users, Wrench, X, Zap,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -158,6 +158,35 @@ function StatusTick({ m }: { m: Message }) {
   return <Clock className="h-3.5 w-3.5 text-gray-500" />
 }
 
+/**
+ * Media from outside is never opened as a page (that would run it on our origin). Images, audio and video render inline through
+ * their own tags; everything else is offered as a download. No iframe or object, ever.
+ */
+export type AttachmentView = "image" | "audio" | "video" | "download"
+export function attachmentView(kind: string, href: string | null): AttachmentView | null {
+  if (!href) return null
+  return kind === "image" ? "image" : kind === "audio" ? "audio" : kind === "video" ? "video" : "download"
+}
+
+function Attachment({ att, href, out }: { att: NonNullable<Message["attachment"]>; href: string | null; out: boolean }) {
+  const view = attachmentView(att.kind, href)
+  const label = att.filename || att.kind
+  const box = `mb-1.5 rounded-lg px-2.5 py-2 text-xs ${out ? "bg-black/20" : "bg-gray-900/60"}`
+  if (view === "image" && href) {
+    // eslint-disable-next-line @next/next/no-img-element
+    return <div className={box}><img src={href} alt={label} loading="lazy" className="max-h-64 max-w-full rounded" /></div>
+  }
+  if (view === "audio" && href) return <div className={box}><audio controls preload="none" src={href} className="w-full" aria-label={label} /></div>
+  if (view === "video" && href) return <div className={box}><video controls preload="none" src={href} className="max-h-64 max-w-full rounded" aria-label={label} /></div>
+  return (
+    <div className={`${box} flex items-center gap-2`}>
+      {att.kind === "document" ? <FileText className="h-4 w-4 text-gray-300" /> : <Paperclip className="h-4 w-4 text-gray-300" />}
+      <span className="truncate text-gray-200">{label}</span>
+      {href && <a href={href} download={att.filename || true} rel="noopener noreferrer" className="ml-auto shrink-0 text-sky-400 hover:underline">Download</a>}
+    </div>
+  )
+}
+
 function MessageBubble({ m }: { m: Message }) {
   const out = m.direction === "out"
   const isTemplate = m.type === "template"
@@ -180,13 +209,7 @@ function MessageBubble({ m }: { m: Message }) {
           </div>
         )}
 
-        {att && (
-          <div className={`mb-1.5 flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs ${out ? "bg-black/20" : "bg-gray-900/60"}`}>
-            {att.kind === "image" ? <ImageIcon className="h-4 w-4 text-gray-300" /> : att.kind === "document" ? <FileText className="h-4 w-4 text-gray-300" /> : <Paperclip className="h-4 w-4 text-gray-300" />}
-            <span className="truncate text-gray-200">{att.filename || att.kind}</span>
-            {attachmentHref && <a href={attachmentHref} target="_blank" rel="noreferrer" className="ml-auto shrink-0 text-sky-400 hover:underline">Open</a>}
-          </div>
-        )}
+        {att && <Attachment att={att} href={attachmentHref} out={out} />}
 
         {m.templateHeader && <div className="mb-1 text-sm font-semibold text-white">{m.templateHeader}</div>}
         <div className={`whitespace-pre-wrap break-words text-sm ${external ? "italic text-gray-400" : "text-gray-100"}`}>{m.body}</div>

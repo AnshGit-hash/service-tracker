@@ -14,6 +14,7 @@ import { licenseApi, type ApiResult, type LicenseView } from "./api";
 import {
   formatYmd, limitName, limitPercent, limitText, moduleLists, problemCopy, readProvider, updatesNote, type ProviderInfo,
 } from "./messages";
+import { LicenseNotices } from "@/components/owner/license-notices";
 import { OwnerSignIn } from "./owner-sign-in";
 import { PasteKeyForm } from "./paste-key-form";
 import { Card, ContactBlock, FOCUS, Notice, Page } from "./ui";
@@ -101,6 +102,7 @@ export function LicenseBody({ v, provider, isOwner, onApplied }: { v: LicenseVie
 
   return (
     <div className="space-y-5">
+      <LicenseNotices view={v} inline />
       {problem && (
         <Notice tone="danger" title="There is a problem with your license.">
           {problem.summary} {problem.code ? `Code ${problem.code}.` : ""} Paste a new key below, or contact your provider.

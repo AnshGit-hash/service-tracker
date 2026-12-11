@@ -30,7 +30,14 @@ export interface Summary {
   updatesUntil: string; whiteLabel: boolean; revocationCheck: boolean; warnDays: number; directoryCode: string | null;
 }
 export interface IssueResult { lid: string; seq: number; licenseText: string; summary: Summary; reduced?: Reduction[] }
-export type Reduction = { kind: "module"; key: string } | { kind: "limit"; key: string; from: number | null; to: number };
+/** Settings that make a key worth less or stricter (docs/API.md L3, `reduced` entries). */
+export type SettingReduction = {
+  kind: "setting";
+  key: "updatesUntil" | "whiteLabel" | "domain" | "revocationCheck" | "warnDays";
+  from: string | number | boolean;
+  to: string | number | boolean | null;
+};
+export type Reduction = { kind: "module"; key: string } | { kind: "limit"; key: string; from: number | null; to: number } | SettingReduction;
 
 export interface LicenseListItem {
   lid: string; firmLegalName: string; domains: string[]; hosting: Hosting; status: "active" | "revoked";

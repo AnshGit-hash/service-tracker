@@ -8,6 +8,7 @@
 
 import { useState } from "react";
 import { FirmAdminDashboard } from "@/components/dashboards/firm-admin-dashboard";
+import { OwnerLicenseNotices } from "@/components/owner/license-notices";
 import { OwnerAdministration } from "@/components/owner/owner-administration";
 import { ownerAreaFromParam, type OwnerArea } from "@/components/owner/logic";
 
@@ -44,6 +45,7 @@ export function OwnerDashboard() {
                 {tab("operations", "Operations")}
                 {tab("administration", "Administration")}
             </nav>
+            <OwnerLicenseNotices />
             {area === "administration" ? <OwnerAdministration onBack={() => go("operations")} /> : <FirmAdminDashboard />}
         </div>
     );

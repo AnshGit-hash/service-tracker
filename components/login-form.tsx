@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label"
 import { useAuth } from "@/components/auth-provider"
 import { useToast } from "@/hooks/use-toast"
 import { Users, ArrowLeft } from "lucide-react"
+import { otpSentDescription, serverErrorText } from "@/components/auth/otp-message"
 import { BrandMark, PoweredBy, useBrand } from "@/components/branding/brand-provider"
 
 type UserChoice = {
@@ -87,7 +88,7 @@ export function LoginForm() {
         }),
       })
       const data = await res.json()
-      if (!res.ok) throw new Error(data.error || "Failed to send OTP")
+      if (!res.ok) throw new Error(serverErrorText(data, "Failed to send OTP"))
 
       if (data.action === "select_user") {
         setOtpLoginChoices(data.choices)
@@ -104,7 +105,7 @@ export function LoginForm() {
       })
       setOtpLoginMaskedPhone(data.maskedPhone || "****")
       setOtpLoginStep("otp")
-      toast({ title: "OTP sent", description: "Check WhatsApp for your login code." })
+      toast({ title: "OTP sent", description: otpSentDescription(data, "login") })
     } catch (error: any) {
       toast({ title: "Error", description: error.message, variant: "destructive" })
     } finally {
@@ -197,7 +198,7 @@ export function LoginForm() {
         body: JSON.stringify({ identifier: forgotIdentifier.trim() }),
       })
       const data = await res.json()
-      if (!res.ok) throw new Error(data.error || "Lookup failed")
+      if (!res.ok) throw new Error(serverErrorText(data, "Lookup failed"))
 
       if (data.action === "select_user" && data.choices) {
         setForgotChoices(data.choices)
@@ -224,7 +225,7 @@ export function LoginForm() {
         }),
       })
       const data = await res.json()
-      if (!res.ok) throw new Error(data.error || "Failed to send OTP")
+      if (!res.ok) throw new Error(serverErrorText(data, "Failed to send OTP"))
 
       if (data.action === "select_user") {
         setForgotChoices(data.choices)
@@ -238,7 +239,7 @@ export function LoginForm() {
       })
       setMaskedPhone(data.maskedPhone || "****")
       setForgotStep("otp")
-      toast({ title: "OTP sent", description: "Check WhatsApp for your verification code." })
+      toast({ title: "OTP sent", description: otpSentDescription(data, "verification") })
     } catch (error: any) {
       toast({ title: "Error", description: error.message, variant: "destructive" })
     } finally {

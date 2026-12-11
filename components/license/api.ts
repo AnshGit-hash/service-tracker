@@ -10,6 +10,13 @@ export type ApiResult<T> = ApiOk<T> | ApiFail;
 export interface InstanceInfo {
   edition: "saas" | "single-firm"; firmName: string; logoUrl: string | null; poweredBy: boolean;
   publicUrl: string; setupComplete: boolean; appVersion: string;
+  /** Customer sign-up is licensed (M2). Absent on an older server: treat as unknown. */
+  customerSignup?: boolean;
+  contact?: { email?: string; phone?: string; address?: string };
+  licenseProblem?: { code: string } | null;
+  provider?: unknown;
+  instanceCert?: string;
+  apiVersion?: number;
 }
 export type StepKey = "license" | "domain" | "owner" | "firm" | "integrations" | "health";
 export interface SetupState { setupComplete: false; steps: Record<StepKey, "done" | "todo">; appPublicUrl: string }
@@ -23,6 +30,12 @@ export interface LicenseView {
   lid: string; seq: number; issuedAt: string; firmLegalName: string; domains: string[];
   modules: Record<string, boolean>; limits: LicenseLimit[]; updatesUntil: string; updatesActive: boolean;
   whiteLabel: boolean; appVersion: string; problem: { code?: string; [k: string]: unknown } | null; tamperEvents: number;
+  /** ISO time the license-host warning started (requests came from an address the license does not name), or null. */
+  hostProblemSince?: string | null;
+  /** The owner sign-in was reset by a recovery token at `at`. */
+  recoveryNotice?: { at: string; lid: string } | null;
+  /** Days from the warning to the lock. Not in the GET shape yet: the web assumes the default 7. */
+  warnDays?: number;
   /** Not in L4: read defensively, never required. */
   provider?: unknown;
 }
