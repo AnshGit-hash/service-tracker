@@ -21,8 +21,8 @@ export const licenseAdminApi = {
   get: (lid: string) => request<LicenseDetail>(`${base}/${encodeURIComponent(lid)}`),
   /** 200 { summary } with lid null. Signs and stores nothing; needs no signing key. */
   preview: async (body: IssueBody) => (await post<{ summary: Summary }>(`${base}?preview=true`, body)).summary,
-  issue: (body: IssueBody) => post<IssueResult>(base, body),
-  reissue: (lid: string, body: ReissueBody) => post<IssueResult>(`${base}/${encodeURIComponent(lid)}/reissue`, body),
+  issue: (body: IssueBody, password: string) => post<IssueResult>(base, { ...body, password }),
+  reissue: (lid: string, body: ReissueBody, password: string) => post<IssueResult>(`${base}/${encodeURIComponent(lid)}/reissue`, { ...body, password }),
   revoke: (lid: string, note?: string) => post<{ status: "revoked" }>(`${base}/${encodeURIComponent(lid)}/revoke`, note ? { note } : {}),
   recoveryToken: (lid: string, body: { verifiedHow: string; password: string; domain?: string }) =>
     post<{ token: string; expiresAt: string }>(`${base}/${encodeURIComponent(lid)}/recovery-token`, body),

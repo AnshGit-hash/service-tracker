@@ -388,6 +388,7 @@ const ACTION_LABELS: Record<string, string> = {
   "migration.legacy": "Moved to Legacy plan",
   "provider.set": "Support contact changed",
   "settings.update": "Settings changed",
+  "recovery.notify": "Owner notified of recovery",
   "export.start": "Data export started",
   "export.complete": "Data export finished",
 };

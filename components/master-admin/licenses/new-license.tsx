@@ -22,6 +22,7 @@ import type { LimitKey, ModuleKey, PlanTemplate } from "../types";
 import { downloadName, isSigningKeyMissing, licenseAdminApi } from "./api";
 import { DomainsInput } from "./domains-input";
 import { KeyBox } from "./key-box";
+import { PasswordField } from "./password-field";
 import { buildIssueBody, emptyForm, issueErrorText, noModules, unlimited, validateForm, type IssueForm } from "./logic";
 import { SigningKeyNotice } from "./signing-notice";
 import { SummaryCard } from "./summary-card";
@@ -50,6 +51,7 @@ export function NewLicense({ signingMissing, onSigningMissing, onIssued, onGoReg
   const [summary, setSummary] = useState<Summary | null>(null);
   const [result, setResult] = useState<IssueResult | null>(null);
   const [busy, setBusy] = useState(false);
+  const [password, setPassword] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const [prompt, setPrompt] = useState<DependencyPrompt | null>(null);
   const [serverPrompt, setServerPrompt] = useState<ServerDependencyPrompt | null>(null);
@@ -104,7 +106,7 @@ export function NewLicense({ signingMissing, onSigningMissing, onIssued, onGoReg
     setProblem(null);
     const started = Date.now();
     try {
-      const r = await licenseAdminApi.issue(buildIssueBody(form));
+      const r = await licenseAdminApi.issue(buildIssueBody(form), password);
       const wait = 700 - (Date.now() - started);
       if (wait > 0) await new Promise((res) => setTimeout(res, wait));
       setResult(r);
@@ -113,7 +115,7 @@ export function NewLicense({ signingMissing, onSigningMissing, onIssued, onGoReg
     } catch (err) {
       if (isSigningKeyMissing(err)) onSigningMissing();
       else setProblem(err instanceof MasterAdminApiError && err.code ? issueErrorText(err) : "Could not create the key. Nothing was saved. Try again.");
-    } finally { setBusy(false); }
+    } finally { setBusy(false); setPassword(""); }
   }
 
   function reset() {
@@ -155,10 +157,11 @@ export function NewLicense({ signingMissing, onSigningMissing, onIssued, onGoReg
         <Notice tone="warning" title="Check this before you make the key.">A key cannot be edited. To change anything later you issue a new version.</Notice>
         <SummaryCard s={summary} />
         {signingMissing && <SigningKeyNotice />}
+        <PasswordField id="li-pw" value={password} onChange={setPassword} />
         {problem && <p role="alert" className="text-sm text-red-400">{problem}</p>}
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" className={OUTLINE_BTN} onClick={() => setStage("form")} disabled={busy}>Back and edit</Button>
-          <Button className={PRIMARY_BTN} onClick={create} disabled={busy || signingMissing}>
+          <Button className={PRIMARY_BTN} onClick={create} disabled={busy || signingMissing || !password}>
             {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />}{busy ? "Creating..." : "Create license key"}
           </Button>
         </div>

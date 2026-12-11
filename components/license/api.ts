@@ -15,6 +15,8 @@ export interface InstanceInfo {
   contact?: { email?: string; phone?: string; address?: string };
   licenseProblem?: { code: string } | null;
   provider?: unknown;
+  /** false: the provider contact was read from the stored license without a signature check. */
+  providerVerified?: boolean;
   instanceCert?: string;
   apiVersion?: number;
 }
@@ -29,13 +31,15 @@ export interface LicenseLimit { resource: string; limit: number | null; used: nu
 export interface LicenseView {
   lid: string; seq: number; issuedAt: string; firmLegalName: string; domains: string[];
   modules: Record<string, boolean>; limits: LicenseLimit[]; updatesUntil: string; updatesActive: boolean;
-  whiteLabel: boolean; appVersion: string; problem: { code?: string; [k: string]: unknown } | null; tamperEvents: number;
+  whiteLabel: boolean; appVersion: string; problem: { code?: string; since?: string | null; phase?: "warning" | "locked"; lockoutOn?: string | null; [k: string]: unknown } | null; tamperEvents: number;
+  /** Server clock looks wrong (informational, nothing locks). */
+  clock?: { suspect: boolean; reason?: "BEHIND_LAST_SEEN" | "BEFORE_ISSUED" } | null;
   /** ISO time the license-host warning started (requests came from an address the license does not name), or null. */
   hostProblemSince?: string | null;
   /** The owner sign-in was reset by a recovery token at `at`. */
   recoveryNotice?: { at: string; lid: string } | null;
-  /** Days from the warning to the lock. Not in the GET shape yet: the web assumes the default 7. */
-  warnDays?: number;
+  /** The license's warning window in days (null with no valid license). The lock date is `hostProblemSince` + this; the web falls back to 7. */
+  warnDays?: number | null;
   /** Not in L4: read defensively, never required. */
   provider?: unknown;
 }

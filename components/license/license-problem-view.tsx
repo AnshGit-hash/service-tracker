@@ -23,12 +23,14 @@ export function LicenseProblemView() {
     const [inst, lic] = await Promise.all([getInstance(), licenseApi.get()]);
     let reason: string | undefined;
     let licensedFor: string[] = [];
-    let provider = NO_PROVIDER;
+    // Before sign-in the contact comes from /api/instance (with `providerVerified`); a signed-in owner's license view overrides it.
+    let provider = inst.ok ? readProvider(inst.data) : NO_PROVIDER;
     if (lic.ok) {
       const v: LicenseView = lic.data;
       reason = typeof v.problem?.code === "string" ? v.problem.code : undefined;
       licensedFor = v.domains ?? [];
-      provider = readProvider(v);
+      const fromLicense = readProvider(v);
+      if (fromLicense.email || fromLicense.phone || fromLicense.name) provider = { ...fromLicense, verified: provider.verified ?? fromLicense.verified };
     } else {
       // 503 LICENSE_INVALID carries `reason` for owner/admin only (P2.3.8); anyone else gets no reason.
       reason = lic.reason;

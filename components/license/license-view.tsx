@@ -102,8 +102,10 @@ export function LicenseBody({ v, provider, isOwner, onApplied }: { v: LicenseVie
 
   return (
     <div className="space-y-5">
-      <LicenseNotices view={v} inline />
-      {problem && (
+      <LicenseNotices view={v} inline role={isOwner ? "owner" : "firmAdmin"} />
+      {v.problem?.code === "SUPERSEDED" ? (
+        <Notice tone="info" title="A newer license key exists for this install.">Paste it below. Nothing is locked and no date applies.</Notice>
+      ) : problem && (
         <Notice tone="danger" title="There is a problem with your license.">
           {problem.summary} {problem.code ? `Code ${problem.code}.` : ""} Paste a new key below, or contact your provider.
         </Notice>

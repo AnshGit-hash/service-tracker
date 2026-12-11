@@ -18,6 +18,7 @@ import { DependencyDialog, ErrorBlock, LoadingBlock, Notice, ServerDependencyDia
 import { CARD, INPUT, MUTED, OUTLINE_BTN, PRIMARY_BTN } from "../styles";
 import type { DependencyErrorBody, LimitKey, ModuleKey } from "../types";
 import { useLoad } from "../use-load";
+import { PasswordField } from "./password-field";
 import { downloadName, isReductionNotConfirmed, isSigningKeyMissing, licenseAdminApi, reductionsOf } from "./api";
 import { DomainsInput } from "./domains-input";
 import { KeyBox } from "./key-box";
@@ -60,6 +61,7 @@ function Draft({ detail, signingMissing, onSigningMissing, onIssued, onReload }:
   const before = cur.payload;
   const [d, setD] = useState<ReissueDraft>(() => draftFromPayload(before));
   const [confirmReduce, setConfirmReduce] = useState(false);
+  const [password, setPassword] = useState("");
   const [serverReduced, setServerReduced] = useState<Reduction[]>([]);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -83,7 +85,7 @@ function Draft({ detail, signingMissing, onSigningMissing, onIssued, onReload }:
   async function submit() {
     setBusy(true); setProblem(null);
     try {
-      const r = await licenseAdminApi.reissue(detail.lid, body);
+      const r = await licenseAdminApi.reissue(detail.lid, body, password);
       setResult(r);
       toast({ title: `Version ${r.seq} created`, description: "It was written to the audit log." });
       onIssued();
@@ -92,7 +94,7 @@ function Draft({ detail, signingMissing, onSigningMissing, onIssued, onReload }:
       else if (isReductionNotConfirmed(e)) { setServerReduced(reductionsOf(e as MasterAdminApiError)); setConfirmReduce(false); setProblem("This change takes features away. Tick the box to confirm, then create the key again."); }
       else if (isDependencyError(e)) setServerPrompt(dependencyErrorToPrompt((e as MasterAdminApiError).body as DependencyErrorBody));
       else { setProblem(issueErrorText(e)); if (e instanceof MasterAdminApiError && e.code === "VERSION_CONFLICT") onReload(); }
-    } finally { setBusy(false); }
+    } finally { setBusy(false); setPassword(""); }
   }
 
   if (result) {
@@ -154,6 +156,7 @@ function Draft({ detail, signingMissing, onSigningMissing, onIssued, onReload }:
       {shown.length > 0 && (
         <div role="alert" className="space-y-2 rounded-md border border-yellow-700 bg-yellow-950/40 p-3 text-sm text-yellow-100">
           <p className="font-medium">This lowers what the firm already has. Reducing a license is unusual. Confirm with the firm first.</p>
+          <p>The firm keeps its current key. Going back to it is only detected if this license has revocation checking on, and even then it only shows a warning. Reductions rely on your contract.</p>
           <ul className="list-disc pl-5">{shown.map((r, i) => <li key={`${r.kind}-${r.key}-${i}`}>{reductionText(r)}</li>)}</ul>
           <div className="flex items-start gap-2">
             <Checkbox id="ad-reduce" checked={confirmReduce} onCheckedChange={(c) => setConfirmReduce(c === true)} className="mt-0.5 border-yellow-300" />
@@ -163,10 +166,11 @@ function Draft({ detail, signingMissing, onSigningMissing, onIssued, onReload }:
       )}
 
       {signingMissing && <SigningKeyNotice />}
+      <PasswordField id="ad-pw" value={password} onChange={setPassword} />
       {problem && <p role="alert" className="text-sm text-red-400">{problem}</p>}
       <div className="sticky bottom-0 flex flex-wrap items-center gap-3 border-t border-gray-700 bg-gray-900/95 py-3">
         <p className={`text-sm ${MUTED}`}>{versionLine(additions, cur.seq + 1)}{reductions.length ? ` It also removes ${reductions.length} thing${reductions.length === 1 ? "" : "s"}.` : ""}</p>
-        <Button className={PRIMARY_BTN} onClick={submit} disabled={busy || signingMissing || !changed || dateBad || d.domains.length === 0 || (shown.length > 0 && !confirmReduce)}>
+        <Button className={PRIMARY_BTN} onClick={submit} disabled={busy || signingMissing || !password || !changed || dateBad || d.domains.length === 0 || (shown.length > 0 && !confirmReduce)}>
           {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />}{busy ? "Creating..." : "Create add-on key"}
         </Button>
         <Button variant="outline" className={OUTLINE_BTN} onClick={() => { setD(draftFromPayload(before)); setConfirmReduce(false); setProblem(null); }} disabled={busy}>Reset</Button>

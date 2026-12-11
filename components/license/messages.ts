@@ -168,7 +168,7 @@ export function wizardUpdatesNote(updatesUntil: string): string {
 
 /* ------------------------------------------------------------------ provider contact */
 
-export interface ProviderInfo { name: string | null; email: string | null; phone: string | null }
+export interface ProviderInfo { name: string | null; email: string | null; phone: string | null; /** false = read from the stored license without a signature check (shown with a note). Absent = not said. */ verified?: boolean }
 export const NO_PROVIDER: ProviderInfo = { name: null, email: null, phone: null };
 
 const clean = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
@@ -178,8 +178,14 @@ export function readProvider(source: unknown): ProviderInfo {
   const p = source && typeof source === "object" ? (source as { provider?: unknown }).provider : null;
   if (!p || typeof p !== "object") return NO_PROVIDER;
   const o = p as Record<string, unknown>;
-  return { name: clean(o.name), email: clean(o.email), phone: clean(o.phone) };
+  const verified = (source as { providerVerified?: unknown }).providerVerified;
+  return { name: clean(o.name), email: clean(o.email), phone: clean(o.phone), ...(typeof verified === "boolean" ? { verified } : {}) };
 }
+
+/** Only these shapes become mailto:/tel: links; anything else stays plain text (the contact comes from outside before sign-in). */
+export const isPlainEmail = (v: string): boolean => /^[^\s@<>"'()]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(v);
+export const isPlainPhone = (v: string): boolean => /^\+?[0-9][0-9 ()-]{5,19}$/.test(v);
+export const UNVERIFIED_CONTACT_NOTE = "Contact details from the stored license (not verified)";
 
 export const hasContact = (p: ProviderInfo): boolean => Boolean(p.email || p.phone);
 

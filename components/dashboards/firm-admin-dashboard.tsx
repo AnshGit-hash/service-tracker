@@ -7,6 +7,8 @@ import { Plus, LogOut, Users, Settings, Package, Building2, Edit, Search, Eye, F
   from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { MyPlanPage } from "@/components/my-plan"
+import { OwnerLicenseNotices } from "@/components/owner/license-notices"
+import { isSingleFirm } from "@/lib/edition"
 import { ExportDialogButton } from "@/components/data-export/export-dialog-button"
 import {
   AccessBanner, Gated, LimitBanners, formatYmd, useDashboardTab, useEntitlements, useUsage, useWriteGate, visibleSubTabs,
@@ -573,6 +575,9 @@ export function FirmAdminDashboard() {
           <LimitBanners usage={usage} role={user?.role} />
         </div>
       )}
+
+      {/* Single-firm firm admin: license notices (wrong web address, newer key, server clock). The owner dashboard shows its own. */}
+      {isSingleFirm() && user?.role !== "owner" && <OwnerLicenseNotices />}
 
       <header className="bg-gray-800 shadow-sm border-b border-gray-700">
         <div className=" px-4 sm:px-6 lg:px-8">

@@ -5,7 +5,7 @@
 import type React from "react";
 import { AlertTriangle, CheckCircle2, Info, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { contactLine, hasContact, NO_CONTACT_TEXT, type ProviderInfo } from "./messages";
+import { contactLine, hasContact, isPlainEmail, isPlainPhone, NO_CONTACT_TEXT, UNVERIFIED_CONTACT_NOTE, type ProviderInfo } from "./messages";
 
 export const FOCUS = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500";
 
@@ -78,12 +78,18 @@ export function ContactBlock({ provider, className }: { provider: ProviderInfo; 
   if (!hasContact(provider)) {
     return <p className={cn("text-sm text-gray-400", className)}>{provider.name ? `${provider.name}. ` : ""}{NO_CONTACT_TEXT}</p>;
   }
+  // Plain text by default. Only a well-formed email or phone becomes a mailto:/tel: link; no other link is ever built from it.
+  const email = provider.email && isPlainEmail(provider.email) ? <a className={cn("text-red-400 underline", FOCUS)} href={`mailto:${provider.email}`}>{provider.email}</a> : provider.email;
+  const phone = provider.phone && isPlainPhone(provider.phone) ? <a className={cn("text-red-400 underline", FOCUS)} href={`tel:${provider.phone.replace(/\s+/g, "")}`}>{provider.phone}</a> : provider.phone;
   return (
-    <p className={cn("text-sm text-gray-300", className)} aria-label={contactLine(provider)}>
-      {provider.name ? `${provider.name}: ` : "Contact: "}
-      {provider.email && <a className={cn("text-red-400 underline", FOCUS)} href={`mailto:${provider.email}`}>{provider.email}</a>}
-      {provider.email && provider.phone ? ", " : null}
-      {provider.phone && <a className={cn("text-red-400 underline", FOCUS)} href={`tel:${provider.phone.replace(/\s+/g, "")}`}>{provider.phone}</a>}
-    </p>
+    <div className={className}>
+      <p className="text-sm text-gray-300" aria-label={contactLine(provider)}>
+        {provider.name ? `${provider.name}: ` : "Contact: "}
+        {email}
+        {provider.email && provider.phone ? ", " : null}
+        {phone}
+      </p>
+      {provider.verified === false && <p className="mt-1 text-xs text-gray-400">{UNVERIFIED_CONTACT_NOTE}</p>}
+    </div>
   );
 }
