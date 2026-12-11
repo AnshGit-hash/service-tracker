@@ -239,12 +239,14 @@ jobs:
         timeout-minutes: 20
         run: |
           set -euo pipefail
+          # Never pipe into `grep -q`/`head` under pipefail (the writer can get SIGPIPE and fail the step): capture first, then match.
+          healthy() { local b; b="$(curl -ksS --retry 10 --retry-delay 3 --retry-connrefused https://localhost/api/health)"; grep -q '"db":"ok"' <<<"$b"; }
           ./smartcare install --domain localhost --yes --image smartcare/app:ci
           # Through Caddy (localhost uses Caddy's internal CA, hence -k). The license is not set up, so only db/storage must be ok.
           health="$(curl -ksS --retry 10 --retry-delay 3 --retry-connrefused https://localhost/api/health)"
           echo "$health"
-          echo "$health" | grep -q '"db":"ok"'
-          echo "$health" | grep -q '"storage":"ok"'
+          grep -q '"db":"ok"' <<<"$health"
+          grep -q '"storage":"ok"' <<<"$health"
           # The private bucket is not reachable from outside and has no anonymous policy.
           code="$(curl -ks -o /dev/null -w '%{http_code}' https://localhost/storage/smart-care-private/x)"
           test "$code" != 200
@@ -257,7 +259,8 @@ jobs:
             echo "app user could change a bucket policy" >&2; exit 1
           fi
           # Setup code is available, backup works and verifies, restore works.
-          ./smartcare setup-code | head -n1 | grep -Eq '^[A-Z0-9]{5}-[A-Z0-9]{5}'
+          code_out="$(./smartcare setup-code)"; echo "$code_out"
+          grep -Eq '^[A-Z0-9]{5}-[A-Z0-9]{5}$' <<<"$code_out"
           # Importer (N6): the packaged bundle runs through the CLI as the folder's owner. A fixture folder (0700, owned by the
           # runner) has no usable export, so the importer must REFUSE for that reason, not fail on permissions or a missing module.
           # The app stays up (dry run does not stop it).
@@ -266,16 +269,16 @@ jobs:
           echo "$out"; echo "import exit code: $rc"
           test "$rc" -ne 0
           # A permission problem must FAIL the job: the folder is 0700 and read as its owner, so none of these may appear.
-          if echo "$out" | grep -qiE 'EACCES|permission denied|cannot read|Cannot find module|ERR_MODULE_NOT_FOUND'; then echo "importer could not start or read the folder" >&2; exit 1; fi
+          if grep -qiE 'EACCES|permission denied|cannot read|Cannot find module|ERR_MODULE_NOT_FOUND' <<<"$out"; then echo "importer could not start or read the folder" >&2; exit 1; fi
           # And it must refuse for the RIGHT reason: the fixture manifest is {} (firmTransfer.service.ts: "Unsupported export version").
-          echo "$out" | grep -q 'Unsupported export version'
+          grep -q 'Unsupported export version' <<<"$out"
           test "$(docker compose ps --status running --format '{{.Service}}' | grep -c '^app$')" = 1
           rm -rf "$fixture"
           ./smartcare backup
           latest="$(ls -1d backups/*/ | sort | tail -n1)"
           test -s "$latest/mongo.archive.gz"
           ./smartcare restore "$latest" --yes
-          curl -ksS https://localhost/api/health | grep -q '"db":"ok"'
+          healthy
 
       - name: Show logs on failure
         if: failure() && steps.changes.outputs.run == 'true'

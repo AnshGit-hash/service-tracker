@@ -67,19 +67,27 @@ wait_healthy() { # wait_healthy SERVICE SECONDS
 
 public_url() { local d; d="$(env_get SMARTCARE_DOMAIN)"; [ -n "$d" ] && echo "https://$d"; }
 
-read_setup_code() { # read_setup_code [--new]: prints the code line and its validity line, or returns 1 (stderr of the tool kept in SETUP_CODE_ERR)
-  local out errf; errf="$(mktemp)"
+read_setup_code() { # read_setup_code [--new]: prints the code line and its validity line, or returns 1 (the tool's error text in SETUP_CODE_ERR)
+  local out errf pick='^[A-Z0-9]{5}-[A-Z0-9]{5}$|^Valid until '; errf="$(mktemp)"
+  SETUP_CODE_ERR=""
   # The tool may print the app's own "[setup] Setup code: ..." log line first; keep only the code and the "Valid until" line.
   if out="$(dc exec -T app node /app/bin/print-setup-code.mjs "$@" 2>"$errf")"; then
-    SETUP_CODE_ERR=""
-    out="$(printf '%s\n' "$out" | grep -E '^[A-Z0-9]{5}-[A-Z0-9]{5}$|^Valid until ' || true)"
+    out="$(printf '%s\n' "$out" | grep -E "$pick" || true)"
     rm -f "$errf"
-    [ -n "$out" ] || return 1
-    printf '%s\n' "$out"
+    if [ -n "$out" ]; then printf '%s\n' "$out"; return 0; fi
+    SETUP_CODE_ERR="the setup-code tool printed no code"
   else
     SETUP_CODE_ERR="$(cat "$errf")"; rm -f "$errf"
-    return 1
+    # Setup finished: there is no code, and nothing below may invent one.
+    case "$SETUP_CODE_ERR" in *[Aa]lready\ complete*) return 1 ;; esac
   fi
+  # Fallbacks (not for --new): the code file the app wrote at boot, then the app's own log line.
+  [ "${1:-}" != --new ] || return 1
+  out="$(dc exec -T app cat /data/setup-code.txt 2>/dev/null | grep -E "$pick" || true)"
+  if [ -n "$out" ]; then printf '%s\n' "$out"; return 0; fi
+  out="$(dc logs --no-log-prefix app 2>/dev/null | sed -n 's/.*Setup code: \([A-Z0-9]\{5\}-[A-Z0-9]\{5\}\).*/\1/p' | tail -n1 || true)"
+  if [ -n "$out" ]; then printf '%s\n' "$out"; return 0; fi
+  return 1
 }
 
 # MongoDB 8 needs AVX on x86-64 and ARMv8.2-A on ARM. Without them mongod dies with "Illegal instruction", so stop early.
@@ -197,11 +205,13 @@ cmd_install() {
   wait_healthy mongo 240 || { dc logs --tail=40 mongo >&2 || true; die "MongoDB did not become healthy. See: ./smartcare logs mongo"; }
   wait_healthy app 300 || { dc logs --tail=60 app >&2 || true; die "the app did not become healthy. See: ./smartcare logs app"; }
 
-  local code=""
-  for _ in $(seq 1 20); do
-    if code="$(read_setup_code)"; then break; fi
-    code=""; sleep 3
+  # The app issues the code at boot; retry for about a minute. Called directly (not in $(...)) so SETUP_CODE_ERR is kept.
+  local code="" codef; codef="$(mktemp)"
+  for _ in $(seq 1 30); do
+    if read_setup_code > "$codef"; then code="$(cat "$codef")"; break; fi
+    sleep 2
   done
+  rm -f "$codef"
 
   local url; url="$(public_url)"
   say ""
@@ -213,6 +223,7 @@ cmd_install() {
 
   else
     say "  Setup code:  not found yet. Run './smartcare setup-code' in a minute, or look in './smartcare logs app'."
+    [ -z "${SETUP_CODE_ERR:-}" ] || say "  Reason:      $SETUP_CODE_ERR"
   fi
   say ""
   say "Enter the setup code on that page to start the setup wizard. The first HTTPS certificate can take up to a minute."
