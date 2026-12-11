@@ -366,7 +366,7 @@ Body: the same fields as POST (any subset) plus `reduce: boolean`. Lowering modu
 Body `{ note }`. 200 `{ status: "revoked" }`. Only copies with `revocationCheck` notice it.
 
 ### `POST /api/master-admin/licenses/[lid]/recovery-token`
-Body `{ verifiedHow: string }` (stored in the audit entry). 201 `{ token, expiresAt }`. The token is a JWS of `typ: smartcare-recovery+jws`, valid for 48 h and single use.
+Body `{ verifiedHow: string, password: string, domain? }` (`verifiedHow` is stored in the audit entry; `password` is the master admin's own password, checked again server-side, never stored or logged). 201 `{ token, expiresAt }`. 403 `PASSWORD_INCORRECT` (also limited: 5 wrong tries per hour), 429 `RATE_LIMITED` (3 tokens per license and 10 per master admin per 24 h). The token is a JWS of `typ: smartcare-recovery+jws`, valid for 48 h and single use. On redemption the install notifies the OLD owner contact (WhatsApp and e-mail, whatever is set up), audits it, and shows the owner a banner (`recoveryNotice` in `GET /api/license`); the owner's existing sessions end (`passwordChangedAt`), and an e-mail already used by another account is refused (409 `EMAIL_IN_USE`, the token is not consumed).
 
 ### `GET /api/licenses/status?lid=&seq=&v=` (public, rate-limited)
 200 `text/plain`: a JWS (`typ: smartcare-revocation+jws`) of `{ lid, seq, status: "active"|"revoked"|"unknown", checkedAt }`.
@@ -420,8 +420,9 @@ After completion every `/api/setup/*` returns 404 (and in SaaS always). Before c
   "domains": ["service.acme.example"], "modules": { "service-requests": true, "transport-challans": false, "…": false },
   "limits": [ { "resource": "employees", "limit": 25, "used": 9, "percent": 36 } ],
   "updatesUntil": "2027-12-10", "updatesActive": true, "whiteLabel": false, "appVersion": "2027.1.0",
-  "problem": null, "tamperEvents": 0 }
+  "warnDays": 7, "problem": null, "hostProblemSince": null, "recoveryNotice": null, "tamperEvents": 0 }
 ```
+`warnDays`: the license's warning window in days (`null` when there is no valid license); the banner computes the lock date from it. `hostProblemSince` (ISO or null): requests came from a host the license does not name, seen from owner or firm-admin sessions at least an hour apart (a forged Host from anyone else never sets it); the warning window runs from it. `recoveryNotice` (`{ at, lid }` or null): the owner credentials were reset by a recovery token; show a non-dismissable banner.
 
 ### `POST /api/license` (OW; paste new key, add-ons)
 Body `{ licenseText }`. 200 → the `GET /api/license` shape (modules apply within seconds, no restart). Errors: 400 `LICENSE_INVALID { reason: "MALFORMED"|"BAD_SIGNATURE"|"UNKNOWN_KEY"|"WRONG_EDITION"|"WRONG_FIRM"|"OLDER_THAN_INSTALLED"|"WRONG_DOMAIN" }`. When the install is in license-problem state, this route and `POST /api/auth/login` (owner) remain reachable.

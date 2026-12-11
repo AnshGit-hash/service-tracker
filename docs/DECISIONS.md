@@ -50,3 +50,7 @@
 2026-12-11 | Tally collections "all" stored literally = no filter (not a snapshot) | New collections should appear without re-saving | Manager
 2026-12-11 | Wizard steps before an owner exists are audited as system:setup | Every change audited; no fake user | Manager
 2026-12-11 | SETUP_REQUIRED gate fails CLOSED on DB error in single-firm (exception to fail-open) | Before setup there is no owner; an open API on a fresh install is riskier than a 503 | Manager
+2026-12-11 | Recovery token stays remote (master-admin issued), but add owner notification on redemption, re-auth (password re-entry) + rate limit on issuing | Founder prefers being able to recover remotely; residual risk: a compromised master-admin account/DB can still take over lifetime installs | Founder
+2026-12-11 | WhatsApp media XSS fix ships as separate hotfix PR off master, ahead of R1/R2 | Live SaaS exposure | Founder
+2026-12-11 | Owner recovery notice is dismissible per browser session (reappears on next sign-in session) | Visible enough without blocking work; API.md to be aligned | Manager
+2026-12-11 | GitGuardian 7 'Generic Password' hits on PR #75 are false positives (dummy passwords for throwaway test users, fixed or generated per run); no code change, no history rewrite | All in tests/**, local _test DBs only | Manager (Founder to mark resolved in GitGuardian)
