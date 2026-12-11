@@ -155,7 +155,8 @@ export async function ensureSetupCode(now: Date = new Date()): Promise<void> {
 export async function readCodeFile(): Promise<string | null> {
     const { readFile } = await import("node:fs/promises");
     try {
-        return await readFile(setupCodeFile(), "utf8");
+        // turbopackIgnore: the path comes from the environment; without the hint Next traces the whole project (tests, test keys, scripts) into .next/standalone.
+        return await readFile(/* turbopackIgnore: true */ setupCodeFile(), "utf8");
     } catch {
         return null;
     }
