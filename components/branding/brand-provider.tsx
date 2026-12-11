@@ -38,7 +38,7 @@ export function PoweredBy({ className = "text-xs text-gray-500" }: { className?:
 }
 
 /** Routes that draw their own branded header, or run before sign-in. */
-const OWN_CHROME = ["/privacy", "/privacy-policy", "/terms", "/terms-of-service", "/support", "/delete-account", "/data-deletion", "/setup", "/license-problem", "/recover"];
+const OWN_CHROME = ["/privacy", "/privacy-policy", "/terms", "/terms-of-service", "/support", "/delete-account", "/data-deletion", "/setup", "/license-problem", "/recover", "/connect"];
 export function hasOwnChrome(pathname: string | null | undefined): boolean {
     return !!pathname && OWN_CHROME.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 }

@@ -7,6 +7,7 @@ import { Plus, LogOut, Users, Settings, Package, Building2, Edit, Search, Eye, F
   from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { MyPlanPage } from "@/components/my-plan"
+import { ConnectMobile } from "@/components/owner/connect-mobile"
 import { OwnerLicenseNotices } from "@/components/owner/license-notices"
 import { isSingleFirm } from "@/lib/edition"
 import { ExportDialogButton } from "@/components/data-export/export-dialog-button"
@@ -1152,6 +1153,7 @@ export function FirmAdminDashboard() {
                 </Card>
               ))}
             </div>
+            <ConnectMobile />
           </TabsContent>
 
           <TabsContent value="contacts" className="space-y-6">

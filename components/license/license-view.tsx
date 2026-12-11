@@ -120,7 +120,7 @@ export function LicenseBody({ v, provider, isOwner, onApplied }: { v: LicenseVie
           <Row label="License number"><span className="font-mono">{v.lid}</span> (version {v.seq})</Row>
           <Row label="Issued on">{formatYmd(v.issuedAt) || v.issuedAt}</Row>
           <Row label="Updates until">{formatYmd(v.updatesUntil) || v.updatesUntil}{note ? " (ended, the software still works)" : ""}</Row>
-          <Row label="Software version">{v.appVersion}</Row>
+          <Row label="Software version">{`Version ${v.version ?? v.appVersion} · Feature line ${v.featureLine ?? "unknown"}`}</Row>
           <Row label="Branding">{v.whiteLabel ? "White-label: your name only" : "Shows 'Powered by SmartCare'"}</Row>
         </dl>
       </Card>

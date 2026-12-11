@@ -6,7 +6,7 @@
 //    the app will lock (start + warnDays, default 7).
 //  - recoveryNotice: the owner sign-in was reset with a recovery code. Dismissible for this browser session.
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { AlertTriangle, ShieldAlert, X } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { licenseApi, type LicenseView } from "@/components/license/api";
@@ -51,11 +51,15 @@ const dismissKey = (at: string) => `sc_recovery_notice_dismissed:${at}`;
 
 /** The banners for an already-loaded license view. */
 export function LicenseNotices({ view, inline = false, role = "owner" }: { view: Pick<LicenseView, "hostProblemSince" | "recoveryNotice" | "warnDays" | "problem" | "clock"> | null; inline?: boolean; role?: string }) {
-    const [dismissed, setDismissed] = useState<string | null>(null);
+    // Session storage is read through useSyncExternalStore: the server snapshot is "not dismissed", the client reads storage.
+    const [justDismissed, setDismissed] = useState<string | null>(null);
     const at = view?.recoveryNotice?.at ?? null;
-    useEffect(() => {
-        try { setDismissed(at && sessionStorage.getItem(dismissKey(at)) ? at : null); } catch { setDismissed(null); }
-    }, [at]);
+    const stored = useSyncExternalStore(
+        () => () => undefined,
+        () => { try { return at && sessionStorage.getItem(dismissKey(at)) ? at : null; } catch { return null; } },
+        () => null,
+    );
+    const dismissed = justDismissed === at && at ? at : stored;
     if (!view) return null;
     const host = hostWarning(view.hostProblemSince, view.warnDays);
     const when = recoveryText(at);
