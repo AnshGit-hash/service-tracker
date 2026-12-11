@@ -265,9 +265,11 @@ jobs:
           # runner) has no usable export, so the importer must REFUSE for that reason, not fail on permissions or a missing module.
           # The app stays up (dry run does not stop it).
           fixture="$(mktemp -d)"; chmod 700 "$fixture"; echo '{}' > "$fixture/manifest.json"; chmod 600 "$fixture/manifest.json"
-          set +e; out="$(./smartcare import --from "$fixture" 2>&1)"; rc=$?; set -e
+          # --over-limits: an unlicensed install would otherwise refuse earlier ("No valid license ... limits cannot be checked") without
+          # ever reading the folder, which is the thing this step proves. Exit 3 = refused before any write (import-firm.ts EXIT_NOTHING_LEFT).
+          set +e; out="$(./smartcare import --from "$fixture" --over-limits 2>&1)"; rc=$?; set -e
           echo "$out"; echo "import exit code: $rc"
-          test "$rc" -ne 0
+          test "$rc" -eq 3
           # A permission problem must FAIL the job: the folder is 0700 and read as its owner, so none of these may appear.
           if grep -qiE 'EACCES|permission denied|cannot read|Cannot find module|ERR_MODULE_NOT_FOUND' <<<"$out"; then echo "importer could not start or read the folder" >&2; exit 1; fi
           # And it must refuse for the RIGHT reason: the fixture manifest is {} (firmTransfer.service.ts: "Unsupported export version").
