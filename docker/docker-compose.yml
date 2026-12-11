@@ -119,9 +119,12 @@ services:
     depends_on:
       app: { condition: service_healthy }
     ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
+      # Host ports. Leave HTTP_PORT/HTTPS_PORT unset for a normal install (80/443, required for Let's Encrypt). Changing them is for
+      # advanced use only (CI, a server where 80/443 are taken, a Founder-hosted copy behind another proxy): the app's public URL
+      # has no port, so links and mobile pairing assume 443 unless a proxy in front maps it.
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
     environment:
       SMARTCARE_DOMAIN: ${SMARTCARE_DOMAIN:?}
       STORAGE_BUCKET: ${STORAGE_BUCKET:-smart-care}

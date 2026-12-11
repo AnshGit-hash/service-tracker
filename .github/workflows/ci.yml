@@ -240,15 +240,18 @@ jobs:
         run: |
           set -euo pipefail
           # Never pipe into `grep -q`/`head` under pipefail (the writer can get SIGPIPE and fail the step): capture first, then match.
-          healthy() { local b; b="$(curl -ksS --retry 10 --retry-delay 3 --retry-connrefused https://localhost/api/health)"; grep -q '"db":"ok"' <<<"$b"; }
-          ./smartcare install --domain localhost --yes --image smartcare/app:ci
+          healthy() { local b; b="$(curl -ksS --retry 10 --retry-delay 3 --retry-connrefused https://localhost:8443/api/health)"; grep -q '"db":"ok"' <<<"$b"; }
+          # What holds 80/443 on the runner (a previous run failed with "address already in use")? Informational.
+          sudo ss -ltnp | grep -E ':(80|443)\b' || true
+          # Free high ports for Caddy (HTTP_PORT/HTTPS_PORT are advanced settings of the compose file).
+          HTTP_PORT=8080 HTTPS_PORT=8443 ./smartcare install --domain localhost --yes --image smartcare/app:ci
           # Through Caddy (localhost uses Caddy's internal CA, hence -k). The license is not set up, so only db/storage must be ok.
-          health="$(curl -ksS --retry 10 --retry-delay 3 --retry-connrefused https://localhost/api/health)"
+          health="$(curl -ksS --retry 10 --retry-delay 3 --retry-connrefused https://localhost:8443/api/health)"
           echo "$health"
           grep -q '"db":"ok"' <<<"$health"
           grep -q '"storage":"ok"' <<<"$health"
           # The private bucket is not reachable from outside and has no anonymous policy.
-          code="$(curl -ks -o /dev/null -w '%{http_code}' https://localhost/storage/smart-care-private/x)"
+          code="$(curl -ks -o /dev/null -w '%{http_code}' https://localhost:8443/storage/smart-care-private/x)"
           test "$code" != 200
           # The app uses the bucket-scoped user, not the Silo root account, and that user cannot change bucket policies.
           app_key="$(docker compose exec -T app printenv MINIO_ACCESS_KEY)"

@@ -66,7 +66,11 @@ wait_healthy() { # wait_healthy SERVICE SECONDS
   return 1
 }
 
-public_url() { local d; d="$(env_get SMARTCARE_DOMAIN)"; [ -n "$d" ] && echo "https://$d"; }
+public_url() { # the site address; includes the port only when HTTPS_PORT was changed from 443
+  local d p; d="$(env_get SMARTCARE_DOMAIN)"; p="$(env_get HTTPS_PORT)"
+  [ -n "$d" ] || return 0
+  if [ -n "$p" ] && [ "$p" != 443 ]; then echo "https://$d:$p"; else echo "https://$d"; fi
+}
 
 read_setup_code() { # read_setup_code [--new]: prints the code line and its validity line, or returns 1 (the tool's error text in SETUP_CODE_ERR)
   local out errf pick='^[A-Z0-9]{5}-[A-Z0-9]{5}$|^Valid until '; errf="$(mktemp)"
@@ -146,6 +150,12 @@ cmd_install() {
 
   check_cpu
 
+  # Advanced: HTTP_PORT / HTTPS_PORT in the environment change the host ports (see docker-compose.yml). Numbers only.
+  local http_port="${HTTP_PORT:-}" https_port="${HTTPS_PORT:-}" p
+  for p in "$http_port" "$https_port"; do
+    [ -z "$p" ] || { [[ "$p" =~ ^[0-9]{1,5}$ ]] && [ "$p" -ge 1 ] && [ "$p" -le 65535 ]; } || die "'$p' is not a valid port number."
+  done
+
   # Soft checks: only warnings, the install goes on.
   local mem_kb
   mem_kb="$(awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)"
@@ -187,6 +197,8 @@ cmd_install() {
     echo "SMARTCARE_VERSION=${version:-unknown}"
     echo "SMARTCARE_DOMAIN=$domain"
     echo "BUSINESS_TIMEZONE=$tz"
+    [ -z "$http_port" ] || echo "HTTP_PORT=$http_port"
+    [ -z "$https_port" ] || echo "HTTPS_PORT=$https_port"
     echo "ACME_EMAIL=$email"
     echo "STORAGE_BUCKET=smart-care"
     echo "JWT_SECRET_KEY=$(openssl rand -hex 32)"
