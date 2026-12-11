@@ -23,6 +23,7 @@ import {
     type SigningKey,
 } from "@/lib/license/issuer";
 import type { LicensePayload } from "@/lib/license/verify";
+import { deactivateDirectory, syncDirectory } from "@/lib/services/directory.service";
 import { inTransaction, recordAudit, type AuditContext } from "@/lib/services/entitlementAudit.service";
 import { PlanError } from "@/lib/services/planHttp";
 import { clearRateLimit, enforceRateLimits as enforceCounted, type RateLimitRule } from "@/lib/security/rate-limit";
@@ -137,6 +138,7 @@ export async function issueLicense(rawBody: unknown, ctx: AuditContext, options:
                     { _id: lid, firm: payload.firm, domains: payload.domains, hosting: payload.hosting, directoryCode, status: "active", currentSeq: 1, versions: [version], createdAt: new Date() },
                     { session },
                 );
+                await syncDirectory({ lid, previousCode: null, code: directoryCode, domains: payload.domains, firmName: payload.firm.legalName, active: true }, session);
                 await recordAudit(ctx, [{ licenseId: lid, action: "license.issue", item: `license:${lid}`, before: null, after: { ...auditShape(payload), passwordConfirmed: true }, note: input.notes ?? null }], session);
                 return { lid, seq: 1, licenseText: signed.licenseText, summary: summarizePayload(payload) };
             });
@@ -213,6 +215,7 @@ async function reissue(lid: string, rawBody: unknown, ctx: AuditContext) {
         );
         if (marked.matchedCount !== 1) throw new PlanError(409, "The license changed while you were editing it. Reload and try again.", { code: "VERSION_CONFLICT" });
         await collection.updateOne({ _id: lid }, { $push: { versions: version } }, { session });
+        await syncDirectory({ lid, previousCode: doc.directoryCode, code: directoryCode, domains: payload.domains, firmName: payload.firm.legalName, active: true }, session);
         await recordAudit(
             ctx,
             [{ licenseId: lid, action: "license.reissue", item: `license:${lid}`, before: auditShape(previous), after: { ...auditShape(payload), passwordConfirmed: true }, note: merged.notes ?? null, internalNote: reduced.length ? `reduction confirmed: ${JSON.stringify(reduced)}` : null }],
@@ -273,6 +276,7 @@ export async function revokeLicense(lid: string, rawBody: unknown, ctx: AuditCon
         if (!doc) throw notFound();
         if (doc.status === "revoked") return { status: "revoked" as const };
         await collection.updateOne({ _id: lid }, { $set: { status: "revoked", revokedAt: new Date() } }, { session });
+        await deactivateDirectory(lid, session);
         await recordAudit(ctx, [{ licenseId: lid, action: "license.revoke", item: `license:${lid}`, before: { status: "active" }, after: { status: "revoked" }, note }], session);
         return { status: "revoked" as const };
     });

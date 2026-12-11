@@ -375,6 +375,10 @@ describe("before and after completion", () => {
         expect(new URL(page.headers.get("location")!).pathname).toBe("/setup");
         expect((await proxy(new NextRequest("http://firm.test/setup"))).headers.get("location")).toBeNull();
         expect((await proxy(new NextRequest("http://firm.test/setup/step"))).headers.get("location")).toBeNull();
+        // the connect landing page (a phone camera opens it) is never redirected, before or after setup
+        expect((await proxy(new NextRequest("http://firm.test/connect?s=https%3A%2F%2Ffirm.test&c=ACME7Q"))).headers.get("location")).toBeNull();
+        expect((await proxy(new NextRequest("http://firm.test/connect/"))).headers.get("location")).toBeNull();
+        expect((await proxy(new NextRequest("http://firm.test/connection"))).headers.get("location")).not.toBeNull();
 
         const db = await getDb();
         const owner = (await db.collection("users").findOne({ role: "owner" }))!;
@@ -492,7 +496,7 @@ describe("GET /api/instance (single-firm)", () => {
         setLicenseState(computeLicenseState({ texts: [license()] }, new Date(), "https://firm.test"));
         const ok = await call(healthGet, "/api/health");
         expect(ok).toMatchObject({ status: 200, body: { ok: true, edition: "single-firm", db: "ok", storage: "ok", license: "ok" } });
-        expect(Object.keys(ok.body).sort()).toEqual(["db", "edition", "license", "ok", "storage", "version"]);
+        expect(Object.keys(ok.body).sort()).toEqual(["db", "edition", "featureLine", "license", "ok", "storage", "version"]);
 
         resetHealthCache(); // the answer is cached for a few seconds
         hoisted.bucketExists.mockRejectedValue(new Error("down"));

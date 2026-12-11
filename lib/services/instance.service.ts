@@ -7,7 +7,6 @@ import { brand, isWhiteLabel } from "@/lib/branding";
 import { edition, isSingleFirm } from "@/lib/edition";
 import { readSettings } from "@/lib/integrations/settings-store";
 import { loadSaasInstanceCert } from "@/lib/license/instance-cert";
-import { appVersion } from "@/lib/license/revocation";
 import { getProviderContact } from "@/lib/entitlements/provider";
 import { unverifiedProviderHint } from "@/lib/license/provider-hint";
 import { defaultLicenseSource } from "@/lib/license/source";
@@ -19,6 +18,7 @@ import { HttpError } from "@/lib/security/validation";
 import { isSetupComplete } from "@/lib/services/setup.service";
 import { testStorage } from "@/lib/services/ownerSettings.service";
 import { getInstallFirm } from "@/lib/services/singleFirm.service";
+import { appVersion, featureLine } from "@/lib/version";
 
 const SAAS_PUBLIC_URL = "https://smarttcare.com";
 
@@ -132,14 +132,14 @@ async function pings(): Promise<{ db: Part; storage: Part }> {
 }
 
 /**
- * `{ ok, version, edition, db, storage, license }`; `ok` is false (and the route answers 503) when anything is down or the license
+ * `{ ok, version, featureLine, edition, db, storage, license }`; `ok` is false (and the route answers 503) when anything is down or the license
  * has a problem. Public, so the database and storage are pinged at most once every few seconds.
  */
 export async function getHealth() {
     const { db, storage } = await pings();
     const state = licenseState();
     const license: "ok" | "problem" | "n/a" = state.kind === "not-applicable" ? "n/a" : state.kind === "active" && !state.problem ? "ok" : "problem";
-    return { ok: db === "ok" && storage === "ok" && license !== "problem", version: appVersion(), edition: edition(), db, storage, license };
+    return { ok: db === "ok" && storage === "ok" && license !== "problem", version: appVersion(), featureLine: featureLine(), edition: edition(), db, storage, license };
 }
 
 const UNKNOWN_CLIENT_LIMIT = 600;

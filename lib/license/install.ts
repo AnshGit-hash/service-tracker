@@ -28,6 +28,7 @@ import { MODULE_KEYS } from "@/lib/modules/registry";
 import { HttpError } from "@/lib/security/validation";
 import { inTransaction, recordAudit, type AuditContext } from "@/lib/services/entitlementAudit.service";
 import { passwordPolicyError } from "@/lib/services/owner.service";
+import { versionInfo } from "@/lib/version";
 import { appVersion } from "./revocation";
 import { installState, INSTALL_ID, defaultLicenseSource } from "./source";
 import { licenseState, problemPhase, refreshLicenseState, updatesActive } from "./state";
@@ -108,6 +109,7 @@ export async function installLicense(text: string, ctx: AuditContext, now: Date 
 /** API.md L4 `GET /api/license`, plus the fields listed under "Added" in the T-173 report. */
 export async function getLicenseView(firmId: string, now: Date = new Date()) {
     const state = licenseState();
+    const build = versionInfo(); // spelled out below (not spread) so the two returns stay one union type
     const { db } = await connectToDatabase();
     const tamperEvents = await db.collection("entitlementAudit").countDocuments({ action: "tamper.detected" });
     // After a recovery token reset the owner's credentials: a banner the owner sees at the next sign-in.
@@ -119,7 +121,7 @@ export async function getLicenseView(firmId: string, now: Date = new Date()) {
         return {
             status: "unlicensed" as const,
             lid: null, seq: null, kid: null, issuedAt: null, firmLegalName: null, domains: [], modules: {}, limits: [],
-            updatesUntil: null, updatesActive: false, whiteLabel: false, appVersion: appVersion(), provider: null,
+            updatesUntil: null, updatesActive: false, whiteLabel: false, appVersion: appVersion(), version: build.version, featureLine: build.featureLine, featureLineDate: build.featureLineDate, provider: null,
             problem: { code: reason, since: null, phase: "locked" as const, lockoutOn: null },
             warnDays: null,
             hostProblemSince: null,
@@ -144,6 +146,9 @@ export async function getLicenseView(firmId: string, now: Date = new Date()) {
         updatesActive: updatesActive(state.license, now),
         whiteLabel: payload.whiteLabel,
         appVersion: appVersion(),
+        version: build.version,
+        featureLine: build.featureLine,
+        featureLineDate: build.featureLineDate,
         provider: payload.provider ?? null,
         hosting: payload.hosting,
         warnDays: payload.warnDays,

@@ -197,7 +197,7 @@ describe("route inventory", () => {
             [
                 "app/api/auth/forgot-password/lookup/route.ts", "app/api/auth/forgot-password/reset/route.ts", "app/api/auth/forgot-password/send-otp/route.ts",
                 "app/api/auth/login-otp/send/route.ts", "app/api/auth/login-otp/verify/route.ts", "app/api/auth/login/route.ts", "app/api/auth/logout/route.ts",
-                "app/api/auth/register/route.ts", "app/api/auth/send-otp/route.ts", "app/api/cron/reset-monthly-counts/route.ts", "app/api/health/route.ts", "app/api/instance/route.ts", "app/api/license/recover/route.ts", "app/api/licenses/status/route.ts",
+                "app/api/auth/register/route.ts", "app/api/auth/send-otp/route.ts", "app/api/cron/reset-monthly-counts/route.ts", "app/api/directory/[code]/route.ts", "app/api/health/route.ts", "app/api/instance/route.ts", "app/api/license/recover/route.ts", "app/api/licenses/status/route.ts",
                 "app/api/public/firms/route.ts", "app/api/public/inquiries/route.ts", "app/api/public/service-requests/[rma]/route.ts",
                 "app/api/setup/complete/route.ts", "app/api/setup/domain/route.ts", "app/api/setup/firm/route.ts", "app/api/setup/health/route.ts",
                 "app/api/setup/integrations/[kind]/test/route.ts", "app/api/setup/integrations/email/route.ts", "app/api/setup/integrations/whatsapp/route.ts",
