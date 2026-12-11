@@ -250,7 +250,10 @@ export async function recordProblem(code: LicenseProblem["code"], since: Date, s
         // best effort: the in-memory window still runs
     }
     const current = licenseState();
-    if (current.kind === "active" && current.license.payload.seq === state.license.payload.seq) {
+    // A boot check that ran while the database write was in flight has read the stored window itself (and may have cleared it as
+    // quiet for 72 h). Writing this older answer over that newer state would bring a cleared window back, so leave it alone: the
+    // next wrong-host request starts the record again if it is still needed.
+    if (current === state && current.kind === "active") {
         if (current.problem?.code === code) return current.problemSince ?? effective;
         holder().state = { ...current, hostProblemSince: current.hostProblemSince && current.hostProblemSince < effective ? current.hostProblemSince : effective };
     }
