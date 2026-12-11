@@ -1,11 +1,12 @@
 version: 2
 
 secret:
-  # Local security test fixtures use throwaway dummy passwords against a
-  # disposable local database. They are not real credentials.
+  # Test folders only. Everything in them is a throwaway fixture (dummy
+  # passwords, test Ed25519 keys, Node-signed test license tokens), never a
+  # real credential. Do not add production folders (docker/, lib/, app/,
+  # scripts/) here. Founder-approved.
   ignored_paths:
-    - "tests/security/**"
-    - "smart_care_flutter/integration_test/**"
-    - "tests/mobile/**"
     - "tests/**"
+    - "e2e/**"
     - "smart_care_flutter/test/**"
+    - "smart_care_flutter/integration_test/**"
