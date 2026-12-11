@@ -1,7 +1,7 @@
 name: CI
 
 # Runs on every pull request and on pushes to feature/** branches.
-# Blocking: vitest (tests/ws + tests/lic incl. the route-coverage test), next build, flutter analyze (errors) + flutter test.
+# Blocking: vitest (tests/ws + tests/lic incl. the route-coverage test), next build for both editions (saas, single-firm), flutter analyze (errors) + flutter test.
 # Reported but NOT blocking: eslint and tsc (pre-existing errors; see docs/PLAN.md T-160).
 
 on:
@@ -24,7 +24,7 @@ env:
 
 jobs:
   web:
-    name: Web (vitest, lint/tsc report, next build)
+    name: Web (vitest, lint/tsc report)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -92,10 +92,46 @@ jobs:
             echo "tests/lic/unit/route-coverage.test.ts not present yet; skipping"
           fi
 
+      - name: Stop MongoDB
+        if: always()
+        run: docker rm -f mongo-rs || true
+
+  # Builds both editions (docs/ARCHITECTURE.md P2.9.1). SMARTCARE_EDITION is inlined by next.config.mjs.
+  # After each build, scripts/check-edition-build.mjs checks the inlined edition and fails if the placeholder marker
+  # SMARTCARE_TEST_LICENSE_KEY_FINGERPRINT appears in .next. These are non-test builds (SMARTCARE_TRUST_TEST_KEY is
+  # not set), so the test-key fingerprint must never be in them. The marker must be embedded by the test key module
+  # once it exists (T-186); until then the check passes trivially.
+  build:
+    name: Build (${{ matrix.edition }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [saas, single-firm]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install system packages for native modules
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential python3 pkg-config \
+            libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev
+
+      - name: Install dependencies
+        run: npm ci
+
       # Dummy, non-secret values so build-time module evaluation does not fail. Nothing connects to them.
       - name: Next build
         run: npx next build
         env:
+          SMARTCARE_EDITION: ${{ matrix.edition }}
           NODE_ENV: production
           NEXT_TELEMETRY_DISABLED: "1"
           JWT_SECRET_KEY: ci-build-only-not-a-secret-ci-build-only-not-a-secret
@@ -113,9 +149,16 @@ jobs:
           MINIO_PUBLIC_URL: http://127.0.0.1:9000
           WHATSAPP_API_VERSION: v21.0
 
-      - name: Stop MongoDB
-        if: always()
-        run: docker rm -f mongo-rs || true
+      - name: Check inlined edition and test-key fingerprint
+        run: node scripts/check-edition-build.mjs ${{ matrix.edition }}
+
+      - name: Self-test, the fingerprint check detects the marker
+        run: |
+          echo "SMARTCARE_TEST_LICENSE_KEY_FINGERPRINT" > .next/server/ci-marker-selftest.txt
+          if node scripts/check-edition-build.mjs ${{ matrix.edition }}; then
+            echo "check did not fail on the marker" >&2; exit 1
+          fi
+          rm .next/server/ci-marker-selftest.txt
 
   flutter:
     name: Flutter (analyze, test)

@@ -4,6 +4,9 @@
   "private": true,
   "scripts": {
     "build": "next build",
+    "build:saas": "SMARTCARE_EDITION=saas next build",
+    "build:single-firm": "SMARTCARE_EDITION=single-firm next build",
+    "check:edition-build": "node scripts/check-edition-build.mjs",
     "dev": "next dev -p 3000",
     "lint": "eslint .",
     "start": "next start",
