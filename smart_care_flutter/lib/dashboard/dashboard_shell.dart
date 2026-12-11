@@ -24,6 +24,8 @@ class DashboardShell extends StatelessWidget {
     final role = session.user?.role ?? 'customer';
     // The firm's access ended while signed in: back to the neutral blocked screen.
     if (session.isBlocked && role != 'masterAdmin') return const BlockedAccessScreen();
+    // Single-firm owner: the firm-admin shell (the server role `owner` is mapped to firmAdmin; isOwner marks it).
+    if (session.user?.isOwner ?? false) return const FirmShell(employeeMode: false);
     switch (role) {
       case 'customer':
         return const CustomerHome();

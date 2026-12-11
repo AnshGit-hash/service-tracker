@@ -322,6 +322,14 @@ class EntitlementsCache {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_key(userId));
   }
+
+  /// Every user's copy (used by "Switch company": nothing of the old company may stay).
+  static Future<void> removeAll() async {
+    final prefs = await SharedPreferences.getInstance();
+    for (final k in prefs.getKeys().where((k) => k.startsWith('entitlements_v1_')).toList()) {
+      await prefs.remove(k);
+    }
+  }
 }
 
 /// Holds the current user's [Entitlements] and keeps them fresh.

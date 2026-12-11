@@ -3,13 +3,16 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/helpers.dart';
+import '../core/server_connect.dart' show ConnectedServer;
 import '../core/session.dart';
+import '../dashboard/shared/sign_out.dart' show confirmSwitchCompany;
 import '../public/register_screen.dart';
 import '../public/track_screen.dart';
 import '../theme/app_theme.dart';
 import '../theme/ph_icons.dart';
 import '../widgets/common.dart';
 import '../widgets/sheet_scaffold.dart';
+import 'connect_screen.dart';
 import 'forgot_password_screen.dart';
 import 'otp_login_screen.dart';
 
@@ -39,8 +42,8 @@ class _LoginScreenState extends State<LoginScreen> {
       _error = null;
     });
     final session = context.read<AppSession>();
-    // The server field exists only in debug builds; release always uses production.
-    if (kDebugMode && _serverCtl.text.trim().isNotEmpty) await session.setServerOverride(_serverCtl.text);
+    // The server field exists only in debug builds; release uses production or a verified company server.
+    if (kDebugMode && session.server == null && _serverCtl.text.trim().isNotEmpty) await session.setServerOverride(_serverCtl.text);
     try {
       final result = await session.api.request('POST', '/api/auth/login', body: {
         'identifier': id,
@@ -98,8 +101,43 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
+  Widget _header(ConnectedServer? company) {
+    if (company == null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const BrandMark(),
+          const SizedBox(height: 18),
+          const Text('SmartCare', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w500, letterSpacing: -0.4)),
+          const SizedBox(height: 7),
+          Text(
+            'Service status tracking for your firm, your engineers and your customers.',
+            style: TextStyle(fontSize: 13.5, color: AppColors.textMuted(0.55), height: 1.4),
+          ),
+        ],
+      );
+    }
+    // A verified company server: its own name and logo (from the signed certificate and /api/instance).
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        CompanyMark(logoUrl: company.logoUrl, name: company.firmName),
+        const SizedBox(height: 18),
+        Text(company.firmName, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w500, letterSpacing: -0.4)),
+        const SizedBox(height: 7),
+        Text('Sign in to your company account.', style: TextStyle(fontSize: 13.5, color: AppColors.textMuted(0.55), height: 1.4)),
+        if (company.poweredBy && !company.whiteLabel) ...[
+          const SizedBox(height: 4),
+          Text('Powered by SmartCare', style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(0.4))),
+        ],
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final session = context.watch<AppSession>();
+    final company = session.server;
     return Scaffold(
       body: SafeArea(
         child: SingleChildScrollView(
@@ -107,15 +145,20 @@ class _LoginScreenState extends State<LoginScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const BrandMark(),
-              const SizedBox(height: 18),
-              const Text('SmartCare', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w500, letterSpacing: -0.4)),
-              const SizedBox(height: 7),
-              Text(
-                'Service status tracking for your firm, your engineers and your customers.',
-                style: TextStyle(fontSize: 13.5, color: AppColors.textMuted(0.55), height: 1.4),
-              ),
+              _header(company),
               const SizedBox(height: 26),
+              if (session.serverLicenseProblem && !session.serverChanged) ...[
+                const InfoBanner(icon: PhosphorIconsRegular.warningCircle, text: "This company's server has a license problem. Contact your administrator."),
+                const SizedBox(height: 14),
+              ],
+              if (session.serverChanged) ...[
+                const InfoBanner(icon: PhosphorIconsRegular.warningCircle, text: "This company's server has changed, so you have been signed out. Reconnect to continue.", color: AppColors.dangerText),
+                const SizedBox(height: 14),
+                ScButton(label: 'Reconnect', expand: true, onTap: () async {
+                  await session.beginReconnect(); // keeps unsent work; only a different company discards it, after asking
+                  if (context.mounted) Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ConnectScreen()));
+                }),
+              ] else ...[
               ScField(label: 'Email, phone or username', controller: _identifier, hint: 'you@firm.in'),
               const SizedBox(height: 14),
               ScField(label: 'Password', controller: _password, obscure: true, hint: '••••••••'),
@@ -138,8 +181,9 @@ class _LoginScreenState extends State<LoginScreen> {
                 expand: true,
                 onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const OtpLoginScreen())),
               ),
+              ],
               const SizedBox(height: 10),
-              Row(
+              if (!session.serverChanged) Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   TextButton(
@@ -157,26 +201,41 @@ class _LoginScreenState extends State<LoginScreen> {
               const SizedBox(height: 22),
               const FadeRule(alpha: 0.16),
               const SizedBox(height: 16),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text("New to SmartCare? ", style: TextStyle(fontSize: 12.5, color: AppColors.textMuted(0.55))),
-                  TextButton(
-                    style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-                    onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const RegisterScreen())),
-                    child: const Text('Create an account', style: TextStyle(fontSize: 12.5, color: AppColors.accent, fontWeight: FontWeight.w500)),
+              if (session.customerSignupOpen && !session.serverChanged) ...[
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text("${company == null ? 'New to SmartCare?' : 'New customer?'} ", style: TextStyle(fontSize: 12.5, color: AppColors.textMuted(0.55))),
+                    TextButton(
+                      style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                      onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const RegisterScreen())),
+                      child: const Text('Create an account', style: TextStyle(fontSize: 12.5, color: AppColors.accent, fontWeight: FontWeight.w500)),
+                    ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 14),
+              Center(
+                child: TextButton(
+                  style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                  onPressed: () => company == null
+                      ? Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ConnectScreen()))
+                      : confirmSwitchCompany(context, session),
+                  child: Text(
+                    company == null ? 'Using a company server?' : 'Not ${company.firmName}? Switch company',
+                    style: const TextStyle(fontSize: 12, color: AppColors.accent, fontWeight: FontWeight.w500),
                   ),
-                ],
+                ),
               ),
               const SizedBox(height: 18),
-              if (kDebugMode) Center(
+              if (kDebugMode && company == null) Center(
                 child: TextButton(
                   style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
                   onPressed: () => setState(() => _showServerField = !_showServerField),
                   child: Text(_showServerField ? 'Hide server settings' : 'Server settings', style: TextStyle(fontSize: 11, color: AppColors.textMuted(0.4))),
                 ),
               ),
-              if (kDebugMode && _showServerField) ...[
+              if (kDebugMode && company == null && _showServerField) ...[
                 const SizedBox(height: 10),
                 ScField(label: 'API server', controller: _serverCtl, hint: 'https://smarttcare.com', onChanged: (v) => context.read<AppSession>().setServerOverride(v)),
               ],

@@ -10,6 +10,7 @@ import 'helpers.dart';
 import 'local_cleanup.dart';
 import 'modules.dart';
 import 'offline_queue.dart';
+import 'server_connect.dart';
 
 /// A queued toast/snackbar request — lets any part of the app (including
 /// deep inside a sheet with no direct BuildContext) surface feedback via
@@ -38,6 +39,29 @@ class AppSession extends ChangeNotifier {
   late final AlertsStore alerts = AlertsStore(this);
   UserSession? user;
   bool restoring = true;
+
+  /// Verifies company servers (certificate, host). Replaceable in tests.
+  ServerConnector connector = ServerConnector();
+
+  /// The verified company server this app talks to, or null for SaaS (the default).
+  ConnectedServer? server;
+
+  /// A lifetime firm's own server: single-firm rules apply (no firm picker, customer-only sign-up, firm branding).
+  /// Set when the connected server answered with a certificate that no longer fits this company.
+  /// The user is signed out and must reconnect.
+  bool serverChanged = false;
+
+  /// The connected server answered without a certificate (license lockout or being replaced). The
+  /// session stays; screens show a neutral notice. Business calls answer 503 on their own.
+  bool serverLicenseProblem = false;
+
+  bool get isSingleFirm => server?.isSingleFirm ?? false;
+
+  /// Whether the sign-in page offers customer sign-up (`customerSignup` from `/api/instance`; always on SaaS).
+  bool get customerSignupOpen => server?.customerSignup ?? true;
+
+  /// Public tracking page of the connected server (never a hard-coded SaaS URL when a company is connected).
+  String get trackUrl => '${server?.publicUrl ?? ApiClient.defaultBaseUrl()}/track';
 
   bool get signedIn => user != null;
 
@@ -110,7 +134,10 @@ class AppSession extends ChangeNotifier {
   void _watchLifecycle() {
     if (_resumeObserver != null) return;
     try {
-      final o = _ResumeObserver(() => unawaited(entitlementsStore.refresh(ifOlderThan: const Duration(seconds: 10))));
+      final o = _ResumeObserver(() {
+        unawaited(entitlementsStore.refresh(ifOlderThan: const Duration(seconds: 10)));
+        unawaited(_refreshServer());
+      });
       WidgetsBinding.instance.addObserver(o);
       _resumeObserver = o;
     } catch (_) {
@@ -170,9 +197,97 @@ class AppSession extends ChangeNotifier {
   /// at another server straight away and remember it across sign-outs.
   Future<void> setServerOverride(String url) async {
     final u = Uri.tryParse(url.trim());
-    if (!kDebugMode || u == null || !(u.isScheme('http') || u.isScheme('https')) || u.host.isEmpty) return;
+    if (!kDebugMode || server != null || u == null || !(u.isScheme('http') || u.isScheme('https')) || u.host.isEmpty) return;
     api.baseUrl = url.trim();
     await SessionStore.saveBaseUrl(api.baseUrl);
+  }
+
+  /// A connected company server is remembered by [ServerStore], never as a debug "override".
+  String get _persistedBaseUrl => server != null ? ApiClient.defaultBaseUrl() : api.baseUrl;
+
+  /// How many stored unsent changes connecting to [s] would discard (0 when it is the same company
+  /// as last time, so nothing is wiped).
+  Future<int> unsentLostByConnecting(ConnectedServer s) async {
+    if (await ServerStore.lastLid() == s.lid) return 0;
+    return OfflineQueue.storedCount();
+  }
+
+  /// Starts using a server that [connector] has just verified. Only while signed out.
+  Future<void> connectServer(ConnectedServer s) async {
+    if (signedIn) throw StateError('Sign out before connecting to another company.');
+    // Another company than the last one: its unsent work and caches must not carry over.
+    final previous = await ServerStore.lastLid();
+    if (previous != s.lid) {
+      await OfflineQueue.wipeStored();
+      await EntitlementsCache.removeAll();
+    }
+    api.useVerifiedServer(s.serverUrl);
+    await ServerStore.save(s);
+    serverChanged = false;
+    serverLicenseProblem = false;
+    await SessionStore.saveBaseUrl(ApiClient.defaultBaseUrl()); // drops any debug override
+    server = s;
+    notifyListeners();
+  }
+
+  /// "Switch company": signs out, wipes the offline queue and every cache and file of the old
+  /// company, forgets the server and goes back to SaaS (the default).
+  Future<void> switchCompany() async {
+    await logout(wipeQueue: true);
+    await EntitlementsCache.removeAll();
+    await ServerStore.clear();
+    await ServerStore.forgetLastLid();
+    await SessionStore.saveBaseUrl(ApiClient.defaultBaseUrl());
+    api.baseUrl = ApiClient.defaultBaseUrl();
+    server = null;
+    serverChanged = false;
+    serverLicenseProblem = false;
+    notifyListeners();
+  }
+
+  /// "Reconnect" after a changed server: forgets the server and its changed state and goes back to
+  /// SaaS, but wipes nothing. Unsent work is kept (and the last company remembered), so reconnecting
+  /// to the same company keeps it, and only [connectServer] discards it, after a confirmation, for another one.
+  Future<void> beginReconnect() async {
+    await ServerStore.clear();
+    await SessionStore.saveBaseUrl(ApiClient.defaultBaseUrl());
+    api.baseUrl = ApiClient.defaultBaseUrl();
+    server = null;
+    serverChanged = false;
+    serverLicenseProblem = false;
+    notifyListeners();
+  }
+
+  /// Quietly refreshes the remembered server's certificate and branding. Offline or any failure
+  /// keeps the cached copy.
+  @visibleForTesting
+  Future<void> refreshServerForTest() => _refreshServer();
+
+  Future<void> _refreshServer() async {
+    final current = server;
+    if (current == null) return;
+    try {
+      final fresh = await connector.refresh(current);
+      if (server == null || server!.serverUrl != current.serverUrl) return;
+      await ServerStore.save(fresh);
+      server = fresh;
+      serverLicenseProblem = false;
+      notifyListeners();
+    } on ServerLicenseProblemException {
+      // No certificate: a license lockout, not a different server. Keep the session and the cached certificate.
+      if (!serverLicenseProblem) {
+        serverLicenseProblem = true;
+        notifyListeners();
+      }
+    } on ServerChangedException {
+      // A live answer says this is no longer the company that was connected: stop using it, and remember that.
+      await ServerStore.markChanged();
+      serverChanged = true;
+      await logout(wipeQueue: false); // keeps unsent work; the token is never sent on
+      notifyListeners();
+    } catch (_) {
+      // Offline or any network failure: the cached, verified record stays (offline grace).
+    }
   }
 
   final ValueNotifier<ToastRequest?> toast = ValueNotifier(null);
@@ -182,8 +297,35 @@ class AppSession extends ChangeNotifier {
 
   Future<void> restore() async {
     unawaited(LocalCleanup.clearOldExports());
-    final stored = await SessionStore.load();
-    api.baseUrl = stored.baseUrl ?? ApiClient.defaultBaseUrl(); // release: always production
+    var stored = await SessionStore.load();
+    // A remembered company server is re-verified from its stored certificate (no network needed).
+    // If it no longer verifies, the saved sign-in belonged to it, so it is dropped rather than
+    // sent to another server.
+    final remembered = await ServerStore.load();
+    server = remembered == null ? null : await connector.reverify(remembered);
+    if (server != null && await ServerStore.isChanged()) {
+      // A live answer earlier said this is no longer the company. No sign-in, and nothing is sent to
+      // the host, until the user reconnects and the certificate verifies live.
+      serverChanged = true;
+      stored = (token: null, user: null, baseUrl: null);
+      await SessionStore.clear();
+      api.baseUrl = ApiClient.defaultBaseUrl();
+    } else if (server != null) {
+      api.useVerifiedServer(server!.serverUrl);
+    } else {
+      if (remembered != null || await ServerStore.exists()) {
+        await ServerStore.clear();
+        await SessionStore.clear();
+        // Its unsent work must never be replayed to another company that is connected later.
+        // (No UI choice exists at start-up, so this is logged.)
+        debugPrint('restore: remembered server dropped; wiping ${await OfflineQueue.storedCount()} stored unsent change(s).');
+        await OfflineQueue.wipeStored();
+        await EntitlementsCache.removeAll();
+        stored = (token: null, user: null, baseUrl: null);
+      }
+      // Release: always production (the stored override is only read in debug).
+      api.baseUrl = stored.baseUrl ?? ApiClient.defaultBaseUrl();
+    }
     if (stored.token != null && stored.token!.isNotEmpty && stored.user != null) {
       api.token = stored.token;
       user = UserSession.fromJson(stored.user!);
@@ -193,6 +335,7 @@ class AppSession extends ChangeNotifier {
       unawaited(alerts.load(user!.id)); // fills in when the network answers; never blocks start-up
       unawaited(entitlementsStore.refresh());
     }
+    if (server != null && !serverChanged) unawaited(_refreshServer());
     _watchLifecycle();
     restoring = false;
     notifyListeners();
@@ -204,7 +347,7 @@ class AppSession extends ChangeNotifier {
   Future<void> saveSession(String token, Map<String, dynamic> rawUser, {Map<String, dynamic>? entitlements}) async {
     final rawEntitlements = entitlements ?? api.takeLoginEntitlements();
     api.token = token;
-    await SessionStore.save(token: token, user: rawUser, baseUrl: api.baseUrl);
+    await SessionStore.save(token: token, user: rawUser, baseUrl: _persistedBaseUrl);
     user = UserSession.fromJson(rawUser);
     _expiredHandled = false;
     // Each account's unsent queue stays under its own key and is restored when they sign back in.
@@ -219,7 +362,7 @@ class AppSession extends ChangeNotifier {
   Future<void> refreshUser(UserSession updated) async {
     user = updated;
     if (api.token != null) {
-      await SessionStore.save(token: api.token!, user: updated.toJson(), baseUrl: api.baseUrl);
+      await SessionStore.save(token: api.token!, user: updated.toJson(), baseUrl: _persistedBaseUrl);
     }
     notifyListeners();
   }

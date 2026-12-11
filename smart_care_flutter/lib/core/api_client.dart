@@ -151,6 +151,14 @@ String pathSeg(Object? value) => Uri.encodeComponent('$value');
 class ApiClient {
   ApiClient({http.Client? client}) : _client = client;
 
+  /// A throwaway client aimed at [origin] for the connect flow's unauthenticated lookups
+  /// (`/api/instance`, the company-code directory). It is never the session's client, so it
+  /// may talk to a server that has not been verified yet.
+  ApiClient.forProbe(String origin, {http.Client? client})
+    : _client = client,
+      _baseUrl = origin,
+      allowUnverifiedServers = true;
+
   /// Injected in tests. Otherwise a client is created per call (like the
   /// top-level `http.get`), so it follows `http.runWithClient` zones and is
   /// always closed, which also abandons the socket of a request that timed out.
@@ -181,7 +189,31 @@ class ApiClient {
   static const defaultTimeout = Duration(seconds: 30);
   static const uploadTimeout = Duration(seconds: 120);
 
-  String baseUrl = defaultBaseUrl();
+  String _baseUrl = defaultBaseUrl();
+
+  /// Debug builds may point at any server (the existing "Server settings" override). Release
+  /// builds accept only the SaaS default or an origin passed to [useVerifiedServer] (T-220).
+  bool allowUnverifiedServers = kDebugMode;
+  final Set<String> _verifiedOrigins = <String>{};
+
+  String get baseUrl => _baseUrl;
+  set baseUrl(String value) {
+    final v = normalizeOrigin(value);
+    if (!allowUnverifiedServers && v != defaultBaseUrl() && !_verifiedOrigins.contains(v)) {
+      throw StateError('This build only connects to a verified SmartCare server.');
+    }
+    _baseUrl = value;
+  }
+
+  /// Points the client at [origin], which the caller has already verified (instance certificate).
+  void useVerifiedServer(String origin) {
+    _verifiedOrigins.add(normalizeOrigin(origin));
+    _baseUrl = origin;
+  }
+
+  /// `scheme://host[:port]` in lower case, no trailing slash.
+  static String normalizeOrigin(String url) => url.trim().replaceAll(RegExp(r'/+$'), '').toLowerCase();
+
   String? token;
 
   /// Fired when an authenticated request comes back 401 *because the token

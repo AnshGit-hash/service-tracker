@@ -32,7 +32,8 @@ Future<bool> openWhatsApp({String? phone, required String text}) async {
   }
 }
 
-const _trackUrl = 'https://smarttcare.com/track';
+/// Public tracking page of the default (SaaS) server. A connected company passes its own via `AppSession.trackUrl`.
+const kDefaultTrackUrl = 'https://smarttcare.com/track';
 
 /// The status message for an RMA, addressed to the customer.
 /// [rma] is either the firm-side record or the customer/public one — both carry
@@ -40,7 +41,7 @@ const _trackUrl = 'https://smarttcare.com/track';
 ///
 /// A customer sharing their own repair passes [forwarding] so it doesn't greet
 /// them by name (they're sending it to someone else).
-String rmaStatusMessage(Map<String, dynamic> rma, {String? firmName, bool forwarding = false}) {
+String rmaStatusMessage(Map<String, dynamic> rma, {String? firmName, bool forwarding = false, String trackUrl = kDefaultTrackUrl}) {
   final requester = (rma['requesterInfo'] as Map?) ?? const {};
   final name = '${requester['name'] ?? ''}'.trim();
   final firm = (firmName ?? '${(rma['firmInfo'] as Map?)?['name'] ?? ''}').trim();
@@ -67,6 +68,6 @@ String rmaStatusMessage(Map<String, dynamic> rma, {String? firmName, bool forwar
   }
   b
     ..writeln()
-    ..write(forwarding ? 'Track it at $_trackUrl with the code $code.' : 'You can track it any time at $_trackUrl with the code $code.');
+    ..write(forwarding ? 'Track it at $trackUrl with the code $code.' : 'You can track it any time at $trackUrl with the code $code.');
   return b.toString();
 }
