@@ -260,6 +260,11 @@ Named bundles of (features + limits + default grace/read-only rules). Editable b
 - The Founder publishes versioned install/upgrade packages. A copy shows its version number on the license page.
 - Applying an upgrade preserves data and settings, runs migrations safely, and can be rolled back from a backup taken automatically before the upgrade.
 - Options and recommendation are in Q5.
+- Packaging (Decided 2026-12-11 by Founder):
+  - Object storage in the lifetime package is Silo, an unmodified, MinIO-compatible AGPL component.
+  - Each release bundles all third-party images, so install needs no pulls from the internet.
+  - `THIRD_PARTY.md` (third-party components and licenses) ships inside the package.
+  - The install refuses to run on CPUs without AVX (MongoDB 8 requirement), with a plain-language message naming the cause, before changing anything.
 
 **US-018: As a lifetime firm whose update period ended, I want to keep using what I bought.**
 - When "updates included until" has passed, the software continues to run fully with all licensed modules; only new-version packages are not provided. No lockout, no banner on mobile; an informational note on the license page.
@@ -267,8 +272,16 @@ Named bundles of (features + limits + default grace/read-only rules). Editable b
 ### M. Moving an existing SaaS firm to a lifetime copy
 
 **US-019: As the Founder, I want to hand a SaaS firm's history over to its new lifetime copy.**
-- Product requirement: a firm-scoped data export (all records, files, users with password hashes or forced reset, settings) from SaaS, and an import step in the install wizard.
-- Not in MVP as self-service; it is delivered as a Founder-run service (Q8). After import, record counts per module match the export report, and the SaaS firm is set to read-only/disabled by the Founder.
+- Product requirement: a firm-scoped data export (all records, files, users, settings, billing transactions) from SaaS, and an import step in the install wizard.
+- Not in MVP as self-service; it is delivered as a Founder-run service (Q8). After import, record counts per module match the export report.
+- Decided 2026-12-11 by Founder:
+  - [ ] Only customer accounts that the firm's own records reference are carried over, with minimal fields: name, phone, email, status. Unreferenced customers are left behind.
+  - [ ] No customer passwords are carried. On first login a customer sets a new password through "Forgot password" (OTP).
+  - [ ] Staff keep their existing passwords.
+  - [ ] Billing transactions travel with the firm.
+  - [ ] The import respects the target license's limits (e.g. user and record caps). If a limit would be exceeded, it stops with a clear message and changes nothing.
+  - [ ] If the move is interrupted, `--undo` restores the target to its state before the import.
+  - [ ] Setting the SaaS firm to read-only after hand-over stays a manual, audited Founder step; the tool never does it automatically.
 
 ### N. Mobile app, SaaS vs lifetime server
 
@@ -280,6 +293,11 @@ Named bundles of (features + limits + default grace/read-only rules). Editable b
 - The app downloads the firm's enabled-module list after login and hides off modules; the list is cached so the existing offline queue and screens work without a network, and is refreshed on each launch or foreground.
 - On a lifetime server, the app shows no plan, expiry, purchase or upgrade UI whatsoever; on SaaS it shows no purchase UI either (iOS rule 3.1.1 applies to both stores).
 - Old app versions that do not know the company-code flow continue to work against SaaS.
+- Decided 2026-12-11 by Founder:
+  - [ ] The "Connect the mobile app" QR/code card appears only on lifetime (single-firm) servers: in the owner's Integrations tab and the firm-admin's Employees tab. smarttcare.com (SaaS) is unchanged and shows no such card.
+  - [ ] The `/connect` landing page shows App Store and Google Play links. Until the Founder supplies the real URLs these are placeholders.
+  - [ ] If the server stops matching its license, the app signs staff out with the message "This company's server has changed — Reconnect". Reconnect returns to the server-connect step.
+  - [ ] The app keeps working offline (cached modules and offline queue) when the server is unreachable; the sign-out above applies only when the server answers and does not match.
 
 ---
 
