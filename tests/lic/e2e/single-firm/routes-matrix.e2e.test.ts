@@ -70,7 +70,7 @@ describe("table: which routes exist in which edition", () => {
             if (rule && !rule.editions.includes("single-firm")) saasOnly.add(rel(file).replace(/^app\/api\//, "").split("/").slice(0, 2).join("/"));
         }
         const prefixes = [...saasOnly].map((p) => p.split("/")[0]);
-        expect(new Set(prefixes)).toEqual(new Set(["master-admin", "cron", "firm-admin", "licenses"]));
+        expect(new Set(prefixes)).toEqual(new Set(["master-admin", "cron", "directory", "firm-admin", "licenses"]));
         expect([...saasOnly].filter((p) => p.startsWith("firm-admin")).sort()).toEqual(["firm-admin/plan-history", "firm-admin/transactions"]);
     });
 });
