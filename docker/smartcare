@@ -324,8 +324,10 @@ cmd_backup() {
   done
 
   say "2/4 Files (storage buckets) ..."
+  # The mc container runs as the host user (not root), so the 0700 backup folder is read and written with its own owner's rights
+  # and the files in it belong to that user. MC_CONFIG_DIR keeps mc's config out of an unwritable home.
   # shellcheck disable=SC2016  # variables are expanded inside the mc container on purpose
-  dc run --rm -T -v "$dir/minio:/backup" mc -c '
+  dc run --rm -T --user "$(id -u):$(id -g)" -e MC_CONFIG_DIR=/tmp/.mc -v "$dir/minio:/backup" mc -c '
     set -e
     for b in "$STORAGE_BUCKET" "$STORAGE_BUCKET-private"; do mkdir -p "/backup/$b"; mc mirror --quiet "local/$b" "/backup/$b"; done'
 
@@ -422,7 +424,7 @@ cmd_restore() {
 
   say "2/3 Files ..."
   # shellcheck disable=SC2016
-  dc run --rm -T -v "$src/minio:/backup:ro" mc -c '
+  dc run --rm -T --user "$(id -u):$(id -g)" -e MC_CONFIG_DIR=/tmp/.mc -v "$src/minio:/backup:ro" mc -c '
     set -e
     for b in "$STORAGE_BUCKET" "$STORAGE_BUCKET-private"; do
       if [ -n "$(ls -A "/backup/$b" 2>/dev/null)" ]; then mc mirror --quiet --overwrite --remove "/backup/$b" "local/$b"
@@ -430,7 +432,8 @@ cmd_restore() {
     done'
 
   say "3/3 App data ..."
-  dc run --rm -T --no-deps -v "$src/app-data.tar:/in.tar:ro" --entrypoint sh app -c 'find /data -mindepth 1 -delete 2>/dev/null; tar -C /data -xf /in.tar'
+  # Streamed through stdin: the backup is 0700/0600 and owned by the host user, which the container user (node) could not read from a bind mount.
+  dc run --rm -T --no-deps --entrypoint sh app -c 'find /data -mindepth 1 -delete 2>/dev/null; tar -C /data -xf -' < "$src/app-data.tar"
 
   say "Starting the app ..."
   dc up -d
