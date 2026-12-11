@@ -8,6 +8,9 @@ import { errorResponse } from "@/lib/security/http";
 import { enforceRateLimits } from "@/lib/security/rate-limit";
 import { HttpError, optionalString, readJsonObject } from "@/lib/security/validation";
 import { samePhone, verifyPhoneChangeOtp } from "@/lib/services/phoneChange.service";
+import { isFirmAdminRole } from "@/lib/auth/roles";
+import { isSingleFirm } from "@/lib/edition";
+import { assertStrongPassword } from "@/lib/services/owner.service";
 
 const updateHandler = async (request: NextRequest, token: DecodedToken) => {
     try {
@@ -33,6 +36,7 @@ const updateHandler = async (request: NextRequest, token: DecodedToken) => {
         }
 
         const userUpdate: Record<string, unknown> = {};
+        let clearMustChange = false;
 
         if (typeof name === "string" && name.trim() && name.trim() !== currentUser.name) {
             userUpdate.name = name.trim();
@@ -95,24 +99,31 @@ const updateHandler = async (request: NextRequest, token: DecodedToken) => {
             if (!currentOk) {
                 throw new HttpError("Your current password is incorrect.", 400, { code: "CURRENT_PASSWORD_INVALID" });
             }
-            if (password.trim().length < 6) {
+            // Owner and firm admins of a single-firm install: 12+ characters with letters and digits (US-014).
+            if (isSingleFirm() && isFirmAdminRole(token.role)) {
+                assertStrongPassword(password.trim());
+            } else if (password.trim().length < 6) {
                 return NextResponse.json(
                     { error: "Password must be at least 6 characters." },
                     { status: 400 }
                 );
             }
+            if (currentUser.mustChangePassword === true && password.trim() === currentPassword) {
+                throw new HttpError("Choose a new password that is different from the temporary one.", 400, { code: "VALIDATION" });
+            }
             userUpdate.password = await bcrypt.hash(password.trim(), 10);
+            clearMustChange = true;
         }
 
         if (Object.keys(userUpdate).length > 0) {
             userUpdate.updatedAt = new Date();
             await db.collection("users").updateOne(
                 { _id: userId },
-                { $set: userUpdate }
+                { $set: userUpdate, ...(clearMustChange ? { $unset: { mustChangePassword: "" } } : {}) }
             );
         }
 
-        if (token.role === "firmAdmin" && token.firmId) {
+        if (isFirmAdminRole(token.role) && token.firmId) {
             const firmUpdate: Record<string, unknown> = {};
             if (firmName) firmUpdate.name = firmName;
             if (firmAddress) firmUpdate.address = firmAddress;

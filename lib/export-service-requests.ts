@@ -1,5 +1,6 @@
 import * as XLSX from "xlsx-js-style";
 import { ServiceRequest, ServiceStatus } from "@/lib/types";
+import { exportBrandName } from "@/components/branding/brand-store";
 
 export const STATUS_LABELS: Record<ServiceStatus, string> = {
   in_for_service: "In for Service",
@@ -406,7 +407,7 @@ export function exportSingleServiceRequestToXlsx(
   const pushBlank = () => sheetData.push([]);
 
   // Title
-  sheetData.push([`Smart Care — RMA ${request.rmaCode || "—"}`]);
+  sheetData.push([`${exportBrandName()} — RMA ${request.rmaCode || "—"}`]);
   merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: 10 } });
   sheetData.push([`Single service request export  ·  Generated: ${exportedAt}`]);
   merges.push({ s: { r: 1, c: 0 }, e: { r: 1, c: 10 } });

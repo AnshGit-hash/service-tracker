@@ -1,5 +1,8 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/mongodb";
+import { isSingleFirm } from "@/lib/edition";
+import { guardPublic } from "@/lib/entitlements/guard-public";
+import { editionNotAvailable, getInstallFirm } from "@/lib/services/singleFirm.service";
 import { Inquiry } from "@/lib/models/inquiry.model";
 import { notifyInquiryReceived } from "@/lib/services/notification-events";
 import { getClientIp } from "@/lib/security/client-ip";
@@ -17,6 +20,13 @@ export async function POST(request: NextRequest) {
 
         const { db } = await connectToDatabase();
         const body = await readJsonObject(request);
+
+        // Single-firm: the inquiry is the firm's own (needs public tracking, M3), and there are no firm registration requests.
+        if (isSingleFirm()) {
+            if (body.type === "registration_request") throw editionNotAvailable();
+            const refusal = await guardPublic({ firmId: (await getInstallFirm())?._id.toString(), route: "public/inquiries", method: "POST", module: "public-tracking" });
+            if (refusal) return refusal;
+        }
 
         const name = optionalString(body.name, "Name", 120);
         const email = optionalString(body.email, "Email", 254);

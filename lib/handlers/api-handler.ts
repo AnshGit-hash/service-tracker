@@ -3,9 +3,12 @@ import { ObjectId } from "mongodb";
 import { connectToDatabase } from "@/lib/mongodb";
 import { verifyJwtToken } from "@/lib/services/auth.service";
 import { type DecodedToken } from "@/lib/models/user.model";
-import { checksDisabled, currentEdition, enforcementMode } from "@/lib/entitlements/config";
+import { checksDisabled, enforcementMode } from "@/lib/entitlements/config";
+import { edition } from "@/lib/edition";
+import { licenseState } from "@/lib/license/state";
+import { hostBindingRefusal } from "@/lib/handlers/host-binding";
 import { logEntitlementError } from "@/lib/entitlements/fail-open";
-import { EditionNotAvailableError } from "@/lib/entitlements/errors";
+import { EditionNotAvailableError, EntitlementError } from "@/lib/entitlements/errors";
 import { NO_FIRM_VERSION, applyEnforcement, evaluateGuard, withVersionHeader } from "@/lib/entitlements/guard";
 import { getEntitlements } from "@/lib/entitlements/resolver";
 import { FIRM_BOUND_ROLES, type Edition, type Requirement } from "@/lib/modules/registry";
@@ -19,7 +22,82 @@ type AuthenticatedApiHandler = (
 ) => Promise<NextResponse> | NextResponse;
 
 // Define a type for allowed roles
-type Role = 'masterAdmin' | 'firmAdmin' | 'employee' | 'customer' | "service-center" | "engineer" | "branchManager";
+type Role = 'masterAdmin' | 'owner' | 'firmAdmin' | 'employee' | 'customer' | "service-center" | "engineer" | "branchManager";
+
+// ---- single-firm gates (docs/ARCHITECTURE.md P2.3.1 step 5b). Both are inert in the SaaS edition. ----
+
+/** Paths that work before setup is complete (and, for `/api/instance` and `/api/health`, whatever the license says). */
+const SETUP_OPEN_PATHS = ["/api/setup", "/api/instance", "/api/health"];
+/** Paths the owner can still use while the license is invalid, so the problem can be fixed. */
+const LICENSE_RECOVERY_PATHS = ["/api/license", "/api/auth"];
+
+const isUnder = (route: string, prefixes: string[]) => prefixes.some((prefix) => route === prefix || route.startsWith(`${prefix}/`));
+
+type SetupCheck = () => Promise<boolean>;
+
+// The check lives on a globalThis Symbol, like `licenseState`: Next bundles instrumentation and each route separately, so a
+// module-level variable set at boot would not reach the routes. By default the real check (`isSetupComplete`, which caches:
+// complete is permanent, not-complete is re-read every few seconds) is imported lazily, which also avoids an import cycle.
+const SETUP_CHECK_KEY = Symbol.for("smartcare.setup.check");
+type SetupHolder = { check?: SetupCheck };
+const setupHolder = (): SetupHolder => ((globalThis as Record<symbol, SetupHolder>)[SETUP_CHECK_KEY] ??= {});
+
+async function defaultSetupCheck(): Promise<boolean> {
+    const { isSetupComplete } = await import("@/lib/services/setup.service");
+    return isSetupComplete();
+}
+
+/** Overrides the "setup is complete" check (tests only; the gate does not need it). Returns the previous override, if any. */
+export function setSetupCompleteCheck(check: SetupCheck | undefined): SetupCheck | undefined {
+    const holder = setupHolder();
+    const previous = holder.check;
+    holder.check = check;
+    return previous;
+}
+
+/** Fails closed: before setup there is no owner, so a check that cannot run must not open the API. */
+async function setupIsComplete(): Promise<boolean> {
+    try {
+        return await (setupHolder().check ?? defaultSetupCheck)();
+    } catch (error) {
+        logEntitlementError("setupCheck", error);
+        return false;
+    }
+}
+
+function refuse(error: EntitlementError) {
+    return NextResponse.json(error.toBody(), { status: error.status });
+}
+
+/** `SETUP_REQUIRED` / `LICENSE_INVALID` for a single-firm request, or null. The setup check fails closed; the other checks are logged and let the request through. */
+async function singleFirmGateRefusal(route: string, role: Role | string, headers: { get(name: string): string | null }): Promise<NextResponse | null> {
+    if (edition() !== "single-firm") return null;
+    try {
+        if (!isUnder(route, SETUP_OPEN_PATHS) && !(await setupIsComplete())) {
+            return refuse(new EntitlementError(503, "SETUP_REQUIRED", "This server has not been set up yet."));
+        }
+        const license = licenseState();
+        if (license.kind === "unlicensed" && !isUnder(route, ["/api/instance", "/api/health"]) && !(role === "owner" && isUnder(route, LICENSE_RECOVERY_PATHS))) {
+            const reason = role === "owner" || role === "firmAdmin" ? { reason: license.reason } : {};
+            return refuse(new EntitlementError(503, "LICENSE_INVALID", "License problem. Please contact your administrator.", reason));
+        }
+        const wrongHost = hostBindingRefusal(headers, route, role);
+        if (wrongHost) return refuse(wrongHost);
+    } catch (error) {
+        logEntitlementError("singleFirmGate", error, `route=${route}`);
+    }
+    return null;
+}
+
+/** What a user who must change their password may still call: change it, sign out, and the public instance state. */
+const PASSWORD_CHANGE_OPEN_PATHS = ["/api/profile/update", "/api/auth", "/api/instance", "/api/health"];
+
+function passwordChangeRequired() {
+    return NextResponse.json(
+        { error: "You must set a new password before you continue.", code: "PASSWORD_CHANGE_REQUIRED" },
+        { status: 403 },
+    );
+}
 
 /** The route-table rule for a request with the route's `withAuth` options merged over it (an option that is set wins, the rest stays). */
 function ruleFor(route: string, method: string, options?: WithAuthOptions): RouteRule | undefined {
@@ -97,7 +175,7 @@ export function withAuth(handler: AuthenticatedApiHandler, allowedRoles: Role[],
     const { db } = await connectToDatabase();
     const dbUser = await db.collection("users").findOne(
         { _id: new ObjectId(decodedToken.id) },
-        { projection: { role: 1, status: 1, permissions: 1, firmId: 1, branchId: 1 } }
+        { projection: { role: 1, status: 1, permissions: 1, firmId: 1, branchId: 1, mustChangePassword: 1 } }
     );
     if (!dbUser) {
         return NextResponse.json({ error: "Account no longer exists." }, { status: 401 });
@@ -110,9 +188,14 @@ export function withAuth(handler: AuthenticatedApiHandler, allowedRoles: Role[],
     decodedToken.permissions = Array.isArray(dbUser.permissions) ? dbUser.permissions : undefined;
     decodedToken.branchId = dbUser.branchId ? dbUser.branchId.toString() : null;
 
-    // 5. Check if the user's role is allowed
-    if (!allowedRoles.includes(decodedToken.role)) {
-        return NextResponse.json({ error: "Access denied. You do not have the required permissions." }, { status: 403 });
+    // 4c. An account the owner just created or reset must change its password first (T-174). A master-override session is exempt.
+    if (dbUser.mustChangePassword === true && !decodedToken.masterOverride && !isUnder(normalizePath(request.nextUrl.pathname), PASSWORD_CHANGE_OPEN_PATHS)) {
+        return passwordChangeRequired();
+    }
+
+    // 5. Edition role mask: single-firm has no masterAdmin, SaaS has no owner. Not rollout-gated: the edition is a build fact.
+    if ((edition() === "single-firm" && decodedToken.role === "masterAdmin") || (edition() === "saas" && decodedToken.role === "owner")) {
+        return NextResponse.json({ error: "Account not available" }, { status: 401 });
     }
 
     // 5a. Which module, edition and read-only class this route has: the explicit options, else the route table.
@@ -122,10 +205,17 @@ export function withAuth(handler: AuthenticatedApiHandler, allowedRoles: Role[],
     const rule = ruleFor(request.nextUrl.pathname, request.method, options);
     if (!rule && mode !== "off") console.warn(`[entitlements] unmapped route ${request.method} ${route}`);
     const guardContext = { firmId: decodedToken.firmId, route, method: request.method, role: decodedToken.role };
-    if (mode !== "off" && rule?.editions && !rule.editions.includes(currentEdition())) {
-        const refusal = applyEnforcement(new EditionNotAvailableError(), guardContext);
-        if (refusal) return refusal;
+    // A route that does not exist in this edition is always a 404: the edition is a build fact, not a rollout switch.
+    if (rule?.editions && !rule.editions.includes(edition())) return refuse(new EditionNotAvailableError());
+
+    // 5. Check if the user's role is allowed. The owner passes wherever a firm admin does.
+    if (!allowedRoles.includes(decodedToken.role) && !(decodedToken.role === "owner" && allowedRoles.includes("firmAdmin"))) {
+        return NextResponse.json({ error: "Access denied. You do not have the required permissions." }, { status: 403 });
     }
+
+    // 5b. Single-firm: not set up yet, or no valid license.
+    const gateRefusal = await singleFirmGateRefusal(route, decodedToken.role, request.headers);
+    if (gateRefusal) return gateRefusal;
 
     // 6. Firm entitlements: modules, login roles, mobile access and the subscription lifecycle (docs/ARCHITECTURE.md P2.3.1).
     // masterAdmin, customers and service centers are not bound to a firm and are never gated here. A user whose firm

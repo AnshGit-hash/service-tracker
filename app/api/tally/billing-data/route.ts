@@ -1,7 +1,7 @@
 // app/api/tally/billing-data/route.ts
 import { type NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
-import { connectToTallyDatabase } from "@/lib/tally-mongodb";
+import { allowedTallyCollections, connectToTallyDatabase, listTallyCollectionNames, TallyNotConfiguredError, tallySetupNeededBody } from "@/lib/tally-mongodb";
 import { connectToDatabase } from "@/lib/mongodb";
 import { DecodedToken } from "@/lib/models/user.model";
 import { Firm } from "@/lib/models/firm.model";
@@ -29,14 +29,17 @@ const getHandler = async (request: NextRequest, token: DecodedToken) => {
         const { db: mainDb } = await connectToDatabase();
         const firm = await mainDb.collection<Firm>('firms').findOne({ _id: new ObjectId(token.firmId) });
 
-        if (!firm || !firm.accessibleTallyCollections || firm.accessibleTallyCollections.length === 0) {
+        const allowed = firm ? await allowedTallyCollections(firm) : [];
+        if (allowed !== "all" && allowed.length === 0) {
             return NextResponse.json({ error: "This firm does not have access to any Tally billing data." }, { status: 403 });
         }
 
-        const accessibleCollections = firm.accessibleTallyCollections;
-
-        // 2. Connect to the Tally database
+        // 2. Connect to the Tally database ("all" on a single-firm install means every collection in it)
         const { db: tallyDb } = await connectToTallyDatabase();
+        const accessibleCollections = allowed === "all" ? await listTallyCollectionNames(tallyDb) : allowed;
+        if (accessibleCollections.length === 0) {
+            return NextResponse.json({ error: "This firm does not have access to any Tally billing data." }, { status: 403 });
+        }
 
         // 3. Build a dynamic aggregation pipeline to search across multiple collections
         const initialCollectionName = accessibleCollections[0];
@@ -205,6 +208,7 @@ const getHandler = async (request: NextRequest, token: DecodedToken) => {
         return NextResponse.json(results);
 
     } catch (err) {
+        if (err instanceof TallyNotConfiguredError) return NextResponse.json(tallySetupNeededBody(err), { status: 503 });
         const errorMessage = err instanceof Error ? err.message : "An unknown error occurred";
         console.error("Failed to fetch Tally billing data:", err);
         return NextResponse.json({ error: "Failed to fetch Tally billing data.", details: errorMessage }, { status: 500 });

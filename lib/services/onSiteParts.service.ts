@@ -9,7 +9,7 @@ import { carryOverFromAnchor, resolveWarrantyCarryOver } from "@/lib/services/se
 import { getAnchorMode, isAnchorable, parseTypedDate, resolveEffectiveDate, resolveForRegistration } from "@/lib/services/serialAnchor.service";
 import { dayString } from "@/lib/utils/serial-key";
 import { OnSiteFlowError } from "@/lib/services/on-site-flow-error";
-import { PUBLIC_URL_BASE } from "@/lib/services/upload.service";
+import { storageUrlBases } from "@/lib/storage/config";
 import {
     notifyPartCancelled,
     notifyPartQuoted,
@@ -80,7 +80,7 @@ function urlList(value: unknown, what: string, max: number): string[] {
     if (!Array.isArray(value)) throw new OnSiteFlowError(`Invalid ${what}.`);
     if (value.length > max) throw new OnSiteFlowError(`At most ${max} ${what} can be added.`);
     try {
-        return value.map((u) => assertOnsiteUploadUrl(u, PUBLIC_URL_BASE, what.replace(/s$/, "")));
+        return value.map((u) => assertOnsiteUploadUrl(u, storageUrlBases(), what.replace(/s$/, "")));
     } catch (e: any) {
         throw new OnSiteFlowError(e.message);
     }

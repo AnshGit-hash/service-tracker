@@ -1,3 +1,4 @@
+import { ObjectId } from "mongodb";
 // T-150 / US-011: an audit entry for every change type, written through the real master-admin routes; reader APIs; the firm
 // view hides internal notes; the audit has no write/delete route; refused attempts write nothing; version conflicts; two-step
 // plan switch; the old subscription adapter.
@@ -147,7 +148,7 @@ describe("US-011: every change type leaves one audit entry with actor, before, a
         const flip = await call(sub, "PUT", "/x", { token: M(), params: fid(), body: { enableWhatsApp: false } });
         expect(flip.status).toBeLessThan(300);
         expect((await call(ent, "GET", "/x", { token: M(), params: fid() })).body.modules["whatsapp-notifications"]).toBe(false);
-        expect((await call(sub, "PUT", "/x", { token: M(), params: { id: String(w.otherFirm.firmId).replace(/.$/, "0") }, body: { enableWhatsApp: true } })).status).toBe(404);
+        expect((await call(sub, "PUT", "/x", { token: M(), params: { id: new ObjectId().toString() }, body: { enableWhatsApp: true } })).status).toBe(404);
     });
 });
 

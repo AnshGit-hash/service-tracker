@@ -1,6 +1,8 @@
 import { ObjectId, type Db } from "mongodb";
 import { connectToDatabase } from "@/lib/mongodb";
 import { localPhoneDigits, phoneMatchFilter } from "@/lib/utils/phone";
+import { isFirmAdminRole } from "@/lib/auth/roles";
+import { getWhatsAppConfig } from "@/lib/integrations/whatsapp-config";
 
 // Master-admin WhatsApp inbox: every message SmartCare sends (automatic
 // notifications and templates sent from the inbox) and every message customers
@@ -112,11 +114,15 @@ export interface WaTemplateDef {
 }
 
 let templateCache: { at: number; templates: WaTemplateDef[] } | null = null;
+
+/** Forget the cached template list (the account it came from changed). */
+export function resetTemplateCache(): void {
+    templateCache = null;
+}
 const TEMPLATE_TTL_MS = 10 * 60 * 1000;
 
 export async function listTemplateDefinitions(force = false): Promise<WaTemplateDef[]> {
-    const wabaId = process.env.WHATSAPP_BUSINESS_ACCOUNT_ID;
-    const token = process.env.WHATSAPP_ACCESS_TOKEN;
+    const { businessAccountId: wabaId, accessToken: token } = await getWhatsAppConfig();
     if (!wabaId || !token) return [];
     if (!force && templateCache && Date.now() - templateCache.at < TEMPLATE_TTL_MS) return templateCache.templates;
 
@@ -262,7 +268,7 @@ export async function matchPhone(db: Db, waId: string): Promise<WaContactMatch> 
 
     const byRole = (role: string) => users.find((u) => u.role === role);
 
-    const admin = byRole("firmAdmin");
+    const admin = users.find((u) => isFirmAdminRole(u.role));
     if (admin) {
         const fname = await firmName(admin.firmId);
         return { kind: "firm", name: fname ?? admin.name, detail: fname ? `Firm admin · ${admin.name}` : "Firm admin", firmId: admin.firmId ? String(admin.firmId) : null, refId: String(admin._id) };
@@ -635,6 +641,7 @@ function rejectionHint(call: RejectedCall | undefined): string | null {
 
 export async function getWebhookHealth() {
     const db = await getDb();
+    const whatsapp = await getWhatsAppConfig();
     const doc: any = await db.collection(META).findOne({ _id: "webhook" as any });
     const lastOkAt: Date | null = doc?.lastOkAt ?? null;
     const lastRejectedAt: Date | null = doc?.lastRejectedAt ?? null;
@@ -672,7 +679,7 @@ export async function getWebhookHealth() {
     return {
         dismissedAt,
         hidden: dismissedRejection || (!rejectingNow && !lastOkAt && !!dismissedAt),
-        configured: !!process.env.WHATSAPP_APP_SECRET && !!process.env.WHATSAPP_VERIFY_TOKEN,
+        configured: !!whatsapp.appSecret && !!whatsapp.verifyToken,
         lastOkAt,
         lastRejectedAt,
         lastRejectedReason: doc?.lastRejectedReason ?? null,
@@ -804,7 +811,7 @@ export async function searchDirectory(term: string) {
         out.push({ waId, name, phone, kind, detail });
     };
     for (const f of firms) push(normalizeWaId(f.phone), f.name, f.phone, "firm", "Firm");
-    for (const u of users) push(normalizeWaId(u.phone), u.name, u.phone, u.role === "customer" ? "customer" : u.role === "firmAdmin" ? "firm" : "service_center", u.role === "customer" ? "Registered customer" : u.role === "firmAdmin" ? "Firm admin" : "Service center");
+    for (const u of users) push(normalizeWaId(u.phone), u.name, u.phone, u.role === "customer" ? "customer" : isFirmAdminRole(u.role) ? "firm" : "service_center", u.role === "customer" ? "Registered customer" : isFirmAdminRole(u.role) ? "Firm admin" : "Service center");
     for (const c of contacts) push(normalizeWaId(c.phone), c.name, c.phone, "customer", c.type === "dealer" ? "Dealer" : "Customer contact");
     return out.slice(0, 15);
 }

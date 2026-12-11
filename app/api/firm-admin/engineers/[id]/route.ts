@@ -5,6 +5,7 @@ import { withAuth } from "@/lib/handlers/api-handler";
 import { connectToDatabase } from "@/lib/mongodb";
 import { engineerScope, resolveActorBranch } from "@/lib/services/onSiteBranch.service";
 import { OnSiteFlowError } from "@/lib/services/on-site-flow-error";
+import { isFirmAdminRole } from "@/lib/auth/roles";
 
 const isValidObjectId = (id: string) => ObjectId.isValid(id);
 
@@ -62,7 +63,7 @@ export const PATCH = withAuth(async (request, token, { params }) => {
         }
 
         // Only the firm admin moves an engineer between its own team and the centers.
-        if (token.role === "firmAdmin" && body.branchId !== undefined) {
+        if (isFirmAdminRole(token.role) && body.branchId !== undefined) {
             const current = await db.collection("users").findOne(scope, { projection: { branchId: 1 } });
             if (!current) return NextResponse.json({ error: "Engineer not found." }, { status: 404 });
             const nextBranch = body.branchId ? (await resolveActorBranch(db, token, body.branchId, { requireActive: true }))._id : null;

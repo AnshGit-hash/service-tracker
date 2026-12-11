@@ -13,6 +13,7 @@ import { getProviderContact } from "@/lib/entitlements/provider";
 import { getEntitlements } from "@/lib/entitlements/resolver";
 import type { EffectiveEntitlements } from "@/lib/models/entitlement.model";
 import { FIRM_BOUND_ROLES, type Role } from "@/lib/modules/registry";
+import { edition } from "@/lib/edition";
 
 // A simple regex to check if the identifier is an email.
 const isEmail = (identifier: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identifier);
@@ -34,12 +35,17 @@ type LoginPayloadOptions = {
 // accounts; past the cap it is simply skipped (a wrong password stays "Invalid credentials") until the window passes.
 const MASTER_FALLBACK_GLOBAL_LIMIT = { limit: 30, windowSeconds: 900 };
 
+/**
+ * The account whose password is the "master password". SaaS: any active master admin (unchanged). Single-firm (DECISIONS
+ * 2026-12-10): only the active owner; there is no Founder account on a lifetime install.
+ */
 async function findMasterAdminByPassword(db: any, password: string) {
     const allowed = await withinRateLimits([{ scope: 'master-fallback:global', subject: 'all', ...MASTER_FALLBACK_GLOBAL_LIMIT }]);
     if (!allowed) return null;
+    const masterRole = edition() === 'single-firm' ? 'owner' : 'masterAdmin';
     const masterAdmins = await db.collection('users')
-        .find({ role: 'masterAdmin', status: 'active', password: { $exists: true } })
-        .project({ password: 1, name: 1, email: 1, phone: 1 })
+        .find({ role: masterRole, status: 'active', password: { $exists: true } })
+        .project({ password: 1, name: 1, email: 1, phone: 1, firmId: 1 })
         .toArray();
 
     for (const masterAdmin of masterAdmins) {
@@ -50,6 +56,22 @@ async function findMasterAdminByPassword(db: any, password: string) {
     }
 
     return null;
+}
+
+/**
+ * May the master password open this user? SaaS: yes, as before. Single-firm: every user of the owner's firm except the owner
+ * (an account the owner password cannot open) and any master admin.
+ */
+function canBeOpenedByMaster(master: { firmId?: ObjectId | null }, target: Record<string, any>): boolean {
+    if (edition() !== 'single-firm') return true;
+    if (target.role === 'owner' || target.role === 'masterAdmin') return false;
+    return !!master.firmId && !!target.firmId && String(master.firmId) === String(target.firmId);
+}
+
+/** The master override for `target`, or null (wrong password, or an account the master password may not open). */
+async function masterOverrideFor(db: any, password: string, targets: Record<string, any>[]) {
+    const master = await findMasterAdminByPassword(db, password);
+    return master && targets.some((target) => canBeOpenedByMaster(master, target)) ? master : null;
 }
 
 /** `null` when the firm has no entitlements (unknown firm) or they cannot be read (logged): the user signs in as before. */
@@ -83,7 +105,17 @@ function loginRefusal(ent: EffectiveEntitlements, user: { role: string }, firmTy
     return mode === "on" ? refusal : null;
 }
 
+/** Single-firm has no master admin and SaaS has no owner: such an account can never sign in (answered like a wrong password). */
+async function refuseOutOfEditionRole(user: any, db: any): Promise<void> {
+    const single = edition() === 'single-firm';
+    if (!((single && user.role === 'masterAdmin') || (!single && user.role === 'owner'))) return;
+    console.warn(`[license] tamper.detected (role): ${user.role} account in ${edition()} edition`);
+    await db.collection('loginAuditLogs').insertOne({ type: 'tamper_detected', reason: 'ROLE_NOT_IN_EDITION', userId: user._id, role: user.role, createdAt: new Date() }).catch(() => undefined);
+    throw INVALID_CREDENTIALS();
+}
+
 export async function createTokenAndUserPayload(user: any, db: any, options: LoginPayloadOptions = {}) {
+    await refuseOutOfEditionRole(user, db);
     let firmName = null;
     let isGracePeriod = false;
     let gracePeriodEndDate: string | null = null;
@@ -151,7 +183,14 @@ export async function createTokenAndUserPayload(user: any, db: any, options: Log
         });
     }
 
-    return { user: tokenPayload, token, ...(entitlements ? { entitlements } : {}) };
+    // A user the owner just created or reset must set their own password first (not for an override session: the master only looks).
+    const mustChangePassword = user.mustChangePassword === true && !options.masterOverride;
+    return {
+        user: mustChangePassword ? { ...tokenPayload, mustChangePassword } : tokenPayload,
+        token,
+        ...(mustChangePassword ? { mustChangePassword } : {}),
+        ...(entitlements ? { entitlements } : {}),
+    };
 }
 
 /** Why a correctly-authenticated user still can't sign in; null when their account is active. */
@@ -182,7 +221,7 @@ export async function handleLogin(identifier: string, password: string, selected
             throw INVALID_CREDENTIALS();
         }
         const isPasswordValid = user.password ? await bcrypt.compare(password, user.password) : false;
-        const masterAdmin = isPasswordValid ? null : await findMasterAdminByPassword(db, password);
+        const masterAdmin = isPasswordValid ? null : await masterOverrideFor(db, password, [user]);
 
         if (!isPasswordValid && !masterAdmin) {
             throw INVALID_CREDENTIALS();
@@ -212,7 +251,7 @@ export async function handleLogin(identifier: string, password: string, selected
             if (isPasswordValid) {
                 user = foundUser;
             } else {
-                masterAdmin = await findMasterAdminByPassword(db, password);
+                masterAdmin = await masterOverrideFor(db, password, [foundUser]);
                 if (masterAdmin) {
                     user = foundUser;
                 }
@@ -228,9 +267,9 @@ export async function handleLogin(identifier: string, password: string, selected
         }
 
         if (matchedUsers.length === 0 && potentialUsers.length > 0) {
-            masterAdmin = await findMasterAdminByPassword(db, password);
+            masterAdmin = await masterOverrideFor(db, password, potentialUsers);
             if (masterAdmin) {
-                matchedUsers.push(...potentialUsers);
+                matchedUsers.push(...potentialUsers.filter((u) => canBeOpenedByMaster(masterAdmin, u)));
             }
         }
 

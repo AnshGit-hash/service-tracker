@@ -7,6 +7,9 @@ import { errorResponse } from "@/lib/security/http";
 import { checkStoredOtp, otpFailure } from "@/lib/security/otp";
 import { enforceRateLimits } from "@/lib/security/rate-limit";
 import { phoneKey } from "@/lib/utils/phone";
+import { isSingleFirm } from "@/lib/edition";
+import { guardPublic } from "@/lib/entitlements/guard-public";
+import { editionNotAvailable, getInstallFirm } from "@/lib/services/singleFirm.service";
 import { HttpError, optionalString, readJsonObject, requireString } from "@/lib/security/validation";
 
 const REGISTRATION_OTP_TTL_SECONDS = 600;
@@ -34,6 +37,7 @@ export async function POST(request: NextRequest) {
         // The OTP was stored under the trimmed number (send-otp), so look it up and save the user the same way.
         if (typeof body.phone === "string") body.phone = body.phone.trim();
         const role = optionalString(body.role, "Role", 40);
+        if (isSingleFirm() && role !== "customer") throw editionNotAvailable();
 
         // Public sign-up is for customers (phone verified by OTP) and for firm / service-center requests, which are
         // stored 'pending' until a master admin approves them. A signed-in master admin gets the full, immediate flow.
@@ -48,6 +52,11 @@ export async function POST(request: NextRequest) {
         }
 
         if (role === "customer") {
+            // Single-firm customer sign-up exists only while the firm has the customer portal (M2).
+            if (isSingleFirm()) {
+                const refusal = await guardPublic({ firmId: (await getInstallFirm())?._id.toString(), route: "auth/register", method: "POST", module: "customer-portal" });
+                if (refusal) return refusal;
+            }
             await assertCustomerRegistrationAllowed(body);
             await verifyCustomerOtp(body);
         }

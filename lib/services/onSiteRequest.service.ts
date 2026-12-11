@@ -11,7 +11,7 @@ import { ObjectId, type Db } from "mongodb";
 import { generateFieldServiceReport } from "@/lib/pdf-utils";
 import { DecodedToken } from "@/lib/models/user.model";
 import { DoaRequest, OnSiteFulfilledBy, OnSiteRequest, OnSiteStatus } from "@/lib/models/onSiteRequest.model";
-import { PUBLIC_URL_BASE } from "@/lib/services/upload.service";
+import { storageUrlBases } from "@/lib/storage/config";
 import { validateVisitPhotos } from "@/lib/utils/on-site-visit";
 import { otpMatches } from "@/lib/security/otp";
 import { OnSiteFlowError, OnSiteForbiddenError, OnSiteNotFoundError, OnSiteUpstreamError } from "@/lib/services/on-site-flow-error";
@@ -48,6 +48,7 @@ import {
     notifyOnSiteOtp,
     notifyOnSiteClosure,
 } from "@/lib/whatsapp-utils";
+import { isFirmAdminRole } from "@/lib/auth/roles";
 
 const OTP_EXPIRY_MINUTES = 15;
 const OTP_RESEND_COOLDOWN_SECONDS = 60;
@@ -492,7 +493,7 @@ export async function createOnSiteRequest(actor: OnSiteActor, body: any) {
     }
 
     // Everything that can be wrong with the new fields is found before anything is saved.
-    const extras = cleanTicketExtras(body, PUBLIC_URL_BASE);
+    const extras = cleanTicketExtras(body, storageUrlBases());
     const dateArgs = { actor, body, customerPhone };
     const preparedDate = await prepareTicketPurchaseDate({ ...dateArgs, job: { kind: "on_site", id: "", code: "" } });
     const assignment = cleanAssignment(body.assignment);
@@ -727,7 +728,7 @@ export async function updateOnSiteRequestDetails(requestId: string, actor: OnSit
     }
 
     // The new fields are only touched when the caller sent them, so an older client can't wipe them.
-    const extras = cleanTicketExtras(body, PUBLIC_URL_BASE);
+    const extras = cleanTicketExtras(body, storageUrlBases());
     const anchorJob: JobRef = { kind: "on_site", id: request._id.toString(), code: request.ticketId };
     const dateArgs = { actor, body, customerPhone, job: anchorJob, previous: request };
     const { purchaseDate, carryOver, fields: dateFields, anchored } = await resolveTicketPurchaseDate(await prepareTicketPurchaseDate(dateArgs), dateArgs);
@@ -869,7 +870,7 @@ async function decideClosedCorrection(request: OnSiteRequest, actor: OnSiteActor
  */
 export async function correctClosedOnSiteRequest(requestId: string, actor: OnSiteActor, body: any) {
     if (!actor.firmId) throw new OnSiteForbiddenError("Firm information is missing.");
-    if (actor.role !== "firmAdmin") throw new OnSiteForbiddenError("Only a firm admin can correct a closed ticket.");
+    if (!isFirmAdminRole(actor.role)) throw new OnSiteForbiddenError("Only a firm admin can correct a closed ticket.");
 
     const { serial: typedSerial, rawDate, reason } = cleanClosedCorrection(body);
     const request = await getAuthorizedOnSiteRequest(requestId, actor);
@@ -1276,7 +1277,7 @@ export async function checkInOnSiteRequest(requestId: string, actor: OnSiteActor
 
     let photos: ReturnType<typeof validateVisitPhotos>;
     try {
-        photos = validateVisitPhotos(data.photos, PUBLIC_URL_BASE);
+        photos = validateVisitPhotos(data.photos, storageUrlBases());
     } catch (e: any) {
         throw new OnSiteFlowError(e?.message || "Check the photos and try again.");
     }
@@ -1453,12 +1454,12 @@ export async function closeOnSiteRequest(requestId: string, actor: OnSiteActor, 
         if (!doa && isEngineer && damagedItems.length === 0 && !String(data.faultyParts ?? "").trim()) {
             throw new OnSiteFlowError("Record what was damaged.");
         }
-        payment = validatePayment(data.payment, billing.amountDue, { required: isEngineer, publicUrlBase: PUBLIC_URL_BASE });
+        payment = validatePayment(data.payment, billing.amountDue, { required: isEngineer, publicUrlBase: storageUrlBases() });
     } catch (e: any) {
         throw new OnSiteFlowError(e?.message || "Check the closing details.");
     }
 
-    const isFirmAdminOtpBypass = actor.role === "firmAdmin" && !data.otp;
+    const isFirmAdminOtpBypass = isFirmAdminRole(actor.role) && !data.otp;
 
     if (!isFirmAdminOtpBypass && !request.pendingOtp) {
         throw new OnSiteFlowError("No OTP requested for this job closure.");

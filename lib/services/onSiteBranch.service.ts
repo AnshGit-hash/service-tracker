@@ -9,6 +9,7 @@ import { ensureBranchIndexes } from "@/lib/services/branchIndexes";
 import { actorBranchId, isFirmStaff } from "@/lib/utils/on-site-roles";
 import { isPincode, parsePincodes, suggestBranches } from "@/lib/utils/on-site-branch";
 import { phoneMatchFilter } from "@/lib/utils/phone";
+import { isFirmAdminRole } from "@/lib/auth/roles";
 
 /**
  * On-site service centers ("branches"): the firm creates them, each gets a manager login,
@@ -26,7 +27,7 @@ function firmOf(actor: BranchActor): ObjectId {
 }
 
 function requireFirmAdmin(actor: BranchActor) {
-    if (actor.role !== "firmAdmin") throw new OnSiteFlowError("Only the firm admin can manage on-site service centers.");
+    if (!isFirmAdminRole(actor.role)) throw new OnSiteFlowError("Only the firm admin can manage on-site service centers.");
 }
 
 /**

@@ -20,6 +20,13 @@ export const MAX_PHOTOS_PER_VISIT = 20;
 export const ONSITE_UPLOAD_MIME_TYPES = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"];
 export const ONSITE_UPLOAD_MAX_BYTES = 12 * 1024 * 1024;
 
+/** One storage base (`https://host/bucket`) or several: the configured one plus any legacy bases that must keep validating. */
+export type StorageBases = string | readonly string[];
+
+function isOnsiteUploadUrl(url: string, bases: StorageBases): boolean {
+    return (typeof bases === "string" ? [bases] : bases).some((base) => url.startsWith(`${base}/${ONSITE_UPLOAD_TYPE}/`));
+}
+
 export type IncomingPhoto = { kind?: unknown; url?: unknown };
 
 /**
@@ -28,7 +35,7 @@ export type IncomingPhoto = { kind?: unknown; url?: unknown };
  * request can't point at some other site. Returns the cleaned list, or throws
  * an Error whose message is safe to show the engineer.
  */
-export function validateVisitPhotos(photos: unknown, publicUrlBase: string): { kind: OnSitePhotoKind; url: string }[] {
+export function validateVisitPhotos(photos: unknown, publicUrlBase: StorageBases): { kind: OnSitePhotoKind; url: string }[] {
     if (!Array.isArray(photos) || photos.length === 0) {
         throw new Error("Upload the serial number, product and issue photos before starting work.");
     }
@@ -36,7 +43,6 @@ export function validateVisitPhotos(photos: unknown, publicUrlBase: string): { k
         throw new Error(`At most ${MAX_PHOTOS_PER_VISIT} photos can be added.`);
     }
 
-    const prefix = `${publicUrlBase}/${ONSITE_UPLOAD_TYPE}/`;
     const clean: { kind: OnSitePhotoKind; url: string }[] = [];
     for (const raw of photos as IncomingPhoto[]) {
         const kind = String(raw?.kind ?? "") as OnSitePhotoKind;
@@ -44,7 +50,7 @@ export function validateVisitPhotos(photos: unknown, publicUrlBase: string): { k
         if (!ONSITE_PHOTO_KINDS.includes(kind)) {
             throw new Error("Each photo needs a valid type (serial, product, issue or other).");
         }
-        if (!url.startsWith(prefix) || url.length > 500 || /\s/.test(url)) {
+        if (!isOnsiteUploadUrl(url, publicUrlBase) || url.length > 500 || /\s/.test(url)) {
             throw new Error("A photo was not uploaded through the app. Please upload it again.");
         }
         clean.push({ kind, url });
@@ -58,9 +64,9 @@ export function validateVisitPhotos(photos: unknown, publicUrlBase: string): { k
 }
 
 /** A single file URL that must come from our own `onsite/` storage folder (photos, invoices, payment screenshots). */
-export function assertOnsiteUploadUrl(url: unknown, publicUrlBase: string, what = "file"): string {
+export function assertOnsiteUploadUrl(url: unknown, publicUrlBase: StorageBases, what = "file"): string {
     const value = String(url ?? "");
-    if (!value.startsWith(`${publicUrlBase}/${ONSITE_UPLOAD_TYPE}/`) || value.length > 500 || /\s/.test(value)) {
+    if (!isOnsiteUploadUrl(value, publicUrlBase) || value.length > 500 || /\s/.test(value)) {
         throw new Error(`The ${what} was not uploaded through the app. Please upload it again.`);
     }
     return value;

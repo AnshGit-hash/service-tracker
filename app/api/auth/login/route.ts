@@ -34,7 +34,7 @@ export async function POST(request: Request) {
 
         if ('user' in result && 'token' in result) {
             await clearRateLimit('login:identifier', identifierKey(identifier));
-            const response = NextResponse.json({ user: result.user, token: result.token, ...('entitlements' in result && result.entitlements ? { entitlements: result.entitlements } : {}) });
+            const response = NextResponse.json({ user: result.user, token: result.token, ...('mustChangePassword' in result && result.mustChangePassword ? { mustChangePassword: true } : {}), ...('entitlements' in result && result.entitlements ? { entitlements: result.entitlements } : {}) });
             setSessionCookie(response, result.token);
             return response;
         }

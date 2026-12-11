@@ -26,6 +26,7 @@ vi.mock("@/lib/handlers/api-handler", async (importOriginal) => {
 import { enforceDependencies } from "@/lib/modules/access";
 import { MODULES, MODULE_KEYS, type ModuleKey, type Requirement } from "@/lib/modules/registry";
 import { matchRoute } from "@/lib/modules/routes";
+import { isNewSingleFirmOnlyRoute } from "../parity/pre-r1";
 import { invalidateAll } from "@/lib/entitlements/cache";
 import { call, seedWorld, type RouteModule, type World } from "./harness";
 
@@ -75,7 +76,8 @@ beforeAll(async () => {
         const relative = path.relative(path.join(process.cwd(), "app"), path.dirname(file)).split(path.sep);
         const pathname = "/" + relative.map((s) => (/^\[.+\]$/.test(s) ? "sample" : s)).join("/");
         const mod = (await import(/* @vite-ignore */ file)) as Record<string, any>;
-        for (const method of METHODS) if (mod[method]?.__guard) guarded.push({ file, pathname, method, ...mod[method].__guard });
+        // Routes that are new in R2 and single-firm only (404 in SaaS) are covered by edition-guard.test.ts. A pre-R1 route is never skipped.
+        for (const method of METHODS) if (mod[method]?.__guard && !isNewSingleFirmOnlyRoute(path.relative(process.cwd(), file), pathname, method)) guarded.push({ file, pathname, method, ...mod[method].__guard });
     }
     world = await seedWorld();
 }, 120_000);

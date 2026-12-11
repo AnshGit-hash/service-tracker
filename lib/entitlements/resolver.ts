@@ -1,11 +1,15 @@
 // lib/entitlements/resolver.ts
-// Effective entitlements of a firm (docs/ARCHITECTURE.md P2.2.2-P2.2.3). SaaS resolution only: the single-firm
-// (license) source arrives with R2. Reads only; nothing here writes to the database.
+// Effective entitlements of a firm (docs/ARCHITECTURE.md P2.2.2-P2.2.3). SaaS: from the firm document and its plan template.
+// Single-firm: ONLY from the verified license in memory (P2.10); the database copy is ignored and a mismatch is reported as
+// `tamper.detected`. The SaaS path does not depend on any single-firm code.
 
 import { ObjectId } from "mongodb";
 import { connectToDatabase } from "@/lib/mongodb";
 import type { Access, EffectiveEntitlements, FirmEntitlements, FirmPlanRef } from "@/lib/models/entitlement.model";
 import type { LifecycleConfig, LimitValues, ModuleValues, PlanTemplateSeed } from "@/lib/models/plan.model";
+import { edition } from "@/lib/edition";
+import { reportTamper } from "@/lib/license/tamper";
+import { licenseState, problemPhase, type LicenseState } from "@/lib/license/state";
 import { enforceDependencies } from "@/lib/modules/access";
 import { LIMIT_KEYS, MODULE_KEYS, REGISTRY_VERSION, type LimitKey, type ModuleKey } from "@/lib/modules/registry";
 import { firmCache, templateCache } from "./cache";
@@ -156,9 +160,84 @@ function logInconsistentOnce(firmId: string, disabled: ModuleKey[], now: Date): 
  * Throws "Firm not found." for an unknown firm.
  */
 export async function getEntitlements(firmId: string, now: Date = new Date()): Promise<EffectiveEntitlements> {
+    if (edition() === "single-firm") return getSingleFirmEntitlements(firmId, now);
     const firm = await loadFirm(firmId);
     const template = await loadTemplate(firm.plan?.templateKey ?? legacyKeyFor(firm));
     const { entitlements, disabledByDependency } = resolveFirm(firm, template, now);
     logInconsistentOnce(firmId, disabledByDependency, now);
+    return entitlements;
+}
+
+// ---- single-firm: the license is the only source (P2.2.3, P2.10) ---------------------------------------------------------
+
+const NONE_LICENSED = Object.fromEntries(LIMIT_KEYS.map((key) => [key, 0])) as Record<LimitKey, number | null>;
+
+export interface SingleFirmResolution {
+    entitlements: EffectiveEntitlements;
+    /** What the firm document claims that the license does not (`module:x`, `limit:x`, `expiry`). Ignored; reported as tamper. */
+    tamper: { entitlements: string[]; expiry: string[] };
+}
+
+/** What the database says that the license does not say. Only a verified license can be compared. */
+function databaseDifferences(firm: FirmEntitlementSource, modules: Record<ModuleKey, boolean>, limits: Record<LimitKey, number | null>) {
+    const storedModules: ModuleValues = firm.entitlements?.modules ?? {};
+    const storedLimits: LimitValues = firm.entitlements?.limits ?? {};
+    const entitlements = [
+        ...MODULE_KEYS.filter((key) => typeof storedModules[key] === "boolean" && storedModules[key] !== modules[key]).map((key) => `module:${key}`),
+        ...LIMIT_KEYS.filter((key) => key in storedLimits && isValidLimit(storedLimits[key]) && storedLimits[key] !== limits[key]).map((key) => `limit:${key}`),
+    ];
+    return { entitlements, expiry: firm.subscriptionExpiryDate ? ["expiry"] : [] };
+}
+
+/**
+ * Pure: entitlements of the install's firm from the in-memory license state. No license (missing, invalid, still loading)
+ * means nothing is licensed and access is blocked. A wrong-domain or revoked license keeps its entitlements through the
+ * `warnDays` window and is blocked after it (P2.10.5). No lifecycle: a lifetime license does not expire (US-008).
+ */
+export function resolveSingleFirm(firm: FirmEntitlementSource, state: LicenseState, now: Date): SingleFirmResolution {
+    const branding = (poweredBy: boolean) => ({ firmName: firm.name ?? "", logoUrl: null, poweredBy });
+    if (state.kind !== "active") {
+        return {
+            tamper: { entitlements: [], expiry: [] },
+            entitlements: {
+                edition: "single-firm",
+                firmId: firm._id.toString(),
+                version: `0.${REGISTRY_VERSION}`,
+                source: "license",
+                modules: allModules(false),
+                limits: { ...NONE_LICENSED },
+                access: { state: "blocked" },
+                setupNeeded: [],
+                branding: branding(true),
+            },
+        };
+    }
+    const { payload } = state.license;
+    const { modules } = enforceDependencies(Object.fromEntries(state.license.modules.map((key) => [key, true])));
+    const limits = { ...state.license.limits };
+    const phase = problemPhase(state.problem, state.problemSince, payload.warnDays, now);
+    const problem = state.problem ? { code: state.problem.code, ...(phase.phase !== "ok" ? { lockoutOn: phase.lockoutOn.toISOString().slice(0, 10) } : {}) } : undefined;
+    return {
+        tamper: databaseDifferences(firm, modules, limits),
+        entitlements: {
+            edition: "single-firm",
+            firmId: firm._id.toString(),
+            version: `${payload.seq}.${REGISTRY_VERSION}`,
+            source: "license",
+            modules,
+            limits,
+            access: { state: phase.phase === "locked" ? "blocked" : "active" },
+            setupNeeded: [],
+            license: { lid: payload.lid, seq: payload.seq, updatesUntil: payload.updatesUntil, whiteLabel: payload.whiteLabel, ...(problem ? { problem } : {}) },
+            branding: branding(!payload.whiteLabel),
+        },
+    };
+}
+
+async function getSingleFirmEntitlements(firmId: string, now: Date): Promise<EffectiveEntitlements> {
+    const firm = await loadFirm(firmId);
+    const { entitlements, tamper } = resolveSingleFirm(firm, licenseState(), now);
+    await reportTamper(firmId, "entitlements", tamper.entitlements, now);
+    await reportTamper(firmId, "expiry", tamper.expiry, now);
     return entitlements;
 }

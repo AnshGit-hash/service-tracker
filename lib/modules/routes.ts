@@ -27,6 +27,7 @@ export interface RouteRule {
 
 const BOTH: Edition[] = ["saas", "single-firm"];
 const SAAS: Edition[] = ["saas"];
+const SINGLE_FIRM: Edition[] = ["single-firm"];
 
 interface RuleOptions {
     methods?: HttpMethod[];
@@ -46,6 +47,20 @@ export const ROUTE_TABLE: RouteRule[] = [
     rule("/api/cron/**", null, { editions: SAAS }),
     rule("/api/firm-admin/transactions", null, { editions: SAAS }),
     rule("/api/firm-admin/plan-history", null, { editions: SAAS }),
+    rule("/api/licenses/**", null, { editions: SAAS }),
+    rule("/api/directory/**", null, { editions: SAAS }),
+
+    // Single-firm only (P2.9.2, API.md L4). The setup wizard and the license page stay reachable whatever the license says.
+    rule("/api/setup/**", null, { editions: SINGLE_FIRM, exempt: true }),
+    rule("/api/license/**", null, { editions: SINGLE_FIRM, exempt: true, safe: true }),
+    rule("/api/owner/**", null, { editions: SINGLE_FIRM }),
+    rule("/api/firm-admin/service-center-accounts", "service-centers", { editions: SINGLE_FIRM }),
+    rule("/api/firm-admin/inquiries/**", "public-tracking", { editions: SINGLE_FIRM }),
+    rule("/api/firm-admin/whatsapp/**", "whatsapp-notifications", { editions: SINGLE_FIRM }),
+
+    // Both editions: what a client reads before it signs in
+    rule("/api/instance", null, { safe: true, exempt: true }),
+    rule("/api/health", null, { safe: true, exempt: true }),
 
     // Core: sign-in, profile, notifications, uploads, the firm's own entitlements and exports
     rule("/api/auth/**", null, { safe: true }),
@@ -117,6 +132,15 @@ export const ROUTE_TABLE: RouteRule[] = [
 export const RULES_FOR_FUTURE_ROUTES: readonly string[] = [
     "/api/firm-admin/plan-history",
     "/api/firm-admin/exports/**",
+    "/api/licenses/**",
+    "/api/directory/**",
+    "/api/setup/**",
+    "/api/license/**",
+    "/api/firm-admin/service-center-accounts",
+    "/api/firm-admin/inquiries/**",
+    "/api/firm-admin/whatsapp/**",
+    "/api/instance",
+    "/api/health",
 ];
 
 function decodeSegment(segment: string): string {

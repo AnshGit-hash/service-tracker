@@ -1,7 +1,7 @@
 import { connectToDatabase } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
 import bcrypt from "bcryptjs";
-import { sendWhatsAppMessage } from "@/lib/whatsapp-utils";
+import { sendAuthCode, sentMessage } from "@/lib/auth-channels";
 import { checkStoredOtp, generateOtp, otpFailure } from "@/lib/security/otp";
 import { enforceRateLimits } from "@/lib/security/rate-limit";
 import { issueSelectionToken, readSelectionToken, type SelectionPurpose } from "@/lib/security/selection-token";
@@ -163,35 +163,7 @@ export async function sendPasswordResetOtp(identifier: string, selectedUserId: s
     const otp = generateOtp();
     const phone = String(user.phone);
 
-    const sent = await sendWhatsAppMessage({
-        recipient_mobile_number: phone,
-        customer_name: user.name || "User",
-        messages: [
-            {
-                kind: "template",
-                template: {
-                    name: "service_closure_otp",
-                    language: "en",
-                    components: [
-                        {
-                            type: "body",
-                            parameters: [{ type: "text", text: otp }],
-                        },
-                        {
-                            type: "button",
-                            sub_type: "url",
-                            index: "0",
-                            parameters: [{ type: "text", text: otp }],
-                        },
-                    ],
-                },
-            },
-        ],
-    });
-
-    if (!sent) {
-        throw new HttpError("Failed to send OTP via WhatsApp. Please try again.", 502);
-    }
+    const channel = await sendAuthCode({ name: user.name, whatsappPhone: phone, email: user.email }, otp, "password-reset");
 
     // Saved only after the code actually went out, so a failed resend doesn't invalidate one the user already has.
     await db.collection("passwordResetOtps").updateOne(
@@ -211,10 +183,11 @@ export async function sendPasswordResetOtp(identifier: string, selectedUserId: s
 
     return {
         action: "otp_sent" as const,
-        message: "OTP sent successfully to your WhatsApp.",
+        message: sentMessage(channel),
         // Opaque token, not the database id: the client hands it back to the reset call.
         userId: issueSelectionToken(user._id.toString(), "password-reset"),
         maskedPhone: maskPhone(phone),
+        ...(channel === "email" ? { channel, maskedEmail: maskEmail(String(user.email)) } : {}),
     };
 }
 
@@ -260,7 +233,8 @@ export async function resetPasswordWithOtp(params: {
     const hashedPassword = await bcrypt.hash(newPassword.trim(), 10);
     await db.collection("users").updateOne(
         { _id: userId },
-        { $set: { password: hashedPassword, updatedAt: new Date() } }
+        // The person just chose this password themselves, so a temporary-password flag (T-174) no longer applies.
+        { $set: { password: hashedPassword, mustChangePassword: false, updatedAt: new Date() } }
     );
 
     return { message: "Password updated successfully. You can now sign in." };

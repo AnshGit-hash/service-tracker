@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "crypto";
 import { type NextRequest, NextResponse } from "next/server";
+import { getWhatsAppConfig } from "@/lib/integrations/whatsapp-config";
 import { getClientIp } from "@/lib/security/client-ip";
 import {
     describeWebhookRequest, processWebhookPayload, recordWebhookOk, recordWebhookRejection, type WebhookRejectCode,
@@ -8,14 +9,14 @@ import {
 // Public endpoint Meta calls for the WhatsApp Cloud API webhook (messages +
 // delivery statuses). Configure it in the Meta App Dashboard as
 //   https://<domain>/api/whatsapp/webhook
-// with WHATSAPP_VERIFY_TOKEN as the verify token. Requests are authenticated
-// with the X-Hub-Signature-256 HMAC (WHATSAPP_APP_SECRET), not a login.
+// with the verify token and app secret of this install (installSettings in single-firm, else
+// WHATSAPP_VERIFY_TOKEN / WHATSAPP_APP_SECRET). Requests are authenticated with the
+// X-Hub-Signature-256 HMAC, not a login.
 
 interface SignatureProblem { code: WebhookRejectCode; reason: string }
 
 /** Returns null when the request is genuine, otherwise why it was rejected. */
-function signatureProblem(rawBody: string, signatureHeader: string | null): SignatureProblem | null {
-    const appSecret = process.env.WHATSAPP_APP_SECRET;
+function signatureProblem(appSecret: string | null, rawBody: string, signatureHeader: string | null): SignatureProblem | null {
     if (!appSecret) {
         if (process.env.NODE_ENV === "production") {
             console.error("WHATSAPP_APP_SECRET is not set — rejecting WhatsApp webhook call.");
@@ -35,7 +36,7 @@ function signatureProblem(rawBody: string, signatureHeader: string | null): Sign
 // Meta calls this once when the webhook is saved in the App Dashboard.
 export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
-    const verifyToken = process.env.WHATSAPP_VERIFY_TOKEN;
+    const { verifyToken } = await getWhatsAppConfig();
     if (verifyToken && searchParams.get("hub.mode") === "subscribe" && searchParams.get("hub.verify_token") === verifyToken) {
         return new NextResponse(searchParams.get("hub.challenge") ?? "", { status: 200 });
     }
@@ -45,7 +46,8 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
     // The HMAC is over the exact bytes Meta sent, so read the raw text first.
     const rawBody = await request.text();
-    const problem = signatureProblem(rawBody, request.headers.get("x-hub-signature-256"));
+    const { appSecret } = await getWhatsAppConfig();
+    const problem = signatureProblem(appSecret, rawBody, request.headers.get("x-hub-signature-256"));
     if (problem) {
         console.error(`Rejected WhatsApp webhook call: ${problem.reason}`);
         await recordWebhookRejection({ ...problem, ...describeWebhookRequest(request, rawBody, getClientIp(request)) });

@@ -54,12 +54,13 @@ export function clientEntitlements(role: string, ent: EffectiveEntitlements | nu
         };
     }
     if (!ent) return { ...common, edition, version: NO_FIRM_VERSION, branding: PLATFORM_BRANDING };
-    const { plan, ...rest } = ent;
+    const { plan, license, ...rest } = ent;
     return {
         ...rest,
         ...common,
         ...(options.usage ? { usage: { monthlyServiceRequests: options.usage } } : {}),
         ...(PLAN_ROLES.has(role) && plan ? { plan } : {}),
+        ...(PLAN_ROLES.has(role) && license ? { license } : {}),
         ...(provider ? { provider } : {}),
     };
 }

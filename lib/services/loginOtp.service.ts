@@ -1,6 +1,6 @@
 import { connectToDatabase } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
-import { sendWhatsAppMessage } from "@/lib/whatsapp-utils";
+import { sendAuthCode, sentMessage } from "@/lib/auth-channels";
 import {
     assertResendCooldown,
     enforceOtpSendLimits,
@@ -12,7 +12,7 @@ import { createTokenAndUserPayload } from "@/lib/services/login.service";
 import { checkStoredOtp, generateOtp, otpFailure } from "@/lib/security/otp";
 import { enforceRateLimits } from "@/lib/security/rate-limit";
 import { issueSelectionToken, readSelectionToken } from "@/lib/security/selection-token";
-import { HttpError, maskPhone, requireString } from "@/lib/security/validation";
+import { HttpError, maskEmail, maskPhone, requireString } from "@/lib/security/validation";
 
 const OTP_TTL_SECONDS = 600;
 // Same brute-force cap as password-reset OTP (passwordReset.service.ts) — a
@@ -38,36 +38,7 @@ export async function sendLoginOtp(identifier: string, selectedUserId: string | 
     const otp = generateOtp();
     const phone = String(user.phone);
 
-    // Same WhatsApp template used for service-closure OTP and password reset.
-    const sent = await sendWhatsAppMessage({
-        recipient_mobile_number: phone,
-        customer_name: user.name || "User",
-        messages: [
-            {
-                kind: "template",
-                template: {
-                    name: "service_closure_otp",
-                    language: "en",
-                    components: [
-                        {
-                            type: "body",
-                            parameters: [{ type: "text", text: otp }],
-                        },
-                        {
-                            type: "button",
-                            sub_type: "url",
-                            index: "0",
-                            parameters: [{ type: "text", text: otp }],
-                        },
-                    ],
-                },
-            },
-        ],
-    });
-
-    if (!sent) {
-        throw new HttpError("Failed to send OTP via WhatsApp. Please try again.", 502);
-    }
+    const channel = await sendAuthCode({ name: user.name, whatsappPhone: phone, email: user.email }, otp, "login");
 
     // Saved only after the code actually went out, so a failed resend doesn't invalidate one the user already has.
     await db.collection("loginOtps").updateOne(
@@ -87,10 +58,11 @@ export async function sendLoginOtp(identifier: string, selectedUserId: string | 
 
     return {
         action: "otp_sent" as const,
-        message: "OTP sent successfully to your WhatsApp.",
+        message: sentMessage(channel),
         // Opaque token, not the database id: the client hands it back to /login-otp/verify.
         userId: issueSelectionToken(user._id.toString(), "login-otp"),
         maskedPhone: maskPhone(phone),
+        ...(channel === "email" ? { channel, maskedEmail: maskEmail(String(user.email)) } : {}),
     };
 }
 

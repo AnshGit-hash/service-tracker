@@ -142,8 +142,8 @@ describe("L8: options merge over the route-table rule", () => {
     it("keeps the table's editions when only another option is given", async () => {
         process.env.SMARTCARE_EDITION = "single-firm";
         process.env.ENTITLEMENTS_ENFORCEMENT = "on";
-        signIn("masterAdmin", {});
-        const response = await call(withAuth(ok, ["masterAdmin"], undefined, { readOnlySafe: true }), "/api/master-admin/limit-alerts/read-all", { method: "POST" });
+        // A SaaS-only route that a firm admin can call (a master admin cannot sign in at all in single-firm: edition-guard.test.ts).
+        const response = await call(withAuth(ok, ["firmAdmin"], undefined, { readOnlySafe: true }), "/api/firm-admin/transactions", { method: "POST" });
         expect(response.status).toBe(404);
     });
 

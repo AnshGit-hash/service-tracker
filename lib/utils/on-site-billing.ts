@@ -1,4 +1,4 @@
-import { assertOnsiteUploadUrl } from "@/lib/utils/on-site-visit";
+import { assertOnsiteUploadUrl, type StorageBases } from "@/lib/utils/on-site-visit";
 import { effectiveWarrantyDecision, parseMoney, type WarrantyDecision } from "@/lib/utils/on-site-warranty";
 
 /**
@@ -105,7 +105,7 @@ const text = (v: unknown, max: number) => String(v ?? "").trim().slice(0, max);
 export function validatePayment(
     input: PaymentInput | null | undefined,
     amountDue: number,
-    opts: { required: boolean; publicUrlBase: string }
+    opts: { required: boolean; publicUrlBase: StorageBases }
 ): PaymentDetails | null {
     const hasInput = !!input && (input.mode !== undefined && input.mode !== null && input.mode !== "");
     if (amountDue <= 0) {

@@ -6,7 +6,6 @@ async function loadConfig(value: string | undefined) {
   if (value === undefined) delete process.env.SMARTCARE_EDITION
   else process.env.SMARTCARE_EDITION = value
   try {
-    // @ts-expect-error plain .mjs without types
     const mod = await import(/* @vite-ignore */ `../../../next.config.mjs?e=${Math.random()}`)
     return mod.default as { env: { SMARTCARE_EDITION: string } }
   } finally {

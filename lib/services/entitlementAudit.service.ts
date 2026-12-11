@@ -25,11 +25,16 @@ export type AuditAction =
     | "recovery.redeem"
     | "tamper.detected"
     | "migration.legacy"
-    | "provider.set";
+    | "provider.set"
+    | "settings.update";
 
 export type AuditSource = "web" | "mobile" | "script";
 
-export type AuditActor = { id: string; name: string; role: string } | { system: "migration" | "license" };
+export type AuditActor =
+    | { id: string; name: string; role: string }
+    | { system: "migration" | "license" }
+    /** The setup wizard, before an owner exists. */
+    | { id: null; name: "system:setup"; role: "system" };
 
 /** Who is making a change and from where. Built once per request by `auditContextFrom`. */
 export interface AuditContext {

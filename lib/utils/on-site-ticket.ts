@@ -8,7 +8,7 @@
  * the form wouldn't have offered.
  */
 import { OnSiteFlowError } from "@/lib/services/on-site-flow-error";
-import { assertOnsiteUploadUrl } from "@/lib/utils/on-site-visit";
+import { assertOnsiteUploadUrl, type StorageBases } from "@/lib/utils/on-site-visit";
 import { isValidPhone10 } from "@/lib/utils/phone";
 
 export const SERVICE_TYPES = [
@@ -125,7 +125,7 @@ export function cleanWarrantyMonths(value: unknown): number | null {
  */
 export function cleanTicketExtras(
     body: { serviceType?: unknown; priority?: unknown; issueCategory?: unknown; siteDetails?: unknown; billingDetails?: any },
-    publicUrlBase: string
+    publicUrlBase: StorageBases
 ): OnSiteTicketExtras {
     const billing = body.billingDetails ?? {};
     const invoiceUrl = String(billing.invoiceUrl ?? "").trim();

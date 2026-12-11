@@ -1,6 +1,7 @@
 // lib/entitlements/config.ts
 // Build and rollout switches, read on every call so tests and a restart with a new value take effect (docs/ARCHITECTURE.md P2.3.1).
 
+import { edition } from "@/lib/edition";
 import type { Edition } from "@/lib/modules/registry";
 
 export type EnforcementMode = "off" | "shadow" | "on";
@@ -26,7 +27,7 @@ export function checksDisabled(): boolean {
     return enforcementMode() === "off" && limitsEnforcementMode() === "off";
 }
 
-/** `SMARTCARE_EDITION=saas|single-firm`. Unset = `saas`. */
+/** `SMARTCARE_EDITION=saas|single-firm`. Unset = `saas`. Kept under this name for existing callers; the logic lives in lib/edition.ts. */
 export function currentEdition(): Edition {
-    return process.env.SMARTCARE_EDITION === "single-firm" ? "single-firm" : "saas";
+    return edition();
 }
