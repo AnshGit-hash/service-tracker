@@ -296,3 +296,100 @@ Also noted (not counted):
 - Production values of `MINIO_PUBLIC_URL` and `CLIENT_IP_HEADER` (L12; the setup-code and recovery limits depend on the IP header).
 - Whether Meta delivers `text/html` as the `mime_type` of an incoming document (H2). The fix is right either way.
 - `npm audit` (no registry access from this sandbox), the Dockerfile and compose packaging (not in the repo yet), and the Flutter side.
+
+---
+
+## Re-review (fix round)
+
+- **Scope:** `git diff 946198a..6018ddf`, which covers `612b8c5` (fixes), `8f27374` (web follow-ups), `2a0ac4a` (docs) and `6018ddf` (env). Also `bbacb51` (M7, L9, L12). I read every changed file in `lib/**` and `app/api/**`, plus the changed components that touch security: the recovery form, the WhatsApp inbox and the license notices.
+- **Runs:**
+  - `npx vitest run --no-file-parallelism tests/lic` on 127.0.0.1:27019, database `licr2fix_test`. 60 files and 1173 tests. All 1173 pass, including QA's `paid-features-env.e2e.test.ts`, which reproduced C1 in the first round.
+    - One file "failed" only because `tests/lic/e2e/single-firm/known-bugs.e2e.test.ts` was deleted from QA's untracked folder while the run was going ("Cannot find module"). That is not a code failure.
+  - `npx tsc --noEmit`: 13 errors, all in the same 5 files outside R2 as in the first round. The 2 errors in QA's `tamper.e2e.test.ts` are gone. No error is in R2 code.
+  - No build and no server were run.
+- **Date:** 2026-12-11
+
+### Status per finding
+
+| ID | Status | Evidence / remaining gap |
+|---|---|---|
+| C1 | **Fixed** | `lib/entitlements/config.ts:15-24,27,38,45`: in single-firm both modes are forced to `on`, the env value is ignored with one `tamper.detected (env)` line, and `checksDisabled()` is never true. Every caller (`modeFor`, `applyEnforcement`, `limitFor`, client view) goes through these functions. The SaaS behaviour is unchanged. |
+| C2 | **Fixed** | `resolver.ts:184-209`: `databaseDifferences` no longer throws and reports a malformed field as tamper. `getSingleFirmEntitlements` (`resolver.ts:297-305`) catches everything and returns `closedEntitlements`. `withAuth` (`api-handler.ts:166,173,194`) answers 503 LICENSE_INVALID in single-firm for a missing firmId, a missing firm and any error. The gate itself fails closed (`single-firm-gate.ts:83-87`). Every new fail-closed branch is guarded by `edition() === "single-firm"`, so SaaS is still fail-open (checked: `api-handler.ts`, `guard-public.ts`, `config.ts`, the resolver and `single-firm-gate.ts:65,71`). |
+| H1 | **Partially** (the Founder's design is kept) | Detail below. Password re-entry, the rate limits, the banner and session revocation are sound. The notification has a real gap (new finding N2). |
+| H2 | **Fixed** | `lib/whatsapp-media.ts`: an allowlist of passive types; anything else becomes `application/octet-stream` + `attachment`; always `nosniff` and `CSP: sandbox; default-src 'none'`. No SVG or HTML is ever shown inline. Both proxy routes use it (`app/api/master-admin/whatsapp/media/[mediaId]/route.ts:19`, `firmWhatsApp.service.ts:95`). The inbox renders `<img>/<audio>/<video>` or a `download` link, and has no `target=_blank` "Open". |
+| M1 | **Fixed** (code) | `state.ts:242` raises `highestSeq` with `$max` from a verified active license, so file mode now has a floor. The status endpoint answers `superseded` for `seq < currentSeq` (`licenseIssuer.service.ts:356`). The token's `seq` must match the installed one (`tokens.ts:77`), and the stored answer must match `lid` + `seq` (`state.ts:119`). Remaining: a DB edit of `highestSeq` is still possible without `revocationCheck`. That is inherent and documented. See N5 for a side effect. |
+| M2 | **Fixed** | `resolver.ts:256-290`: only `installState.setup.firmId` (falling back to the oldest firm) gets the license. Any other firm gets `closedEntitlements` plus a `tamper firm` audit entry. |
+| M3 | **Fixed** | `passwordReset.service.ts:19,228,303`: owner and firm admin in single-firm need the 12+ character policy on OTP reset and on admin reset. |
+| M4 | **Fixed** | `storage/config.ts:48-50`: the live environment goes through the inlined `edition()`. |
+| M5 | **Fixed** | Zips go to `exportBucket()` (`<bucket>-private` or `STORAGE_PRIVATE_BUCKET`), which is created without a policy (`dataExport.service.ts:41-50,383-388`). There is an hourly sweep (`:124-143`, started in `instrumentation.ts` and lazily), and a new zip replaces older ones (`:406-412`). Downloads stream through the app. Old documents with no `bucket` still resolve to the public bucket and get swept. Deploy note: N7. |
+| M6 | **Fixed** | 3 exports per firm per day (`:219-222`), one active export per firm (unique partial index), one retained zip per firm, and a 3 GB cap on the zip. Note: the cap is checked after the zip is written to the temp disk (`:386`), so it bounds storage, not the peak temp disk. That peak is now bounded by one export per firm at a time, which is acceptable. |
+| M7 | **Fixed** (not run) | `scripts/check-edition-build.mjs` fails on any compiled `process.env.SMARTCARE_EDITION`, requires the instrumentation and proxy entries, and fails on the test public-key body, kid or marker. The CI self-test plants each needle. I did not run a build, so I cannot say whether a real Next 16 build passes it. |
+| L1 | **Partially** | Only owner and firm-admin requests persist the window (`host-binding.ts:36-38`), and the owner now sees `hostProblemSince` (`install.ts:155`, `license-notices.tsx`). Two gaps remain. (a) The window is never cleared after a period with no mismatch, as suggested in round 1, so one visit from an alias (LAN IP) leaves a permanent banner. (b) API.md says it is set by sessions "at least an hour apart", but the code persists on the first mismatching request (`state.ts:207-223`). Fix one of the two so they agree. |
+| L2 | **Fixed** | Email uniqueness is checked before the nonce is spent (`install.ts:210-216`). `passwordChangedAt` ends older sessions (`api-handler.ts:122-125`). |
+| L3 | **Fixed** | `issuer.ts:194-212`. |
+| L4 | **Fixed** | SVG is refused outright (`ownerSettings.service.ts:325-334`). |
+| L5 | **Fixed** | The secret filter now runs recursively on every collection and on `firm.json` (`dataExport.service.ts:103-112,358,362`). The decode is wrapped in try/catch (`:313-319`). |
+| L6 | **Fixed** | 60 requests per minute per address, plus a 5-second ping cache (`instance.service.ts:94-131`). See N4 for how the limit is keyed. |
+| L7 | **Fixed** | The `single_owner` partial unique index is created at boot and at owner creation (`setup.service.ts:131-139,316,320-325`). A duplicate-key race maps to 409. |
+| L8 | **Fixed** | One generic failure text (`email.ts:82-103`). The residual timing difference (refused vs filtered port) is acceptable for an owner-only action. |
+| L9 | **Fixed** | README and CI comment (bbacb51). |
+| L10 | **Fixed**, with a new issue | Legacy objects are included in SaaS (`dataExport.service.ts:441-446,462-475`). See N3. |
+| L11 | **Fixed**, with a regression | Every public route is now gated (setup-only for sign-in, reset and recovery; full gate for sign-up, inquiries and public pages). The only routes with neither `withAuth` nor `guardPublic` are setup, instance, health, licenses/status, logout, the cron route (now 404 in single-firm) and the WhatsApp webhook (signature-checked; ingest only). See N1. |
+| L12 | **Fixed** (doc); Founder action open | The runbook stub records the `MINIO_PUBLIC_URL` check and the archiver advisory. The production value still needs the Founder's confirmation before deploy. |
+
+### H1 hardening (assessed as built; the decision itself is not re-argued)
+
+- **Password re-entry: sound.**
+  - `licenseIssuer.service.ts:303-316` checks the actor's own bcrypt hash, re-read from the DB with `role: "masterAdmin"`. It is limited to 5 attempts per hour per admin; the limiter is hit before bcrypt and cleared on success.
+  - The password is not logged or audited, and the form clears it.
+  - A stolen session alone, for example through H2-style XSS, can no longer mint a token.
+- **Rate limits: no race.**
+  - `enforceRateLimits` is a single atomic `findOneAndUpdate` per counter (`rate-limit.ts:44-72`), and the count is compared after the increment. Parallel requests cannot exceed 3 per license or 10 per admin.
+  - If the limiter's DB call fails, the request errors out, so issuing fails closed. That is the right direction.
+  - Minor: the counters are spent before the domain is validated (`:330-339`), so a 400 on a bad `domain` still uses up one of the 3. Move the limit to just before `signRecoveryToken`.
+- **Session revocation: complete for this codebase.**
+  - `withAuth` is the only place a session JWT is accepted (cookie and Bearer, web and mobile). `getMasterAdminId` (`lib/security/caller.ts`) serves only masterAdmin, which does not exist in single-firm.
+  - No page or server component reads the cookie, and `proxy.ts` does not authenticate.
+  - All tokens carry `iat` (`login.service.ts:172`).
+  - Caveat, low: `passwordChangedAt` is set only by recovery. A normal password change (profile, OTP reset, admin reset) still leaves other sessions alive. This is pre-existing and out of the H1 scope, but cheap to add the same way.
+- **Banner: present.** `recoveryNotice` is shown on the owner dashboard and in the license view, which firm admins can also open. This matters, because after a hostile recovery the "owner" is the attacker.
+- **Notification: not sound.** See N2.
+
+### New findings
+
+| ID | Severity | Finding | Where | Fix | Owner |
+|---|---|---|---|---|---|
+| N1 | **Medium** | Regression from the L11 fix: the second `guardPublic` call in single-firm customer sign-up and in public inquiries (and the only call in `public/firms`) passes no `headers`, but the default `gate` is `"full"`. The host check then sees `host = null`, which is never allowed. It starts an in-memory window under key `""` at the first call, and once `warnDays` (default 7) of process uptime have passed, every customer sign-up and public inquiry answers **503 LICENSE_INVALID** on a perfectly licensed install. If an owner or firm-admin wrong-host event was ever persisted (`hostProblemSince`), the lockout is immediate. A restart hides it, so QA will not see it. | `app/api/auth/register/route.ts:59`, `app/api/public/inquiries/route.ts:29`, `app/api/public/firms/route.ts:6`, `lib/entitlements/guard-public.ts:53-54`, `lib/handlers/host-binding.ts:45-56` | Run the host check only when `headers` are given (or make `headers` required when `gate` is `"full"`). Give the firm-level module calls `gate: "none"`, since the route already ran the gate at the top. Add a test that passes `now + warnDays + 1` through a public route without headers. | backend |
+| N2 | **Medium** | The H1 owner notification by WhatsApp is effectively never delivered, and it is recorded as sent. It is a free-form `type: "text"` message (`recovery-notice.ts:27-33`). The Cloud API accepts these only inside a 24-hour customer-service window, as the code itself notes at `whatsapp-utils.ts:141-145`, and an owner's phone is almost never in one. Meta accepts the send (200 + wamid) and reports error 131047 later by webhook (`whatsappInbox.service.ts:542`), so `ok` is true and `channels` says `whatsapp`. Email is then the only real channel, and only if SMTP is set up. The outcome is also missing from the audit: the entry says `ownerNotified: "attempted-after-commit"` and the real channels go only to `installState.recoveryNotice` (overwritten next time) and the console. | `lib/license/recovery-notice.ts:23-44`, `lib/license/install.ts:235,242-245` | Send an approved utility/security template (`kind: "template"`) to the old phone. Record the result as "accepted", not "delivered". Write the channels outcome as a separate `recovery.notify` audit entry. Optionally show on the issuer page which installs have neither WhatsApp templates nor SMTP set up, so the Founder knows a recovery there is silent. | backend |
+| N3 | Low | The L10 legacy-object rule lets a SaaS firm pull another firm's legacy file into its own export. It only has to save a storage URL such as `.../slips/<other-rma>.pdf` in any string field of its own records: every string in every exported document is scanned (`collectObjectNames`), and legacy names carry no firm id. Impact is limited, because legacy objects already sit in the public bucket and the name must be known. Still, it breaks the module's stated guarantee ("nothing of another firm can reach the archive"). | `lib/services/dataExport.service.ts:441-446,462-475` | Attribute a legacy object only from known link fields of known collections (for example `serviceRequests.slipUrl`), or check the RMA in the object name against the firm's own `serviceRequests`. Or keep legacy inclusion behind a Founder-only migration flag. | backend |
+| N4 | Low | The `/api/health` and `/api/instance` limit is keyed by `getClientIp`. With no `CLIENT_IP_HEADER`, `x-real-ip` or `x-forwarded-for` (container healthchecks, a proxy that sets none), every caller is `"unknown"`, so the healthcheck and all users share 60 requests per minute. A 429 on `/api/health` fails the probe and can restart the container or pull the node from the load balancer. `/api/instance` is read on every page load in single-firm. | `lib/services/instance.service.ts:124-131` | Do not count loopback or `"unknown"` callers on `/api/health` (the 5-second cache already protects the backends), or raise its limit. Document `CLIENT_IP_HEADER` as required in the single-firm compose and runbook. | backend / devops |
+| N5 | Low | A `superseded` answer becomes problem code `REVOKED`. Any re-issue, including an upgrade or a renewal, therefore puts a firm still on the older key into "revoked" at its next monthly check and locks it after `warnDays` if the new file was never delivered or installed. The owner sees "revoked", which is wrong and alarming. | `lib/license/state.ts:117-120` | Use a separate problem code `SUPERSEDED` with the text "a newer key was issued for this server; install it", keep the same window, and have the issuer UI remind the Founder to deliver every new version. | backend / frontend |
+| N6 | Low | The private export bucket is created on first use with `makeBucket`. If the SaaS storage credentials cannot create buckets, every SaaS export fails until someone creates it. The runbook does not mention `STORAGE_PRIVATE_BUCKET`, or that the bucket must have no anonymous policy. | `lib/services/dataExport.service.ts:41-50`, `docs/runbooks/LIC-R2.md` | Add to the runbook: create `<bucket>-private` (or set `STORAGE_PRIVATE_BUCKET`) before deploy, and confirm it has no anonymous policy with `mc anonymous get`. | devops |
+
+(N1 to N6 are new. I chose not to label any of them N7 so they cannot be mixed up with M7.)
+
+### Updated verdict
+
+**APPROVE WITH FIXES.**
+- Both Critical findings, H2 and every Medium are fixed. The fixes are correct and are covered by new unit and e2e tests (1173 pass).
+- Fail-closed applies only in single-firm, and SaaS behaviour is unchanged apart from the intended tightening.
+- No new Critical or High finding.
+- Before release:
+  - **N1** must be fixed: in production it breaks single-firm customer sign-up and inquiries after a week of uptime.
+  - **N2** should be fixed: without it, the owner notification that the H1 decision relies on is silent on WhatsApp.
+  - **L1** needs its doc/code mismatch resolved.
+- N3 to N6 can follow.
+
+| Severity (new) | Count |
+|---|---|
+| Critical | 0 |
+| High | 0 |
+| Medium | 2 (N1, N2) |
+| Low | 4 (N3-N6) |
+
+**Top 3 now:** N1 (backend), N2 (backend), L1 remainder (backend).
+
+**Could not assess this round:**
+- A real `next build` against the new `check-edition-build.mjs` (M7).
+- Meta's exact behaviour for a free-form message outside the window on this account (N2 follows the code's own comments and the 131047 handling).
+- Production storage permissions and policy (N6).

@@ -54,3 +54,6 @@
 2026-12-11 | WhatsApp media XSS fix ships as separate hotfix PR off master, ahead of R1/R2 | Live SaaS exposure | Founder
 2026-12-11 | Owner recovery notice is dismissible per browser session (reappears on next sign-in session) | Visible enough without blocking work; API.md to be aligned | Manager
 2026-12-11 | GitGuardian 7 'Generic Password' hits on PR #75 are false positives (dummy passwords for throwaway test users, fixed or generated per run); no code change, no history rewrite | All in tests/**, local _test DBs only | Manager (Founder to mark resolved in GitGuardian)
+2026-12-11 | WRONG_DOMAIN window clears after 72h with no mismatch + boot check passing; 'superseded' license warns but does not lock (only 'revoked' locks); recovery notice via approved WA template with email fallback | Avoid locking a firm for one mistaken visit or for not yet installing a renewal; free-form WA isn't delivered outside 24h | Manager
+2026-12-11 | Owner can export full data even while license is broken/locked | PRD Q11 (approved): data always available to master login | Manager (per approved PRD)
+2026-12-11 | License issue/reissue: master-admin password re-entry, max 20 per admin per day | Defence in depth for the signing path (review H1 fix 3); cap is generous for normal use | Manager

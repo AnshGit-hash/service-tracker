@@ -1,6 +1,6 @@
 # PRD: LIC - Modular features, subscription plans and lifetime single-firm edition
 
-Status: Approved 2026-12-10 (Founder, Gate 1) | Date: 2026-12-10 | Owner: Product
+Status: Approved 2026-12-10 (Founder, Gate 1) | Date: 2026-12-10 | Updated 2026-12-11 to match R2 Founder/Manager decisions (see DECISIONS.md, 2026-12-11; changes marked "R2 update") | Owner: Product
 Companion doc: `docs/MODULES.md` (architect's technical module map; the module names below will be reconciled with it).
 
 ---
@@ -48,7 +48,7 @@ What exists today, from the code:
 | Founder can tailor a firm without a developer | A firm's features and limits can be changed in under 2 minutes, with the change live for that firm's users within 60 seconds |
 | No surprise breakage at rollout | 0 existing firms lose any feature or exceed a new limit on rollout day; verified by a before/after feature-usage report |
 | Lifetime edition is sellable | A lifetime copy can be issued, installed and used by a firm in under 1 working day (Founder time under 30 minutes) |
-| Paid features stay paid | In lifetime mode, a feature not in the license cannot be turned on by editing the database or settings (tested) |
+| Paid features stay paid | In lifetime mode, a feature not in the license cannot be turned on by editing business data, settings or `.env` (tested). A license is a contract and deterrence control, not DRM; honest limits in `docs/ARCHITECTURE.md` P2.13.3 |
 | Safe to operate | Zero cross-firm data leaks; every feature change audited with who/when/before/after |
 | Low overhead | Feature/limit check adds under 5 ms median per request (cached); no extra round trip to the Founder's servers in lifetime mode |
 
@@ -81,7 +81,7 @@ Names and descriptions are for the Founder and designers. "Always on" items cann
 | M10 | **Installation** | Installation jobs, items, assignment, billing, payment, completion | M7, M8 |
 | M11 | **Service Centers** | External repair partners; service-center logins | M1 |
 | M12 | **Transport Challans** | Create, send, receive, reverse and print delivery challans to service centers | M11, M9 |
-| M13 | **Billing and History** | Transactions, bills, payment records, history | M1 |
+| M13 | **Billing and History** (ALWAYS ON, not switchable; Gate 2, Founder 2026-12-11) | Transactions, bills, payment records, history | M1 |
 | M14 | **Collections and Reports** | Daily and collections reports | M13 |
 | M15 | **Tally Billing** | Pull billing data from Tally (per-collection access) | M13 |
 | M16 | **Contacts** | Customer/service contacts address book | none |
@@ -110,7 +110,7 @@ Named bundles of (features + limits + default grace/read-only rules). Editable b
 ### A. Feature modules and switching (SaaS)
 
 **US-001: As the Founder, I want to turn any module on or off for a specific firm, so that each firm pays only for what it needs.**
-- Given a firm detail screen, then every module M1-M21 is listed with an on/off switch and a one-line description.
+- Given a firm detail screen, then every switchable module (M1-M21 except M13 Billing and History, which is always on; 20 modules) is listed with an on/off switch and a one-line description.
 - When I switch a module off and save, then within 60 seconds that firm's users no longer see it anywhere (web tabs, buttons, mobile screens, shortcuts, notifications about it).
 - API calls for that module by that firm (any role, including firm admin) return a clear "feature not included in your plan" refusal (HTTP 403 with a stable error code), not a 404 or a crash.
 - Nothing is deleted: all records created earlier remain in the database and in reports that aggregate data the firm still has access to.
@@ -130,7 +130,7 @@ Named bundles of (features + limits + default grace/read-only rules). Editable b
 - The dependency table is visible to the Founder on the same screen.
 
 **US-004: As the Founder, I want to see what a firm currently has at a glance, so that I can answer support questions fast.**
-- The firm list shows plan template name, expiry, status and a count "N of 21 modules on", with an "overridden" marker when the firm differs from its template.
+- The firm list shows plan template name, expiry, status and a count "N of 20 modules on" (Billing and History is always on and not counted), with an "overridden" marker when the firm differs from its template.
 - A firm's detail screen shows features, limits with current usage (e.g. "Employees 4/10"), and the audit trail.
 
 ### B. Plans, templates and overrides
@@ -205,13 +205,13 @@ Named bundles of (features + limits + default grace/read-only rules). Editable b
 - The dependency rules (US-003) apply. The summary page lists exactly what the key will unlock before I confirm.
 - On confirm, a signed license key (a single copyable text/file) is produced, the license is recorded in an issued-licenses register (id, firm, date, features, domain, status), and the audit log records it.
 - The key contains no secrets other than what it unlocks, and is tamper-evident: changing any character makes it invalid.
-- I can revoke or re-issue a key (new key replaces old; old one is listed as superseded). Revocation cannot reach a fully offline copy (see Q6).
+- I can revoke or re-issue a key (new key replaces old; old one is listed as superseded). Revocation cannot reach a fully offline copy (see Q6). The optional online revocation check is set per license (`revocationCheck`, off by default). When on, "revoked" starts the warning window and then locks; "superseded" only warns and never locks.
 - Only the Founder's private signing credential can create keys; no screen in a delivered copy can create or edit keys.
 
 ### I. Lifetime edition: installing a copy
 
 **US-013: As a lifetime firm owner (or the Founder installing for them), I want a guided setup, so that the system is ready in one sitting.**
-- The install package (compiled, no source) starts with a first-run wizard. Steps: (1) paste license key, (2) confirm the domain, (3) create the master login (name, email/phone, strong password, recovery method), (4) firm profile and logo, (5) connect the firm's own services: WhatsApp, email/SMS sender, file storage (or use local storage), (6) health check, (7) done.
+- The install package (compiled, no source) starts with a first-run wizard. Steps: (1) paste license key, (2) confirm the domain, (3) create the master login (name, email/phone, password of 12+ characters with letters and digits, recovery method), (4) firm profile and logo, (5) connect the firm's own services: WhatsApp, email/SMS sender, file storage (or use local storage), (6) health check, (7) done.
 - Step 1 validates the key offline (no internet needed to the Founder's servers). A bad key stops the wizard with a plain-language reason (US-015).
 - Step 5: WhatsApp uses the firm's own Meta WhatsApp Business number and message templates; the package includes a step-by-step guide for creating them. Using the Founder's number is a paid, hosted option only (Q15). Each integration has a "Test connection" button with a pass/fail result; skipping is allowed for non-essential ones, and the related module shows "Setup needed" until configured.
 - The wizard runs only once; after completion it cannot be re-run to create another master login (recovery process in Q10).
@@ -222,16 +222,27 @@ Named bundles of (features + limits + default grace/read-only rules). Editable b
 - Master login can: add/disable users, reset passwords, assign roles and per-employee permissions (within licensed modules), edit firm profile/branding, set integration keys, view the license page (read-only: licensed modules, limits and usage, domain, updates-until, key id).
 - Master login cannot: switch modules, change limits, edit the license, or see any subscription, plan, billing or expiry UI.
 - The "feature switches" API refuses in lifetime mode even for the master login; no hidden screen exists.
-- The master-password override in a lifetime install belongs only to the firm's master login. The Founder has no access or override of any kind (Q16).
+- The master-password override in a lifetime install belongs to the firm's master login. The Founder has no standing access and no override. The one exception is owner recovery (Q10/Q16, R2 update, Founder 2026-12-11): the Founder's master admin can issue a 48-hour recovery token that resets the owner's password.
+- Owner recovery (R2 update, Founder, 2026-12-11):
+  - Issuing requires the Founder to re-enter his own master-admin password, state how the owner was verified, and stay within rate limits (3 tokens per license and 10 per master admin per 24 hours; 5 wrong password attempts per hour). A revoked license gets no token.
+  - Every issue and redemption is audited. All the owner's existing sessions end when the password is reset.
+  - After redemption the previous owner is notified on both channels where available: a WhatsApp approved template and/or email (email is the practical fallback until the firm's template is approved), plus a banner for the owner. The banner can be dismissed per browser session and stops showing 14 days after the recovery.
+  - Residual risk, in plain words: anyone who gets into the Founder's master-admin account or the SaaS database could use this to take over the owner account of any lifetime install and so see all of that firm's data. The owner is told afterwards but cannot stop or undo it. The Founder accepted this risk (see Q10 and ARCHITECTURE P2.13.3 (b)).
+- Owner and firm-admin passwords in single-firm mode: at least 12 characters, with letters and digits (Manager, 2026-12-11; supersedes the 10 in DESIGN).
+- The owner can always export the firm's full data (Q11), including while the license is broken, in a warning window or locked out.
 
 ### J. Invalid, tampered or wrong-domain license
 
 **US-015: As the Founder, I want a bad license to fail safely and clearly.**
-- Cases: missing key, malformed key, signature invalid (tampered), key for a different domain, key revoked (when reachable), "updates-until" passed (see US-018: updates stop, product keeps working), clock rolled far back.
+- Cases: missing key, malformed key, signature invalid (tampered), key for a different domain, key revoked (when reachable), key superseded by a newer one (warning only), "updates-until" passed (see US-018: updates stop, product keeps working), clock rolled far back.
 - Missing/invalid/tampered/wrong-domain key at startup: the app shows a single "License problem" page with a reason code and a Founder contact; the business screens and APIs are not available; data is not touched or deleted.
-- A copy already running when a key problem is found (e.g. a changed domain): a 7-day warning banner for admins first, then the lockout page (periods editable in license issuer; default 7). Master login can still reach the license page to paste a new key.
+- A copy already running when a key problem is found (e.g. a changed domain or a revoked key): a 7-day warning banner for admins first, then the lockout page (periods editable in license issuer; default 7). Master login can still reach the license page to paste a new key.
+- Only a revoked license locks (after its warning). A superseded (older) license shows a warning and never locks, so a firm that has not yet pasted its renewal is not stopped (Manager, 2026-12-11).
+- The wrong-domain warning window clears after 72 hours with no mismatch (Manager, 2026-12-11), so one mistaken visit does not lead to lockout.
+- The owner can always export the firm's full data, even while the license is broken or locked (Q11, Founder 2026-12-10; made explicit R2). Data is never deleted.
+- A damaged newest key does not fall back to an older stored key; the install stays unlicensed until the owner pastes a valid key again (Manager, 2026-12-11).
 - A valid key only unlocks what it names; unknown module names in a key are ignored safely.
-- Editing the database (e.g. setting a module flag, changing limits or expiry) has no effect on what is unlocked in lifetime mode: the license is the only source of entitlements, and a database/license mismatch is logged as a tamper event.
+- Editing business data (e.g. setting a module flag, changing limits or expiry) has no effect on what is unlocked in lifetime mode: the license is the only source of entitlements, and a mismatch is logged as a tamper event. This does not cover a firm that edits the install's internal license records or the program itself (ARCHITECTURE P2.13.3 (a), (e)).
 - Every failure case has an automated test.
 
 ### K. Upgrading a lifetime license (add-ons)
@@ -239,7 +250,8 @@ Named bundles of (features + limits + default grace/read-only rules). Editable b
 **US-016: As the Founder, I want to sell add-on features later, so that a firm can grow without a new install.**
 - I open the firm's existing license in the issuer, add modules or raise limits, and generate a new key (never lower unless explicitly reducing; reductions are rare and warned).
 - The firm's master pastes the new key on the license page; modules appear within a minute without restarting or reinstalling, and no data changes.
-- The new key supersedes the old; the old key stays valid for that copy only until replaced and cannot be used to roll back to fewer or more modules in a way that bypasses billing (a license serial number only moves forward).
+- The new key supersedes the old; the install refuses an older key than the one it has seen (a license serial number only moves forward).
+- Reductions on re-issue (R2 update, Manager 2026-12-11): a superseded older key only produces a warning and never locks. A firm determined to go back to an older, more generous key by editing its own database can do so; the optional revocation check only warns. Reductions are therefore protected by the sale contract, not by the software (ARCHITECTURE P2.13.3 (a)).
 - The issued-licenses register shows the history (v1, v2...).
 
 ### L. Updates and maintenance
@@ -314,7 +326,7 @@ Principle: the smallest set that lets the Founder (1) tailor SaaS firms without 
 - CSV export of audit log.
 - Integration "Test connection" buttons (WhatsApp, email, storage).
 - Automatic pre-upgrade backup (US-017).
-- License revocation via optional online check (Q6).
+- License revocation via optional online check, per license, off by default (Q6). Only "revoked" locks (after the warning window); "superseded" only warns.
 
 **Later**
 - Online payment/auto-renewal for SaaS; invoices; reminders by email/WhatsApp before expiry.
@@ -350,11 +362,12 @@ Principle: the smallest set that lets the Founder (1) tailor SaaS firms without 
 
 **Security of the license**
 - Keys are digitally signed by a private key that exists only on the Founder's issuing system; delivered copies hold only the public part. Any edit invalidates the key.
-- In lifetime mode, entitlements come from the verified license only. Editing database fields, config files or the browser cannot unlock a module or raise a limit (automated test: flip DB flags, expect no change).
+- In lifetime mode, entitlements come from the verified license only. Editing business data, config files or the browser cannot unlock a module or raise a limit (automated test: flip DB flags, expect no change).
 - The license is bound to the firm's domain(s); a copy on another domain fails (US-015).
-- Honest limit: someone with full control of their own server and enough skill could try to patch a compiled package. The design aims to make casual copying and unlocking impractical and to make tampering detectable; the sale contract (license terms) is the final protection. No source code is delivered.
+- Honest limit (R2 update): a license is a contract and deterrence control, not DRM. Someone with full control of their own server and enough skill can patch a compiled package or roll back to an older key by editing internal records. The design makes casual copying and unlocking impractical and tampering detectable; the sale contract is the final protection. No source code is delivered. The full honest list of what is and is not protected is `docs/ARCHITECTURE.md` P2.13.3.
 - Revocation of a fully offline copy is not possible; see Q6.
-- Master login password policy: minimum length, lockout/throttle after repeated failures; no default passwords in the package.
+- Remote owner recovery is the one Founder-side path into a lifetime install, with the residual risk described in US-014 and Q10.
+- Owner and firm-admin password policy (single-firm): 12+ characters, letters and digits; lockout/throttle after repeated failures; no default passwords in the package.
 
 **Performance**
 - Module/limit check under 5 ms median server-side overhead using in-memory caching, refreshed within 60 seconds of a change (or immediately on the changing node).
@@ -402,17 +415,17 @@ Principle: the smallest set that lets the Founder (1) tailor SaaS firms without 
 | Q3 | Which limits to charge on? | Decided | Employees, engineers, monthly service requests, products, storage (GB), branches. Companies, contacts and service centers unlimited at first. Actual numbers are set after reviewing a per-firm usage report. |
 | Q4 | What happens when a SaaS plan expires? | Decided (changed from default wording) | 5-day grace, then 30 days read-only (view/export only), then blocked. Users' own active/inactive status is never changed on expiry or renewal. Today's behavior (renewal reactivates staff the firm had deactivated) is a defect and must stop (US-008). |
 | Q5 | Update policy for lifetime copies? | Decided | First 12 months of updates and fixes included, then an optional yearly AMC. Security fixes are always offered to every copy. The software keeps running after that (US-018). Founder-hosted copies include updates in the hosting fee. |
-| Q6 | License "phone home"? | Decided | No required phone-home (must work offline). Optional silent monthly revocation check that never locks the app if the Founder's server is unreachable. |
+| Q6 | License "phone home"? | Decided | No required phone-home (must work offline). Optional silent monthly revocation check, enabled per license (`revocationCheck`, off by default); it never locks the app if the Founder's server is unreachable. Only "revoked" locks (after the warning window); "superseded" only warns. |
 | Q7 | How "company code" finds a self-hosted server? | Decided | QR code (carries the address) is the main route; typed code works for Founder-hosted copies through a small Founder-run directory. Self-hosted staff can also type the web address. |
 | Q8 | SaaS to lifetime migration? | Decided | Founder-run paid service for the first few deals (export/import scripts). Build a button only after 3+ migrations. |
 | Q9 | Branding? | Decided | Firm's name and logo everywhere; a small "Powered by SmartCare" mark unless the firm buys the white-label option (license flag). |
-| Q10 | Master-login recovery? | Decided | Founder can issue a signed one-time recovery token (works only on that firm's domain, valid 48 hours) after verifying the owner. This gives the Founder no standing access; see Q16. |
-| Q11 | Data export? | Decided | Full export (Excel/CSV plus files) available to the master login in both editions. |
+| Q10 | Master-login recovery? | Decided; R2 update (Founder, 2026-12-11) | Remote recovery is kept. The Founder's master admin can issue a signed one-time recovery token (works only on that firm's domain, valid 48 hours) after verifying the owner. Hardened with master-admin password re-entry, rate limits, owner notification (WhatsApp template and/or email, plus a dismissible banner) and an audit log. This is the ONE exception to "the Founder has no access to a lifetime install". Residual risk: a compromised master-admin account or SaaS database could be used to take over any lifetime install's owner account; the owner is told afterwards but cannot prevent it. Founder accepted (DECISIONS 2026-12-11; ARCHITECTURE P2.10.7, P2.13.3 (b)). |
+| Q11 | Data export? | Decided; made explicit R2 | Full export (Excel/CSV plus files) available to the master login in both editions, always, including while the license is broken or locked. |
 | Q12 | Founder-hosted lifetime? | Decided | Same license mechanism; a separate instance per firm, not in the shared SaaS database. |
-| Q13 | Founder support override in lifetime copies? | Decided | No remote backdoor. Support is by the owner temporarily creating a support user. |
+| Q13 | Founder support override in lifetime copies? | Decided; R2 update (Founder, 2026-12-11) | No general remote access or support override. Day-to-day support is by the owner temporarily creating a support user. The only Founder-side path is the owner recovery token (Q10), with its hardening and accepted residual risk. |
 | Q14 | Do end customers count toward limits? | Decided | No. Limit staff and volume instead. |
 | Q15 | WhatsApp in lifetime copies (new) | Decided | The firm uses its own Meta WhatsApp Business number and message templates; we provide a setup guide. Using the Founder's number is a paid, Founder-hosted option only. |
-| Q16 | Master-password override in a lifetime install (new) | Decided | It exists only for the firm's own master login. The Founder has no access to it and no override. |
+| Q16 | Master-password override in a lifetime install (new) | Decided | It exists for the firm's own master login; the Founder has no standing access to it and no override. Exception, R2 update (Founder, 2026-12-11): the owner recovery token (Q10) can reset the owner password, which is also the install's master password. |
 | Q17 | Service centers across servers and pricing (new) | Decided | Service centers need a separate account on each server (no cross-server login). Service centers are free: no plans, limits or subscription apply to them. |
 
 ---
@@ -422,7 +435,7 @@ Principle: the smallest set that lets the Founder (1) tailor SaaS firms without 
 1. Plan templates + per-firm overrides, and manual renewals, as assumed in the Founder decisions log (2026-12-10); Founder may change.
 2. "Master" login in lifetime mode is a new top-level role distinct from masterAdmin (Founder); the exact role design is the architect's call.
 3. Employee permission keys stay as in `lib/permissions.ts` (9 keys). Modules without a key (Billing, Collections, Deletion Log, Employees, Customer Portal, etc.) are admin-only as today.
-4. Module list of 21 is a starting point; the architect's `docs/MODULES.md` may differ and will be reconciled.
+4. Module list of 21 entries (20 switchable, M13 Billing and History always on) is a starting point; the architect's `docs/MODULES.md` may differ and will be reconciled.
 5. Timezone for expiry: IST. Dates are whole days.
 6. Language: English only.
 7. The Founder's own SaaS installation remains the only place where licenses can be issued.
