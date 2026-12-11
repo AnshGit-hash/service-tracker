@@ -143,7 +143,7 @@ jobs:
           MONGODB_TALLY_DB: smartcare_ci_build_tally
           MINIO_ENDPOINT: 127.0.0.1
           MINIO_PORT: "9000"
-          MINIO_USE_SSL: "false"
+          STORAGE_USE_SSL: "false"
           MINIO_ACCESS_KEY: ci-build-only
           MINIO_SECRET_KEY: ci-build-only
           MINIO_PUBLIC_URL: http://127.0.0.1:9000
