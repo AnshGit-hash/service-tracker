@@ -18,6 +18,7 @@ import { useAuth } from "@/components/auth-provider";
 import { Gated, useWriteGate } from "@/components/entitlements";
 import { exportTransportChallansToXlsx } from "@/lib/export-transport-challans";
 import { isDateInRange } from "@/lib/export-workbook";
+import { isFirmAdminRole } from "@/lib/auth/roles"
 
 export function TransportChallanView() {
     const { toast } = useToast();
@@ -433,7 +434,7 @@ export function TransportChallanView() {
                                     filteredChallans.map((challan) => {
                                         const status = challan.status || 'open';
                                         const isLocked = status !== 'open';
-                                        const canEditChallan = user?.role === "firmAdmin" || !isLocked;
+                                        const canEditChallan = isFirmAdminRole(user?.role) || !isLocked;
 
                                         return (
                                             <TableRow key={challan._id} className="border-gray-700 hover:bg-gray-800/50">
@@ -595,7 +596,7 @@ export function TransportChallanView() {
                                                     {item.remarks || "No remarks"}
                                                 </TableCell>
                                                 <TableCell className="text-right">
-                                                    {user?.role === "firmAdmin" ? (
+                                                    {isFirmAdminRole(user?.role) ? (
                                                         <Button
                                                             size="sm"
                                                             variant="outline"

@@ -10,6 +10,7 @@ import { X, Save, Loader2, Building2 } from "lucide-react"
 import { PlaceholderSerialsSettings } from "@/components/serial-anchor/placeholder-serials-settings"
 import { useToast } from "@/hooks/use-toast"
 import { useEntitlements } from "@/components/entitlements/entitlements-provider"
+import { isFirmAdminRole } from "@/lib/auth/roles"
 
 interface ProfileSettingsModalProps {
     user: any; // Current User Data
@@ -96,7 +97,7 @@ export function ProfileSettingsModal({ user, firm, onClose, onSuccess }: Profile
                 payload.currentPassword = userData.currentPassword;
             }
 
-            if (user.role === "firmAdmin") {
+            if (isFirmAdminRole(user?.role)) {
                 if (firmData.firmName.trim() !== (firm?.name || "")) {
                     payload.firmName = firmData.firmName.trim();
                 }
@@ -136,7 +137,7 @@ export function ProfileSettingsModal({ user, firm, onClose, onSuccess }: Profile
         }
     };
 
-    const isFirmAdmin = user?.role === 'firmAdmin';
+    const isFirmAdmin = isFirmAdminRole(user?.role);
     const serialsOn = useEntitlements().isModuleOn("serial-anchors");
 
     return (

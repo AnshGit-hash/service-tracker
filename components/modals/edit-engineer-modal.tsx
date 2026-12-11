@@ -10,6 +10,7 @@ import { useToast } from "@/hooks/use-toast"
 import { Loader2 } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { useBranchOptions } from "@/components/on-site/use-branch-options"
+import { isFirmAdminRole } from "@/lib/auth/roles"
 
 interface Engineer {
     _id: string;
@@ -37,7 +38,7 @@ export function EditEngineerModal({ engineer, onClose, onSubmit }: EditEngineerM
     const { toast } = useToast();
     const { user } = useAuth();
     // Only the firm admin can move an engineer between its own team and the service centers.
-    const canPickCenter = user?.role === "firmAdmin";
+    const canPickCenter = isFirmAdminRole(user?.role);
     const { branches } = useBranchOptions(canPickCenter);
     const [branchId, setBranchId] = useState<string>(engineer.branchId ? String(engineer.branchId) : OWN_TEAM);
     const [loading, setLoading] = useState(false);

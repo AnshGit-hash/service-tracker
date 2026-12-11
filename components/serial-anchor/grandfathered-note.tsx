@@ -7,6 +7,7 @@ import { useEntitlements } from "@/components/entitlements/entitlements-provider
 import { Button } from "@/components/ui/button"
 import { anchorErrorMessage, type SerialAnchorView } from "@/hooks/use-serial-anchor"
 import { formatDateDisplay } from "@/lib/utils"
+import { isFirmAdminRole } from "@/lib/auth/roles"
 
 const fmt = (d?: string | null) => (d ? formatDateDisplay(d) : null)
 
@@ -44,7 +45,7 @@ export function GrandfatherReviewButton({ anchor, onReviewed }: { anchor: Serial
     const [done, setDone] = useState(false)
     const { isModuleOn } = useEntitlements()
     if (!isModuleOn("serial-anchors")) return null
-    if (user?.role !== "firmAdmin" || !isGrandfathered(anchor)) return null
+    if (!isFirmAdminRole(user?.role) || !isGrandfathered(anchor)) return null
     if (anchor.grandfathered?.reviewed) return <p className="text-xs text-gray-400 flex items-center gap-1"><CheckCircle2 className="h-3 w-3" aria-hidden="true" /> Longer cover reviewed.</p>
     if (done) return <p role="status" className="text-xs text-green-300 flex items-center gap-1"><CheckCircle2 className="h-3 w-3" aria-hidden="true" /> Longer cover kept and marked as reviewed.</p>
 

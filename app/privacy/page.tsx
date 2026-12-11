@@ -1,9 +1,13 @@
 import type { Metadata } from "next"
+import { isSingleFirm } from "@/lib/edition"
+import { SingleFirmPrivacy } from "@/components/branding/single-firm-legal"
 import { LegalPage, Section, List, SUPPORT_EMAIL } from "@/components/legal-page"
 
 export const metadata: Metadata = { title: "Privacy Policy | SmartCare" }
 
 export default function PrivacyPage() {
+    // Single-firm: the firm is the operator (components/branding/single-firm-legal.tsx).
+    if (isSingleFirm()) return <SingleFirmPrivacy />
     return (
         <LegalPage title="Privacy Policy" updated="30 September 2026">
             <p>

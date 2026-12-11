@@ -138,7 +138,9 @@ describe("the dashboards still render every tab, each one filtered through surfa
   it("branch, service-center, master-admin and stock triggers are unchanged", () => {
     expect(values(extractTriggers(branch))).toEqual(TODAY.branchManager);
     expect(values(extractTriggers(serviceCenter))).toEqual(TODAY["service-center"]);
-    expect(masterTabValues()).toEqual(TODAY.masterAdmin);
+    // "licenses" is the SaaS-only issuer trigger (T-192), behind isSaas() in the dashboard. It is not a surfaces.ts tab.
+    expect(masterTabValues()).toEqual(TODAY.masterAdmin.flatMap((v) => (v === "service-centers" ? ["licenses", v] : [v])));
+    expect(master).toMatch(/isSaas\(\) && <TabsTrigger value="licenses"/);
     expect(licTabValues).toEqual(["plans", "limit-alerts", "audit"]);
     const stockValues = [...stockSrc.matchAll(/<TabsTrigger\s+value="([^"]+)"/g)].map((m) => m[1]);
     expect(stockValues).toEqual(TODAY.stock);

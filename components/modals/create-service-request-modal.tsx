@@ -16,6 +16,7 @@ import { Combobox } from "@/components/ui/combobox"
 import { ProductForm } from "@/components/modals/product-form"
 import { ServicedProductCard } from "@/components/modals/serviced-product-card"
 import { anchorErrorFromResponse } from "@/hooks/use-serial-anchor"
+import { isFirmAdminRole } from "@/lib/auth/roles"
 
 // --- Interfaces ---
 interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; warranty: number; serviceCharge: number; }
@@ -341,7 +342,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
                 />
                 {(selectedContact || isCreatingNewContact) && (
                   <div className="space-y-4 pt-4">
-                    {user?.role === 'firmAdmin' && isCreatingNewContact && (
+                    {isFirmAdminRole(user?.role) && isCreatingNewContact && (
                       <RadioGroup
                         value={requesterType}
                         onValueChange={(v) => setRequesterType(v as 'customer' | 'dealer')}
