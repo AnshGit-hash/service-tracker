@@ -39,15 +39,19 @@ RUN JWT_SECRET_KEY=build-only-not-a-secret-build-only-not-a-secret \
     npx next build
 # Proves the edition is inlined and no test license key is in the output. A non-zero exit fails the whole build.
 RUN node scripts/check-edition-build.mjs single-firm
-# `smartcare setup-code` needs scripts/lic/print-setup-code.ts without shipping TypeScript or tsx: compile it to one ESM file.
-# Third-party packages stay external and resolve from /app/node_modules (the same copies the app uses).
-# --alias:next/server=next/server.js: Node's ESM resolver needs the extension (next has no "exports" map), so a bare `next/server`
-# import in an .mjs bundle fails with ERR_MODULE_NOT_FOUND before any code runs. The bundles are smoke-run in the next step.
-RUN node_modules/.bin/esbuild scripts/lic/print-setup-code.ts --bundle --platform=node --format=esm --target=node22 \
-      --packages=external --alias:next/server=next/server.js --tsconfig=tsconfig.json --outfile=/src/bin-out/print-setup-code.mjs
-# `smartcare import` runs the SaaS -> lifetime importer (scripts/lic/import-firm.ts) the same way, through a tiny launcher.
-RUN node_modules/.bin/esbuild docker/import-entry.ts --bundle --platform=node --format=esm --target=node22 \
-      --packages=external --alias:next/server=next/server.js --tsconfig=tsconfig.json --outfile=/src/bin-out/import-firm.mjs
+# Command-line tools run inside the final image, which has NO TypeScript, no tsx and only the node_modules that Next's file tracing
+# kept for the server (bcrypt, mongodb, next/dist parts, canvas ... but not zod, minio, nodemailer, archiver). So each tool is
+# compiled to ONE ESM file with every pure-JS dependency bundled in; only what the standalone tree really has stays external:
+#   bcrypt (native) and mongodb. `next/server` is replaced by docker/next-server-shim.mjs because next/server.js is not in standalone.
+#   The banner gives bundled CommonJS packages a `require`. The `pack` stage smoke-runs every bundle against the real /out tree.
+#   smartcare setup-code -> print-setup-code.mjs, smartcare import -> import-firm.mjs (through the launcher docker/import-entry.ts).
+RUN set -e; \
+    bundle() { node_modules/.bin/esbuild "$1" --bundle --platform=node --format=esm --target=node22 --tsconfig=tsconfig.json \
+      --alias:next/server=./docker/next-server-shim.mjs --external:bcrypt --external:mongodb \
+      --banner:js='import { createRequire as __smartcareCreateRequire } from "node:module"; const require = __smartcareCreateRequire(import.meta.url);' \
+      --outfile="/src/bin-out/$2.mjs"; }; \
+    bundle scripts/lic/print-setup-code.ts print-setup-code; \
+    bundle docker/import-entry.ts import-firm
 
 # ---- pack: the exact tree that ships, pruned and checked ----
 FROM build AS pack
@@ -64,6 +68,13 @@ RUN set -eux; \
 # Fail the build if anything that must not ship is still there (rules: docker/verify-image-listing.mjs).
 RUN find /out -type f | node docker/verify-image-listing.mjs --root /out
 RUN du -sh /out; test -f /out/server.js
+# Smoke-run every tool against the real /out tree: each must load (no ERR_MODULE_NOT_FOUND / SyntaxError). No database is reachable
+# here, so each stops at its own error (a refusal or a connection failure) after loading.
+RUN set -e; for b in /out/bin/*.mjs; do \
+      out="$(cd /out && MONGODB_URI='mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=300' MONGODB_DB=build_only node "$b" 2>&1 || true)"; \
+      case "$out" in *ERR_MODULE_NOT_FOUND*|*ERR_REQUIRE*|*SyntaxError*|*"Cannot find module"*|*"Cannot find package"*|*"Dynamic require"*) echo "$b does not load:"; echo "$out"; exit 1 ;; esac; \
+      echo "ok: $b loads"; \
+    done
 
 # ---- runner ----
 FROM node:${NODE_VERSION}-bookworm-slim AS runner
