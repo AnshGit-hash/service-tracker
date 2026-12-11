@@ -41,11 +41,13 @@ RUN JWT_SECRET_KEY=build-only-not-a-secret-build-only-not-a-secret \
 RUN node scripts/check-edition-build.mjs single-firm
 # `smartcare setup-code` needs scripts/lic/print-setup-code.ts without shipping TypeScript or tsx: compile it to one ESM file.
 # Third-party packages stay external and resolve from /app/node_modules (the same copies the app uses).
+# --alias:next/server=next/server.js: Node's ESM resolver needs the extension (next has no "exports" map), so a bare `next/server`
+# import in an .mjs bundle fails with ERR_MODULE_NOT_FOUND before any code runs. The bundles are smoke-run in the next step.
 RUN node_modules/.bin/esbuild scripts/lic/print-setup-code.ts --bundle --platform=node --format=esm --target=node22 \
-      --packages=external --tsconfig=tsconfig.json --outfile=/src/bin-out/print-setup-code.mjs
+      --packages=external --alias:next/server=next/server.js --tsconfig=tsconfig.json --outfile=/src/bin-out/print-setup-code.mjs
 # `smartcare import` runs the SaaS -> lifetime importer (scripts/lic/import-firm.ts) the same way, through a tiny launcher.
 RUN node_modules/.bin/esbuild docker/import-entry.ts --bundle --platform=node --format=esm --target=node22 \
-      --packages=external --tsconfig=tsconfig.json --outfile=/src/bin-out/import-firm.mjs
+      --packages=external --alias:next/server=next/server.js --tsconfig=tsconfig.json --outfile=/src/bin-out/import-firm.mjs
 
 # ---- pack: the exact tree that ships, pruned and checked ----
 FROM build AS pack

@@ -67,8 +67,19 @@ wait_healthy() { # wait_healthy SERVICE SECONDS
 
 public_url() { local d; d="$(env_get SMARTCARE_DOMAIN)"; [ -n "$d" ] && echo "https://$d"; }
 
-read_setup_code() { # read_setup_code [--new]: prints the setup code (compiled scripts/lic/print-setup-code), returns 1 when setup is complete or the app is down
-  dc exec -T app node /app/bin/print-setup-code.mjs "$@" 2>/dev/null
+read_setup_code() { # read_setup_code [--new]: prints the code line and its validity line, or returns 1 (stderr of the tool kept in SETUP_CODE_ERR)
+  local out errf; errf="$(mktemp)"
+  # The tool may print the app's own "[setup] Setup code: ..." log line first; keep only the code and the "Valid until" line.
+  if out="$(dc exec -T app node /app/bin/print-setup-code.mjs "$@" 2>"$errf")"; then
+    SETUP_CODE_ERR=""
+    out="$(printf '%s\n' "$out" | grep -E '^[A-Z0-9]{5}-[A-Z0-9]{5}$|^Valid until ' || true)"
+    rm -f "$errf"
+    [ -n "$out" ] || return 1
+    printf '%s\n' "$out"
+  else
+    SETUP_CODE_ERR="$(cat "$errf")"; rm -f "$errf"
+    return 1
+  fi
 }
 
 # MongoDB 8 needs AVX on x86-64 and ARMv8.2-A on ARM. Without them mongod dies with "Illegal instruction", so stop early.
@@ -242,10 +253,15 @@ cmd_logs() {
 cmd_setup_code() {
   preflight
   case "${1:-}" in ""|--new) ;; *) die "usage: ./smartcare setup-code [--new]" ;; esac
-  local out
-  if out="$(read_setup_code "$@")"; then
-    printf '%s\n' "$out"
+  local outf; outf="$(mktemp)"
+  # Not run in a command substitution, so SETUP_CODE_ERR (the tool's own error text) reaches this shell.
+  if read_setup_code "$@" > "$outf"; then
+    cat "$outf"; rm -f "$outf"
   else
+    rm -f "$outf"
+    if [ -n "${SETUP_CODE_ERR:-}" ] && ! printf '%s' "$SETUP_CODE_ERR" | grep -qi 'already complete'; then
+      say "Could not get the setup code: $SETUP_CODE_ERR"
+    fi
     say "No setup code found. Either the setup wizard is already finished, or the app is still starting ('./smartcare status')."
     say "If the code was lost or expired, issue a new one (the old one stops working): ./smartcare setup-code --new"
     return 1
