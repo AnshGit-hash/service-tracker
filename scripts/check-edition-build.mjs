@@ -8,14 +8,15 @@
 //     instrumentation and proxy/middleware entries (when they exist) are checked too, and the edition string is present
 //     in the server chunks.
 //  3. Unless --allow-test-key is given, none of these appears anywhere in .next: the placeholder marker
-//     SMARTCARE_TEST_LICENSE_KEY_FINGERPRINT, the test key id sc-lic-test-1, or any line of the TEST public key PEM body
-//     from tests/lic/fixtures/test-keys/test-public.pem. The test key is registered only when NODE_ENV is test.
+//     SMARTCARE_TEST_LICENSE_KEY_FINGERPRINT, the test key id sc-lic-test-1, or any base64 line of any test key in
+//     tests/lic/fixtures/test-keys (every *public.pem, every *private.pem, and the public key derived from each private one). The test key is registered only when NODE_ENV is test.
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
+import { createPublicKey } from "node:crypto"
 import { join } from "node:path"
 
 const MARKERS = ["SMARTCARE_TEST_LICENSE_KEY_FINGERPRINT", "sc-lic-test-1"]
 const RUNTIME_READ = "process.env.SMARTCARE_EDITION"
-const TEST_PUBLIC_KEY = "tests/lic/fixtures/test-keys/test-public.pem"
+const KEY_DIR = "tests/lic/fixtures/test-keys"
 const [expected, ...flags] = process.argv.slice(2)
 const allowTestKey = flags.includes("--allow-test-key")
 const dir = process.env.NEXT_DIST_DIR || ".next"
@@ -35,13 +36,29 @@ const inlined = required?.config?.env?.SMARTCARE_EDITION
 if (inlined !== expected) fail(`build inlines SMARTCARE_EDITION=${JSON.stringify(inlined)}, expected ${expected}`)
 else console.log(`ok: build inlines SMARTCARE_EDITION=${expected} in config.env`)
 
-// Test public key body lines (base64, so they survive a bundler unchanged on a single line).
+// Base64 body lines of every test key in the fixtures folder: each *public.pem, the public key derived from each
+// *private.pem, and the private bodies themselves. Base64 lines survive a bundler unchanged on a single line.
+const bodyLines = (pem) => pem.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("-----") && l.length >= 20)
 let keyLines = []
 if (!allowTestKey) {
-  if (!existsSync(TEST_PUBLIC_KEY)) fail(`${TEST_PUBLIC_KEY} not found; run from the repository root`)
+  if (!existsSync(KEY_DIR)) fail(`${KEY_DIR} not found; run from the repository root`)
   else {
-    keyLines = readFileSync(TEST_PUBLIC_KEY, "utf8").split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("-----") && l.length >= 20)
-    if (!keyLines.length) fail(`no key body found in ${TEST_PUBLIC_KEY}`)
+    const set = new Set()
+    for (const f of readdirSync(KEY_DIR)) {
+      if (!f.endsWith(".pem")) continue
+      const pem = readFileSync(join(KEY_DIR, f), "utf8")
+      if (f.endsWith("public.pem")) bodyLines(pem).forEach((l) => set.add(l))
+      if (f.endsWith("private.pem")) {
+        bodyLines(pem).forEach((l) => set.add(l))
+        try {
+          bodyLines(createPublicKey(pem).export({ type: "spki", format: "pem" }).toString()).forEach((l) => set.add(l))
+        } catch (e) {
+          fail(`cannot derive a public key from ${f}: ${e.message}`)
+        }
+      }
+    }
+    keyLines = [...set]
+    if (!keyLines.length) fail(`no test key bodies found in ${KEY_DIR}`)
   }
 }
 const needles = allowTestKey ? [] : [...MARKERS, ...keyLines]
