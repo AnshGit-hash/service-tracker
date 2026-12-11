@@ -17,6 +17,7 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="$DIR/.env"
 COMPOSE_FILE="$DIR/docker-compose.yml"
 BACKUP_ROOT="$DIR/backups"
+MONGO_DBS=(smartcare smartcare_tally)
 
 say() { printf '%s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
@@ -301,9 +302,14 @@ cmd_backup() {
   trap 'exit 130' INT TERM
 
   say "1/4 Database ..."
-  # shellcheck disable=SC2016  # $MONGO_INITDB_ROOT_PASSWORD is expanded inside the container on purpose
-  dc exec -T mongo sh -c 'umask 077; trap "rm -f /tmp/mdb.yml" EXIT; printf "password: %s\n" "$MONGO_INITDB_ROOT_PASSWORD" > /tmp/mdb.yml; mongodump --config /tmp/mdb.yml -u root --authenticationDatabase admin --archive --gzip --quiet --nsInclude="smartcare.*" --nsInclude="smartcare_tally.*"' > "$dir/mongo.archive.gz"
-  [ -s "$dir/mongo.archive.gz" ] || die "the database dump is empty"
+  # One archive per application database (mongodump takes a single --db and has no --nsInclude). The admin database (users) is not
+  # part of the backup. $MONGO_INITDB_ROOT_PASSWORD is expanded inside the container on purpose; the database name is "$1".
+  local db
+  for db in "${MONGO_DBS[@]}"; do
+    # shellcheck disable=SC2016
+    dc exec -T mongo sh -c 'umask 077; trap "rm -f /tmp/mdb.yml" EXIT; printf "password: %s\n" "$MONGO_INITDB_ROOT_PASSWORD" > /tmp/mdb.yml; mongodump --config /tmp/mdb.yml -u root --authenticationDatabase admin --db "$1" --archive --gzip --quiet' _ "$db" > "$dir/mongo-$db.archive.gz"
+    [ -s "$dir/mongo-$db.archive.gz" ] || die "the database dump of $db is empty"
+  done
 
   say "2/4 Files (storage buckets) ..."
   # shellcheck disable=SC2016  # variables are expanded inside the mc container on purpose
@@ -348,9 +354,13 @@ cmd_restore() {
   if [ ! -d "$src" ] && [ -d "$BACKUP_ROOT/$src" ]; then src="$BACKUP_ROOT/$src"; fi
   [ -d "$src" ] || die "backup folder not found: $src"
   src="$(cd "$src" && pwd)"
-  local f
-  for f in mongo.archive.gz app-data.tar env mongo-keyfile SHA256SUMS; do [ -f "$src/$f" ] || die "$src is not a complete backup (missing $f)"; done
+  local f db
+  for f in app-data.tar env mongo-keyfile SHA256SUMS; do [ -f "$src/$f" ] || die "$src is not a complete backup (missing $f)"; done
   [ -d "$src/minio" ] || die "$src is not a complete backup (missing minio folder)"
+  # Database archives: one per application database (current), or the single mongo.archive.gz of earlier backups.
+  local legacy_db=0 dbf
+  if [ -f "$src/mongo.archive.gz" ]; then legacy_db=1
+  else for db in "${MONGO_DBS[@]}"; do dbf="$src/mongo-$db.archive.gz"; [ -f "$dbf" ] || die "$src is not a complete backup (missing mongo-$db.archive.gz)"; done; fi
   preflight
 
   say "Checking backup checksums ..."
@@ -388,8 +398,15 @@ cmd_restore() {
   dc stop app caddy >/dev/null 2>&1 || true
 
   say "1/3 Database ..."
-  # shellcheck disable=SC2016
-  dc exec -T mongo sh -c 'umask 077; trap "rm -f /tmp/mdb.yml" EXIT; printf "password: %s\n" "$MONGO_INITDB_ROOT_PASSWORD" > /tmp/mdb.yml; mongorestore --config /tmp/mdb.yml -u root --authenticationDatabase admin --archive --gzip --drop --quiet --nsInclude="smartcare.*" --nsInclude="smartcare_tally.*"' < "$src/mongo.archive.gz"
+  if [ "$legacy_db" -eq 1 ]; then
+    # shellcheck disable=SC2016
+    dc exec -T mongo sh -c 'umask 077; trap "rm -f /tmp/mdb.yml" EXIT; printf "password: %s\n" "$MONGO_INITDB_ROOT_PASSWORD" > /tmp/mdb.yml; mongorestore --config /tmp/mdb.yml -u root --authenticationDatabase admin --archive --gzip --drop --quiet --nsInclude="smartcare.*" --nsInclude="smartcare_tally.*"' < "$src/mongo.archive.gz"
+  else
+    for db in "${MONGO_DBS[@]}"; do
+      # shellcheck disable=SC2016
+      dc exec -T mongo sh -c 'umask 077; trap "rm -f /tmp/mdb.yml" EXIT; printf "password: %s\n" "$MONGO_INITDB_ROOT_PASSWORD" > /tmp/mdb.yml; mongorestore --config /tmp/mdb.yml -u root --authenticationDatabase admin --archive --gzip --drop --quiet --nsInclude="$1.*"' _ "$db" < "$src/mongo-$db.archive.gz"
+    done
+  fi
 
   say "2/3 Files ..."
   # shellcheck disable=SC2016

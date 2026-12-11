@@ -278,7 +278,8 @@ jobs:
           rm -rf "$fixture"
           ./smartcare backup
           latest="$(ls -1d backups/*/ | sort | tail -n1)"
-          test -s "$latest/mongo.archive.gz"
+          test -s "$latest/mongo-smartcare.archive.gz"
+          test -s "$latest/mongo-smartcare_tally.archive.gz"
           ./smartcare restore "$latest" --yes
           healthy
 

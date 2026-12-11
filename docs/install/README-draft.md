@@ -49,7 +49,7 @@ Test locally with `--domain localhost`: Caddy then uses its own local CA (the br
 
 Restore on a new server: install Docker, copy the package folder and the backup folder, then run `./smartcare restore <backup-folder>` WITHOUT running install first. With no `.env` present it takes the secrets from the backup. Backups contain secrets: keep them private.
 
-Backups use `mongodump` of `smartcare` and `smartcare_tally` while the app runs (not a point-in-time snapshot across the database and the files). Run them at a quiet hour.
+Backups use `mongodump` of `smartcare` and `smartcare_tally` (one archive each, `mongo-<db>.archive.gz`; the admin database is not included; backups made before this change have a single `mongo.archive.gz`, which `restore` still accepts) while the app runs (not a point-in-time snapshot across the database and the files). Run them at a quiet hour.
 
 ## Storage
 
