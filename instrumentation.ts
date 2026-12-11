@@ -1,0 +1,23 @@
+// instrumentation.ts
+// Next.js boot hook, called once when the server starts. Single-firm only: verifies the installed license now and every
+// 6 hours (docs/ARCHITECTURE.md P2.10.3), tells the API guard how to see "setup finished" and, until it is, makes sure a setup
+// code exists (P2.11.2). The SaaS edition does nothing here, so a missing license can never stop smarttcare.com.
+// It never throws: a bad key only changes `licenseState()`.
+
+export async function register(): Promise<void> {
+    if (process.env.NEXT_RUNTIME !== "nodejs") return;
+    if (process.env.SMARTCARE_EDITION !== "single-firm") return;
+    try {
+        const { startLicenseMonitor } = await import("./lib/license/state");
+        const { defaultLicenseSource } = await import("./lib/license/source");
+        await startLicenseMonitor(defaultLicenseSource());
+    } catch (error) {
+        console.error(`[license] boot check failed: ${error instanceof Error ? error.message : "unknown error"}`);
+    }
+    try {
+        const { ensureSetupCode } = await import("./lib/services/setup.service");
+        await ensureSetupCode();
+    } catch (error) {
+        console.error(`[setup] boot check failed: ${error instanceof Error ? error.message : "unknown error"}`);
+    }
+}

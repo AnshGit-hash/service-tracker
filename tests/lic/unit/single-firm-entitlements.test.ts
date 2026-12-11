@@ -1,0 +1,536 @@
+// T-173: single-firm entitlement source, license install, problem windows, revocation check and recovery redeem
+// (docs/ARCHITECTURE.md P2.2.3, P2.10.3-P2.10.8; API.md L4).
+import bcrypt from "bcrypt";
+import { ObjectId } from "mongodb";
+import { NextRequest } from "next/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { firmCache, invalidateAll } from "@/lib/entitlements/cache";
+import { isEntitlementError } from "@/lib/entitlements/errors";
+import { hostBindingRefusal, resetHostProblems } from "@/lib/handlers/host-binding";
+import { getEntitlements } from "@/lib/entitlements/resolver";
+import { getLicenseView, installLicense, RecoveryInvalidError, redeemRecovery } from "@/lib/license/install";
+import { formatLicenseFile, JWS_TYP, signCompactJws } from "@/lib/license/format";
+import { buildLicensePayload, issueInputSchema, signLicenseFromInput, signRecoveryToken, signRevocationStatus } from "@/lib/license/issuer";
+import { checkRevocation } from "@/lib/license/revocation";
+import { defaultLicenseSource } from "@/lib/license/source";
+import { licenseState, recordProblem, refreshLicenseState, startLicenseMonitor, stopLicenseMonitor } from "@/lib/license/state";
+import { resetTamperReports } from "@/lib/license/tamper";
+import { clearTestPublicKeys, registerTestPublicKey } from "@/lib/license/trusted-keys";
+import { MODULE_KEYS } from "@/lib/modules/registry";
+import type { AuditContext } from "@/lib/services/entitlementAudit.service";
+import { GET as licenseGet } from "@/app/api/license/route";
+import { POST as recoverRoute } from "@/app/api/license/recover/route";
+import { getDb, resetAll } from "../../ws/helpers";
+import { OTHER_PRIVATE_KEY_PEM, TEST_KID, TEST_PRIVATE_KEY_PEM, TEST_PUBLIC_KEY_PEM } from "../fixtures/test-keys";
+
+const KEY = { privateKeyPem: TEST_PRIVATE_KEY_PEM, kid: TEST_KID };
+const ctx: AuditContext = { actor: { id: new ObjectId().toString(), name: "Owner", role: "owner" }, requestIp: null, source: "web" };
+const MODULES = ["service-requests", "contacts", "products", "companies", "stock", "mobile-app", "employees"];
+const HOST = "service.acme.example";
+const future = () => `${new Date().getUTCFullYear() + 1}-12-10`;
+
+function input(overrides: Record<string, unknown> = {}) {
+    return {
+        firm: { legalName: "Acme Electronics Pvt Ltd" },
+        domains: [HOST],
+        hosting: "self",
+        modules: MODULES,
+        limits: { employees: 25, engineers: 0, monthlyServiceRequests: null, products: null, storageGb: 50, branches: 0 },
+        updatesUntil: future(),
+        warnDays: 7,
+        revocationCheck: false,
+        ...overrides,
+    };
+}
+
+function key(seq: number, overrides: Record<string, unknown> = {}, lid = "LIC-2026-0007", signer = KEY): string {
+    return signLicenseFromInput(input(overrides), { lid, seq, supersedes: seq > 1 ? seq - 1 : null, issuedAt: new Date().toISOString().slice(0, 10) }, signer).licenseText;
+}
+
+/** A key signed by something other than the real issuer path, or with a bad field, to test refusals. */
+function forged(seq: number, options: { privateKeyPem?: string; kid?: string; edition?: string } = {}): string {
+    const payload = buildLicensePayload(issueInputSchema.parse(input()), { lid: "LIC-2026-0007", seq, issuedAt: new Date().toISOString().slice(0, 10) });
+    const body = { ...payload, edition: options.edition ?? payload.edition };
+    const pem = options.privateKeyPem ?? TEST_PRIVATE_KEY_PEM;
+    const kid = options.kid ?? TEST_KID;
+    const cert = { v: 1, lid: body.lid, seq, edition: body.edition, domains: body.domains, firmName: body.firm.legalName, whiteLabel: body.whiteLabel, issuedAt: body.issuedAt };
+    return formatLicenseFile({
+        licenseJws: signCompactJws({ typ: JWS_TYP.license, kid, payload: body, privateKeyPem: pem }),
+        instanceCertJws: signCompactJws({ typ: JWS_TYP.instance, kid, payload: cert, privateKeyPem: pem }),
+    });
+}
+
+async function seedFirm(extra: Record<string, unknown> = {}): Promise<string> {
+    const { insertedId } = await (await getDb()).collection("firms").insertOne({ name: "Acme Electronics", type: "distributor", ...extra });
+    return insertedId.toString();
+}
+
+async function seedOwner(): Promise<ObjectId> {
+    const { insertedId } = await (await getDb()).collection("users").insertOne({ name: "Sunil", email: "owner@acme.example", phone: "9800000000", role: "owner", status: "active", password: await bcrypt.hash("OldPassword123", 4), mustChangePassword: false });
+    return insertedId;
+}
+
+const installDoc = async () => (await getDb()).collection("installState").findOne({ _id: "install" as never });
+const audits = async (action: string) => (await getDb()).collection("entitlementAudit").find({ action }).toArray();
+const reasonOf = async (promise: Promise<unknown>) => {
+    try {
+        await promise;
+    } catch (err) {
+        return isEntitlementError(err) ? err.extra.reason : (err as Error).message;
+    }
+    return "accepted";
+};
+
+beforeEach(async () => {
+    await resetAll();
+    registerTestPublicKey(TEST_KID, TEST_PUBLIC_KEY_PEM);
+    process.env.SMARTCARE_EDITION = "single-firm";
+    process.env.APP_PUBLIC_URL = `https://${HOST}`;
+    process.env.LICENSE_SIGNING_KEY = TEST_PRIVATE_KEY_PEM;
+    delete process.env.SMARTCARE_LICENSE_FILE;
+    stopLicenseMonitor();
+    resetTamperReports();
+    invalidateAll();
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+    stopLicenseMonitor();
+    clearTestPublicKeys();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    for (const name of ["SMARTCARE_EDITION", "APP_PUBLIC_URL", "LICENSE_SIGNING_KEY", "TRUSTED_HOST_HEADER"]) delete process.env[name];
+});
+
+describe("single-firm entitlements come only from the license", () => {
+    it("no license: nothing licensed and access blocked", async () => {
+        const firmId = await seedFirm();
+        const ent = await getEntitlements(firmId);
+        expect(ent).toMatchObject({ edition: "single-firm", source: "license", access: { state: "blocked" } });
+        expect(MODULE_KEYS.every((k) => ent.modules[k] === false)).toBe(true);
+    });
+
+    it("an installed key sets modules, limits, access, branding and the license summary", async () => {
+        const firmId = await seedFirm();
+        await installLicense(key(1, { whiteLabel: true }), ctx);
+        const ent = await getEntitlements(firmId);
+        expect(ent.access).toEqual({ state: "active" });
+        expect(MODULE_KEYS.filter((k) => ent.modules[k]).sort()).toEqual([...MODULES].sort());
+        expect(ent.limits).toMatchObject({ employees: 25, engineers: 0, monthlyServiceRequests: null, storageGb: 50 });
+        expect(ent.license).toMatchObject({ lid: "LIC-2026-0007", seq: 1, whiteLabel: true });
+        expect(ent.branding).toMatchObject({ firmName: "Acme Electronics", poweredBy: false });
+        expect(ent.version).toMatch(/^1\./);
+    });
+
+    it("editing firms.entitlements, limits or expiry changes nothing and reports tamper.detected once a day", async () => {
+        const firmId = await seedFirm();
+        await installLicense(key(1), ctx);
+        const before = await getEntitlements(firmId);
+        const db = await getDb();
+        await db.collection("firms").updateOne(
+            { _id: new ObjectId(firmId) },
+            { $set: { entitlements: { modules: Object.fromEntries(MODULE_KEYS.map((k) => [k, true])), limits: { employees: null, branches: 99 }, lifecycle: { graceDays: 0, readOnlyDays: 0 }, overrides: { modules: [], limits: [], lifecycle: false }, version: 5 }, subscriptionExpiryDate: new Date("2020-01-01") } },
+        );
+        firmCache.clear();
+        const after = await getEntitlements(firmId);
+        expect(after.modules).toEqual(before.modules);
+        expect(after.limits).toEqual(before.limits);
+        expect(after.access).toEqual({ state: "active" }); // an expired date does not read-only or block a lifetime install
+        await getEntitlements(firmId);
+        const entries = await audits("tamper.detected");
+        expect(entries.map((e) => e.item).sort()).toEqual([`firm:${firmId}:entitlements`, `firm:${firmId}:expiry`].sort());
+        expect(JSON.stringify(entries.find((e) => String(e.item).endsWith("entitlements"))!.after)).toContain("module:customer-portal");
+    });
+
+    it("a database that agrees with the license is not tamper", async () => {
+        const firmId = await seedFirm({ entitlements: { modules: { "service-requests": true, "transport-challans": false }, limits: { employees: 25 }, version: 1 } });
+        await installLicense(key(1), ctx);
+        await getEntitlements(firmId);
+        expect(await audits("tamper.detected")).toHaveLength(0);
+    });
+
+    it("the SaaS edition still resolves from the firm document", async () => {
+        const firmId = await seedFirm({ subscriptionTier: "advanced", entitlements: { modules: { stock: false }, limits: { employees: 3 }, lifecycle: { graceDays: 5, readOnlyDays: 30 }, overrides: { modules: [], limits: [], lifecycle: false }, version: 2 } });
+        process.env.SMARTCARE_EDITION = "saas";
+        const ent = await getEntitlements(firmId);
+        expect(ent).toMatchObject({ edition: "saas", source: "plan" });
+        expect(ent.modules.stock).toBe(false);
+        expect(ent.limits.employees).toBe(3);
+    });
+});
+
+describe("installing a key (POST /api/license)", () => {
+    it("a higher seq of the same license applies at once, with no restart, even with a warm cache", async () => {
+        const firmId = await seedFirm();
+        await installLicense(key(1), ctx);
+        expect((await getEntitlements(firmId)).modules.reports).toBe(false); // warm cache
+        await installLicense(key(2, { modules: [...MODULES, "reports"], limits: { employees: 40, engineers: 0, monthlyServiceRequests: null, products: null, storageGb: 50, branches: 0 } }), ctx);
+        const ent = await getEntitlements(firmId);
+        expect(ent.modules.reports).toBe(true);
+        expect(ent.limits.employees).toBe(40);
+        expect(ent.version).toMatch(/^2\./);
+        expect(licenseState()).toMatchObject({ kind: "active", license: { payload: { seq: 2 } } });
+        expect(await installDoc()).toMatchObject({ lid: "LIC-2026-0007", highestSeq: 2, schemaVersion: 1 });
+        expect(await audits("license.install")).toHaveLength(2);
+    });
+
+    it("refuses with the right reason and leaves the installed key alone", async () => {
+        await seedFirm();
+        await installLicense(key(2), ctx);
+        expect(await reasonOf(installLicense(key(1), ctx))).toBe("OLDER_THAN_INSTALLED");
+        expect(await reasonOf(installLicense(key(3, {}, "LIC-2026-0099"), ctx))).toBe("WRONG_FIRM");
+        expect(await reasonOf(installLicense(forged(3, { privateKeyPem: OTHER_PRIVATE_KEY_PEM }), ctx))).toBe("BAD_SIGNATURE");
+        expect(await reasonOf(installLicense(forged(3, { kid: "sc-lic-2099-1" }), ctx))).toBe("UNKNOWN_KEY");
+        expect(await reasonOf(installLicense(forged(3, { edition: "saas" }), ctx))).toBe("WRONG_EDITION");
+        expect(await reasonOf(installLicense("hello", ctx))).toBe("MALFORMED");
+        const damaged = key(3).replace(/(-----BEGIN SMARTCARE LICENSE-----\n.)./, "$1A");
+        expect(["MALFORMED", "BAD_SIGNATURE"]).toContain(await reasonOf(installLicense(damaged, ctx)));
+        expect(licenseState()).toMatchObject({ kind: "active", license: { payload: { seq: 2 } } });
+        expect((await installDoc())!.highestSeq).toBe(2);
+        expect(await audits("license.install")).toHaveLength(1);
+        expect(await reasonOf(installLicense(key(2), ctx))).toBe("accepted"); // the same key again is fine
+    });
+
+    it("refuses a key for another domain (WRONG_DOMAIN) and names the licensed domains", async () => {
+        process.env.APP_PUBLIC_URL = "https://other.example";
+        try {
+            await installLicense(key(1), ctx);
+            throw new Error("accepted");
+        } catch (err) {
+            expect(isEntitlementError(err) && err.extra).toMatchObject({ reason: "WRONG_DOMAIN", licensedDomains: [HOST] });
+            expect(isEntitlementError(err) && err.status).toBe(400);
+        }
+        expect(await installDoc()).toBeNull();
+    });
+
+    it("refuses to paste when the server reads its license from a file", async () => {
+        process.env.SMARTCARE_LICENSE_FILE = "/etc/smartcare/license.txt";
+        await expect(installLicense(key(1), ctx)).rejects.toMatchObject({ status: 409 });
+        delete process.env.SMARTCARE_LICENSE_FILE;
+    });
+
+    it("two pastes at once cannot leave the lower seq installed", async () => {
+        await seedFirm();
+        await Promise.allSettled([installLicense(key(3), ctx), installLicense(key(2), ctx)]);
+        expect((await installDoc())!.highestSeq).toBe(3);
+        await refreshLicenseState(defaultLicenseSource());
+        expect(licenseState()).toMatchObject({ kind: "active", license: { payload: { seq: 3 } } });
+    });
+});
+
+describe("boot and the stored key", () => {
+    it("a restart re-verifies the stored text and gets the same entitlements", async () => {
+        const firmId = await seedFirm();
+        await installLicense(key(2), ctx);
+        stopLicenseMonitor();
+        expect(licenseState().kind).toBe("pending");
+        await startLicenseMonitor(defaultLicenseSource());
+        expect((await getEntitlements(firmId)).license?.seq).toBe(2);
+    });
+
+    it("a stored key that was edited, swapped for a forged one or removed grants nothing", async () => {
+        const firmId = await seedFirm();
+        await installLicense(key(1), ctx);
+        const db = await getDb();
+        const doc = (await installDoc())!;
+        const payloadPart = String(doc.licenseJws).split(".")[1];
+        const edited = JSON.parse(Buffer.from(payloadPart, "base64url").toString());
+        edited.modules = MODULE_KEYS;
+        const forged = String(doc.licenseJws).split(".");
+        forged[1] = Buffer.from(JSON.stringify(edited)).toString("base64url");
+        await db.collection("installState").updateOne({ _id: "install" as never }, { $set: { licenseJws: forged.join(".") } });
+        await refreshLicenseState(defaultLicenseSource());
+        expect(licenseState()).toMatchObject({ kind: "unlicensed", reason: "BAD_SIGNATURE" });
+        expect((await getEntitlements(firmId)).access.state).toBe("blocked");
+
+        await db.collection("installState").updateOne({ _id: "install" as never }, { $unset: { licenseJws: "" } });
+        await refreshLicenseState(defaultLicenseSource());
+        expect(licenseState()).toMatchObject({ kind: "unlicensed", reason: "MISSING" });
+    });
+
+    it("rolling the stored key back below highestSeq is refused", async () => {
+        await seedFirm();
+        await installLicense(key(1), ctx);
+        const old = (await installDoc())!;
+        await installLicense(key(2), ctx);
+        await (await getDb()).collection("installState").updateOne({ _id: "install" as never }, { $set: { licenseJws: old.licenseJws, instanceCertJws: old.instanceCertJws } });
+        await refreshLicenseState(defaultLicenseSource());
+        expect(licenseState()).toMatchObject({ kind: "unlicensed", reason: "OLDER_THAN_INSTALLED" });
+    });
+
+    it("a clock rolled back is logged and flagged, and nothing locks", async () => {
+        const firmId = await seedFirm();
+        await installLicense(key(1), ctx);
+        await (await getDb()).collection("installState").updateOne({ _id: "install" as never }, { $set: { lastSeenAt: new Date(Date.now() + 5 * 86_400_000) } });
+        await refreshLicenseState(defaultLicenseSource());
+        expect(licenseState()).toMatchObject({ kind: "active", clock: { suspect: true } });
+        expect((await getEntitlements(firmId)).access.state).toBe("active");
+        expect(console.warn).toHaveBeenCalledWith(expect.stringContaining("tamper.detected (clock)"));
+        const view = await getLicenseView(firmId);
+        expect(view).toMatchObject({ clock: { suspect: true } });
+    });
+});
+
+describe("wrong domain: warning window, then lockout (P2.10.5)", () => {
+    it("keeps entitlements for warnDays, then blocks; the window survives a restart; a corrected key clears it", async () => {
+        const firmId = await seedFirm();
+        await installLicense(key(1), ctx);
+        process.env.APP_PUBLIC_URL = "https://moved.example";
+        await refreshLicenseState(defaultLicenseSource());
+        const state = licenseState();
+        expect(state).toMatchObject({ kind: "active", problem: { code: "WRONG_DOMAIN" } });
+        const since = (await installDoc())!.problem.since as Date;
+        expect((await installDoc())!.problem.code).toBe("WRONG_DOMAIN");
+
+        const early = await getEntitlements(firmId, new Date(since.getTime() + 6 * 86_400_000));
+        expect(early.access.state).toBe("active");
+        expect(early.modules["service-requests"]).toBe(true);
+        expect(early.license?.problem?.code).toBe("WRONG_DOMAIN");
+        const late = await getEntitlements(firmId, new Date(since.getTime() + 7 * 86_400_000 + 1000));
+        expect(late.access.state).toBe("blocked");
+
+        await refreshLicenseState(defaultLicenseSource()); // restart: the window does not start over
+        expect(((await installDoc())!.problem.since as Date).getTime()).toBe(since.getTime());
+        const view = await getLicenseView(firmId, new Date(since.getTime() + 2 * 86_400_000));
+        expect(view.problem).toMatchObject({ code: "WRONG_DOMAIN", phase: "warning" });
+
+        // the Founder re-issues a key for the new address; the owner pastes it
+        await installLicense(key(2, { domains: ["moved.example"] }), ctx);
+        expect((await installDoc())!.problem).toBeNull();
+        expect(licenseState()).toMatchObject({ kind: "active", problem: null });
+        expect((await getEntitlements(firmId, new Date(since.getTime() + 30 * 86_400_000))).access.state).toBe("active");
+    });
+
+    it("a request-host mismatch is persisted first-writer-wins: restarts and a passing boot check do not restart the window", async () => {
+        await seedFirm();
+        await installLicense(key(1), ctx);
+        resetHostProblems();
+        const DAY = 86_400_000;
+        const t0 = new Date("2027-03-01T10:00:00Z");
+        const evil = new Headers({ host: "evil.example" });
+        expect(hostBindingRefusal(evil, "/api/stock", "firmAdmin", t0)).toBeNull();
+        await vi.waitFor(async () => expect((await installDoc())?.problem).toMatchObject({ code: "WRONG_DOMAIN", seq: 1 }));
+        expect(((await installDoc())!.problem.since as Date).getTime()).toBe(t0.getTime());
+
+        // never moves later: a second writer at a later time keeps the first since
+        expect((await recordProblem("WRONG_DOMAIN", new Date(t0.getTime() + 3 * DAY))).getTime()).toBe(t0.getTime());
+        expect(((await installDoc())!.problem.since as Date).getTime()).toBe(t0.getTime());
+
+        // restart: in-memory state and the host memory are gone; the boot check passes (APP_PUBLIC_URL is the licensed domain)
+        stopLicenseMonitor();
+        resetHostProblems();
+        await refreshLicenseState(defaultLicenseSource());
+        expect(licenseState()).toMatchObject({ kind: "active", problem: null });
+        expect(((await installDoc())!.problem.since as Date).getTime()).toBe(t0.getTime()); // not cleared by the boot check
+        expect(hostBindingRefusal(evil, "/api/stock", "firmAdmin", new Date(t0.getTime() + 6 * DAY))).toBeNull();
+        expect(hostBindingRefusal(evil, "/api/stock", "firmAdmin", new Date(t0.getTime() + 7 * DAY + 1000))).toMatchObject({ status: 503, code: "LICENSE_INVALID" });
+
+        // another restart still continues from the same since
+        stopLicenseMonitor();
+        resetHostProblems();
+        await refreshLicenseState(defaultLicenseSource());
+        expect(hostBindingRefusal(evil, "/api/stock", "firmAdmin", new Date(t0.getTime() + 8 * DAY))).toMatchObject({ status: 503 });
+
+        // a valid newer license clears it
+        await installLicense(key(2), ctx);
+        expect((await installDoc())!.problem).toBeNull();
+    });
+});
+
+describe("revocation check (P2.10.8)", () => {
+    it("accepts only a signed, fresh answer for this license; any failure changes nothing", async () => {
+        await seedFirm();
+        await installLicense(key(1, { revocationCheck: true }), ctx);
+        const license = (licenseState() as { license: Parameters<typeof checkRevocation>[0] }).license;
+        const answer = (status: "active" | "revoked", lid = "LIC-2026-0007", checkedAt = new Date().toISOString()) => signRevocationStatus({ lid, seq: 1, status, checkedAt }, KEY);
+        const ok = (body: string) => (async () => new Response(body, { status: 200 })) as unknown as typeof fetch;
+        const now = new Date();
+        expect((await checkRevocation(license, now, ok(answer("revoked"))))?.status).toBe("revoked");
+        expect(await checkRevocation(license, now, ok(answer("revoked", "LIC-2026-0001")))).toBeNull();
+        expect(await checkRevocation(license, now, ok(answer("revoked", "LIC-2026-0007", new Date(Date.now() - 3 * 86_400_000).toISOString())))).toBeNull();
+        expect(await checkRevocation(license, now, ok("garbage"))).toBeNull();
+        expect(await checkRevocation(license, now, (async () => new Response("x", { status: 500 })) as unknown as typeof fetch)).toBeNull();
+        expect(await checkRevocation(license, now, (async () => Promise.reject(new Error("offline"))) as unknown as typeof fetch)).toBeNull();
+    });
+
+    it("a revoked answer starts the same warning-then-lockout; no check when the key says revocationCheck false", async () => {
+        const firmId = await seedFirm();
+        await installLicense(key(1, { revocationCheck: true }), ctx);
+        const fetchMock = vi.fn(async (url: URL) => new Response(signRevocationStatus({ lid: url.searchParams.get("lid")!, seq: Number(url.searchParams.get("seq")), status: "revoked", checkedAt: new Date().toISOString() }, KEY)));
+        vi.stubGlobal("fetch", fetchMock);
+        await startLicenseMonitor(defaultLicenseSource());
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        const url = fetchMock.mock.calls[0][0] as URL;
+        expect([...url.searchParams.keys()].sort()).toEqual(["lid", "seq", "v"]); // nothing else is sent
+        expect(licenseState()).toMatchObject({ kind: "active", problem: { code: "REVOKED" } });
+        expect((await installDoc())!.revocation).toMatchObject({ lid: "LIC-2026-0007", status: "revoked" });
+        const since = (await installDoc())!.problem.since as Date;
+        expect((await getEntitlements(firmId, new Date(since.getTime() + 8 * 86_400_000))).access.state).toBe("blocked");
+
+        stopLicenseMonitor();
+        await startLicenseMonitor(defaultLicenseSource());
+        expect(fetchMock).toHaveBeenCalledTimes(1); // checked within the month: not asked again
+
+        await installLicense(key(2, { revocationCheck: false }), ctx);
+        expect(licenseState()).toMatchObject({ kind: "active", problem: null }); // a key without the check ignores the answer
+        stopLicenseMonitor();
+        await startLicenseMonitor(defaultLicenseSource());
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("license page data (GET /api/license)", () => {
+    it("has the L4 fields with usage, plus kid, provider and problem", async () => {
+        const firmId = await seedFirm();
+        await installLicense(key(1, { provider: { name: "SmartCare Support", phone: "+91 90000 00000" } }), ctx);
+        const db = await getDb();
+        await db.collection("users").insertMany([1, 2, 3].map((n) => ({ firmId: new ObjectId(firmId), role: "employee", name: `E${n}`, email: `e${n}@x.test`, status: "active" })));
+        await db.collection("entitlementAudit").insertOne({ action: "tamper.detected", at: new Date() });
+        const view = await getLicenseView(firmId);
+        expect(view).toMatchObject({
+            status: "active", lid: "LIC-2026-0007", seq: 1, kid: TEST_KID, firmLegalName: "Acme Electronics Pvt Ltd", domains: [HOST],
+            updatesActive: true, whiteLabel: false, problem: null, tamperEvents: 1, provider: { name: "SmartCare Support", phone: "+91 90000 00000" },
+        });
+        expect(typeof (view as { appVersion: string }).appVersion).toBe("string");
+        expect((view as { modules: Record<string, boolean> }).modules).toMatchObject({ stock: true, "transport-challans": false });
+        expect(Object.keys((view as { modules: object }).modules)).toHaveLength(MODULE_KEYS.length);
+        const employees = (view as { limits: { resource: string; limit: number; used: number; percent: number }[] }).limits.find((l) => l.resource === "employees")!;
+        expect(employees).toMatchObject({ limit: 25, used: 3, percent: 12 });
+    });
+
+    it("updatesUntil in the past is informational: still active", async () => {
+        const firmId = await seedFirm();
+        const text = signLicenseFromInput({ ...input(), updatesUntil: future() }, { lid: "LIC-2026-0007", seq: 1, issuedAt: "2020-01-01" }, KEY).licenseText;
+        await installLicense(text, ctx);
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(new Date(`${new Date().getUTCFullYear() + 3}-01-01T00:00:00Z`));
+        const view = await getLicenseView(firmId);
+        vi.useRealTimers();
+        expect(view).toMatchObject({ updatesActive: false, status: "active" });
+        expect((await getEntitlements(firmId)).access.state).toBe("active");
+    });
+
+    it("without a license the page still answers, with the reason as the problem", async () => {
+        const firmId = await seedFirm();
+        expect(await getLicenseView(firmId)).toMatchObject({ status: "unlicensed", lid: null, provider: null, problem: { code: "MISSING", phase: "locked" } });
+    });
+
+    it("the route needs a signed-in owner or firm admin", async () => {
+        const res = await licenseGet(new NextRequest("http://localhost/api/license"), { params: {} });
+        expect([401, 403]).toContain(res.status);
+    });
+});
+
+describe("recovery redeem (POST /api/license/recover)", () => {
+    async function setup() {
+        const firmId = await seedFirm();
+        const ownerId = await seedOwner();
+        await installLicense(key(1), ctx);
+        return { firmId, ownerId };
+    }
+    const token = (overrides: { lid?: string; domain?: string; now?: Date } = {}) =>
+        signRecoveryToken({ lid: overrides.lid ?? "LIC-2026-0007", domain: overrides.domain ?? HOST, now: overrides.now ?? new Date() }, KEY).token;
+    const request = (t: string, extra: Record<string, unknown> = {}) => ({ token: t, newPassword: "BrandNewPass456", requestHost: HOST, ...extra });
+    const reason = async (promise: Promise<unknown>) => {
+        try {
+            await promise;
+        } catch (err) {
+            return err instanceof RecoveryInvalidError ? err.reason : `other:${(err as Error).message}`;
+        }
+        return "accepted";
+    };
+    const sysCtx: AuditContext = { actor: { system: "license" }, requestIp: null, source: "web" };
+
+    it("resets the owner password once, audits it, and refuses a second use", async () => {
+        const { ownerId } = await setup();
+        const t = token();
+        await redeemRecovery(request(t, { newEmail: "new@acme.example" }), sysCtx);
+        const owner = (await (await getDb()).collection("users").findOne({ _id: ownerId }))!;
+        expect(await bcrypt.compare("BrandNewPass456", owner.password)).toBe(true);
+        expect(owner).toMatchObject({ email: "new@acme.example", mustChangePassword: false });
+        expect((await installDoc())!.usedRecoveryNonces).toHaveLength(1);
+        const audit = await audits("recovery.redeem");
+        expect(audit).toHaveLength(1);
+        expect(JSON.stringify(audit[0])).not.toContain(t);
+        expect(await reason(redeemRecovery(request(t), sysCtx))).toBe("USED");
+    });
+
+    it("each reason code", async () => {
+        await setup();
+        expect(await reason(redeemRecovery(request("not-a-token"), sysCtx))).toBe("BAD_SIGNATURE");
+        expect(await reason(redeemRecovery(request(token({ lid: "LIC-2026-0001" })), sysCtx))).toBe("WRONG_LICENSE");
+        expect(await reason(redeemRecovery(request(token(), { requestHost: "evil.example" }), sysCtx))).toBe("WRONG_DOMAIN");
+        expect(await reason(redeemRecovery(request(token({ now: new Date(Date.now() - 49 * 3600_000) })), sysCtx))).toBe("EXPIRED");
+        expect(await reason(redeemRecovery(request(token({ now: new Date(Date.now() - 47 * 3600_000) })), sysCtx))).toBe("accepted");
+    });
+
+    it("a weak password or bad email is a 400 and does not consume the token", async () => {
+        await setup();
+        const t = token();
+        expect(await reason(redeemRecovery(request(t, { newPassword: "short1" }), sysCtx))).toContain("other:");
+        expect(await reason(redeemRecovery(request(t, { newPassword: "onlylettersnodigits" }), sysCtx))).toContain("other:");
+        expect(await reason(redeemRecovery(request(t, { newEmail: "nope" }), sysCtx))).toContain("other:");
+        expect(await reason(redeemRecovery(request(t), sysCtx))).toBe("accepted");
+    });
+
+    it("two redemptions at once: exactly one wins", async () => {
+        await setup();
+        const t = token();
+        const results = await Promise.all([reason(redeemRecovery(request(t), sysCtx)), reason(redeemRecovery(request(t, { newPassword: "AnotherPass789x" }), sysCtx))]);
+        expect(results.sort()).toEqual(["USED", "accepted"]);
+        expect((await installDoc())!.usedRecoveryNonces).toHaveLength(1);
+    });
+
+    it("refuses when the install has no valid license, and a license token cannot be a recovery token", async () => {
+        await seedFirm();
+        await seedOwner();
+        expect(await reason(redeemRecovery(request(token()), sysCtx))).toBe("WRONG_LICENSE");
+        await installLicense(key(1), ctx);
+        const licenseJws = (await installDoc())!.licenseJws as string;
+        expect(await reason(redeemRecovery(request(licenseJws), sysCtx))).toBe("BAD_SIGNATURE");
+    });
+
+    it("the route: 404 in SaaS, 400 RECOVERY_INVALID with the reason, 200 on success using the request host", async () => {
+        await setup();
+        const call = (body: unknown, host = HOST) =>
+            recoverRoute(new NextRequest("http://localhost/api/license/recover", { method: "POST", body: JSON.stringify(body), headers: { host, "x-forwarded-for": "203.0.113.50", "content-type": "application/json" } }));
+        const bad = await call({ token: "junk", newPassword: "BrandNewPass456" });
+        expect(bad.status).toBe(400);
+        expect(await bad.json()).toMatchObject({ code: "RECOVERY_INVALID", reason: "BAD_SIGNATURE" });
+        expect((await call({ token: token(), newPassword: "BrandNewPass456" }, "evil.example")).status).toBe(400);
+        expect((await call({ newPassword: "x" })).status).toBe(400);
+        const ok = await call({ token: token(), newPassword: "BrandNewPass456" });
+        expect(ok.status).toBe(200);
+        expect(await ok.json()).toEqual({ ok: true });
+        process.env.SMARTCARE_EDITION = "saas";
+        expect((await call({ token: token(), newPassword: "BrandNewPass456" })).status).toBe(404);
+    });
+});
+
+describe("test support: useTestLicense", () => {
+    it("gives a single-firm test a license with every module on", async () => {
+        const { useTestLicense, releaseTestLicense } = await import("../fixtures/single-firm-license");
+        const firmId = await seedFirm();
+        useTestLicense({ limits: { employees: 2 } });
+        const ent = await getEntitlements(firmId);
+        expect(ent.access.state).toBe("active");
+        expect(MODULE_KEYS.every((k) => ent.modules[k])).toBe(true);
+        expect(ent.limits.employees).toBe(2);
+        releaseTestLicense();
+    });
+});
+
+describe("client view: the license summary is for owner and firm admin only (L1)", () => {
+    it("strips `license` for every other role", async () => {
+        const { clientEntitlements } = await import("@/lib/entitlements/client-view");
+        const firmId = await seedFirm();
+        await installLicense(key(1), ctx);
+        const ent = await getEntitlements(firmId);
+        expect(ent.license?.lid).toBe("LIC-2026-0007");
+        for (const role of ["owner", "firmAdmin"]) expect(clientEntitlements(role, ent, null).license?.lid).toBe("LIC-2026-0007");
+        for (const role of ["employee", "engineer", "branchManager", "customer", "service-center", "masterAdmin"]) {
+            expect(clientEntitlements(role, ent, null)).not.toHaveProperty("license");
+        }
+    });
+});
