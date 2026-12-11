@@ -98,8 +98,8 @@ jobs:
 
   # Builds both editions (docs/ARCHITECTURE.md P2.9.1). SMARTCARE_EDITION is inlined by next.config.mjs.
   # After each build, scripts/check-edition-build.mjs checks the inlined edition and fails if the placeholder marker
-  # SMARTCARE_TEST_LICENSE_KEY_FINGERPRINT appears in .next. These are non-test builds (SMARTCARE_TRUST_TEST_KEY is
-  # not set), so the test-key fingerprint must never be in them. The marker must be embedded by the test key module
+  # SMARTCARE_TEST_LICENSE_KEY_FINGERPRINT appears in .next. The test license key is only registered when NODE_ENV is test,
+  # so neither the marker nor the key id sc-lic-test-1 may ever be in a build. The marker must be embedded by the test key module
   # once it exists (T-186); until then the check passes trivially.
   build:
     name: Build (${{ matrix.edition }})
@@ -152,12 +152,14 @@ jobs:
       - name: Check inlined edition and test-key fingerprint
         run: node scripts/check-edition-build.mjs ${{ matrix.edition }}
 
-      - name: Self-test, the fingerprint check detects the marker
+      - name: Self-test, the check detects the marker and the test key id
         run: |
-          echo "SMARTCARE_TEST_LICENSE_KEY_FINGERPRINT" > .next/server/ci-marker-selftest.txt
-          if node scripts/check-edition-build.mjs ${{ matrix.edition }}; then
-            echo "check did not fail on the marker" >&2; exit 1
-          fi
+          for needle in SMARTCARE_TEST_LICENSE_KEY_FINGERPRINT sc-lic-test-1; do
+            echo "$needle" > .next/server/ci-marker-selftest.txt
+            if node scripts/check-edition-build.mjs ${{ matrix.edition }}; then
+              echo "check did not fail on $needle" >&2; exit 1
+            fi
+          done
           rm .next/server/ci-marker-selftest.txt
 
   flutter:

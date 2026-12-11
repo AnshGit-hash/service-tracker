@@ -2,13 +2,13 @@
 // Post-build check (CI and release pipeline). Usage:
 //   node scripts/check-edition-build.mjs <saas|single-firm> [--allow-test-key]
 // 1. The edition inlined into the build (.next/required-server-files.json, config.env) matches the expected one.
-// 2. Unless --allow-test-key is given, the marker string below must not appear anywhere in .next (the test license
+// 2. Unless --allow-test-key is given, none of the marker strings below (placeholder fingerprint marker, test key id) may appear anywhere in .next (the test license
 //    key fingerprint must never ship in a non-test build, ARCHITECTURE P2.10.2 / P2.13). The marker is a placeholder
 //    until the test key exists; the test key module must embed this exact string next to its fingerprint.
 import { readFileSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 
-const MARKER = "SMARTCARE_TEST_LICENSE_KEY_FINGERPRINT"
+const MARKERS = ["SMARTCARE_TEST_LICENSE_KEY_FINGERPRINT", "sc-lic-test-1"]
 const [expected, ...flags] = process.argv.slice(2)
 const allowTestKey = flags.includes("--allow-test-key")
 const dir = process.env.NEXT_DIST_DIR || ".next"
@@ -35,15 +35,15 @@ if (!allowTestKey) {
       if (s.isDirectory()) {
         if (name === "cache") continue
         walk(p)
-      } else if (s.size < 50 * 1024 * 1024 && readFileSync(p).includes(MARKER)) {
+      } else if (s.size < 50 * 1024 * 1024 && (() => { const b = readFileSync(p); return MARKERS.some((m) => b.includes(m)) })()) {
         hits.push(p)
       }
     }
   }
   walk(dir)
   if (hits.length) {
-    console.error(`FAIL: ${MARKER} found in a non-test build:\n${hits.join("\n")}`)
+    console.error(`FAIL: ${MARKERS.join(" / ")} found in a non-test build:\n${hits.join("\n")}`)
     process.exit(1)
   }
-  console.log(`ok: ${MARKER} not present in ${dir}`)
+  console.log(`ok: ${MARKERS.join(" / ")} not present in ${dir}`)
 }
