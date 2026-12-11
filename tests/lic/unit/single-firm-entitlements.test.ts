@@ -1,11 +1,18 @@
 // T-173: single-firm entitlement source, license install, problem windows, revocation check and recovery redeem
 // (docs/ARCHITECTURE.md P2.2.3, P2.10.3-P2.10.8; API.md L4).
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import bcrypt from "bcrypt";
 import { ObjectId } from "mongodb";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setSetupCompleteCheck } from "@/lib/handlers/api-handler";
 import { firmCache, invalidateAll } from "@/lib/entitlements/cache";
 import { isEntitlementError } from "@/lib/entitlements/errors";
+import { ensureOwnerIndex } from "@/lib/services/setup.service";
+import { guardPublic } from "@/lib/entitlements/guard-public";
+import { checksDisabled, enforcementMode, limitsEnforcementMode } from "@/lib/entitlements/config";
 import { hostBindingRefusal, resetHostProblems } from "@/lib/handlers/host-binding";
 import { getEntitlements } from "@/lib/entitlements/resolver";
 import { getLicenseView, installLicense, RecoveryInvalidError, redeemRecovery } from "@/lib/license/install";
@@ -22,6 +29,13 @@ import { GET as licenseGet } from "@/app/api/license/route";
 import { POST as recoverRoute } from "@/app/api/license/recover/route";
 import { getDb, resetAll } from "../../ws/helpers";
 import { OTHER_PRIVATE_KEY_PEM, TEST_KID, TEST_PRIVATE_KEY_PEM, TEST_PUBLIC_KEY_PEM } from "../fixtures/test-keys";
+
+const mailbox = vi.hoisted(() => ({ send: null as null | ((message: { to: string; text: string }) => Promise<boolean>) }));
+vi.mock("@/lib/integrations/email", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/integrations/email")>()),
+    getEmailConfig: async () => (mailbox.send ? { host: "smtp.test", port: 587, secure: false, user: "", pass: "", from: "x@test" } : null),
+    sendEmail: async (message: { to: string; text: string }) => (mailbox.send ? mailbox.send(message) : false),
+}));
 
 const KEY = { privateKeyPem: TEST_PRIVATE_KEY_PEM, kid: TEST_KID };
 const ctx: AuditContext = { actor: { id: new ObjectId().toString(), name: "Owner", role: "owner" }, requestIp: null, source: "web" };
@@ -309,6 +323,12 @@ describe("wrong domain: warning window, then lockout (P2.10.5)", () => {
         const DAY = 86_400_000;
         const t0 = new Date("2027-03-01T10:00:00Z");
         const evil = new Headers({ host: "evil.example" });
+        // a forged Host from a customer or an employee never starts the persistent window
+        expect(hostBindingRefusal(evil, "/api/stock", "customer", t0)).toBeNull();
+        expect(hostBindingRefusal(evil, "/api/stock", "employee", new Date(t0.getTime() + 3_600_000))).toBeNull();
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect((await installDoc())?.problem ?? null).toBeNull();
+        // an owner or firm admin on the wrong host does
         expect(hostBindingRefusal(evil, "/api/stock", "firmAdmin", t0)).toBeNull();
         await vi.waitFor(async () => expect((await installDoc())?.problem).toMatchObject({ code: "WRONG_DOMAIN", seq: 1 }));
         expect(((await installDoc())!.problem.since as Date).getTime()).toBe(t0.getTime());
@@ -322,6 +342,7 @@ describe("wrong domain: warning window, then lockout (P2.10.5)", () => {
         resetHostProblems();
         await refreshLicenseState(defaultLicenseSource());
         expect(licenseState()).toMatchObject({ kind: "active", problem: null });
+        expect((await getLicenseView(await seedFirm(), new Date(t0.getTime() + DAY))).hostProblemSince).toBe(t0.toISOString()); // the owner is warned
         expect(((await installDoc())!.problem.since as Date).getTime()).toBe(t0.getTime()); // not cleared by the boot check
         expect(hostBindingRefusal(evil, "/api/stock", "firmAdmin", new Date(t0.getTime() + 6 * DAY))).toBeNull();
         expect(hostBindingRefusal(evil, "/api/stock", "firmAdmin", new Date(t0.getTime() + 7 * DAY + 1000))).toMatchObject({ status: 503, code: "LICENSE_INVALID" });
@@ -389,7 +410,7 @@ describe("license page data (GET /api/license)", () => {
         await db.collection("entitlementAudit").insertOne({ action: "tamper.detected", at: new Date() });
         const view = await getLicenseView(firmId);
         expect(view).toMatchObject({
-            status: "active", lid: "LIC-2026-0007", seq: 1, kid: TEST_KID, firmLegalName: "Acme Electronics Pvt Ltd", domains: [HOST],
+            status: "active", warnDays: 7, lid: "LIC-2026-0007", seq: 1, kid: TEST_KID, firmLegalName: "Acme Electronics Pvt Ltd", domains: [HOST],
             updatesActive: true, whiteLabel: false, problem: null, tamperEvents: 1, provider: { name: "SmartCare Support", phone: "+91 90000 00000" },
         });
         expect(typeof (view as { appVersion: string }).appVersion).toBe("string");
@@ -413,7 +434,7 @@ describe("license page data (GET /api/license)", () => {
 
     it("without a license the page still answers, with the reason as the problem", async () => {
         const firmId = await seedFirm();
-        expect(await getLicenseView(firmId)).toMatchObject({ status: "unlicensed", lid: null, provider: null, problem: { code: "MISSING", phase: "locked" } });
+        expect(await getLicenseView(firmId)).toMatchObject({ status: "unlicensed", lid: null, provider: null, warnDays: null, problem: { code: "MISSING", phase: "locked" } });
     });
 
     it("the route needs a signed-in owner or firm admin", async () => {
@@ -492,6 +513,7 @@ describe("recovery redeem (POST /api/license/recover)", () => {
     });
 
     it("the route: 404 in SaaS, 400 RECOVERY_INVALID with the reason, 200 on success using the request host", async () => {
+        const restoreSetup = setSetupCompleteCheck(async () => true);
         await setup();
         const call = (body: unknown, host = HOST) =>
             recoverRoute(new NextRequest("http://localhost/api/license/recover", { method: "POST", body: JSON.stringify(body), headers: { host, "x-forwarded-for": "203.0.113.50", "content-type": "application/json" } }));
@@ -505,6 +527,7 @@ describe("recovery redeem (POST /api/license/recover)", () => {
         expect(await ok.json()).toEqual({ ok: true });
         process.env.SMARTCARE_EDITION = "saas";
         expect((await call({ token: token(), newPassword: "BrandNewPass456" })).status).toBe(404);
+        setSetupCompleteCheck(restoreSetup);
     });
 });
 
@@ -532,5 +555,199 @@ describe("client view: the license summary is for owner and firm admin only (L1)
         for (const role of ["employee", "engineer", "branchManager", "customer", "service-center", "masterAdmin"]) {
             expect(clientEntitlements(role, ent, null)).not.toHaveProperty("license");
         }
+    });
+});
+
+describe("enforcement is not configurable on a single-firm install (review C1)", () => {
+    it("every env value gives on / on / checks enabled, and the override is logged once", () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        for (const [entitlements, limits] of [["off", "off"], ["shadow", "shadow"], [undefined, undefined], ["bogus", "bogus"]]) {
+            if (entitlements) process.env.ENTITLEMENTS_ENFORCEMENT = entitlements;
+            else delete process.env.ENTITLEMENTS_ENFORCEMENT;
+            if (limits) process.env.LIMITS_ENFORCEMENT = limits;
+            else delete process.env.LIMITS_ENFORCEMENT;
+            expect([enforcementMode(), limitsEnforcementMode(), checksDisabled()]).toEqual(["on", "on", false]);
+        }
+        expect(warn.mock.calls.filter(([line]) => String(line).includes("tamper.detected (env)")).length).toBeLessThanOrEqual(1);
+        delete process.env.ENTITLEMENTS_ENFORCEMENT;
+        delete process.env.LIMITS_ENFORCEMENT;
+    });
+
+    it("SaaS keeps its switches", () => {
+        process.env.SMARTCARE_EDITION = "saas";
+        process.env.ENTITLEMENTS_ENFORCEMENT = "off";
+        process.env.LIMITS_ENFORCEMENT = "off";
+        expect([enforcementMode(), limitsEnforcementMode(), checksDisabled()]).toEqual(["off", "off", true]);
+        delete process.env.ENTITLEMENTS_ENFORCEMENT;
+        delete process.env.LIMITS_ENFORCEMENT;
+    });
+});
+
+describe("the resolver never throws on firm data and fails closed (review C2, M2)", () => {
+    const edits: [string, Record<string, unknown>][] = [
+        ["entitlements.limits = 1", { "entitlements.limits": 1 }],
+        ["entitlements = 'x'", { entitlements: "x" }],
+        ["entitlements.modules = []", { entitlements: { modules: [], limits: { employees: 9999 } } }],
+        ["entitlements.limits = [1]", { entitlements: { limits: [1], modules: { stock: true, "service-requests": false } } }],
+        ["entitlements = null", { entitlements: null }],
+    ];
+
+    it.each(edits)("%s: the license still decides (an unlicensed module stays off, limits stay the license's)", async (_name, edit) => {
+        const firmId = await seedFirm();
+        await installLicense(key(1), ctx);
+        await (await getDb()).collection("firms").updateOne({ _id: new ObjectId(firmId) }, { $set: edit });
+        invalidateAll();
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const ent = await getEntitlements(firmId);
+        expect(ent.access).toEqual({ state: "active" });
+        expect(ent.modules["reports"]).toBe(false);
+        expect(ent.modules["service-requests"]).toBe(true);
+        expect(ent.limits.employees).toBe(25);
+    });
+
+    it("a malformed entitlements field is reported as tamper", async () => {
+        const firmId = await seedFirm();
+        await installLicense(key(1), ctx);
+        await (await getDb()).collection("firms").updateOne({ _id: new ObjectId(firmId) }, { $set: { "entitlements.limits": 1 } });
+        invalidateAll();
+        await getEntitlements(firmId);
+        expect((await audits("tamper.detected")).length).toBeGreaterThan(0);
+    });
+
+    it("a firm id with no firm document is blocked, never 'no checks'", async () => {
+        await seedFirm();
+        await installLicense(key(1), ctx);
+        const ent = await getEntitlements(new ObjectId().toString());
+        expect(ent.access).toEqual({ state: "blocked" });
+        expect(MODULE_KEYS.every((k) => ent.modules[k] === false)).toBe(true);
+        expect((await getEntitlements("not-an-id")).access.state).toBe("blocked");
+    });
+
+    it("the install firm's own document missing is blocked", async () => {
+        const firmId = await seedFirm();
+        await installLicense(key(1), ctx);
+        await (await getDb()).collection("firms").deleteOne({ _id: new ObjectId(firmId) });
+        invalidateAll();
+        expect((await getEntitlements(firmId)).access.state).toBe("blocked");
+    });
+
+    it("an infrastructure error while resolving is blocked and logged, not 'allowed'", async () => {
+        const firmId = await seedFirm();
+        await installLicense(key(1), ctx);
+        invalidateAll();
+        const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        vi.spyOn(firmCache, "get").mockImplementation(() => {
+            throw new Error("database is down");
+        });
+        const ent = await getEntitlements(firmId);
+        expect(ent.access).toEqual({ state: "blocked" });
+        expect(error.mock.calls.some(([line]) => String(line).includes("[entitlements] error"))).toBe(true);
+    });
+
+    it("M2: a second firm document gets nothing and tamper.detected (firm); the install's firm is untouched", async () => {
+        const first = await seedFirm();
+        await installLicense(key(1), ctx);
+        const second = await seedFirm({ name: "Group Company Two" });
+        expect((await getEntitlements(first)).access.state).toBe("active");
+        const ent = await getEntitlements(second);
+        expect(ent.access).toEqual({ state: "blocked" });
+        expect(MODULE_KEYS.every((k) => ent.modules[k] === false)).toBe(true);
+        expect((await audits("tamper.detected")).some((a) => String(a.item).includes(`${second}:firm`))).toBe(true);
+    });
+
+    it("M2: installState.setup.firmId names the install's firm, even when it is not the oldest", async () => {
+        await seedFirm();
+        const chosen = await seedFirm({ name: "Chosen" });
+        await installLicense(key(1), ctx);
+        await (await getDb()).collection("installState").updateOne({ _id: "install" as never }, { $set: { "setup.firmId": new ObjectId(chosen) } });
+        invalidateAll();
+        expect((await getEntitlements(chosen)).access.state).toBe("active");
+    });
+});
+
+describe("a license file cannot go back to an older seq (review M1)", () => {
+    it("file mode persists highestSeq, so a lower-seq file for the same lid is OLDER_THAN_INSTALLED", async () => {
+        await seedFirm();
+        const dir = mkdtempSync(join(tmpdir(), "lic-m1-"));
+        const file = join(dir, "license.txt");
+        process.env.SMARTCARE_LICENSE_FILE = file;
+        writeFileSync(file, key(2));
+        await refreshLicenseState(defaultLicenseSource());
+        expect(licenseState()).toMatchObject({ kind: "active" });
+        expect((await installDoc())!.highestSeq).toBe(2);
+        writeFileSync(file, key(1));
+        await refreshLicenseState(defaultLicenseSource());
+        expect(licenseState()).toMatchObject({ kind: "unlicensed", reason: "OLDER_THAN_INSTALLED" });
+        delete process.env.SMARTCARE_LICENSE_FILE;
+    });
+});
+
+describe("one owner per install (review L7)", () => {
+    it("ensureOwnerIndex makes a second owner impossible", async () => {
+        await seedFirm();
+        await ensureOwnerIndex();
+        await seedOwner();
+        await expect(seedOwner()).rejects.toMatchObject({ code: 11000 });
+        await (await getDb()).collection("users").insertOne({ name: "A", email: "a@acme.example", role: "firmAdmin" });
+        await (await getDb()).collection("users").insertOne({ name: "B", email: "b@acme.example", role: "firmAdmin" });
+    });
+});
+
+describe("public routes are gated by setup and license (review L11)", () => {
+    it("guardPublic refuses before setup and with no license, lets a licensed install through, and does nothing in SaaS", async () => {
+        const firmId = await seedFirm();
+        const restore = setSetupCompleteCheck(async () => false);
+        expect((await guardPublic({ route: "public/firms", method: "GET" }))?.status).toBe(503);
+        expect(await (await guardPublic({ route: "auth/login", method: "POST", gate: "setup-only" }))?.json()).toMatchObject({ code: "SETUP_REQUIRED" });
+        setSetupCompleteCheck(async () => true);
+        expect(await guardPublic({ route: "auth/login", method: "POST", gate: "setup-only" })).toBeNull(); // sign-in stays reachable with a bad license
+        await refreshLicenseState(defaultLicenseSource()); // no key installed: unlicensed
+        const noLicense = await guardPublic({ route: "public/firms", method: "GET" });
+        expect(noLicense?.status).toBe(503);
+        expect(await noLicense?.json()).toMatchObject({ code: "LICENSE_INVALID" });
+        await installLicense(key(1), ctx);
+        expect(await guardPublic({ route: "public/firms", method: "GET", firmId })).toBeNull();
+        process.env.SMARTCARE_EDITION = "saas";
+        setSetupCompleteCheck(async () => false);
+        expect(await guardPublic({ route: "public/firms", method: "GET" })).toBeNull();
+        setSetupCompleteCheck(restore);
+    });
+});
+
+describe("recovery hardening (review H1, L2)", () => {
+    const sysCtx: AuditContext = { actor: { system: "license" }, requestIp: null, source: "web" };
+    const token = () => signRecoveryToken({ lid: "LIC-2026-0007", domain: HOST, now: new Date() }, KEY).token;
+
+    it("refuses an email another user already has, without consuming the token", async () => {
+        await seedFirm();
+        const ownerId = await seedOwner();
+        await installLicense(key(1), ctx);
+        await (await getDb()).collection("users").insertOne({ name: "Staff", email: "staff@acme.example", role: "firmAdmin" });
+        const t = token();
+        await expect(redeemRecovery({ token: t, newPassword: "BrandNewPass456", newEmail: "staff@acme.example", requestHost: HOST }, sysCtx)).rejects.toMatchObject({ status: 409, extra: { code: "EMAIL_IN_USE" } });
+        await redeemRecovery({ token: t, newPassword: "BrandNewPass456", newEmail: "fresh@acme.example", requestHost: HOST }, sysCtx);
+        expect((await (await getDb()).collection("users").findOne({ _id: ownerId }))!.email).toBe("fresh@acme.example");
+    });
+
+    it("sets passwordChangedAt (ends older sessions), notifies the OLD contact and leaves an owner banner", async () => {
+        const firmId = await seedFirm();
+        const ownerId = await seedOwner();
+        await installLicense(key(1), ctx);
+        const sent: { to: string; text: string }[] = [];
+        mailbox.send = async (message) => {
+            sent.push(message);
+            return true;
+        };
+        const before = Date.now();
+        await redeemRecovery({ token: token(), newPassword: "BrandNewPass456", newEmail: "fresh@acme.example", requestHost: HOST }, sysCtx);
+        const owner = (await (await getDb()).collection("users").findOne({ _id: ownerId }))!;
+        expect((owner.passwordChangedAt as Date).getTime()).toBeGreaterThanOrEqual(before);
+        expect(sent).toHaveLength(1);
+        expect(sent[0].to).toBe("owner@acme.example"); // the old address, not the new one
+        expect(sent[0].text).toContain("LIC-2026-0007");
+        const view = await getLicenseView(firmId);
+        expect(view.recoveryNotice).toMatchObject({ lid: "LIC-2026-0007" });
+        expect((await audits("recovery.redeem"))).toHaveLength(1);
+        mailbox.send = null;
     });
 });

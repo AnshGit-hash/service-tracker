@@ -10,6 +10,9 @@ import { loadSaasInstanceCert } from "@/lib/license/instance-cert";
 import { appVersion } from "@/lib/license/revocation";
 import { licenseState } from "@/lib/license/state";
 import { connectToDatabase } from "@/lib/mongodb";
+import { getClientIp } from "@/lib/security/client-ip";
+import { enforceRateLimits } from "@/lib/security/rate-limit";
+import { HttpError } from "@/lib/security/validation";
 import { isSetupComplete } from "@/lib/services/setup.service";
 import { testStorage } from "@/lib/services/ownerSettings.service";
 import { getInstallFirm } from "@/lib/services/singleFirm.service";
@@ -88,11 +91,42 @@ async function databaseStatus(): Promise<Part> {
     }
 }
 
-/** `{ ok, version, edition, db, storage, license }`; `ok` is false (and the route answers 503) when anything is down or the license has a problem. */
-export async function getHealth() {
+const HEALTH_CACHE_MS = 5000;
+let pingCache: { at: number; db: Part; storage: Part } | null = null;
+
+/** Test hook: forget the cached database and storage answers. */
+export function resetHealthCache(): void {
+    pingCache = null;
+}
+
+/** The two network pings are shared for a few seconds, whoever asks; the license is read from memory every time. */
+async function pings(): Promise<{ db: Part; storage: Part }> {
+    if (pingCache && Date.now() - pingCache.at < HEALTH_CACHE_MS) return pingCache;
     const [db, storage] = await Promise.all([databaseStatus(), testStorage()]);
+    pingCache = { at: Date.now(), db, storage: storage.ok ? "ok" : "down" };
+    return pingCache;
+}
+
+/**
+ * `{ ok, version, edition, db, storage, license }`; `ok` is false (and the route answers 503) when anything is down or the license
+ * has a problem. Public, so the database and storage are pinged at most once every few seconds.
+ */
+export async function getHealth() {
+    const { db, storage } = await pings();
     const state = licenseState();
     const license: "ok" | "problem" | "n/a" = state.kind === "not-applicable" ? "n/a" : state.kind === "active" && !state.problem ? "ok" : "problem";
-    const storageStatus: Part = storage.ok ? "ok" : "down";
-    return { ok: db === "ok" && storageStatus === "ok" && license !== "problem", version: appVersion(), edition: edition(), db, storage: storageStatus, license };
+    return { ok: db === "ok" && storage === "ok" && license !== "problem", version: appVersion(), edition: edition(), db, storage, license };
+}
+
+/**
+ * Per-address limit for the two public status endpoints. 429 when over. A limiter that cannot run (database down) lets the request
+ * through: the health answer must still say "db down" rather than fail.
+ */
+export async function limitPublicStatus(request: Request, scope: "health" | "instance"): Promise<void> {
+    try {
+        await enforceRateLimits([{ scope: `public-${scope}:ip`, subject: getClientIp(request), limit: 60, windowSeconds: 60 }]);
+    } catch (error) {
+        if (error instanceof HttpError && error.status === 429) throw error;
+        console.error(`[${scope}] rate limit check failed: ${error instanceof Error ? error.message : "unknown error"}`);
+    }
 }

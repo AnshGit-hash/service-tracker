@@ -8,6 +8,7 @@ import { logEntitlementError } from "./fail-open";
 import { EditionNotAvailableError } from "./errors";
 import { applyEnforcement, evaluateGuard } from "./guard";
 import { getEntitlements } from "./resolver";
+import { setupGateRefusal, singleFirmGateRefusal } from "@/lib/handlers/single-firm-gate";
 import type { Edition, Requirement, Role } from "@/lib/modules/registry";
 
 export interface GuardPublicOptions {
@@ -21,6 +22,13 @@ export interface GuardPublicOptions {
     loginRole?: Role;
     /** The request came from the mobile app (`X-SC-Client: mobile/*`). */
     mobileClient?: boolean;
+    /** Request headers, so the single-firm host check can run too (optional: the setup and license gates need none). */
+    headers?: { get(name: string): string | null };
+    /**
+     * `full` (default): setup, license and host gates. `setup-only`: only "set up yet?", for sign-in, password reset and license
+     * recovery, which must stay reachable while the license has a problem.
+     */
+    gate?: "full" | "setup-only";
     /** The request changes data (refused in read-only). */
     write?: boolean;
 }
@@ -35,12 +43,17 @@ export function isMobileClientHeader(value: string | null | undefined): boolean 
  * In `shadow` mode a refusal is only logged, in `off` mode nothing is checked.
  */
 export async function guardPublic(options: GuardPublicOptions): Promise<NextResponse | null> {
-    if (checksDisabled()) return null;
     const method = options.method ?? (options.write ? "POST" : "GET");
     const context = { firmId: options.firmId, route: options.route, method, role: options.loginRole };
+    // A route that does not exist in this edition is a 404 before anything else.
     if (options.editions && !options.editions.includes(currentEdition())) {
         return applyEnforcement(new EditionNotAvailableError(), context);
     }
+    // Single-firm: not set up yet, or no valid license, refuses public routes as well (review L11). Inert in SaaS.
+    const apiRoute = `/api/${options.route.replace(/^\/?(api\/)?/, "")}`;
+    const gate = options.gate === "setup-only" ? await setupGateRefusal(apiRoute) : await singleFirmGateRefusal(apiRoute, "customer", options.headers ?? new Headers());
+    if (gate) return gate;
+    if (checksDisabled()) return null;
     if (!options.firmId) return null;
     let ent;
     try {

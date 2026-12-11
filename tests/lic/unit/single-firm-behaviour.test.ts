@@ -4,6 +4,7 @@ import bcrypt from "bcrypt";
 import { NextRequest } from "next/server";
 import { ObjectId } from "mongodb";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { setSetupCompleteCheck } from "@/lib/handlers/api-handler";
 import { pdfFooterText } from "@/lib/branding";
 import { invalidateAll } from "@/lib/entitlements/cache";
 import { matchRoute } from "@/lib/modules/routes";
@@ -51,8 +52,12 @@ beforeEach(async () => {
     hash ??= await bcrypt.hash(PW, 4);
     await resetAll();
     invalidateAll();
+    setupRestore = setSetupCompleteCheck(async () => true); // the real check would say "not set up" on an empty database
 });
+let setupRestore: ReturnType<typeof setSetupCompleteCheck>;
 afterEach(() => {
+    setSetupCompleteCheck(setupRestore);
+    setupRestore = undefined;
     releaseTestLicense();
     delete process.env.SMARTCARE_EDITION;
 });
@@ -176,6 +181,7 @@ describe("P2.9.2: inquiries and account-deletion requests reach the owner and ad
 
     it("public inquiry in single-firm: allowed for a general question, 404 for a firm registration request, and it notifies the owner", async () => {
         singleFirm();
+        useTestLicense(); // the public routes are gated by setup and license too (review L11)
         const firm = await seedFirm();
         const owner = await seedUser(firm, "owner");
         const inquiry = { name: "V", email: "v@t.test", phone: "9876543210", type: "general_inquiry", message: "hi" };

@@ -1,3 +1,4 @@
+import { guardPublic } from "@/lib/entitlements/guard-public";
 import { type NextRequest, NextResponse } from "next/server";
 import { edition } from "@/lib/edition";
 import { RecoveryInvalidError, redeemRecovery, requestHostOf } from "@/lib/license/install";
@@ -8,6 +9,8 @@ import { errorResponse } from "@/lib/services/planHttp";
 
 // Public, rate-limited, single-firm only (docs/ARCHITECTURE.md P2.10.7). The token is the credential.
 export async function POST(request: NextRequest) {
+    const gate = await guardPublic({ route: "license/recover", method: "POST", gate: "setup-only" });
+    if (gate) return gate;
     if (edition() !== "single-firm") return NextResponse.json({ error: "Not found.", code: "EDITION_NOT_AVAILABLE" }, { status: 404 });
     try {
         const ip = getClientIp(request);

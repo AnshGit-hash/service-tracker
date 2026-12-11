@@ -128,9 +128,20 @@ export async function issueSetupCode(now: Date = new Date()): Promise<{ code: st
     return { code: shown, expiresAt };
 }
 
+/** One owner per install (P2.9.3, review L7): a partial unique index on `users.role` for the owner. Best effort; never throws. */
+export async function ensureOwnerIndex(): Promise<void> {
+    try {
+        const { db } = await connectToDatabase();
+        await db.collection("users").createIndex({ role: 1 }, { unique: true, partialFilterExpression: { role: "owner" }, name: "single_owner" });
+    } catch (error) {
+        console.error(`[setup] could not create the owner index: ${error instanceof Error ? error.message : "unknown error"}`);
+    }
+}
+
 /** Boot: issues a code when setup is not finished and there is none or it has expired. Never throws. */
 export async function ensureSetupCode(now: Date = new Date()): Promise<void> {
     if (!isSingleFirm()) return;
+    await ensureOwnerIndex();
     try {
         const doc = await readInstall();
         if (doc.setupCompletedAt) return;
@@ -300,12 +311,18 @@ export async function setupOwner(body: Record<string, unknown>) {
     assertStrongPassword(password);
     if (await ownerExists()) throw new HttpError("The owner has already been created.", 409, { code: "OWNER_EXISTS" });
     await ensureInstallDoc();
+    await ensureOwnerIndex();
 
     const { db } = await connectToDatabase();
     if (await db.collection("users").findOne({ email })) throw new HttpError("A user with this email already exists.", 409, { code: "EMAIL_IN_USE" });
     const firmId = (await readInstall()).setup?.firmId ?? null;
     const user = { name, email, phone, password: await bcrypt.hash(password, 10), role: "owner", status: "active", firmId, mustChangePassword: body.mustChangePassword === true, createdAt: new Date() };
-    const { insertedId } = await db.collection("users").insertOne(user);
+    const { insertedId } = await db.collection("users").insertOne(user).catch((error: unknown) => {
+        if ((error as { code?: number }).code !== 11000) throw error;
+        // Two requests at once: the second hits a unique index (the owner slot, or the same email the first just took).
+        const email = (error as { keyPattern?: Record<string, unknown> }).keyPattern?.email;
+        throw email ? new HttpError("A user with this email already exists.", 409, { code: "EMAIL_IN_USE" }) : new HttpError("The owner has already been created.", 409, { code: "OWNER_EXISTS" });
+    });
 
     // Only one writer can claim the owner slot; the loser removes its account again.
     const claimed = await (await stateCollection()).updateOne(

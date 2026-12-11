@@ -567,7 +567,7 @@ describe("owner settings APIs", () => {
         expect(hoisted.sendMail.mock.calls.at(-1)![0]).toMatchObject({ to: "me@firm.test" });
         hoisted.verify.mockRejectedValue(Object.assign(new Error(`Invalid login for ${SMTP_PASSWORD_PLAIN}`), { code: "EAUTH" }));
         const badLogin = await test("email");
-        expect(badLogin.body).toEqual({ ok: false, detail: "The mail server rejected the username or password." });
+        expect(badLogin.body).toEqual({ ok: false, detail: "Could not connect to the mail server" });
 
         expect((await test("storage")).body).toMatchObject({ ok: true });
         hoisted.bucketExists.mockRejectedValue(new Error("connect ECONNREFUSED"));
@@ -642,16 +642,17 @@ describe("owner settings APIs", () => {
             expect(hoisted.putObject).toHaveBeenCalledTimes(2);
         });
 
-        it("refuses an oversized file, a file that is not an image, an SVG with a script, and an empty request", async () => {
+        it("refuses an oversized file, a file that is not an image, any SVG, and an empty request", async () => {
             const { owner } = await world();
             const put = (f: FormData) => call(brandingPut, owner, "/api/owner/settings/branding", { method: "PUT", form: f });
             const big = new File([Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(2 * 1024 * 1024)])], "big.png", { type: "image/png" });
             expect((await put(form({ logo: big }))).body.fields.logo).toMatch(/2 MB/);
             expect((await put(form({ logo: new File(["MZ not an image"], "x.png", { type: "image/png" }) }))).status).toBe(400);
             expect((await put(form({ logo: new File(['<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'], "x.svg", { type: "image/svg+xml" }) }))).status).toBe(400);
-            expect((await put(form({ logo: new File(['<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>'], "ok.svg", { type: "image/svg+xml" }) }))).status).toBe(200);
+            expect((await put(form({ logo: new File(['<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>'], "ok.svg", { type: "image/svg+xml" }) }))).status).toBe(400); // even a harmless SVG: it can carry script
+            expect((await put(form({ logo: new File(['<svg/onload=alert(1)>'], "x.svg", { type: "image/svg+xml" }) }))).status).toBe(400);
             expect((await put(new FormData())).status).toBe(400);
-            expect(hoisted.putObject).toHaveBeenCalledTimes(1);
+            expect(hoisted.putObject).not.toHaveBeenCalled();
         });
     });
 });

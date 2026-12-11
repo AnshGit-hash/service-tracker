@@ -2,7 +2,8 @@
 // License issuer and register (SaaS master admin; docs/ARCHITECTURE.md P2.10.6-P2.10.8, API.md L3, US-012/US-016).
 // Every action is written with its audit entry in one transaction. The signing key is read only by `loadSigningKey()`.
 
-import type { ClientSession, Collection } from "mongodb";
+import bcrypt from "bcrypt";
+import { ObjectId, type ClientSession, type Collection } from "mongodb";
 import { connectToDatabase } from "@/lib/mongodb";
 import { formatLicenseFile } from "@/lib/license/format";
 import {
@@ -24,6 +25,8 @@ import {
 import type { LicensePayload } from "@/lib/license/verify";
 import { inTransaction, recordAudit, type AuditContext } from "@/lib/services/entitlementAudit.service";
 import { PlanError } from "@/lib/services/planHttp";
+import { clearRateLimit, enforceRateLimits as enforceCounted, type RateLimitRule } from "@/lib/security/rate-limit";
+import { HttpError } from "@/lib/security/validation";
 
 type VersionState = "current" | "superseded";
 
@@ -278,9 +281,44 @@ function parseNote(rawBody: unknown): string | null {
     return note.trim() || null;
 }
 
-/** A 48-hour, single-use owner-recovery token for the current version's domain (or the one named). Audited without the token. */
+/** Rate limits as a `PlanError` 429, so the route answers 429 and not 500. */
+async function enforceRateLimits(rules: RateLimitRule[], message: string): Promise<void> {
+    try {
+        await enforceCounted(rules, message);
+    } catch (error) {
+        if (error instanceof HttpError && error.status === 429) throw new PlanError(429, error.message, { code: "RATE_LIMITED", ...error.extra });
+        throw error;
+    }
+}
+
+const DAY_SECONDS = 24 * 60 * 60;
+const RECOVERY_PER_LICENSE_PER_DAY = 3;
+const RECOVERY_PER_ADMIN_PER_DAY = 10;
+
+/**
+ * Step-up for issuing a recovery token (review H1): the master admin must re-enter their own password, checked here against the
+ * database. Wrong passwords are limited too. The password is never logged or audited.
+ */
+async function verifyActorPassword(ctx: AuditContext, password: unknown): Promise<string> {
+    const actorId = "id" in ctx.actor ? ctx.actor.id : null;
+    if (!actorId || !ObjectId.isValid(actorId)) throw new PlanError(403, "Password confirmation failed.", { code: "PASSWORD_INCORRECT" });
+    await enforceRateLimits([{ scope: "recovery-token:password-fail", subject: actorId, limit: 5, windowSeconds: 3600 }], "Too many wrong passwords. Please try again later.");
+    const { db } = await connectToDatabase();
+    const user = await db.collection("users").findOne({ _id: new ObjectId(actorId), role: "masterAdmin" }, { projection: { password: 1 } });
+    const hash = typeof user?.password === "string" ? user.password : null;
+    if (typeof password !== "string" || !password || !hash || !(await bcrypt.compare(password, hash))) {
+        throw new PlanError(403, "Password confirmation failed.", { code: "PASSWORD_INCORRECT" });
+    }
+    await clearRateLimit("recovery-token:password-fail", actorId);
+    return actorId;
+}
+
+/**
+ * A 48-hour, single-use owner-recovery token for the current version's domain (or the one named). Needs the master admin's
+ * password again and is limited to 3 per license and 10 per master admin per day. Audited without the token or the password.
+ */
 export async function issueRecoveryToken(lid: string, rawBody: unknown, ctx: AuditContext) {
-    const body = rawBody && typeof rawBody === "object" ? (rawBody as { verifiedHow?: unknown; domain?: unknown }) : {};
+    const body = rawBody && typeof rawBody === "object" ? (rawBody as { verifiedHow?: unknown; domain?: unknown; password?: unknown }) : {};
     const verifiedHow = typeof body.verifiedHow === "string" ? body.verifiedHow.trim() : "";
     if (verifiedHow.length < 3 || verifiedHow.length > 500) {
         throw new PlanError(400, "Invalid request.", { code: "VALIDATION", fields: { verifiedHow: "Say how the owner was verified (3-500 characters)." } });
@@ -288,6 +326,14 @@ export async function issueRecoveryToken(lid: string, rawBody: unknown, ctx: Aud
     const key = signingKeyOrRefuse();
     const doc = await loadOrThrow(lid);
     if (doc.status === "revoked") throw new PlanError(409, "This license is revoked.", { code: "LICENSE_REVOKED" });
+    const actorId = await verifyActorPassword(ctx, body.password);
+    await enforceRateLimits(
+        [
+            { scope: "recovery-token:license", subject: lid, limit: RECOVERY_PER_LICENSE_PER_DAY, windowSeconds: DAY_SECONDS },
+            { scope: "recovery-token:admin", subject: actorId, limit: RECOVERY_PER_ADMIN_PER_DAY, windowSeconds: DAY_SECONDS },
+        ],
+        "Recovery tokens are limited. Please try again tomorrow.",
+    );
     const domains = currentVersion(doc).payload.domains;
     const domain = typeof body.domain === "string" ? body.domain.trim().toLowerCase() : domains[0];
     if (!domains.includes(domain)) throw new PlanError(400, "Invalid request.", { code: "VALIDATION", fields: { domain: "Must be one of the license's domains." } });
@@ -296,7 +342,7 @@ export async function issueRecoveryToken(lid: string, rawBody: unknown, ctx: Aud
     await inTransaction(async (session) => {
         await recordAudit(
             ctx,
-            [{ licenseId: lid, action: "recovery.issue", item: `license:${lid}`, before: null, after: { domain, nonce: issued.payload.nonce, expiresAt: issued.expiresAt.toISOString() }, internalNote: `verified: ${verifiedHow}` }],
+            [{ licenseId: lid, action: "recovery.issue", item: `license:${lid}`, before: null, after: { domain, nonce: issued.payload.nonce, expiresAt: issued.expiresAt.toISOString(), passwordConfirmed: true }, internalNote: `verified: ${verifiedHow}` }],
             session,
         );
     });
@@ -306,8 +352,8 @@ export async function issueRecoveryToken(lid: string, rawBody: unknown, ctx: Aud
 /** Signed answer for `GET /api/licenses/status`. Unknown lid or seq answers `unknown`. Reveals no business data. */
 export async function licenseStatusToken(lid: string, seq: number): Promise<string> {
     const key = signingKeyOrRefuse();
-    const doc = await (await licenses()).findOne({ _id: lid }, { projection: { status: 1, versions: { $elemMatch: { seq } } } });
+    const doc = await (await licenses()).findOne({ _id: lid }, { projection: { status: 1, currentSeq: 1, versions: { $elemMatch: { seq } } } });
     const known = !!doc && (doc.versions?.length ?? 0) > 0;
-    const status = !known ? "unknown" : doc.status === "revoked" ? "revoked" : "active";
+    const status = !known ? "unknown" : doc.status === "revoked" ? "revoked" : seq < doc.currentSeq ? "superseded" : "active";
     return signRevocationStatus({ lid, seq, status, checkedAt: new Date().toISOString() }, key);
 }

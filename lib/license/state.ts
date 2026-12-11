@@ -33,7 +33,7 @@ export interface LicenseInputs {
     /** `installState.problem`: when the current problem started, so the warning window survives a restart. */
     problem?: { code: string; since: Date; seq?: number } | null;
     /** `installState.revocation`: the last accepted answer of the monthly revocation check (P2.10.8). */
-    revocation?: { lid: string; seq: number; status: "active" | "revoked" | "unknown"; checkedAt: Date } | null;
+    revocation?: { lid: string; seq: number; status: "active" | "revoked" | "superseded" | "unknown"; checkedAt: Date } | null;
 }
 
 /** Where inputs come from. The default (file / `installState`) lives in `./source`; tests pass their own. */
@@ -43,6 +43,8 @@ export interface LicenseSource {
     touch?(now: Date): Promise<void>;
     /** Persist (or clear, with `null`) `installState.problem`. Optional. */
     recordProblem?(problem: { code: LicenseProblem["code"]; since: Date; seq?: number } | null): Promise<void>;
+    /** Raises `installState.highestSeq` (never lowers it), so a license file has a floor too (M1). Optional. */
+    raiseHighestSeq?(lid: string, seq: number): Promise<void>;
     /** First writer wins: stores `problem` unless a problem with the same code is already stored. Returns the stored `since`. */
     recordProblemOnce?(problem: { code: LicenseProblem["code"]; since: Date; seq: number }): Promise<Date>;
     /** Persist an accepted revocation answer. Optional. */
@@ -112,7 +114,9 @@ export function computeLicenseState(inputs: LicenseInputs, now: Date, appPublicU
     }
     usable.sort((a, b) => b.license.payload.seq - a.license.payload.seq || Number(a.problem !== null) - Number(b.problem !== null));
     const best = usable[0];
-    const revoked = best.license.payload.revocationCheck && inputs.revocation?.status === "revoked" && inputs.revocation.lid === best.license.payload.lid;
+    const answer = inputs.revocation;
+    // "superseded" (a newer seq exists) is treated like revoked for the same version: the firm cannot go back to an older, more generous key.
+    const revoked = best.license.payload.revocationCheck && !!answer && (answer.status === "revoked" || answer.status === "superseded") && answer.lid === best.license.payload.lid && answer.seq === best.license.payload.seq;
     const problem: LicenseProblem | null = best.problem ?? (revoked ? { code: "REVOKED" } : null);
     const keepsSince = !!problem && inputs.problem?.code === problem.code;
     const storedHost = !problem && inputs.problem?.code === "WRONG_DOMAIN" && inputs.problem.seq === best.license.payload.seq ? inputs.problem.since : null;
@@ -235,6 +239,7 @@ export async function refreshLicenseState(source: LicenseSource, now: Date = new
     holder().state = state;
     logState(state);
     await persistProblem(source, inputs, state);
+    if (state.kind === "active" && source.raiseHighestSeq) await source.raiseHighestSeq(state.license.payload.lid, state.license.payload.seq).catch(() => undefined);
     if (!(state.kind === "active" && state.clock.suspect) && source.touch) {
         await source.touch(now).catch(() => undefined); // lastSeenAt is best effort
     }

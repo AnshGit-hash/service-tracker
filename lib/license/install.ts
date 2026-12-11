@@ -12,6 +12,7 @@
 //   problem: { code: "WRONG_DOMAIN" | "REVOKED", since: Date } | null   start of the warning window, kept by the monitor
 //   revocation: { lid, seq, status, checkedAt } | null                   last accepted revocation answer
 //   usedRecoveryNonces: string[] nonces of redeemed recovery tokens (single use)
+//   recoveryNotice: { at, lid, channels } | null   the last recovery redemption (owner banner)
 //   installedAt, updatedAt: Date; schemaVersion: 1
 // The stored text is never trusted because it is stored: every load verifies it again (lib/license/state.ts).
 // Editing highestSeq or problem.since in the database can only help the editor's own warning window or rollback; it unlocks
@@ -30,6 +31,7 @@ import { passwordPolicyError } from "@/lib/services/owner.service";
 import { appVersion } from "./revocation";
 import { installState, INSTALL_ID, defaultLicenseSource } from "./source";
 import { licenseState, problemPhase, refreshLicenseState, updatesActive } from "./state";
+import { notifyOwnerOfRecovery, type OldOwnerContact } from "./recovery-notice";
 import { verifyRecoveryToken, type RecoveryFailureReason } from "./tokens";
 import { verifyLicenseText, type LicenseFailureReason } from "./verify";
 
@@ -108,6 +110,9 @@ export async function getLicenseView(firmId: string, now: Date = new Date()) {
     const state = licenseState();
     const { db } = await connectToDatabase();
     const tamperEvents = await db.collection("entitlementAudit").countDocuments({ action: "tamper.detected" });
+    // After a recovery token reset the owner's credentials: a banner the owner sees at the next sign-in.
+    const notice = ((await db.collection("installState").findOne({ _id: INSTALL_ID as never }, { projection: { recoveryNotice: 1 } })) as { recoveryNotice?: { at?: Date; lid?: string } } | null)?.recoveryNotice;
+    const recoveryNotice = notice?.at instanceof Date ? { at: notice.at.toISOString(), lid: String(notice.lid ?? "") } : null;
     if (state.kind !== "active") {
         const reason = state.kind === "unlicensed" ? state.reason : "MISSING";
         return {
@@ -115,6 +120,9 @@ export async function getLicenseView(firmId: string, now: Date = new Date()) {
             lid: null, seq: null, kid: null, issuedAt: null, firmLegalName: null, domains: [], modules: {}, limits: [],
             updatesUntil: null, updatesActive: false, whiteLabel: false, appVersion: appVersion(), provider: null,
             problem: { code: reason, since: null, phase: "locked" as const, lockoutOn: null },
+            warnDays: null,
+            hostProblemSince: null,
+            recoveryNotice,
             tamperEvents,
         };
     }
@@ -143,6 +151,9 @@ export async function getLicenseView(firmId: string, now: Date = new Date()) {
         problem: state.problem
             ? { code: state.problem.code, since: state.problemSince!.toISOString(), phase: phase.phase === "ok" ? ("warning" as const) : phase.phase, lockoutOn: phase.phase === "ok" ? null : phase.lockoutOn.toISOString().slice(0, 10) }
             : null,
+        /** A request came from a host the license does not name (repeatedly, from an owner or firm admin session): the owner is warned. */
+        hostProblemSince: state.hostProblemSince?.toISOString() ?? null,
+        recoveryNotice,
         tamperEvents,
     };
 }
@@ -196,6 +207,14 @@ export async function redeemRecovery(request: RecoveryRequest, ctx: AuditContext
     if (!checked.ok) throw new RecoveryInvalidError(checked.reason);
     const { nonce } = checked.payload;
     const passwordHash = await bcrypt.hash(request.newPassword, 10);
+    const newEmail = request.newEmail?.trim().toLowerCase();
+    // Input errors do not consume the token: an e-mail that another account already uses is refused first (review L2).
+    if (newEmail) {
+        const { db } = await connectToDatabase();
+        const taken = await db.collection("users").findOne({ email: newEmail, role: { $ne: "owner" } }, { projection: { _id: 1 } });
+        if (taken) throw new HttpError("This email is already used by another account.", 409, { code: "EMAIL_IN_USE" });
+    }
+    let oldContact: OldOwnerContact = {};
 
     await inTransaction(async (session) => {
         // Single use: the nonce is claimed atomically, so two redemptions at once cannot both succeed.
@@ -205,14 +224,22 @@ export async function redeemRecovery(request: RecoveryRequest, ctx: AuditContext
         const users = db.collection("users");
         const owner = await users.findOne({ role: "owner" }, { session });
         if (!owner) throw new HttpError("No owner account exists on this install.", 409, { code: "OWNER_MISSING" });
-        const set: Record<string, unknown> = { password: passwordHash, mustChangePassword: false, updatedAt: now };
-        if (request.newEmail) set.email = request.newEmail.trim().toLowerCase();
+        oldContact = { name: typeof owner.name === "string" ? owner.name : null, email: typeof owner.email === "string" ? owner.email : null, phone: typeof owner.phone === "string" ? owner.phone : null };
+        // `passwordChangedAt` ends every session the owner already has (checked by withAuth).
+        const set: Record<string, unknown> = { password: passwordHash, mustChangePassword: false, updatedAt: now, passwordChangedAt: now };
+        if (newEmail) set.email = newEmail;
         if (request.newPhone) set.phone = request.newPhone.trim();
         await users.updateOne({ _id: owner._id as ObjectId }, { $set: set }, { session });
         await recordAudit(
             ctx,
-            [{ licenseId: checked.payload.lid, action: "recovery.redeem", item: `user:${String(owner._id)}`, before: null, after: { nonce, emailChanged: !!request.newEmail, phoneChanged: !!request.newPhone } }],
+            [{ licenseId: checked.payload.lid, action: "recovery.redeem", item: `user:${String(owner._id)}`, before: null, after: { nonce, emailChanged: !!newEmail, phoneChanged: !!request.newPhone, ownerNotified: "attempted-after-commit" } }],
             session,
         );
     });
+
+    // Tell the OLD owner contact, and leave a banner for the owner's next sign-in. Neither can undo or block the recovery.
+    const channels = await notifyOwnerOfRecovery(oldContact, checked.payload.lid, now);
+    await collection.updateOne({ _id: INSTALL_ID }, { $set: { recoveryNotice: { at: now, lid: checked.payload.lid, channels } } }).catch(() => undefined);
+    console.warn(`[license] recovery.redeem lid=${checked.payload.lid} notified=${channels.join(",") || "none"}`);
 }
+

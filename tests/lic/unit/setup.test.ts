@@ -39,6 +39,7 @@ import { clearTestPublicKeys, registerTestPublicKey } from "@/lib/license/truste
 import { MODULE_KEYS } from "@/lib/modules/registry";
 import { auditContextFrom } from "@/lib/services/entitlementAudit.service";
 import { updateBranding } from "@/lib/services/ownerSettings.service";
+import { resetHealthCache } from "@/lib/services/instance.service";
 import { ensureSetupCode, isSetupComplete, issueSetupCode, requireSetupAccess, resetSetupCache, setupOwner } from "@/lib/services/setup.service";
 import { proxy } from "@/proxy";
 import { getDb, resetAll } from "../../ws/helpers";
@@ -99,6 +100,7 @@ beforeEach(async () => {
     hoisted.putObject.mockClear();
     await resetAll();
     resetSetupCache();
+    resetHealthCache();
     invalidateAll();
     invalidateSettingsCache();
     previousCheck = setSetupCompleteCheck(undefined); // no registration: the gate must work on its own
@@ -492,9 +494,11 @@ describe("GET /api/instance (single-firm)", () => {
         expect(ok).toMatchObject({ status: 200, body: { ok: true, edition: "single-firm", db: "ok", storage: "ok", license: "ok" } });
         expect(Object.keys(ok.body).sort()).toEqual(["db", "edition", "license", "ok", "storage", "version"]);
 
+        resetHealthCache(); // the answer is cached for a few seconds
         hoisted.bucketExists.mockRejectedValue(new Error("down"));
         expect(await call(healthGet, "/api/health")).toMatchObject({ status: 503, body: { ok: false, storage: "down" } });
         hoisted.bucketExists.mockResolvedValue(true);
+        resetHealthCache();
         setLicenseState(computeLicenseState({ texts: [] }, new Date(), "https://firm.test"));
         expect(await call(healthGet, "/api/health")).toMatchObject({ status: 503, body: { ok: false, license: "problem" } });
     });

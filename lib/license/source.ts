@@ -50,7 +50,7 @@ function parseProblem(value: InstallStateDoc["problem"]): LicenseInputs["problem
 
 function parseRevocation(value: InstallStateDoc["revocation"]): LicenseInputs["revocation"] {
     if (!value || typeof value.lid !== "string" || typeof value.seq !== "number" || !(value.checkedAt instanceof Date)) return null;
-    return value.status === "active" || value.status === "revoked" || value.status === "unknown" ? { lid: value.lid, seq: value.seq, status: value.status, checkedAt: value.checkedAt } : null;
+    return value.status === "active" || value.status === "revoked" || value.status === "superseded" || value.status === "unknown" ? { lid: value.lid, seq: value.seq, status: value.status, checkedAt: value.checkedAt } : null;
 }
 
 export function defaultLicenseSource(): LicenseSource {
@@ -71,6 +71,9 @@ export function defaultLicenseSource(): LicenseSource {
         },
         async recordProblem(problem): Promise<void> {
             await (await installState()).updateOne({ _id: INSTALL_ID }, { $set: { problem } });
+        },
+        async raiseHighestSeq(lid, seq): Promise<void> {
+            await (await installState()).updateOne({ _id: INSTALL_ID }, { $max: { highestSeq: seq }, $setOnInsert: { lid } }, { upsert: true });
         },
         async recordProblemOnce(problem): Promise<Date> {
             const collection = await installState();

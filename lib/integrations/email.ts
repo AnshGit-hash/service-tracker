@@ -73,19 +73,17 @@ export async function sendEmail(message: OutgoingEmail): Promise<boolean> {
         await transportFor(config).sendMail({ from: config.from, to: message.to, subject: message.subject, text: message.text });
         return true;
     } catch (error) {
-        console.error(`[email] send failed: ${describeEmailError(error, config)}`);
+        console.error(`[email] send failed: ${describeEmailError(error)}`);
         return false;
     }
 }
 
-/** A short, plain reason for a mail failure. Built from the error code only, so it can never carry a password or an address. */
-export function describeEmailError(error: unknown, config: Pick<EmailConfig, "host" | "port">): string {
+/** One message for every failure, so a test cannot be used to tell an open port from a closed one (or a bad login from a bad host). */
+export const EMAIL_TEST_FAILED = "Could not connect to the mail server";
+
+/** What is logged for a failed send: the error code only, so it can never carry a password or an address. */
+export function describeEmailError(error: unknown): string {
     const code = String((error as { code?: unknown } | null)?.code ?? "");
-    if (code === "EAUTH") return "The mail server rejected the username or password.";
-    if (["ECONNECTION", "ECONNREFUSED", "ESOCKET", "ETIMEDOUT", "ENOTFOUND", "EDNS"].includes(code)) {
-        return `Could not connect to ${config.host} on port ${config.port}. Check the server name, port and secure setting.`;
-    }
-    if (code === "EENVELOPE") return "The mail server did not accept the sender or recipient address.";
     return code ? `The mail server returned an error (${code}).` : "The mail server returned an error.";
 }
 
@@ -100,6 +98,7 @@ export async function testEmail(to?: string): Promise<{ ok: boolean; detail: str
         await transport.sendMail({ from: config.from, to, subject: "SmartCare email test", text: "This is a test email from SmartCare. Your email settings work." });
         return { ok: true, detail: "Test email sent. Check the inbox." };
     } catch (error) {
-        return { ok: false, detail: describeEmailError(error, config) };
+        console.error(`[email] test failed: ${describeEmailError(error)}`);
+        return { ok: false, detail: EMAIL_TEST_FAILED };
     }
 }

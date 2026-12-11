@@ -4,7 +4,8 @@
 // 503 LICENSE_INVALID. This is the same warning-then-lockout rule as a wrong domain found at boot (`problemPhase`).
 //
 // The window starts at the boot-time `problemSince` when the monitor already recorded a WRONG_DOMAIN. Otherwise it starts at the
-// first mismatching request and is persisted by `recordProblem` (first writer wins), so a restart continues the same window.
+// first mismatching request. It is persisted by `recordProblem` (first writer wins) only when the request comes from an
+// authenticated owner or firm admin, so a forged Host from anyone else cannot start a lasting window (review L1).
 
 import { isFirmAdminRole } from "@/lib/auth/roles";
 import { edition } from "@/lib/edition";
@@ -27,6 +28,15 @@ export function resetHostProblems(): void {
     firstSeen.clear();
 }
 
+/**
+ * The persistent window (`recordProblem`, first writer wins) starts only from an authenticated owner or firm-admin session on the
+ * wrong host. A forged Host header from a customer, an employee or an unauthenticated request only runs the in-memory window of
+ * that one host and never persists (review L1). A wrong host seen at boot (APP_PUBLIC_URL) is recorded by the monitor.
+ */
+function maybePersist(role: string, now: Date): void {
+    if (isFirmAdminRole(role)) void recordProblem("WRONG_DOMAIN", now);
+}
+
 /** The refusal for this request, or null (SaaS, no active license, licensed host, loopback, inside the warning window, exempt path). */
 export function hostBindingRefusal(headers: { get(name: string): string | null }, route: string, role: string, now: Date = new Date()): EntitlementError | null {
     if (edition() !== "single-firm") return null;
@@ -41,8 +51,8 @@ export function hostBindingRefusal(headers: { get(name: string): string | null }
     if (!since) {
         since = now;
         if (firstSeen.size < MAX_TRACKED_HOSTS) firstSeen.set(key, now);
-        void recordProblem("WRONG_DOMAIN", now); // persisted first-writer-wins, so a restart cannot restart the window
     }
+    if (!state.hostProblemSince && state.problem?.code !== "WRONG_DOMAIN") maybePersist(role, now);
     const phase = problemPhase({ code: "WRONG_DOMAIN" }, since, state.license.payload.warnDays ?? DEFAULT_WARN_DAYS, now);
     if (phase.phase !== "locked") return null;
     const detail = isFirmAdminRole(role) ? { reason: "WRONG_DOMAIN" } : {};

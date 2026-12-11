@@ -13,6 +13,7 @@ import { licenseState, problemPhase, type LicenseState } from "@/lib/license/sta
 import { enforceDependencies } from "@/lib/modules/access";
 import { LIMIT_KEYS, MODULE_KEYS, REGISTRY_VERSION, type LimitKey, type ModuleKey } from "@/lib/modules/registry";
 import { firmCache, templateCache } from "./cache";
+import { logEntitlementError } from "./fail-open";
 import { lifecycle } from "./lifecycle";
 import { allModules, builtInTemplate, isLegacyKey, legacyKeyFor, LEGACY_BASIC } from "./templates";
 
@@ -27,6 +28,8 @@ export interface FirmEntitlementSource {
     plan?: Pick<FirmPlanRef, "templateKey">;
     entitlements?: FirmEntitlements;
 }
+
+const INSTALL_FIRM_KEY = "__install_firm__";
 
 const FIRM_PROJECTION = { name: 1, type: 1, subscriptionTier: 1, subscriptionExpiryDate: 1, enableWhatsApp: 1, plan: 1, entitlements: 1 };
 
@@ -178,14 +181,30 @@ export interface SingleFirmResolution {
     tamper: { entitlements: string[]; expiry: string[] };
 }
 
-/** What the database says that the license does not say. Only a verified license can be compared. */
+const isPlainObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * What the database says that the license does not say. Never throws: a malformed `entitlements` field (a number, a string,
+ * an array, a bad `limits`) is itself reported as tamper and otherwise ignored (review C2).
+ */
 function databaseDifferences(firm: FirmEntitlementSource, modules: Record<ModuleKey, boolean>, limits: Record<LimitKey, number | null>) {
-    const storedModules: ModuleValues = firm.entitlements?.modules ?? {};
-    const storedLimits: LimitValues = firm.entitlements?.limits ?? {};
-    const entitlements = [
-        ...MODULE_KEYS.filter((key) => typeof storedModules[key] === "boolean" && storedModules[key] !== modules[key]).map((key) => `module:${key}`),
-        ...LIMIT_KEYS.filter((key) => key in storedLimits && isValidLimit(storedLimits[key]) && storedLimits[key] !== limits[key]).map((key) => `limit:${key}`),
-    ];
+    const raw: unknown = firm.entitlements;
+    const entitlements: string[] = [];
+    if (raw !== undefined && raw !== null) {
+        if (!isPlainObject(raw)) entitlements.push("entitlements:malformed");
+        else {
+            const storedModules = raw.modules;
+            const storedLimits = raw.limits;
+            if (storedModules !== undefined && !isPlainObject(storedModules)) entitlements.push("modules:malformed");
+            if (storedLimits !== undefined && !isPlainObject(storedLimits)) entitlements.push("limits:malformed");
+            if (isPlainObject(storedModules)) {
+                entitlements.push(...MODULE_KEYS.filter((key) => typeof storedModules[key] === "boolean" && storedModules[key] !== modules[key]).map((key) => `module:${key}`));
+            }
+            if (isPlainObject(storedLimits)) {
+                entitlements.push(...LIMIT_KEYS.filter((key) => key in storedLimits && isValidLimit(storedLimits[key]) && storedLimits[key] !== limits[key]).map((key) => `limit:${key}`));
+            }
+        }
+    }
     return { entitlements, expiry: firm.subscriptionExpiryDate ? ["expiry"] : [] };
 }
 
@@ -234,10 +253,54 @@ export function resolveSingleFirm(firm: FirmEntitlementSource, state: LicenseSta
     };
 }
 
-async function getSingleFirmEntitlements(firmId: string, now: Date): Promise<EffectiveEntitlements> {
-    const firm = await loadFirm(firmId);
+/** The install's firm id: `installState.setup.firmId`, else (a damaged document) the oldest non-service-center firm. */
+async function installFirmId(): Promise<string | null> {
+    const cached = firmCache.get(INSTALL_FIRM_KEY);
+    if (cached) return cached._id.toString();
+    const { db } = await connectToDatabase();
+    const doc = await db.collection("installState").findOne({ _id: "install" as never }, { projection: { "setup.firmId": 1 } });
+    const stored = (doc as { setup?: { firmId?: unknown } } | null)?.setup?.firmId;
+    let id: ObjectId | null = stored instanceof ObjectId ? stored : null;
+    if (!id) {
+        const oldest = await db.collection("firms").find({ type: { $ne: "service-center" } }, { projection: { _id: 1 } }).sort({ _id: 1 }).limit(1).next();
+        id = oldest?._id ?? null;
+    }
+    if (!id) return null;
+    firmCache.set(INSTALL_FIRM_KEY, { _id: id });
+    return id.toString();
+}
+
+/** Nothing licensed, access blocked: what every failure and every firm that is not the install's gets (fail closed). */
+export function closedEntitlements(firmId: string, name = ""): EffectiveEntitlements {
+    const id = ObjectId.isValid(firmId) ? new ObjectId(firmId) : new ObjectId("000000000000000000000000");
+    return resolveSingleFirm({ _id: id, name }, { kind: "pending" }, new Date()).entitlements;
+}
+
+async function resolveInstallFirm(firmId: string, now: Date): Promise<EffectiveEntitlements> {
+    if ((await installFirmId()) !== firmId) {
+        // M2: the license belongs to the install's one firm. Any other firm document gets nothing.
+        await reportTamper(firmId, "firm", ["firm:not-the-install-firm"], now);
+        return closedEntitlements(firmId);
+    }
+    const firm = await loadFirm(firmId).catch((error: unknown) => {
+        if (error instanceof Error && error.message === "Firm not found.") return null;
+        throw error;
+    });
+    // A missing firm document is not "no checks": it means blocked.
+    if (!firm) return closedEntitlements(firmId);
     const { entitlements, tamper } = resolveSingleFirm(firm, licenseState(), now);
     await reportTamper(firmId, "entitlements", tamper.entitlements, now);
     await reportTamper(firmId, "expiry", tamper.expiry, now);
     return entitlements;
+}
+
+/** Single-firm never throws and never opens on an error: any failure means blocked, and is logged (review C2). */
+async function getSingleFirmEntitlements(firmId: string, now: Date): Promise<EffectiveEntitlements> {
+    try {
+        if (!ObjectId.isValid(firmId)) return closedEntitlements(firmId);
+        return await resolveInstallFirm(firmId, now);
+    } catch (error) {
+        logEntitlementError("resolver(single-firm)", error, `firm=${firmId}`);
+        return closedEntitlements(firmId);
+    }
 }

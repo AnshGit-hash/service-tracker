@@ -1,3 +1,4 @@
+import { guardPublic } from "@/lib/entitlements/guard-public";
 import { type NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/mongodb";
 import { sendAuthCode } from "@/lib/auth-channels";
@@ -12,6 +13,8 @@ import { assertResendCooldown } from "@/lib/services/passwordReset.service";
 const REGISTRATION_OTP_TTL_SECONDS = 600;
 
 export async function POST(request: NextRequest) {
+    const gate = await guardPublic({ route: "auth/send-otp", method: "POST", gate: "setup-only" });
+    if (gate) return gate;
     try {
         const body = await readJsonObject(request);
         const phone = requireString(body.phone, "Phone number", 32).trim();

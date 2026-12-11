@@ -2,7 +2,7 @@
 // Full data export of one firm (docs/ARCHITECTURE.md P2.11.6, PRD Q11, US-008). Both editions. It reads only, so it works in
 // read-only access. One zip per export: `data/<collection>.jsonl` for every firm-scoped collection, a `csv/<collection>.csv`
 // for each main list, `files.csv` (every stored file the data links to) and the files themselves while the total stays under
-// 2 GB, `firm.json` and `manifest.json` with the row counts. The zip is stored under `exports/<firmId>/` and the download link
+// 2 GB, `firm.json` and `manifest.json` with the row counts. The zip is stored under `exports/<firmId>/` in a PRIVATE bucket (never the public one) and the download link
 // (this app's own route, never a storage URL) expires after 7 days. Every query is filtered by the firm id, and a stored file is included only when its object name sits
 // under that firm's id (`<folder>/<firmId>/...`), so nothing of another firm can reach the archive.
 
@@ -19,6 +19,7 @@ import { connectToDatabase } from "@/lib/mongodb";
 import { HttpError } from "@/lib/security/validation";
 import { getMinioClient } from "@/lib/storage/client";
 import { getStorageConfig, objectNameFromUrl } from "@/lib/storage/config";
+import { isSaas } from "@/lib/edition";
 
 /** Files above this many entries are listed in `files.csv` only. */
 const MAX_FILE_ENTRIES = 60_000;
@@ -26,6 +27,29 @@ export const EXPORT_LINK_TTL_SECONDS = 7 * 24 * 60 * 60;
 /** Stored files are added to the zip only while their total stays under this (P2.11.6). The rest are listed in `files.csv`. */
 export const EXPORT_FILES_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 const STALE_AFTER_MS = 30 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const SWEEP_EVERY_MS = 60 * 60 * 1000;
+/** Per firm and 24 hours. Override with EXPORT_MAX_PER_DAY. */
+const DEFAULT_MAX_EXPORTS_PER_DAY = 3;
+/** The finished zip may not be bigger than this (the stored files alone are capped at 2 GB). Override with EXPORT_ZIP_MAX_BYTES. */
+const DEFAULT_ZIP_MAX_BYTES = 3 * 1024 * 1024 * 1024;
+
+const positiveNumber = (raw: string | undefined, fallback: number) => (Number.isFinite(Number(raw)) && Number(raw) > 0 ? Number(raw) : fallback);
+const maxExportsPerDay = () => positiveNumber(process.env.EXPORT_MAX_PER_DAY, DEFAULT_MAX_EXPORTS_PER_DAY);
+const zipMaxBytes = () => positiveNumber(process.env.EXPORT_ZIP_MAX_BYTES, DEFAULT_ZIP_MAX_BYTES);
+
+/** The bucket exports live in: not the public one, so no anonymous-read policy can ever expose a zip. STORAGE_PRIVATE_BUCKET overrides. */
+export function exportBucket(): string {
+    return process.env.STORAGE_PRIVATE_BUCKET?.trim() || `${getStorageConfig().bucket}-private`;
+}
+
+async function ensureExportBucket(bucket: string): Promise<void> {
+    const client = getMinioClient();
+    if (await client.bucketExists(bucket)) return;
+    await client.makeBucket(bucket); // no policy is set: it stays private
+}
+
+class ExportTooLarge extends Error {}
 const COLLECTION = "dataExports";
 
 export type ExportStatus = "queued" | "running" | "ready" | "failed" | "expired";
@@ -42,6 +66,8 @@ interface ExportDocument {
     heartbeatAt?: Date;
     finishedAt?: Date;
     objectName?: string;
+    /** The bucket the zip is in. Missing on zips made before exports moved to a private bucket (they are in the public one). */
+    bucket?: string;
     bytes?: number;
     expiresAt?: Date;
     counts?: Record<string, number>;
@@ -74,19 +100,46 @@ const COLLECTIONS: { name: string; csv?: boolean }[] = [
     { name: "transactions" },
 ];
 
-/** Never exported: credentials and secrets of users and of the firm record. */
-const SECRET_KEY = /^(password|passwordHash|otp|.*secret.*|.*token.*|apiKey)$/i;
+/** Never exported, in any collection or at any depth: credentials, secrets and one-time codes (`pendingOtp`, `closureOtpUsed`, `otp`). */
+const SECRET_KEY = /^(password|passwordHash|apiKey)$|^otp|Otp|secret|token/i;
 
-function withoutSecrets(doc: Document): Document {
-    return Object.fromEntries(Object.entries(doc).filter(([key]) => !SECRET_KEY.test(key)));
+function withoutSecrets<T>(value: T): T {
+    if (Array.isArray(value)) return value.map(withoutSecrets) as T;
+    if (value && typeof value === "object" && !(value instanceof ObjectId) && !(value instanceof Date) && !Buffer.isBuffer(value)) {
+        return Object.fromEntries(Object.entries(value).filter(([key]) => !SECRET_KEY.test(key)).map(([key, item]) => [key, withoutSecrets(item)])) as T;
+    }
+    return value;
 }
 
 async function exportsCollection() {
+    startExportSweep();
     const { db } = await connectToDatabase();
     const collection = db.collection<ExportDocument>(COLLECTION);
     await collection.createIndex({ firmId: 1 }, { unique: true, partialFilterExpression: { active: true }, name: "one_active_export_per_firm" });
     await collection.createIndex({ firmId: 1, createdAt: -1 });
     return collection;
+}
+
+/** Deletes every firm's zips whose 7 days are over. Safe to run at any time and from several processes. */
+export async function sweepExpiredExports(now: Date = new Date()): Promise<number> {
+    const collection = await exportsCollection();
+    const old = await collection.find({ status: "ready", expiresAt: { $lte: now } }).toArray();
+    for (const doc of old) {
+        await deleteExportObject(doc);
+        await collection.updateOne({ _id: doc._id }, { $set: { status: "expired" } });
+    }
+    return old.length;
+}
+
+const SWEEP_KEY = Symbol.for("smartcare.export.sweep");
+
+/** Starts the hourly expiry sweep once per process (lazily, the first time exports are touched). It never keeps the process alive. */
+export function startExportSweep(): void {
+    const holder = globalThis as Record<symbol, unknown>;
+    if (holder[SWEEP_KEY]) return;
+    const timer = setInterval(() => void sweepExpiredExports().catch((error) => console.error(`[export] sweep failed: ${error instanceof Error ? error.message : "unknown error"}`)), SWEEP_EVERY_MS);
+    timer.unref();
+    holder[SWEEP_KEY] = timer;
 }
 
 /** The zip, streamed to disk with `archiver`: entries are added one at a time and each is deflated as it streams. */
@@ -154,7 +207,7 @@ export interface ExportActor {
 
 /**
  * Queues an export and starts it in the background. Returns at once with the id and a `done` promise (used by tests; the route
- * ignores it). 409 `EXPORT_RUNNING` when this firm already has one queued or running.
+ * ignores it). 409 `EXPORT_RUNNING` when this firm already has one queued or running; 429 `EXPORT_LIMIT` after the daily number.
  */
 export async function startExport(firmId: string, actor: ExportActor): Promise<{ id: string; status: "queued"; done: Promise<void> }> {
     if (!ObjectId.isValid(firmId)) throw new HttpError("No firm.", 403);
@@ -163,6 +216,10 @@ export async function startExport(firmId: string, actor: ExportActor): Promise<{
     await expireOldExports(firmOid);
     // A job that died with the server must not block the firm for ever.
     await collection.updateMany({ firmId: firmOid, active: true, heartbeatAt: { $lt: new Date(Date.now() - STALE_AFTER_MS) } }, { $set: { status: "failed", active: false, error: "The export was interrupted.", finishedAt: new Date() } });
+    const recent = await collection.countDocuments({ firmId: firmOid, createdAt: { $gte: new Date(Date.now() - DAY_MS) } });
+    if (recent >= maxExportsPerDay()) {
+        throw new HttpError(`You can start ${maxExportsPerDay()} exports per day. Try again tomorrow.`, 429, { code: "EXPORT_LIMIT", retryAfterSeconds: Math.ceil(DAY_MS / 1000) });
+    }
     const doc: ExportDocument = { _id: new ObjectId(), firmId: firmOid, status: "queued", active: true, requestedBy: { id: actor.id, name: actor.name, role: actor.role }, createdAt: new Date(), heartbeatAt: new Date() };
     try {
         await collection.insertOne(doc);
@@ -218,14 +275,14 @@ export async function openExportDownload(firmId: string, id: string, now: Date =
     const view = await getExport(firmId, id, now); // 404 for another firm; marks and deletes an expired one
     if (view.status !== "ready") throw new HttpError("Export not found.", 404);
     const doc = (await (await exportsCollection()).findOne({ _id: new ObjectId(id), firmId: new ObjectId(firmId) }))!;
-    const stream = (await getMinioClient().getObject(getStorageConfig().bucket, doc.objectName!)) as Readable;
+    const stream = (await getMinioClient().getObject(doc.bucket ?? getStorageConfig().bucket, doc.objectName!)) as Readable;
     return { stream, bytes: doc.bytes ?? 0, filename: `smartcare-export-${doc.createdAt.toISOString().slice(0, 10)}.zip` };
 }
 
 async function deleteExportObject(doc: ExportDocument): Promise<void> {
     if (!doc.objectName) return;
     try {
-        await getMinioClient().removeObject(getStorageConfig().bucket, doc.objectName);
+        await getMinioClient().removeObject(doc.bucket ?? getStorageConfig().bucket, doc.objectName);
     } catch (error) {
         console.error(`[export] could not remove ${doc.objectName}: ${error instanceof Error ? error.message : "unknown error"}`);
     }
@@ -253,7 +310,13 @@ function csvCell(value: unknown): string {
 function collectObjectNames(value: unknown, found: Set<string>): void {
     if (typeof value === "string") {
         const name = objectNameFromUrl(value);
-        if (name) found.add(decodeURIComponent(name.split("?")[0]));
+        if (name) {
+            try {
+                found.add(decodeURIComponent(name.split("?")[0]));
+            } catch {
+                // a stray "%" in a stored string: not a link we can follow, skip it
+            }
+        }
     } else if (Array.isArray(value)) {
         for (const item of value) collectObjectNames(item, found);
     } else if (value && typeof value === "object" && !(value instanceof ObjectId) && !(value instanceof Date)) {
@@ -296,7 +359,7 @@ async function runExport(id: ObjectId): Promise<void> {
 
         for (const { name, csv } of COLLECTIONS) {
             const filter = { firmId: doc.firmId };
-            const project = (d: Document) => (name === "users" ? withoutSecrets(d) : d);
+            const project = (d: Document) => withoutSecrets(d);
             const counter = { count: 0 };
             const cursor = db.collection(name).find(filter).sort({ _id: 1 });
             await zip.addStream(`data/${name}.jsonl`, jsonLines(mapAsync(cursor, project), counter, objectNames));
@@ -305,7 +368,7 @@ async function runExport(id: ObjectId): Promise<void> {
             await beat();
         }
 
-        const files = await addFiles(zip, firmId, objectNames);
+        const files = await addFiles(zip, firmId, objectNames, beat);
         await zip.addText("files.csv", ["objectName,bytes,included,reason", ...files.map((f) => [f.objectName, f.bytes ?? "", f.included ? "yes" : "no", f.reason ?? ""].map(csvCell).join(","))].join("\r\n") + "\r\n");
         await zip.addText(
             "manifest.json",
@@ -317,21 +380,34 @@ async function runExport(id: ObjectId): Promise<void> {
         );
         await zip.finish();
 
-        const { bucket } = getStorageConfig();
+        const bucket = exportBucket();
         const objectName = `exports/${firmId}/${id.toString()}-${randomBytes(8).toString("hex")}.zip`;
         const bytes = (await stat(zipPath)).size;
+        if (bytes > zipMaxBytes()) throw new ExportTooLarge();
+        await ensureExportBucket(bucket);
         await getMinioClient().fPutObject(bucket, objectName, zipPath, { "Content-Type": "application/zip" });
         const finishedAt = new Date();
         await collection.updateOne(
             { _id: id },
-            { $set: { status: "ready", active: false, finishedAt, objectName, bytes, counts, expiresAt: new Date(finishedAt.getTime() + EXPORT_LINK_TTL_SECONDS * 1000) } },
+            { $set: { status: "ready", active: false, finishedAt, objectName, bucket, bytes, counts, expiresAt: new Date(finishedAt.getTime() + EXPORT_LINK_TTL_SECONDS * 1000) } },
         );
-    } catch (error) {
+        await removePreviousZips(doc.firmId, id);
+    } catch (error_) {
         zip.abort();
-        console.error(`[export] export ${id.toString()} failed: ${error instanceof Error ? error.message : "unknown error"}`);
-        await collection.updateOne({ _id: id }, { $set: { status: "failed", active: false, finishedAt: new Date(), error: "The export could not be completed. Try again, or contact support." } });
+        console.error(`[export] export ${id.toString()} failed: ${error_ instanceof Error ? error_.message : "unknown error"}`);
+        const error = error_ instanceof ExportTooLarge ? "The export is too large to build in one go. Contact support." : "The export could not be completed. Try again, or contact support.";
+        await collection.updateOne({ _id: id }, { $set: { status: "failed", active: false, finishedAt: new Date(), error } });
     } finally {
         await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
+    }
+}
+
+/** A new zip replaces the firm's older ones, so a firm never holds more than one at a time. */
+async function removePreviousZips(firmOid: ObjectId, keep: ObjectId): Promise<void> {
+    const collection = await exportsCollection();
+    for (const old of await collection.find({ firmId: firmOid, status: "ready", _id: { $ne: keep } }).toArray()) {
+        await deleteExportObject(old);
+        await collection.updateOne({ _id: old._id }, { $set: { status: "expired" } });
     }
 }
 
@@ -356,6 +432,19 @@ async function addCsv(zip: ExportArchive, source: Collection<Document>, filter: 
     );
 }
 
+/**
+ * Objects written by the SaaS server before files were kept under `<folder>/<firmId>/` (for example `slips/<rma>.pdf`). They carry
+ * no firm id, so they are attributed through the exporting firm's own records: the name only reaches this check because a record
+ * with this firm's id links to it. Anything with another id in its path, anything under `exports/` and anything odd is refused.
+ * Only the SaaS edition has such objects.
+ */
+export function isLegacyObject(objectName: string): boolean {
+    if (!isSaas()) return false;
+    const parts = objectName.split("/");
+    const hasId = parts.some((part) => /^[a-f0-9]{24}$/i.test(part));
+    return parts.length >= 2 && !hasId && parts[0] !== "exports" && !parts.includes("..") && !parts.includes("") && !parts.includes(".");
+}
+
 interface FileRow {
     objectName: string;
     bytes?: number;
@@ -364,16 +453,18 @@ interface FileRow {
 }
 
 /** Adds the firm's stored files while the total is under 2 GB. Others are listed with the reason they are not in the zip. */
-async function addFiles(zip: ExportArchive, firmId: string, objectNames: Set<string>): Promise<FileRow[]> {
+async function addFiles(zip: ExportArchive, firmId: string, objectNames: Set<string>, beat: () => Promise<unknown>): Promise<FileRow[]> {
     const { bucket } = getStorageConfig();
     const client = getMinioClient();
     const rows: FileRow[] = [];
     let total = 0;
     for (const objectName of [...objectNames].sort()) {
-        if (!isFirmObject(objectName, firmId)) {
+        const legacy = !isFirmObject(objectName, firmId) && isLegacyObject(objectName);
+        if (!isFirmObject(objectName, firmId) && !legacy) {
             rows.push({ objectName, included: false, reason: "not stored under this firm" });
             continue;
         }
+        await beat();
         try {
             const { size } = await client.statObject(bucket, objectName);
             if (total + size > EXPORT_FILES_MAX_BYTES) rows.push({ objectName, bytes: size, included: false, reason: "over the 2 GB size cap" });
@@ -381,7 +472,7 @@ async function addFiles(zip: ExportArchive, firmId: string, objectNames: Set<str
             else {
                 await zip.addStream(`files/${objectName}`, await client.getObject(bucket, objectName));
                 total += size;
-                rows.push({ objectName, bytes: size, included: true });
+                rows.push({ objectName, bytes: size, included: true, ...(legacy ? { reason: "older path, attributed by this firm's own record" } : {}) });
             }
         } catch {
             rows.push({ objectName, included: false, reason: "file not found in storage" });

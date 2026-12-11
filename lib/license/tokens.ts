@@ -60,7 +60,7 @@ export const revocationPayloadSchema = z
     .object({
         lid: lidString,
         seq: z.number().int().min(1),
-        status: z.enum(["active", "revoked", "unknown"]),
+        status: z.enum(["active", "revoked", "superseded", "unknown"]),
         checkedAt: z.string().datetime(),
     })
     .strict();
@@ -71,8 +71,9 @@ export type RevocationPayload = z.infer<typeof revocationPayloadSchema>;
  * Accepts a revocation answer only if the signature is valid, the `lid` matches and `checkedAt` is within 24 h of `now`
  * (P2.10.8). Anything else returns `null`, and the caller changes nothing.
  */
-export function verifyRevocationToken(token: string, installedLid: string, now: Date): RevocationPayload | null {
+export function verifyRevocationToken(token: string, installedLid: string, now: Date, installedSeq?: number): RevocationPayload | null {
     const result = verifySignedToken(token.trim(), JWS_TYP.revocation, revocationPayloadSchema);
     if (!result.ok || result.payload.lid !== installedLid) return null;
+    if (installedSeq !== undefined && result.payload.seq !== installedSeq) return null; // an answer about another version says nothing about this one
     return Math.abs(now.getTime() - Date.parse(result.payload.checkedAt)) <= 24 * 60 * 60 * 1000 ? result.payload : null;
 }

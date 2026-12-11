@@ -322,17 +322,14 @@ export async function updateTallySettings(body: unknown, context: AuditContext, 
 // ---- branding ----
 
 export const LOGO_MAX_BYTES = 2 * 1024 * 1024;
-const LOGO_EXTENSIONS: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/svg+xml": "svg" };
-const LOGO_PROBLEM = "Use a PNG, JPG, WebP or SVG image.";
+const LOGO_EXTENSIONS: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
+const LOGO_PROBLEM = "Use a PNG, JPG or WebP image.";
 
-/** The real image type from the first bytes (the browser's file type is only a claim), or null. An SVG must hold no script. */
+/** The real image type from the first bytes (the browser's file type is only a claim), or null. SVG is refused: it can carry script. */
 function sniffLogo(bytes: Buffer): string | null {
     if (bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
     if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
     if (bytes.subarray(0, 4).toString("latin1") === "RIFF" && bytes.subarray(8, 12).toString("latin1") === "WEBP") return "image/webp";
-    if (/<svg[\s>]/i.test(bytes.subarray(0, 4096).toString("utf8"))) {
-        return /<script|<foreignObject|\son\w+\s*=|javascript:/i.test(bytes.toString("utf8")) ? null : "image/svg+xml";
-    }
     return null;
 }
 

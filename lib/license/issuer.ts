@@ -182,9 +182,26 @@ export function inputFromPayload(payload: LicensePayload): IssueInput {
     };
 }
 
-export type Reduction = { kind: "module"; key: ModuleKey } | { kind: "limit"; key: LimitKey; from: number | null; to: number };
+export type SettingReduction = {
+    kind: "setting";
+    key: "updatesUntil" | "whiteLabel" | "domain" | "revocationCheck" | "warnDays";
+    from: string | number | boolean;
+    to: string | number | boolean | null;
+};
+export type Reduction = { kind: "module"; key: ModuleKey } | { kind: "limit"; key: LimitKey; from: number | null; to: number } | SettingReduction;
 
-/** What a re-issue takes away: modules removed and limits lowered (`null` = unlimited counts as the highest). */
+/** Settings that make a key worth less or stricter: an earlier `updatesUntil`, white-label off, a removed domain, the revocation check on, a lower `warnDays`. */
+function settingReductions(before: LicensePayload, after: LicensePayload): SettingReduction[] {
+    const out: SettingReduction[] = [];
+    if (after.updatesUntil < before.updatesUntil) out.push({ kind: "setting", key: "updatesUntil", from: before.updatesUntil, to: after.updatesUntil });
+    if (before.whiteLabel && !after.whiteLabel) out.push({ kind: "setting", key: "whiteLabel", from: true, to: false });
+    for (const domain of before.domains) if (!after.domains.includes(domain)) out.push({ kind: "setting", key: "domain", from: domain, to: null });
+    if (!before.revocationCheck && after.revocationCheck) out.push({ kind: "setting", key: "revocationCheck", from: false, to: true });
+    if (after.warnDays < before.warnDays) out.push({ kind: "setting", key: "warnDays", from: before.warnDays, to: after.warnDays });
+    return out;
+}
+
+/** What a re-issue takes away: modules removed, limits lowered (`null` = unlimited counts as the highest) and the settings above. */
 export function findReductions(before: LicensePayload, after: LicensePayload): Reduction[] {
     const reductions: Reduction[] = MODULE_KEYS.filter((key) => before.modules.includes(key) && !after.modules.includes(key)).map((key) => ({ kind: "module", key }));
     for (const key of LIMIT_KEYS) {
@@ -192,7 +209,7 @@ export function findReductions(before: LicensePayload, after: LicensePayload): R
         const to = after.limits[key];
         if (to !== null && (from === null || to < from)) reductions.push({ kind: "limit", key, from, to });
     }
-    return reductions;
+    return [...reductions, ...settingReductions(before, after)];
 }
 
 /** Plain-language summary of what a key unlocks (shown before the Founder confirms). `lid` is null in a preview. */

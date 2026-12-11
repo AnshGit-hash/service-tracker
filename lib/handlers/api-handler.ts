@@ -5,10 +5,9 @@ import { verifyJwtToken } from "@/lib/services/auth.service";
 import { type DecodedToken } from "@/lib/models/user.model";
 import { checksDisabled, enforcementMode } from "@/lib/entitlements/config";
 import { edition } from "@/lib/edition";
-import { licenseState } from "@/lib/license/state";
-import { hostBindingRefusal } from "@/lib/handlers/host-binding";
+import { isUnder, licenseInvalid, refuse, singleFirmGateRefusal } from "@/lib/handlers/single-firm-gate";
 import { logEntitlementError } from "@/lib/entitlements/fail-open";
-import { EditionNotAvailableError, EntitlementError } from "@/lib/entitlements/errors";
+import { EditionNotAvailableError } from "@/lib/entitlements/errors";
 import { NO_FIRM_VERSION, applyEnforcement, evaluateGuard, withVersionHeader } from "@/lib/entitlements/guard";
 import { getEntitlements } from "@/lib/entitlements/resolver";
 import { FIRM_BOUND_ROLES, type Edition, type Requirement } from "@/lib/modules/registry";
@@ -21,73 +20,10 @@ type AuthenticatedApiHandler = (
   context: { params: any }
 ) => Promise<NextResponse> | NextResponse;
 
+export { setSetupCompleteCheck } from "@/lib/handlers/single-firm-gate";
+
 // Define a type for allowed roles
 type Role = 'masterAdmin' | 'owner' | 'firmAdmin' | 'employee' | 'customer' | "service-center" | "engineer" | "branchManager";
-
-// ---- single-firm gates (docs/ARCHITECTURE.md P2.3.1 step 5b). Both are inert in the SaaS edition. ----
-
-/** Paths that work before setup is complete (and, for `/api/instance` and `/api/health`, whatever the license says). */
-const SETUP_OPEN_PATHS = ["/api/setup", "/api/instance", "/api/health"];
-/** Paths the owner can still use while the license is invalid, so the problem can be fixed. */
-const LICENSE_RECOVERY_PATHS = ["/api/license", "/api/auth"];
-
-const isUnder = (route: string, prefixes: string[]) => prefixes.some((prefix) => route === prefix || route.startsWith(`${prefix}/`));
-
-type SetupCheck = () => Promise<boolean>;
-
-// The check lives on a globalThis Symbol, like `licenseState`: Next bundles instrumentation and each route separately, so a
-// module-level variable set at boot would not reach the routes. By default the real check (`isSetupComplete`, which caches:
-// complete is permanent, not-complete is re-read every few seconds) is imported lazily, which also avoids an import cycle.
-const SETUP_CHECK_KEY = Symbol.for("smartcare.setup.check");
-type SetupHolder = { check?: SetupCheck };
-const setupHolder = (): SetupHolder => ((globalThis as Record<symbol, SetupHolder>)[SETUP_CHECK_KEY] ??= {});
-
-async function defaultSetupCheck(): Promise<boolean> {
-    const { isSetupComplete } = await import("@/lib/services/setup.service");
-    return isSetupComplete();
-}
-
-/** Overrides the "setup is complete" check (tests only; the gate does not need it). Returns the previous override, if any. */
-export function setSetupCompleteCheck(check: SetupCheck | undefined): SetupCheck | undefined {
-    const holder = setupHolder();
-    const previous = holder.check;
-    holder.check = check;
-    return previous;
-}
-
-/** Fails closed: before setup there is no owner, so a check that cannot run must not open the API. */
-async function setupIsComplete(): Promise<boolean> {
-    try {
-        return await (setupHolder().check ?? defaultSetupCheck)();
-    } catch (error) {
-        logEntitlementError("setupCheck", error);
-        return false;
-    }
-}
-
-function refuse(error: EntitlementError) {
-    return NextResponse.json(error.toBody(), { status: error.status });
-}
-
-/** `SETUP_REQUIRED` / `LICENSE_INVALID` for a single-firm request, or null. The setup check fails closed; the other checks are logged and let the request through. */
-async function singleFirmGateRefusal(route: string, role: Role | string, headers: { get(name: string): string | null }): Promise<NextResponse | null> {
-    if (edition() !== "single-firm") return null;
-    try {
-        if (!isUnder(route, SETUP_OPEN_PATHS) && !(await setupIsComplete())) {
-            return refuse(new EntitlementError(503, "SETUP_REQUIRED", "This server has not been set up yet."));
-        }
-        const license = licenseState();
-        if (license.kind === "unlicensed" && !isUnder(route, ["/api/instance", "/api/health"]) && !(role === "owner" && isUnder(route, LICENSE_RECOVERY_PATHS))) {
-            const reason = role === "owner" || role === "firmAdmin" ? { reason: license.reason } : {};
-            return refuse(new EntitlementError(503, "LICENSE_INVALID", "License problem. Please contact your administrator.", reason));
-        }
-        const wrongHost = hostBindingRefusal(headers, route, role);
-        if (wrongHost) return refuse(wrongHost);
-    } catch (error) {
-        logEntitlementError("singleFirmGate", error, `route=${route}`);
-    }
-    return null;
-}
 
 /** What a user who must change their password may still call: change it, sign out, and the public instance state. */
 const PASSWORD_CHANGE_OPEN_PATHS = ["/api/profile/update", "/api/auth", "/api/instance", "/api/health"];
@@ -175,13 +111,17 @@ export function withAuth(handler: AuthenticatedApiHandler, allowedRoles: Role[],
     const { db } = await connectToDatabase();
     const dbUser = await db.collection("users").findOne(
         { _id: new ObjectId(decodedToken.id) },
-        { projection: { role: 1, status: 1, permissions: 1, firmId: 1, branchId: 1, mustChangePassword: 1 } }
+        { projection: { role: 1, status: 1, permissions: 1, firmId: 1, branchId: 1, mustChangePassword: 1, passwordChangedAt: 1 } }
     );
     if (!dbUser) {
         return NextResponse.json({ error: "Account no longer exists." }, { status: 401 });
     }
     if (dbUser.status !== "active") {
         return NextResponse.json({ error: "Your account is inactive. Please contact an administrator." }, { status: 403 });
+    }
+    // A recovery token ends every session issued before it reset the owner's credentials.
+    if (dbUser.passwordChangedAt instanceof Date && decodedToken.iat < Math.floor(dbUser.passwordChangedAt.getTime() / 1000)) {
+        return NextResponse.json({ error: "Invalid or expired token." }, { status: 401 });
     }
     decodedToken.role = dbUser.role;
     decodedToken.firmId = dbUser.firmId ? dbUser.firmId.toString() : null;
@@ -219,15 +159,18 @@ export function withAuth(handler: AuthenticatedApiHandler, allowedRoles: Role[],
 
     // 6. Firm entitlements: modules, login roles, mobile access and the subscription lifecycle (docs/ARCHITECTURE.md P2.3.1).
     // masterAdmin, customers and service centers are not bound to a firm and are never gated here. A user whose firm
-    // document is missing is left as before (no entitlement checks). A check that cannot run (database error, bad
+    // document is missing is left as before (no entitlement checks). SaaS: a check that cannot run (database error, bad
     // data) never fails the request: it is logged as `[entitlements] error` and the request goes on unchecked (review H2).
+    // Single-firm fails CLOSED: the resolver never throws on firm data and every error here is a 503 LICENSE_INVALID (review C2).
     let entitlementsVersion = NO_FIRM_VERSION;
+    if (edition() === "single-firm" && !decodedToken.firmId && FIRM_BOUND_ROLES.includes(decodedToken.role)) return refuse(licenseInvalid());
     if (!checksDisabled() && decodedToken.firmId && FIRM_BOUND_ROLES.includes(decodedToken.role)) {
         try {
             const entitlements = await getEntitlements(decodedToken.firmId).catch((error: unknown) => {
                 if (error instanceof Error && error.message === "Firm not found.") return null;
                 throw error;
             });
+            if (!entitlements && edition() === "single-firm") return refuse(licenseInvalid());
             if (entitlements) {
                 entitlementsVersion = entitlements.version;
                 const refusal = applyEnforcement(
@@ -248,6 +191,7 @@ export function withAuth(handler: AuthenticatedApiHandler, allowedRoles: Role[],
             }
         } catch (error) {
             logEntitlementError("withAuth", error, `firm=${decodedToken.firmId} route=${route} method=${request.method}`);
+            if (edition() === "single-firm") return refuse(licenseInvalid()); // the license check cannot be skipped by an error
         }
     }
 

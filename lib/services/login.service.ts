@@ -7,7 +7,7 @@ import { HttpError } from "@/lib/security/validation";
 import { withinRateLimits } from "@/lib/security/rate-limit";
 import { clientEntitlements, type ClientEntitlements } from "@/lib/entitlements/client-view";
 import { logEntitlementError } from "@/lib/entitlements/fail-open";
-import type { EntitlementError } from "@/lib/entitlements/errors";
+import { AccessBlockedError, type EntitlementError } from "@/lib/entitlements/errors";
 import { evaluateGuard, modeFor } from "@/lib/entitlements/guard";
 import { getProviderContact } from "@/lib/entitlements/provider";
 import { getEntitlements } from "@/lib/entitlements/resolver";
@@ -100,6 +100,9 @@ function loginRefusal(ent: EffectiveEntitlements, user: { role: string }, firmTy
         masterOverride: options.masterOverride,
     });
     if (!refusal) return null;
+    // Single-firm: the owner must be able to sign in while the license is missing, invalid or locked out, to reach /license and paste a
+    // corrected key (API.md L4, P2.10.5). Everything else the owner can reach stays blocked by the API guard.
+    if (edition() === "single-firm" && user.role === "owner" && refusal instanceof AccessBlockedError) return null;
     const mode = modeFor(refusal);
     if (mode === "shadow") console.warn(`[entitlements] would-deny code=${refusal.code} firm=${ent.firmId} route=login role=${user.role}`);
     return mode === "on" ? refusal : null;

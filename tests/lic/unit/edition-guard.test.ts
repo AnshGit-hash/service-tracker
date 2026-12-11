@@ -11,7 +11,9 @@ vi.mock("@/lib/services/auth.service", () => ({ verifyJwtToken: async () => ({ .
 vi.mock("@/lib/entitlements/resolver", () => ({
     getEntitlements: async () => {
         state.entCalls++;
-        throw new Error("Firm not found.");
+        // SaaS keeps the fail-open "Firm not found." path; a single-firm install has a licensed firm (an unknown firm is blocked, see single-firm-fail-closed.test.ts).
+        if (process.env.SMARTCARE_EDITION !== "single-firm") throw new Error("Firm not found.");
+        return { edition: "single-firm", version: "1.1", access: { state: "active" }, modules: new Proxy({}, { get: () => true }), limits: {} };
     },
 }));
 

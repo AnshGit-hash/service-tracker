@@ -187,3 +187,84 @@ describe("data export", () => {
         for (const f of ["components/data-export/data-export-panel.tsx", "components/data-export/export-dialog-button.tsx"]) expect(read(f)).not.toMatch(/fetch\(/);
     });
 });
+
+describe("R2 review web items", () => {
+    it("WhatsApp media never navigates: inline tags for image/audio/video, download for the rest, no iframe or object", async () => {
+        const { attachmentView } = await import("@/components/whatsapp-inbox-view");
+        expect(attachmentView("image", "/m/1")).toBe("image");
+        expect(attachmentView("audio", "/m/1")).toBe("audio");
+        expect(attachmentView("video", "/m/1")).toBe("video");
+        for (const k of ["document", "sticker", "other"]) expect(attachmentView(k, "/m/1")).toBe("download");
+        expect(attachmentView("image", null)).toBeNull();
+        const src = read("components/whatsapp-inbox-view.tsx");
+        expect(src).not.toMatch(/<iframe|<object|<embed/);
+        expect(src).not.toMatch(/target="_blank"[^>]*>Open</);
+        expect(src).toMatch(/download=\{att\.filename \|\| true\} rel="noopener noreferrer"/);
+    });
+    it("sign-in code messages follow the channel and show the server's own text", async () => {
+        const { otpSentDescription, serverErrorText } = await import("@/components/auth/otp-message");
+        expect(otpSentDescription({}, "login")).toBe("Check WhatsApp for your login code.");
+        expect(otpSentDescription({ channel: "email", maskedEmail: "a***@x.com" }, "verification")).toBe("Check your email (a***@x.com) for your verification code.");
+        expect(serverErrorText({ error: "Ask your administrator to connect WhatsApp or email." }, "Failed")).toBe("Ask your administrator to connect WhatsApp or email.");
+        expect(serverErrorText({}, "Failed")).toBe("Failed");
+        const src = read("components/login-form.tsx");
+        expect(src.match(/serverErrorText\(/g)!.length).toBeGreaterThanOrEqual(3);
+    });
+    it("contract types carry the new instance fields and the template map shape", () => {
+        const api = read("components/license/api.ts");
+        for (const f of ["customerSignup", "contact", "licenseProblem", "provider", "instanceCert", "apiVersion"]) expect(api).toContain(f);
+        expect(read("components/owner/types.ts")).toContain("templateMap?: Record<string, { name: string; language: string }>");
+    });
+    it("/register follows the instance's customerSignup", () => {
+        expect(read("app/register/page.tsx")).toContain("info.customerSignup === false");
+    });
+});
+
+describe("R2 fix-round web follow-ups", () => {
+    it("recovery token form sends the master admin's password, shows the two errors inline, and clears the field", async () => {
+        const src = read("components/master-admin/licenses/recovery.tsx");
+        expect(src).toMatch(/verifiedHow: how\.trim\(\), password,/);
+        expect(src).toContain('type="password"');
+        expect(src).toMatch(/finally \{ setBusy\(false\); setPassword\(""\); \}/);
+        expect(src).toContain("!password");
+        expect(read("components/master-admin/licenses/api.ts")).toContain("{ verifiedHow: string; password: string; domain?: string }");
+        const { issueErrorText } = await import("@/components/master-admin/licenses/logic");
+        const { MasterAdminApiError } = await import("@/components/master-admin/errors");
+        expect(issueErrorText(new MasterAdminApiError(403, "PASSWORD_INCORRECT", "x"))).toBe("Wrong password.");
+        expect(issueErrorText(new MasterAdminApiError(429, "RATE_LIMITED", "Too many recovery tokens today."))).toBe("Too many recovery tokens today.");
+    });
+    it("setting reductions read in plain words", async () => {
+        const { reductionText, findReductions } = await import("@/components/master-admin/licenses/logic");
+        const t = (key: string, from: unknown, to: unknown) => reductionText({ kind: "setting", key, from, to } as never);
+        expect(t("updatesUntil", "2027-12-10", "2027-06-01")).toBe("Free updates will end earlier, on 01 Jun 2027 instead of 10 Dec 2027");
+        expect(t("whiteLabel", true, false)).toMatch(/White-label will be switched off/);
+        expect(t("domain", "a.example", null)).toBe("The web address a.example will be removed, so this copy will stop working there");
+        expect(t("revocationCheck", false, true)).toMatch(/checked for revocation/);
+        expect(t("warnDays", 7, 3)).toMatch(/3 days instead of 7/);
+        const before = { modules: [], limits: {}, updatesUntil: "2027-12-10", whiteLabel: true, domains: ["a.example", "b.example"] } as never;
+        const draft = { modules: {}, limits: {}, updatesUntil: "2027-01-01", whiteLabel: false, domains: ["a.example"], note: "" } as never;
+        expect(findReductions(before, draft).map((r) => (r.kind === "setting" ? r.key : r.kind)).sort()).toEqual(["domain", "updatesUntil", "whiteLabel"]);
+        expect(read("components/master-admin/licenses/addon.tsx")).toContain("key={`${r.kind}-${r.key}-${i}`}");
+    });
+    it("host warning shows the start date and the lock date (start + warnDays, default 7)", async () => {
+        const { hostWarning, recoveryText } = await import("@/components/owner/license-notices");
+        const now = new Date("2026-12-12T00:00:00Z");
+        const w = hostWarning("2026-12-10T08:00:00Z", undefined, now)!;
+        expect(w.startedText).toBe("10 Dec 2026");
+        expect(w.lockText).toBe("17 Dec 2026");
+        expect(w.locked).toBe(false);
+        expect(hostWarning("2026-12-10T08:00:00Z", 2, new Date("2026-12-13T00:00:00Z"))).toMatchObject({ lockText: "12 Dec 2026", locked: true });
+        expect(hostWarning(null, 7, now)).toBeNull();
+        expect(hostWarning("garbage", 7, now)).toBeNull();
+        expect(recoveryText("2026-12-10T08:30:00Z")).toMatch(/^10 Dec 2026 at \d\d:\d\d$/);
+        expect(recoveryText(null)).toBeNull();
+    });
+    it("the banners are mounted on the owner dashboard and the license page, and the recovery one can be dismissed", () => {
+        expect(read("components/dashboards/owner-dashboard.tsx")).toContain("<OwnerLicenseNotices />");
+        expect(read("components/license/license-view.tsx")).toContain("<LicenseNotices view={v} inline />");
+        const src = read("components/owner/license-notices.tsx");
+        expect(src).toContain('aria-label="Dismiss this notice"');
+        expect(src).toContain("contact your provider");
+        for (const f of ["hostProblemSince", "recoveryNotice", "warnDays"]) expect(read("components/license/api.ts")).toContain(f);
+    });
+});

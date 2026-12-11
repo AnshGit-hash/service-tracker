@@ -24,7 +24,7 @@ export async function checkRevocation(license: VerifiedLicense, now: Date, fetch
         url.searchParams.set("v", appVersion());
         const response = await fetchImpl(url, { signal: AbortSignal.timeout(TIMEOUT_MS), headers: { accept: "text/plain" } });
         if (!response.ok) return null;
-        return verifyRevocationToken(await response.text(), license.payload.lid, now);
+        return verifyRevocationToken(await response.text(), license.payload.lid, now, license.payload.seq);
     } catch {
         return null;
     }

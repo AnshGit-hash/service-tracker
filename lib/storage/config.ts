@@ -12,6 +12,8 @@
  *   MINIO_ENDPOINT / MINIO_PORT / MINIO_ACCESS_KEY / MINIO_SECRET_KEY   connection, as before
  */
 
+import { edition } from "@/lib/edition";
+
 export const DEFAULT_BUCKET = "smart-care";
 
 /** The SaaS install's storage origin. The ONLY place this host is written; used only by the SaaS edition. */
@@ -39,7 +41,12 @@ export function resetStorageWarnings(): void {
     sslWarningLogged = false;
 }
 
+/**
+ * The edition is a build fact, so the live environment goes through `edition()` (inlined by the build). A test can pass its own
+ * env object to try the other edition.
+ */
 export function isSaasEdition(env: Env = process.env): boolean {
+    if (env === process.env) return edition() !== "single-firm";
     return (env.SMARTCARE_EDITION?.trim() || "saas") !== "single-firm";
 }
 

@@ -12,9 +12,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const store = new Map<string, Buffer>();
 const removed: string[] = [];
+const buckets = new Set<string>();
+const putBuckets: string[] = [];
 let failUpload = false;
 const fakeClient = {
-    fPutObject: async (_bucket: string, name: string, path: string) => {
+    fPutObject: async (bucket: string, name: string, path: string) => {
+        putBuckets.push(bucket);
         if (failUpload) throw new Error("storage down");
         store.set(name, readFileSync(path));
     },
@@ -27,6 +30,8 @@ const fakeClient = {
         if (!store.has(name)) throw new Error("NotFound");
         return { size: store.get(name)!.length };
     },
+    bucketExists: async (bucket: string) => buckets.has(bucket),
+    makeBucket: async (bucket: string) => void buckets.add(bucket),
     removeObject: async (_bucket: string, name: string) => void (store.delete(name), removed.push(name)),
     presignedGetObject: async () => {
         throw new Error("presigned storage links must never be used");
@@ -38,7 +43,7 @@ import { GET as listRoute, POST as startRoute } from "@/app/api/firm-admin/expor
 import { GET as getRoute } from "@/app/api/firm-admin/exports/[id]/route";
 import { GET as downloadRoute } from "@/app/api/firm-admin/exports/[id]/download/route";
 import { matchRoute } from "@/lib/modules/routes";
-import { EXPORT_LINK_TTL_SECONDS, ExportArchive, getExport, isFirmObject, listExports, openExportDownload, startExport } from "@/lib/services/dataExport.service";
+import { EXPORT_LINK_TTL_SECONDS, ExportArchive, exportBucket, sweepExpiredExports, getExport, isFirmObject, listExports, openExportDownload, startExport } from "@/lib/services/dataExport.service";
 import { getStorageConfig } from "@/lib/storage/config";
 import { getDb, resetAll } from "../../ws/helpers";
 
@@ -110,6 +115,9 @@ beforeEach(async () => {
     store.clear();
     removed.length = 0;
     failUpload = false;
+    buckets.clear();
+    putBuckets.length = 0;
+    process.env.EXPORT_MAX_PER_DAY = "1000"; // the daily limit has its own test
     process.env.STORAGE_PUBLIC_URL = "https://files.test";
     delete process.env.SMARTCARE_EDITION;
     vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -385,5 +393,88 @@ describe("export archive (archiver)", () => {
         expect(files.get("big.bin")!.equals(big)).toBe(true);
         const unzip = spawnSync("unzip", ["-tq", path]);
         if (!unzip.error) expect(unzip.status, `${unzip.stdout}${unzip.stderr}`).toBe(0);
+    });
+});
+
+
+describe("R2 review: M5 private zips, M6 limits, L5 secrets, L10 legacy files", () => {
+    it("M5: the zip goes to a private bucket (never the public one) and is downloaded from there", async () => {
+        const a = await seedFirm("Firm A", "AAA");
+        const view = (await waitDone(a.firmId)) as { id: string };
+        expect(exportBucket()).not.toBe(getStorageConfig().bucket);
+        expect(putBuckets).toEqual([exportBucket()]);
+        expect(buckets.has(exportBucket())).toBe(true);
+        expect(buckets.has(getStorageConfig().bucket)).toBe(false);
+        const doc = await (await getDb()).collection("dataExports").findOne({ _id: new ObjectId(view.id) });
+        expect(doc!.bucket).toBe(exportBucket());
+        process.env.STORAGE_PRIVATE_BUCKET = "firm-private";
+        expect(exportBucket()).toBe("firm-private");
+        delete process.env.STORAGE_PRIVATE_BUCKET;
+    });
+
+    it("M5: a sweep deletes every firm's expired zips without anyone opening the list", async () => {
+        const a = await seedFirm("Firm A", "AAA");
+        const b = await seedFirm("Firm B", "BBB");
+        await waitDone(a.firmId);
+        await waitDone(b.firmId);
+        expect(await sweepExpiredExports(new Date())).toBe(0);
+        expect(await sweepExpiredExports(new Date(Date.now() + 8 * 86_400_000))).toBe(2);
+        expect([...store.keys()].filter((k) => k.startsWith("exports/"))).toEqual([]);
+        expect(await (await getDb()).collection("dataExports").countDocuments({ status: "expired" })).toBe(2);
+    });
+
+    it("M6: the 4th export in 24 hours is 429 EXPORT_LIMIT; another firm is unaffected; a new zip replaces the old one", async () => {
+        process.env.EXPORT_MAX_PER_DAY = "3";
+        const a = await seedFirm("Firm A", "AAA");
+        const b = await seedFirm("Firm B", "BBB");
+        for (let i = 0; i < 3; i++) await waitDone(a.firmId);
+        await expect(startExport(a.firmId, actor)).rejects.toMatchObject({ status: 429, extra: { code: "EXPORT_LIMIT" } });
+        expect((await waitDone(b.firmId)).status).toBe("ready");
+        expect([...store.keys()].filter((k) => k.startsWith(`exports/${a.firmId}/`))).toHaveLength(1);
+        const response = await startRoute(new NextRequest("http://x.test/api/firm-admin/exports", { method: "POST" }), { params: Promise.resolve({}) });
+        expect([401, 403, 429]).toContain(response.status);
+    });
+
+    it("M6: a zip over the size cap fails with a clear message and frees the firm", async () => {
+        process.env.EXPORT_ZIP_MAX_BYTES = "100";
+        const a = await seedFirm("Firm A", "AAA");
+        const view = await waitDone(a.firmId);
+        delete process.env.EXPORT_ZIP_MAX_BYTES;
+        expect(view).toMatchObject({ status: "failed", error: expect.stringContaining("too large") });
+        expect((await waitDone(a.firmId)).status).toBe("ready");
+    });
+
+    it("L5: one-time codes and secrets are left out of every collection; a stray % in a stored string does not break the export", async () => {
+        const a = await seedFirm("Firm A", "AAA");
+        const db = await getDb();
+        await db.collection("onSiteRequests").updateOne({ firmId: a.oid }, { $set: { pendingOtp: { code: "482913", expiresAt: new Date() }, closureOtpUsed: "771144", note: "ok" } });
+        await db.collection("serviceRequests").updateOne({ firmId: a.oid, rmaNumber: "AAA-2" }, { $set: { pendingOtp: { code: "552266" }, details: { link: `${getStorageConfig().publicBase}/photos/${a.firmId}/100%.jpg` } } });
+        const view = await waitDone(a.firmId);
+        expect(view.status).toBe("ready");
+        const zip = readZip(store.get([...store.keys()].find((k) => k.startsWith("exports/"))!)!);
+        const all = [...zip.values()].map((v) => v.toString()).join("\n");
+        for (const secret of ["482913", "771144", "552266", "pendingOtp", "closureOtpUsed"]) expect(all).not.toContain(secret);
+        expect(zip.get("data/onSiteRequests.jsonl")!.toString()).toContain('"note":"ok"');
+    });
+
+    it("L10: an older SaaS path is included when the firm's own record links it, never when it carries another firm's id; not in single-firm", async () => {
+        const a = await seedFirm("Firm A", "AAA");
+        const other = new ObjectId().toString();
+        store.set("slips/RMA-9.pdf", Buffer.from("slip"));
+        store.set(`photos/${other}/x.jpg`, Buffer.from("other"));
+        const { publicBase } = getStorageConfig();
+        await (await getDb()).collection("serviceRequests").updateOne({ firmId: a.oid, rmaNumber: "AAA-2" }, { $set: { slip: `${publicBase}/slips/RMA-9.pdf`, theirs: `${publicBase}/photos/${other}/x.jpg` } });
+        await waitDone(a.firmId);
+        const zip = readZip(store.get([...store.keys()].find((k) => k.startsWith("exports/"))!)!);
+        expect(zip.get("files/slips/RMA-9.pdf")!.toString()).toBe("slip");
+        expect(zip.has(`files/photos/${other}/x.jpg`)).toBe(false);
+        expect(zip.get("files.csv")!.toString()).toContain('slips/RMA-9.pdf,4,yes,"older path');
+
+        store.clear();
+        process.env.SMARTCARE_EDITION = "single-firm";
+        store.set("slips/RMA-9.pdf", Buffer.from("slip"));
+        await waitDone(a.firmId);
+        const single = readZip(store.get([...store.keys()].find((k) => k.startsWith("exports/"))!)!);
+        expect(single.has("files/slips/RMA-9.pdf")).toBe(false);
     });
 });

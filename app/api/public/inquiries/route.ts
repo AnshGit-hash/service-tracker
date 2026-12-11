@@ -11,6 +11,8 @@ import { enforceRateLimits } from "@/lib/security/rate-limit";
 import { optionalString, readJsonObject } from "@/lib/security/validation";
 
 export async function POST(request: NextRequest) {
+    const gate = await guardPublic({ route: "public/inquiries", method: "POST", gate: "full", headers: request.headers });
+    if (gate) return gate;
     try {
         // Each inquiry notifies every master admin, so unauthenticated submissions are capped per address.
         await enforceRateLimits(

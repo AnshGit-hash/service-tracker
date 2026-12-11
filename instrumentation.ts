@@ -20,4 +20,9 @@ export async function register(): Promise<void> {
     } catch (error) {
         console.error(`[setup] boot check failed: ${error instanceof Error ? error.message : "unknown error"}`);
     }
+    try {
+        (await import("./lib/services/dataExport.service")).startExportSweep();
+    } catch (error) {
+        console.error(`[export] sweep start failed: ${error instanceof Error ? error.message : "unknown error"}`);
+    }
 }

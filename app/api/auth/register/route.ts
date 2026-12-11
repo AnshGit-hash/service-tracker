@@ -32,6 +32,8 @@ async function verifyCustomerOtp(body: Record<string, unknown>) {
 }
 
 export async function POST(request: NextRequest) {
+    const gate = await guardPublic({ route: "auth/register", method: "POST", gate: "full", headers: request.headers });
+    if (gate) return gate;
     try {
         const body = await readJsonObject(request);
         // The OTP was stored under the trimmed number (send-otp), so look it up and save the user the same way.

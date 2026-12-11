@@ -2,6 +2,7 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import bcrypt from "bcrypt";
 import { ObjectId } from "mongodb";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -29,6 +30,7 @@ import { getDb, resetAll } from "../../ws/helpers";
 import { OTHER_PRIVATE_KEY_PEM, TEST_KID, TEST_PRIVATE_KEY_PEM, TEST_PUBLIC_KEY_PEM } from "../fixtures/test-keys";
 
 const ctx: AuditContext = { actor: { id: new ObjectId().toString(), name: "Raj", role: "masterAdmin" }, requestIp: "10.0.0.1", source: "web" };
+const ADMIN_PW = "Master-pass-12345";
 const MODULES = ["service-requests", "contacts", "products", "companies", "stock", "on-site", "engineers", "whatsapp-notifications", "mobile-app", "employees"];
 const future = () => `${new Date().getUTCFullYear() + 1}-12-10`;
 
@@ -63,6 +65,7 @@ const auditOf = async (action: string) => (await getDb()).collection("entitlemen
 
 beforeEach(async () => {
     await resetAll();
+    await (await getDb()).collection("users").insertOne({ _id: new ObjectId(ctx.actor.id), role: "masterAdmin", name: "Raj", email: "raj@smarttcare.test", phone: "9000000000", status: "active", password: await bcrypt.hash(ADMIN_PW, 4) });
     registerTestPublicKey(TEST_KID, TEST_PUBLIC_KEY_PEM);
     process.env.LICENSE_SIGNING_KEY = TEST_PRIVATE_KEY_PEM;
     delete process.env.LICENSE_SIGNING_KEY_FILE;
@@ -162,7 +165,7 @@ describe("signing key", () => {
         expect(err.status).toBe(503);
         expect(err.extra.code).toBe("SIGNING_KEY_MISSING");
         expect(await (await getDb()).collection("licenses").countDocuments()).toBe(0);
-        expect(((await rejection(issueRecoveryToken("LIC-2026-0001", { verifiedHow: "call" }, ctx))) as PlanError).status).toBeOneOf([503, 404]);
+        expect(((await rejection(issueRecoveryToken("LIC-2026-0001", { password: ADMIN_PW, verifiedHow: "call" }, ctx))) as PlanError).status).toBeOneOf([503, 404]);
     });
 
     it("reads the key from LICENSE_SIGNING_KEY_FILE", async () => {
@@ -291,7 +294,7 @@ describe("register, download, revoke", () => {
 describe("recovery token", () => {
     it("lives 48 hours, is bound to the license and domain, and is single use on the install", async () => {
         const { lid } = (await issueLicense(body(), ctx)) as { lid: string };
-        const { token, expiresAt } = await issueRecoveryToken(lid, { verifiedHow: "Video call, matched GST certificate" }, ctx);
+        const { token, expiresAt } = await issueRecoveryToken(lid, { password: ADMIN_PW, verifiedHow: "Video call, matched GST certificate" }, ctx);
         const iss = Date.now();
         expect(Date.parse(expiresAt) - iss).toBeGreaterThan(47.9 * 3600_000);
         expect(Date.parse(expiresAt) - iss).toBeLessThanOrEqual(48 * 3600_000);
@@ -312,7 +315,7 @@ describe("recovery token", () => {
         expect(verifyRecoveryToken(flipMiddle(token), base)).toEqual({ ok: false, reason: "BAD_SIGNATURE" });
         expect(verifyRecoveryToken("garbage", base)).toEqual({ ok: false, reason: "BAD_SIGNATURE" });
 
-        const second = await issueRecoveryToken(lid, { verifiedHow: "again" }, ctx);
+        const second = await issueRecoveryToken(lid, { password: ADMIN_PW, verifiedHow: "again" }, ctx);
         expect(second.token).not.toBe(token);
     });
 
@@ -325,16 +328,77 @@ describe("recovery token", () => {
 
     it("audits who verified the owner, never the token, and refuses bad requests", async () => {
         const { lid } = (await issueLicense(body(), ctx)) as { lid: string };
-        const { token } = await issueRecoveryToken(lid, { verifiedHow: "Phone call to registered number" }, ctx);
+        const { token } = await issueRecoveryToken(lid, { password: ADMIN_PW, verifiedHow: "Phone call to registered number" }, ctx);
         const audit = await auditOf("recovery.issue");
         expect(audit).toHaveLength(1);
         expect(audit[0].internalNote).toContain("Phone call");
         expect(JSON.stringify(audit[0])).not.toContain(token);
         expect(((await rejection(issueRecoveryToken(lid, {}, ctx))) as PlanError).status).toBe(400);
-        expect(((await rejection(issueRecoveryToken(lid, { verifiedHow: "call", domain: "other.example" }, ctx))) as PlanError).status).toBe(400);
-        expect(((await rejection(issueRecoveryToken("LIC-2026-9999", { verifiedHow: "call" }, ctx))) as PlanError).status).toBe(404);
+        expect(((await rejection(issueRecoveryToken(lid, { password: ADMIN_PW, verifiedHow: "call", domain: "other.example" }, ctx))) as PlanError).status).toBe(400);
+        expect(((await rejection(issueRecoveryToken("LIC-2026-9999", { password: ADMIN_PW, verifiedHow: "call" }, ctx))) as PlanError).status).toBe(404);
         await revokeLicense(lid, {}, ctx);
-        expect(((await rejection(issueRecoveryToken(lid, { verifiedHow: "call" }, ctx))) as PlanError).extra.code).toBe("LICENSE_REVOKED");
+        expect(((await rejection(issueRecoveryToken(lid, { password: ADMIN_PW, verifiedHow: "call" }, ctx))) as PlanError).extra.code).toBe("LICENSE_REVOKED");
+    });
+});
+
+describe("recovery token step-up and limits (review H1)", () => {
+    it("needs the master admin's own password again: none or a wrong one is refused, and nothing is signed or audited", async () => {
+        const { lid } = (await issueLicense(body(), ctx)) as { lid: string };
+        for (const password of [undefined, "", "Wrong-pass-12345", 12345]) {
+            const err = (await rejection(issueRecoveryToken(lid, { verifiedHow: "call", password }, ctx))) as PlanError;
+            expect([err.status, err.extra.code]).toEqual([403, "PASSWORD_INCORRECT"]);
+        }
+        expect(await auditOf("recovery.issue")).toHaveLength(0);
+        // the password of another account does not do either
+        const other = { ...ctx, actor: { id: new ObjectId().toString(), name: "X", role: "masterAdmin" } } as AuditContext;
+        expect(((await rejection(issueRecoveryToken(lid, { verifiedHow: "call", password: ADMIN_PW }, other))) as PlanError).status).toBe(403);
+        await issueRecoveryToken(lid, { verifiedHow: "call", password: ADMIN_PW }, ctx);
+        const audit = await auditOf("recovery.issue");
+        expect(audit).toHaveLength(1);
+        expect(JSON.stringify(audit[0])).not.toContain(ADMIN_PW);
+        expect(audit[0].after).toMatchObject({ passwordConfirmed: true });
+    });
+
+    it("limits wrong passwords, 3 tokens per license and 10 per master admin per day", async () => {
+        const { lid } = (await issueLicense(body(), ctx)) as { lid: string };
+        for (let n = 0; n < 3; n++) await issueRecoveryToken(lid, { verifiedHow: "call", password: ADMIN_PW }, ctx);
+        const fourth = (await rejection(issueRecoveryToken(lid, { verifiedHow: "call", password: ADMIN_PW }, ctx))) as PlanError;
+        expect(fourth.status).toBe(429);
+        // another license of the same admin still works until the admin's own cap of 10
+        const lids: string[] = [];
+        for (let n = 0; n < 4; n++) lids.push(((await issueLicense(body({ domains: [`s${n}.acme.example`], directory: undefined }), ctx)) as { lid: string }).lid);
+        for (const other of lids.slice(0, 2)) for (let n = 0; n < 3; n++) await issueRecoveryToken(other, { verifiedHow: "call", password: ADMIN_PW }, ctx); // 3 + 6 = 9 so far
+        const burst = (await rejection(
+            (async () => {
+                for (let n = 0; n < 3; n++) await issueRecoveryToken(lids[3], { verifiedHow: "call", password: ADMIN_PW }, ctx);
+            })(),
+        )) as PlanError;
+        expect(burst.status).toBe(429);
+        const wrong = { ...ctx };
+        for (let n = 0; n < 5; n++) await rejection(issueRecoveryToken(lid, { verifiedHow: "call", password: "bad-password-1234" }, wrong));
+        expect(((await rejection(issueRecoveryToken(lid, { verifiedHow: "call", password: "bad-password-1234" }, wrong))) as PlanError).status).toBe(429);
+    });
+});
+
+describe("superseded keys (review M1)", () => {
+    it("the status answer is superseded for a seq below the current one, active for the current one", async () => {
+        const { lid } = (await issueLicense(body(), ctx)) as { lid: string };
+        await reissueLicense(lid, { limits: { employees: 40 } }, ctx);
+        expect(verifyRevocationToken(await licenseStatusToken(lid, 1), lid, new Date(), 1)?.status).toBe("superseded");
+        expect(verifyRevocationToken(await licenseStatusToken(lid, 2), lid, new Date(), 2)?.status).toBe("active");
+        expect(verifyRevocationToken(await licenseStatusToken(lid, 2), lid, new Date(), 1)).toBeNull(); // an answer about another seq says nothing about this one
+    });
+});
+
+describe("reductions beyond modules and limits (review L3)", () => {
+    it("an earlier updatesUntil, white-label off, a removed domain, the revocation check on and a lower warnDays are reductions", async () => {
+        const { lid } = (await issueLicense(body({ whiteLabel: true, revocationCheck: false, warnDays: 14, domains: ["a.acme.example", "b.acme.example"] }), ctx)) as { lid: string };
+        const earlier = `${new Date().getUTCFullYear() + 1}-06-01`;
+        const err = (await rejection(reissueLicense(lid, { updatesUntil: earlier, whiteLabel: false, domains: ["a.acme.example"], revocationCheck: true, warnDays: 3 }, ctx))) as PlanError;
+        expect(err.extra.code).toBe("REDUCTION_NOT_CONFIRMED");
+        const keys = (err.extra.reduced as { kind: string; key: string }[]).filter((r) => r.kind === "setting").map((r) => r.key).sort();
+        expect(keys).toEqual(["domain", "revocationCheck", "updatesUntil", "warnDays", "whiteLabel"]);
+        expect(((await reissueLicense(lid, { whiteLabel: false, reduce: true }, ctx)) as { seq: number }).seq).toBe(2);
     });
 });
 
