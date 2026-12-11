@@ -261,10 +261,62 @@ describe("R2 fix-round web follow-ups", () => {
     });
     it("the banners are mounted on the owner dashboard and the license page, and the recovery one can be dismissed", () => {
         expect(read("components/dashboards/owner-dashboard.tsx")).toContain("<OwnerLicenseNotices />");
-        expect(read("components/license/license-view.tsx")).toContain("<LicenseNotices view={v} inline />");
+        expect(read("components/license/license-view.tsx")).toContain("<LicenseNotices view={v} inline role=");
         const src = read("components/owner/license-notices.tsx");
         expect(src).toContain('aria-label="Dismiss this notice"');
         expect(src).toContain("contact your provider");
         for (const f of ["hostProblemSince", "recoveryNotice", "warnDays"]) expect(read("components/license/api.ts")).toContain(f);
+    });
+});
+
+describe("R2 review follow-ups (round 2)", () => {
+    it("labels recovery.notify", async () => {
+        const { auditActionLabel } = await import("@/components/master-admin/logic");
+        expect(auditActionLabel("recovery.notify")).toBe("Owner notified of recovery");
+    });
+    it("superseded key and wrong clock are notices with no lock date; the clock banner reaches the firm admin too", async () => {
+        const { noticeFlags, SUPERSEDED_TEXT, CLOCK_TEXT } = await import("@/components/owner/license-notices");
+        expect(noticeFlags({ problem: { code: "SUPERSEDED", lockoutOn: null }, clock: null })).toEqual({ superseded: true, clock: false });
+        expect(noticeFlags({ problem: { code: "REVOKED" }, clock: { suspect: true, reason: "BEHIND_LAST_SEEN" } })).toEqual({ superseded: false, clock: true });
+        expect(noticeFlags(null)).toEqual({ superseded: false, clock: false });
+        expect(SUPERSEDED_TEXT).toBe("A newer license key exists for this install. Paste it on the License page.");
+        expect(CLOCK_TEXT).toMatch(/clock looks wrong.*check the server time/);
+        const lv = read("components/license/license-view.tsx");
+        expect(lv).toContain('v.problem?.code === "SUPERSEDED"');
+        expect(read("components/dashboards/firm-admin-dashboard.tsx")).toContain('isSingleFirm() && user?.role !== "owner" && <OwnerLicenseNotices />');
+        const { hostWarning } = await import("@/components/owner/license-notices");
+        expect(hostWarning("2026-12-10T08:00:00Z", null, new Date("2026-12-11T00:00:00Z"))?.lockText).toBe("17 Dec 2026");
+    });
+    it("issue and re-issue ask for the password, send it, clear it, and re-issue warns about reductions", () => {
+        const api = read("components/master-admin/licenses/api.ts");
+        expect(api).toContain("issue: (body: IssueBody, password: string) => post<IssueResult>(base, { ...body, password })");
+        expect(api).toContain("reissue: (lid: string, body: ReissueBody, password: string)");
+        expect(api).toMatch(/preview: async \(body: IssueBody\)/); // preview is not password-gated
+        for (const f of ["new-license.tsx", "addon.tsx"]) {
+            const src = read(`components/master-admin/licenses/${f}`);
+            expect(src, f).toContain("<PasswordField");
+            expect(src, f).toContain('setPassword("")');
+            expect(src, f).toContain("!password");
+        }
+        const addon = read("components/master-admin/licenses/addon.tsx");
+        expect(addon).toContain("The firm keeps its current key. Going back to it is only detected if this license has revocation checking on, and even then it only shows a warning. Reductions rely on your contract.");
+    });
+});
+
+describe("provider contact before sign-in", () => {
+    it("links only well-formed email and phone, and notes an unverified contact", async () => {
+        const m = await import("@/components/license/messages");
+        expect(m.isPlainEmail("help@acme.example")).toBe(true);
+        expect(m.isPlainEmail('x"onmouseover=@a.com')).toBe(false);
+        expect(m.isPlainEmail("javascript:alert(1)")).toBe(false);
+        expect(m.isPlainPhone("+91 90000 00000")).toBe(true);
+        expect(m.isPlainPhone("javascript:alert(1)")).toBe(false);
+        expect(m.readProvider({ provider: { name: "S", email: "a@b.co" }, providerVerified: false }).verified).toBe(false);
+        expect(m.readProvider({ provider: { name: "S" } }).verified).toBeUndefined();
+        expect(m.UNVERIFIED_CONTACT_NOTE).toBe("Contact details from the stored license (not verified)");
+        const ui = read("components/license/ui.tsx");
+        expect(ui).toContain("isPlainEmail(provider.email)");
+        expect(ui).toContain("provider.verified === false");
+        expect(read("components/license/license-problem-view.tsx")).toContain("readProvider(inst.data)");
     });
 });

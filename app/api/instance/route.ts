@@ -6,7 +6,7 @@ import { HttpError } from "@/lib/security/validation";
 // Limited per address.
 export async function GET(request: NextRequest) {
     try {
-        await limitPublicStatus(request, "instance");
+        await limitPublicStatus(request);
         return NextResponse.json(await getInstanceInfo(), { headers: { "Cache-Control": "no-store" } });
     } catch (error) {
         if (error instanceof HttpError) return NextResponse.json({ error: error.message }, { status: error.status, headers: { "Retry-After": String((error.extra as { retryAfterSeconds?: number } | undefined)?.retryAfterSeconds ?? 60) } });

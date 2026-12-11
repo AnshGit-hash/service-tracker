@@ -29,7 +29,8 @@ import { POST as issueRoute } from "@/app/api/master-admin/licenses/route";
 import { getDb, resetAll } from "../../ws/helpers";
 import { OTHER_PRIVATE_KEY_PEM, TEST_KID, TEST_PRIVATE_KEY_PEM, TEST_PUBLIC_KEY_PEM } from "../fixtures/test-keys";
 
-const ctx: AuditContext = { actor: { id: new ObjectId().toString(), name: "Raj", role: "masterAdmin" }, requestIp: "10.0.0.1", source: "web" };
+const ADMIN_ID = new ObjectId().toString();
+const ctx: AuditContext = { actor: { id: ADMIN_ID, name: "Raj", role: "masterAdmin" }, requestIp: "10.0.0.1", source: "web" };
 const ADMIN_PW = "Master-pass-12345";
 const MODULES = ["service-requests", "contacts", "products", "companies", "stock", "on-site", "engineers", "whatsapp-notifications", "mobile-app", "employees"];
 const future = () => `${new Date().getUTCFullYear() + 1}-12-10`;
@@ -47,6 +48,7 @@ function body(overrides: Record<string, unknown> = {}) {
         warnDays: 7,
         directory: { enabled: true, code: "ACME7Q" },
         notes: "Deal #12",
+        password: ADMIN_PW,
         provider: { name: "SmartCare Support", email: "support@smarttcare.com", phone: "+91 90000 00000" },
         ...overrides,
     };
@@ -65,7 +67,7 @@ const auditOf = async (action: string) => (await getDb()).collection("entitlemen
 
 beforeEach(async () => {
     await resetAll();
-    await (await getDb()).collection("users").insertOne({ _id: new ObjectId(ctx.actor.id), role: "masterAdmin", name: "Raj", email: "raj@smarttcare.test", phone: "9000000000", status: "active", password: await bcrypt.hash(ADMIN_PW, 4) });
+    await (await getDb()).collection("users").insertOne({ _id: new ObjectId(ADMIN_ID), role: "masterAdmin", name: "Raj", email: "raj@smarttcare.test", phone: "9000000000", status: "active", password: await bcrypt.hash(ADMIN_PW, 4) });
     registerTestPublicKey(TEST_KID, TEST_PUBLIC_KEY_PEM);
     process.env.LICENSE_SIGNING_KEY = TEST_PRIVATE_KEY_PEM;
     delete process.env.LICENSE_SIGNING_KEY_FILE;
@@ -196,7 +198,7 @@ describe("signing key", () => {
 describe("reissue", () => {
     it("creates seq+1 over any subset, supersedes the old version and audits", async () => {
         const first = (await issueLicense(body(), ctx)) as { lid: string; licenseText: string };
-        const second = (await reissueLicense(first.lid, { modules: [...MODULES, "reports"], limits: { employees: 40 }, firm: { contactName: "New Contact" } }, ctx)) as {
+        const second = (await reissueLicense(first.lid, { password: ADMIN_PW, modules: [...MODULES, "reports"], limits: { employees: 40 }, firm: { contactName: "New Contact" } }, ctx)) as {
             seq: number;
             licenseText: string;
         };
@@ -220,19 +222,19 @@ describe("reissue", () => {
 
     it("needs reduce:true to take modules or limits away (US-016)", async () => {
         const { lid } = (await issueLicense(body(), ctx)) as { lid: string };
-        const dropModule = (await rejection(reissueLicense(lid, { modules: MODULES.filter((m) => m !== "stock") }, ctx))) as PlanError;
+        const dropModule = (await rejection(reissueLicense(lid, { password: ADMIN_PW, modules: MODULES.filter((m) => m !== "stock") }, ctx))) as PlanError;
         expect(dropModule.status).toBe(409);
         expect(dropModule.extra.code).toBe("REDUCTION_NOT_CONFIRMED");
         expect(dropModule.extra.reduced).toEqual([{ kind: "module", key: "stock" }]);
 
-        const lower = (await rejection(reissueLicense(lid, { limits: { employees: 10, monthlyServiceRequests: 100 } }, ctx))) as PlanError;
+        const lower = (await rejection(reissueLicense(lid, { password: ADMIN_PW, limits: { employees: 10, monthlyServiceRequests: 100 } }, ctx))) as PlanError;
         expect(lower.extra.reduced).toEqual([
             { kind: "limit", key: "employees", from: 25, to: 10 },
             { kind: "limit", key: "monthlyServiceRequests", from: null, to: 100 },
         ]);
         expect(((await getLicense(lid)) as { versions: unknown[] }).versions).toHaveLength(1);
 
-        const ok = (await reissueLicense(lid, { modules: MODULES.filter((m) => m !== "stock"), reduce: true }, ctx)) as { seq: number; reduced: unknown[] };
+        const ok = (await reissueLicense(lid, { password: ADMIN_PW, modules: MODULES.filter((m) => m !== "stock"), reduce: true }, ctx)) as { seq: number; reduced: unknown[] };
         expect(ok.seq).toBe(2);
         expect(ok.reduced).toHaveLength(1);
         expect((await auditOf("license.reissue"))[0].internalNote).toContain("reduction confirmed");
@@ -240,21 +242,21 @@ describe("reissue", () => {
 
     it("raising limits or adding modules needs no confirmation; dependencies still apply", async () => {
         const { lid } = (await issueLicense(body(), ctx)) as { lid: string };
-        expect(((await reissueLicense(lid, { limits: { employees: null } }, ctx)) as { seq: number }).seq).toBe(2);
-        const dep = await rejection(reissueLicense(lid, { modules: ["customer-portal"] }, ctx));
+        expect(((await reissueLicense(lid, { password: ADMIN_PW, limits: { employees: null } }, ctx)) as { seq: number }).seq).toBe(2);
+        const dep = await rejection(reissueLicense(lid, { password: ADMIN_PW, modules: ["customer-portal"] }, ctx));
         expect(isEntitlementError(dep) && dep.status).toBe(422);
     });
 
     it("404 for an unknown lid; refuses a revoked license", async () => {
-        expect(((await rejection(reissueLicense("LIC-2026-9999", {}, ctx))) as PlanError).status).toBe(404);
+        expect(((await rejection(reissueLicense("LIC-2026-9999", { password: ADMIN_PW,}, ctx))) as PlanError).status).toBe(404);
         const { lid } = (await issueLicense(body(), ctx)) as { lid: string };
         await revokeLicense(lid, { note: "chargeback" }, ctx);
-        expect(((await rejection(reissueLicense(lid, {}, ctx))) as PlanError).extra.code).toBe("LICENSE_REVOKED");
+        expect(((await rejection(reissueLicense(lid, { password: ADMIN_PW,}, ctx))) as PlanError).extra.code).toBe("LICENSE_REVOKED");
     });
 
     it("two concurrent re-issues cannot both claim the same seq", async () => {
         const { lid } = (await issueLicense(body(), ctx)) as { lid: string };
-        const results = await Promise.allSettled([reissueLicense(lid, { limits: { employees: 30 } }, ctx), reissueLicense(lid, { limits: { employees: 31 } }, ctx)]);
+        const results = await Promise.allSettled([reissueLicense(lid, { password: ADMIN_PW, limits: { employees: 30 } }, ctx), reissueLicense(lid, { password: ADMIN_PW, limits: { employees: 31 } }, ctx)]);
         const detail = (await getLicense(lid)) as { versions: { seq: number }[] };
         expect(new Set(detail.versions.map((v) => v.seq)).size).toBe(detail.versions.length);
         expect(results.filter((r) => r.status === "fulfilled").length).toBe(detail.versions.length - 1);
@@ -264,7 +266,7 @@ describe("reissue", () => {
 describe("register, download, revoke", () => {
     it("lists, shows history and downloads the exact file", async () => {
         const first = (await issueLicense(body(), ctx)) as { lid: string; licenseText: string };
-        await reissueLicense(first.lid, { whiteLabel: true }, ctx);
+        await reissueLicense(first.lid, { password: ADMIN_PW, whiteLabel: true }, ctx);
         const list = (await listLicenses()) as { items: Record<string, unknown>[] };
         expect(list.items[0]).toMatchObject({ lid: first.lid, firmLegalName: "Acme Electronics Pvt Ltd", status: "active", currentSeq: 2, hosting: "self", directoryCode: "ACME7Q" });
         const detail = (await getLicense(first.lid)) as { versions: { payload: unknown; issuedBy: { name: string } }[] };
@@ -380,10 +382,30 @@ describe("recovery token step-up and limits (review H1)", () => {
     });
 });
 
+describe("issue and re-issue need the master admin's password (review H1)", () => {
+    it("refuses a missing or wrong password before anything is signed or stored; preview needs none", async () => {
+        const { password: _p, ...fields } = body();
+        for (const password of [undefined, "", "Wrong-pass-12345"]) {
+            const err = (await rejection(issueLicense({ ...fields, password }, ctx))) as PlanError;
+            expect([err.status, err.extra.code]).toEqual([403, "PASSWORD_INCORRECT"]);
+        }
+        expect(await auditOf("license.issue")).toHaveLength(0);
+        expect(((await issueLicense(fields, ctx, { preview: true })) as { preview: boolean }).preview).toBe(true);
+        const { lid } = (await issueLicense(body(), ctx)) as { lid: string };
+        const reissue = (await rejection(reissueLicense(lid, { limits: { employees: 40 } }, ctx))) as PlanError;
+        expect([reissue.status, reissue.extra.code]).toEqual([403, "PASSWORD_INCORRECT"]);
+        expect(((await reissueLicense(lid, { password: ADMIN_PW, limits: { employees: 40 } }, ctx)) as { seq: number }).seq).toBe(2);
+        const audit = await auditOf("license.issue");
+        expect(audit[0].after).toMatchObject({ passwordConfirmed: true });
+        expect(JSON.stringify(audit)).not.toContain(ADMIN_PW);
+        expect((await auditOf("license.reissue"))[0].after).toMatchObject({ passwordConfirmed: true });
+    });
+});
+
 describe("superseded keys (review M1)", () => {
     it("the status answer is superseded for a seq below the current one, active for the current one", async () => {
         const { lid } = (await issueLicense(body(), ctx)) as { lid: string };
-        await reissueLicense(lid, { limits: { employees: 40 } }, ctx);
+        await reissueLicense(lid, { password: ADMIN_PW, limits: { employees: 40 } }, ctx);
         expect(verifyRevocationToken(await licenseStatusToken(lid, 1), lid, new Date(), 1)?.status).toBe("superseded");
         expect(verifyRevocationToken(await licenseStatusToken(lid, 2), lid, new Date(), 2)?.status).toBe("active");
         expect(verifyRevocationToken(await licenseStatusToken(lid, 2), lid, new Date(), 1)).toBeNull(); // an answer about another seq says nothing about this one
@@ -394,11 +416,11 @@ describe("reductions beyond modules and limits (review L3)", () => {
     it("an earlier updatesUntil, white-label off, a removed domain, the revocation check on and a lower warnDays are reductions", async () => {
         const { lid } = (await issueLicense(body({ whiteLabel: true, revocationCheck: false, warnDays: 14, domains: ["a.acme.example", "b.acme.example"] }), ctx)) as { lid: string };
         const earlier = `${new Date().getUTCFullYear() + 1}-06-01`;
-        const err = (await rejection(reissueLicense(lid, { updatesUntil: earlier, whiteLabel: false, domains: ["a.acme.example"], revocationCheck: true, warnDays: 3 }, ctx))) as PlanError;
+        const err = (await rejection(reissueLicense(lid, { password: ADMIN_PW, updatesUntil: earlier, whiteLabel: false, domains: ["a.acme.example"], revocationCheck: true, warnDays: 3 }, ctx))) as PlanError;
         expect(err.extra.code).toBe("REDUCTION_NOT_CONFIRMED");
         const keys = (err.extra.reduced as { kind: string; key: string }[]).filter((r) => r.kind === "setting").map((r) => r.key).sort();
         expect(keys).toEqual(["domain", "revocationCheck", "updatesUntil", "warnDays", "whiteLabel"]);
-        expect(((await reissueLicense(lid, { whiteLabel: false, reduce: true }, ctx)) as { seq: number }).seq).toBe(2);
+        expect(((await reissueLicense(lid, { password: ADMIN_PW, whiteLabel: false, reduce: true }, ctx)) as { seq: number }).seq).toBe(2);
     });
 });
 
@@ -446,8 +468,9 @@ describe("offline CLI path", () => {
     it("produces the same payload as the service for the same input and meta", async () => {
         const online = (await issueLicense(body(), ctx)) as { lid: string };
         const stored = ((await getLicense(online.lid)) as { versions: { payload: unknown }[] }).versions[0].payload;
+        const { password: _password, ...licenseFields } = body();
         const offline = signLicenseFromInput(
-            body(),
+            licenseFields,
             { lid: online.lid, seq: 1, issuedAt: (stored as { issuedAt: string }).issuedAt, directoryCode: "ACME7Q" },
             { privateKeyPem: TEST_PRIVATE_KEY_PEM, kid: TEST_KID },
         );

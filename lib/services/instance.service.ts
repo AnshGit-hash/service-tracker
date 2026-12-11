@@ -8,6 +8,9 @@ import { edition, isSingleFirm } from "@/lib/edition";
 import { readSettings } from "@/lib/integrations/settings-store";
 import { loadSaasInstanceCert } from "@/lib/license/instance-cert";
 import { appVersion } from "@/lib/license/revocation";
+import { getProviderContact } from "@/lib/entitlements/provider";
+import { unverifiedProviderHint } from "@/lib/license/provider-hint";
+import { defaultLicenseSource } from "@/lib/license/source";
 import { licenseState } from "@/lib/license/state";
 import { connectToDatabase } from "@/lib/mongodb";
 import { getClientIp } from "@/lib/security/client-ip";
@@ -25,16 +28,37 @@ interface ProviderContact {
     phone: string | null;
 }
 
-/** The license problem code and the provider's contact, or `{}` when the license is fine (or in SaaS). */
-function licenseProblemFields(): { licenseProblem?: { code: string }; provider?: ProviderContact } {
+type ProviderFields = { provider?: ProviderContact; providerVerified?: boolean };
+
+/**
+ * The license problem code and the provider's contact, or `{}` when the license is fine (or in SaaS). The contact comes from the
+ * verified license when there is one (`providerVerified: true`). When the key is unusable, the stored text is read without checking
+ * the signature, so the problem page still has someone to call (`providerVerified: false`); then the install's own provider setting.
+ */
+async function licenseProblemFields(): Promise<{ licenseProblem?: { code: string } } & ProviderFields> {
     const state = licenseState();
-    if (state.kind === "unlicensed") return { licenseProblem: { code: state.reason } };
-    if (state.kind !== "active" || !state.problem) return {};
-    const provider = state.license.payload.provider;
-    return {
-        licenseProblem: { code: state.problem.code },
-        ...(provider ? { provider: { name: provider.name, email: provider.email ?? null, phone: provider.phone ?? null } } : {}),
-    };
+    if (state.kind === "active") {
+        if (!state.problem) return {};
+        const provider = state.license.payload.provider;
+        return {
+            licenseProblem: { code: state.problem.code },
+            ...(provider ? { provider: { name: provider.name, email: provider.email ?? null, phone: provider.phone ?? null }, providerVerified: true } : await fallbackProvider()),
+        };
+    }
+    if (state.kind !== "unlicensed") return {};
+    let hint: ProviderContact | null = null;
+    try {
+        hint = unverifiedProviderHint((await defaultLicenseSource().load()).texts);
+    } catch {
+        hint = null;
+    }
+    return { licenseProblem: { code: state.reason }, ...(hint ? { provider: hint, providerVerified: false } : await fallbackProvider()) };
+}
+
+/** The install's own provider setting (not part of any license), used when the license has no contact. */
+async function fallbackProvider(): Promise<ProviderFields> {
+    const provider = await getProviderContact().catch(() => null);
+    return provider ? { provider, providerVerified: true } : {}; // set by this install's own admin, not read from a key
 }
 
 async function singleFirmFacts() {
@@ -57,7 +81,7 @@ async function singleFirmFacts() {
         setupComplete: await isSetupComplete(),
         instanceCert: certificate,
         ...(contact ? { contact } : {}),
-        ...licenseProblemFields(),
+        ...(await licenseProblemFields()),
     };
 }
 
@@ -118,15 +142,26 @@ export async function getHealth() {
     return { ok: db === "ok" && storage === "ok" && license !== "problem", version: appVersion(), edition: edition(), db, storage, license };
 }
 
+const UNKNOWN_CLIENT_LIMIT = 600;
+let warnedUnknownClient = false;
+
 /**
- * Per-address limit for the two public status endpoints. 429 when over. A limiter that cannot run (database down) lets the request
- * through: the health answer must still say "db down" rather than fail.
+ * Per-address limit for `/api/instance` (`/api/health` is never limited: it is answered from a 5-second cache, and a 429 would fail
+ * a container probe). 60 a minute per address. When the address is unknown (no CLIENT_IP_HEADER, x-real-ip or x-forwarded-for) every
+ * caller shares one bucket, so that bucket is much larger, and this is logged once. 429 when over. A limiter that cannot run
+ * (database down) lets the request through.
  */
-export async function limitPublicStatus(request: Request, scope: "health" | "instance"): Promise<void> {
+export async function limitPublicStatus(request: Request): Promise<void> {
+    const ip = getClientIp(request);
+    const unknown = ip === "unknown";
+    if (unknown && !warnedUnknownClient) {
+        warnedUnknownClient = true;
+        console.warn("[instance] the client address is unknown (set CLIENT_IP_HEADER); all callers share one larger rate limit.");
+    }
     try {
-        await enforceRateLimits([{ scope: `public-${scope}:ip`, subject: getClientIp(request), limit: 60, windowSeconds: 60 }]);
+        await enforceRateLimits([{ scope: "public-instance:ip", subject: ip, limit: unknown ? UNKNOWN_CLIENT_LIMIT : 60, windowSeconds: 60 }]);
     } catch (error) {
         if (error instanceof HttpError && error.status === 429) throw error;
-        console.error(`[${scope}] rate limit check failed: ${error instanceof Error ? error.message : "unknown error"}`);
+        console.error(`[instance] rate limit check failed: ${error instanceof Error ? error.message : "unknown error"}`);
     }
 }

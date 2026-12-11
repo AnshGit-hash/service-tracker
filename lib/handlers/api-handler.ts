@@ -5,6 +5,7 @@ import { verifyJwtToken } from "@/lib/services/auth.service";
 import { type DecodedToken } from "@/lib/models/user.model";
 import { checksDisabled, enforcementMode } from "@/lib/entitlements/config";
 import { edition } from "@/lib/edition";
+import { ownerMayUseWhenLocked } from "@/lib/handlers/owner-open-paths";
 import { isUnder, licenseInvalid, refuse, singleFirmGateRefusal } from "@/lib/handlers/single-firm-gate";
 import { logEntitlementError } from "@/lib/entitlements/fail-open";
 import { EditionNotAvailableError } from "@/lib/entitlements/errors";
@@ -120,7 +121,8 @@ export function withAuth(handler: AuthenticatedApiHandler, allowedRoles: Role[],
         return NextResponse.json({ error: "Your account is inactive. Please contact an administrator." }, { status: 403 });
     }
     // A recovery token ends every session issued before it reset the owner's credentials.
-    if (dbUser.passwordChangedAt instanceof Date && decodedToken.iat < Math.floor(dbUser.passwordChangedAt.getTime() / 1000)) {
+    // A token without `iat` counts as older than any change.
+    if (dbUser.passwordChangedAt instanceof Date && !(typeof decodedToken.iat === "number" && decodedToken.iat >= Math.floor(dbUser.passwordChangedAt.getTime() / 1000))) {
         return NextResponse.json({ error: "Invalid or expired token." }, { status: 401 });
     }
     decodedToken.role = dbUser.role;
@@ -183,7 +185,7 @@ export function withAuth(handler: AuthenticatedApiHandler, allowedRoles: Role[],
                         readOnlySafe: rule?.readOnlySafe,
                         mobileClient: !!authHeader?.startsWith("Bearer "),
                         masterOverride: decodedToken.masterOverride,
-                        exempt: rule?.exempt,
+                        exempt: rule?.exempt || (edition() === "single-firm" && ownerMayUseWhenLocked(decodedToken.role, route)),
                     }),
                     guardContext,
                 );

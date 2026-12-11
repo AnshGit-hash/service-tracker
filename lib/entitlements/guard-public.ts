@@ -25,10 +25,10 @@ export interface GuardPublicOptions {
     /** Request headers, so the single-firm host check can run too (optional: the setup and license gates need none). */
     headers?: { get(name: string): string | null };
     /**
-     * `full` (default): setup, license and host gates. `setup-only`: only "set up yet?", for sign-in, password reset and license
+     * `full` (default): setup and license gates, plus the host check when `headers` are given. `none`: the route already ran the gate. `setup-only`: only "set up yet?", for sign-in, password reset and license
      * recovery, which must stay reachable while the license has a problem.
      */
-    gate?: "full" | "setup-only";
+    gate?: "full" | "setup-only" | "none";
     /** The request changes data (refused in read-only). */
     write?: boolean;
 }
@@ -51,7 +51,8 @@ export async function guardPublic(options: GuardPublicOptions): Promise<NextResp
     }
     // Single-firm: not set up yet, or no valid license, refuses public routes as well (review L11). Inert in SaaS.
     const apiRoute = `/api/${options.route.replace(/^\/?(api\/)?/, "")}`;
-    const gate = options.gate === "setup-only" ? await setupGateRefusal(apiRoute) : await singleFirmGateRefusal(apiRoute, "customer", options.headers ?? new Headers());
+    const gate =
+        options.gate === "none" ? null : options.gate === "setup-only" ? await setupGateRefusal(apiRoute) : await singleFirmGateRefusal(apiRoute, "customer", options.headers);
     if (gate) return gate;
     if (checksDisabled()) return null;
     if (!options.firmId) return null;

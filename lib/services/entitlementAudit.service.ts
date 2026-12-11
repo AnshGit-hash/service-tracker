@@ -23,6 +23,7 @@ export type AuditAction =
     | "license.install"
     | "recovery.issue"
     | "recovery.redeem"
+    | "recovery.notify"
     | "tamper.detected"
     | "migration.legacy"
     | "provider.set"

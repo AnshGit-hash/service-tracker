@@ -161,6 +161,7 @@ describe("SaaS is unchanged (pins)", () => {
             onsite_engineer_assignment_internal: "onsite_engineer_assignment_internal/en",
             uniq_replacement_stock_cycle: "uniq_replacement_stock_cycle/en",
             direct_stock_bill: "direct_stock_bill/en",
+            recovery_notice: "smartcare_recovery_notice/en", // new in single-firm: the owner-recovery notice (no SaaS send uses it)
         });
     });
 

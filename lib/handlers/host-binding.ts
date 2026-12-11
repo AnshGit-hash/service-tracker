@@ -10,8 +10,9 @@
 import { isFirmAdminRole } from "@/lib/auth/roles";
 import { edition } from "@/lib/edition";
 import { EntitlementError } from "@/lib/entitlements/errors";
+import { ownerMayUseWhenLocked } from "@/lib/handlers/owner-open-paths";
 import { requestHostOf } from "@/lib/license/install";
-import { licenseState, problemPhase, recordProblem } from "@/lib/license/state";
+import { licenseState, noteHostMismatch, problemPhase, recordProblem } from "@/lib/license/state";
 import { isHostAllowed } from "@/lib/license/verify";
 
 const MAX_TRACKED_HOSTS = 50;
@@ -20,7 +21,6 @@ const firstSeen = new Map<string, Date>();
 
 /** Paths that stay reachable on a wrong domain, so the problem can be seen and fixed. */
 const ALWAYS_OPEN = ["/api/instance", "/api/health", "/api/setup"];
-const OWNER_OPEN = ["/api/license", "/api/auth"];
 const isUnder = (route: string, prefixes: string[]) => prefixes.some((prefix) => route === prefix || route.startsWith(`${prefix}/`));
 
 /** Test hook: forget the mismatching hosts seen so far. */
@@ -44,7 +44,8 @@ export function hostBindingRefusal(headers: { get(name: string): string | null }
     if (state.kind !== "active") return null;
     const host = requestHostOf(headers);
     if (isHostAllowed(state.license.payload.domains, host)) return null;
-    if (isUnder(route, ALWAYS_OPEN) || (role === "owner" && isUnder(route, OWNER_OPEN))) return null;
+    void noteHostMismatch(now); // any source: keeps a stored window alive; it clears after 72 h without one
+    if (isUnder(route, ALWAYS_OPEN) || ownerMayUseWhenLocked(role, route)) return null;
 
     const key = (host ?? "").toLowerCase();
     let since = state.problem?.code === "WRONG_DOMAIN" ? state.problemSince : (state.hostProblemSince ?? firstSeen.get(key));

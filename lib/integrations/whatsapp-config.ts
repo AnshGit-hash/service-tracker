@@ -65,6 +65,8 @@ export const DEFAULT_TEMPLATES: Readonly<Record<string, TemplateMapEntry>> = Obj
     onsite_engineer_assignment_internal: { name: "onsite_engineer_assignment_internal", language: "en" },
     uniq_replacement_stock_cycle: { name: "uniq_replacement_stock_cycle", language: "en" },
     direct_stock_bill: { name: "direct_stock_bill", language: "en" },
+    // Owner-recovery notice (single-firm). The firm must have this template approved; body variables: {{1}} date and time (UTC), {{2}} license id.
+    recovery_notice: { name: "smartcare_recovery_notice", language: "en" },
 });
 
 export const TEMPLATE_KEYS: readonly string[] = Object.keys(DEFAULT_TEMPLATES);

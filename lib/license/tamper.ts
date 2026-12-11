@@ -7,7 +7,7 @@ import { recordAudit } from "@/lib/services/entitlementAudit.service";
 
 const reported = new Map<string, string>();
 
-export type TamperKind = "entitlements" | "expiry" | "firm";
+export type TamperKind = "entitlements" | "expiry" | "firm" | "clock";
 
 /** Logs and audits a mismatch once per UTC day per firm and kind. Never throws. */
 export async function reportTamper(firmId: string, kind: TamperKind, differences: string[], now: Date = new Date()): Promise<void> {

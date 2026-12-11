@@ -10,9 +10,16 @@ import { ObjectId } from "mongodb";
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+const disk = vi.hoisted(() => ({ freeBytes: null as number | null }));
+vi.mock("node:fs/promises", async (importActual) => {
+    const actual = await importActual<typeof import("node:fs/promises")>();
+    return { ...actual, statfs: async (path: string) => (disk.freeBytes === null ? actual.statfs(path) : ({ bavail: disk.freeBytes, bsize: 1 } as never)) };
+});
+
 const store = new Map<string, Buffer>();
 const removed: string[] = [];
 const buckets = new Set<string>();
+const policies = new Map<string, string>();
 const putBuckets: string[] = [];
 let failUpload = false;
 const fakeClient = {
@@ -31,6 +38,11 @@ const fakeClient = {
         return { size: store.get(name)!.length };
     },
     bucketExists: async (bucket: string) => buckets.has(bucket),
+    getBucketPolicy: async (bucket: string) => {
+        const policy = policies.get(bucket);
+        if (!policy) throw Object.assign(new Error("none"), { code: "NoSuchBucketPolicy" });
+        return policy;
+    },
     makeBucket: async (bucket: string) => void buckets.add(bucket),
     removeObject: async (_bucket: string, name: string) => void (store.delete(name), removed.push(name)),
     presignedGetObject: async () => {
@@ -43,7 +55,7 @@ import { GET as listRoute, POST as startRoute } from "@/app/api/firm-admin/expor
 import { GET as getRoute } from "@/app/api/firm-admin/exports/[id]/route";
 import { GET as downloadRoute } from "@/app/api/firm-admin/exports/[id]/download/route";
 import { matchRoute } from "@/lib/modules/routes";
-import { EXPORT_LINK_TTL_SECONDS, ExportArchive, exportBucket, sweepExpiredExports, getExport, isFirmObject, listExports, openExportDownload, startExport } from "@/lib/services/dataExport.service";
+import { EXPORT_LINK_TTL_SECONDS, ExportArchive, exportBucket, resetExportBucketChecks, sweepExpiredExports, getExport, isFirmObject, listExports, openExportDownload, startExport } from "@/lib/services/dataExport.service";
 import { getStorageConfig } from "@/lib/storage/config";
 import { getDb, resetAll } from "../../ws/helpers";
 
@@ -115,7 +127,10 @@ beforeEach(async () => {
     store.clear();
     removed.length = 0;
     failUpload = false;
+    disk.freeBytes = 100 * 1024 ** 3; // plenty, whatever the machine has
     buckets.clear();
+    policies.clear();
+    resetExportBucketChecks();
     putBuckets.length = 0;
     process.env.EXPORT_MAX_PER_DAY = "1000"; // the daily limit has its own test
     process.env.STORAGE_PUBLIC_URL = "https://files.test";
@@ -460,21 +475,72 @@ describe("R2 review: M5 private zips, M6 limits, L5 secrets, L10 legacy files", 
     it("L10: an older SaaS path is included when the firm's own record links it, never when it carries another firm's id; not in single-firm", async () => {
         const a = await seedFirm("Firm A", "AAA");
         const other = new ObjectId().toString();
-        store.set("slips/RMA-9.pdf", Buffer.from("slip"));
+        store.set("slips/AAA-2.pdf", Buffer.from("slip"));
         store.set(`photos/${other}/x.jpg`, Buffer.from("other"));
         const { publicBase } = getStorageConfig();
-        await (await getDb()).collection("serviceRequests").updateOne({ firmId: a.oid, rmaNumber: "AAA-2" }, { $set: { slip: `${publicBase}/slips/RMA-9.pdf`, theirs: `${publicBase}/photos/${other}/x.jpg` } });
+        await (await getDb()).collection("serviceRequests").updateOne({ firmId: a.oid, rmaNumber: "AAA-2" }, { $set: { slip: `${publicBase}/slips/AAA-2.pdf`, theirs: `${publicBase}/photos/${other}/x.jpg` } });
         await waitDone(a.firmId);
         const zip = readZip(store.get([...store.keys()].find((k) => k.startsWith("exports/"))!)!);
-        expect(zip.get("files/slips/RMA-9.pdf")!.toString()).toBe("slip");
+        expect(zip.get("files/slips/AAA-2.pdf")!.toString()).toBe("slip");
         expect(zip.has(`files/photos/${other}/x.jpg`)).toBe(false);
-        expect(zip.get("files.csv")!.toString()).toContain('slips/RMA-9.pdf,4,yes,"older path');
+        expect(zip.get("files.csv")!.toString()).toContain('slips/AAA-2.pdf,4,yes,"older path');
 
         store.clear();
         process.env.SMARTCARE_EDITION = "single-firm";
-        store.set("slips/RMA-9.pdf", Buffer.from("slip"));
+        store.set("slips/AAA-2.pdf", Buffer.from("slip"));
         await waitDone(a.firmId);
         const single = readZip(store.get([...store.keys()].find((k) => k.startsWith("exports/"))!)!);
-        expect(single.has("files/slips/RMA-9.pdf")).toBe(false);
+        expect(single.has("files/slips/AAA-2.pdf")).toBe(false);
+    });
+
+    it("N3: a firm cannot pull another firm's older file into its export by storing that file's link in its own record", async () => {
+        const a = await seedFirm("Firm A", "AAA");
+        const b = await seedFirm("Firm B", "BBB");
+        store.set("slips/BBB-1.pdf", Buffer.from("b-slip"));
+        store.set("slips/AAA-1.pdf", Buffer.from("a-slip"));
+        const { publicBase } = getStorageConfig();
+        const db = await getDb();
+        await db.collection("serviceRequests").updateOne({ firmId: b.oid, rmaNumber: "BBB-1" }, { $set: { slip: `${publicBase}/slips/BBB-1.pdf` } });
+        // firm A links B's slip from its own record, and also its own slip with a query string (not the exact key)
+        await db.collection("serviceRequests").updateOne({ firmId: a.oid, rmaNumber: "AAA-1" }, { $set: { stolen: `${publicBase}/slips/BBB-1.pdf`, own: `${publicBase}/slips/AAA-1.pdf?x=1` } });
+        const zipOf = async (firm: Seeded) => {
+            store.forEach((_v, k) => k.startsWith("exports/") && store.delete(k));
+            await waitDone(firm.firmId);
+            return readZip(store.get([...store.keys()].find((k) => k.startsWith("exports/"))!)!);
+        };
+        const zipA = await zipOf(a);
+        expect(zipA.has("files/slips/BBB-1.pdf")).toBe(false);
+        expect(zipA.has("files/slips/AAA-1.pdf")).toBe(false);
+        expect(zipA.get("files.csv")!.toString()).toContain("not attributable");
+        expect((await zipOf(b)).get("files/slips/BBB-1.pdf")!.toString()).toBe("b-slip");
+    });
+
+    it("N6: a missing private bucket is created and logged; one with a public policy is refused and nothing is stored in it", async () => {
+        const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+        const a = await seedFirm("Firm A", "AAA");
+        expect((await waitDone(a.firmId)).status).toBe("ready");
+        expect(info.mock.calls.map((c) => String(c[0])).join("\n")).toMatch(/created the private export bucket.*no public policy/);
+
+        buckets.add(exportBucket());
+        policies.set(exportBucket(), JSON.stringify({ Version: "2012-10-17", Statement: [{ Effect: "Allow", Principal: { AWS: ["*"] }, Action: ["s3:GetObject"], Resource: [`arn:aws:s3:::${exportBucket()}/*`] }] }));
+        resetExportBucketChecks();
+        putBuckets.length = 0;
+        const refused = await waitDone(a.firmId);
+        expect(refused).toMatchObject({ status: "failed" });
+        expect(putBuckets).toEqual([]);
+        expect(console.error).toHaveBeenCalledWith(expect.stringContaining("has a public policy"));
+
+        policies.set(exportBucket(), JSON.stringify({ Statement: [{ Effect: "Allow", Principal: { AWS: ["arn:aws:iam::1:user/x"] }, Action: "s3:GetObject" }] }));
+        resetExportBucketChecks();
+        expect((await waitDone(a.firmId)).status).toBe("ready");
+    });
+
+    it("M6: with less than 5 GB free in the staging folder the export is refused with 503 EXPORT_DISK_LOW and nothing is queued", async () => {
+        const a = await seedFirm("Firm A", "AAA");
+        disk.freeBytes = 4 * 1024 ** 3;
+        await expect(startExport(a.firmId, actor)).rejects.toMatchObject({ status: 503, extra: { code: "EXPORT_DISK_LOW" }, message: expect.stringContaining("disk space") });
+        expect(await (await getDb()).collection("dataExports").countDocuments({ firmId: a.oid })).toBe(0);
+        disk.freeBytes = 5 * 1024 ** 3;
+        expect((await waitDone(a.firmId)).status).toBe("ready");
     });
 });

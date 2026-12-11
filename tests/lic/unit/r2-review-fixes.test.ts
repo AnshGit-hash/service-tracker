@@ -4,12 +4,24 @@ import { NextRequest } from "next/server";
 import { SignJWT } from "jose";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const hoisted = vi.hoisted(() => ({ bucketExists: vi.fn(async (_b: string) => true) }));
+const hoisted = vi.hoisted(() => ({
+    bucketExists: vi.fn(async (_b: string) => true),
+    lookup: vi.fn(async (_host: string, _options?: unknown): Promise<{ address: string }[]> => [{ address: "93.184.216.34" }]),
+    createTransport: vi.fn(),
+    sendMail: vi.fn(async () => ({})),
+    verify: vi.fn(async () => true),
+}));
+vi.mock("node:dns/promises", async (importActual) => ({ ...(await importActual<typeof import("node:dns/promises")>()), lookup: hoisted.lookup }));
+vi.mock("nodemailer", () => ({
+    default: { createTransport: (options: unknown) => (hoisted.createTransport(options), { sendMail: hoisted.sendMail, verify: hoisted.verify }) },
+}));
 vi.mock("@/lib/storage/client", () => ({ getMinioClient: () => ({ bucketExists: hoisted.bucketExists }) }));
 
 import { GET as masterMedia } from "@/app/api/master-admin/whatsapp/media/[mediaId]/route";
 import { GET as healthGet } from "@/app/api/health/route";
 import { GET as instanceGet } from "@/app/api/instance/route";
+import { isFounderHosted, isNonPublicAddress, sendEmail, testEmail } from "@/lib/integrations/email";
+import { setLicenseState } from "@/lib/license/state";
 import { isInlineSafe, mediaHeaders } from "@/lib/whatsapp-media";
 import { fetchFirmMedia } from "@/lib/services/firmWhatsApp.service";
 import { resetHealthCache } from "@/lib/services/instance.service";
@@ -18,7 +30,7 @@ import { issueSelectionToken } from "@/lib/security/selection-token";
 import { getStorageConfig, isOwnStorageUrl, isSaasEdition } from "@/lib/storage/config";
 import { getDb, resetAll } from "../../ws/helpers";
 
-const SAVED = ["SMARTCARE_EDITION", "WHATSAPP_ACCESS_TOKEN", "WHATSAPP_PHONE_NUMBER_ID", "STORAGE_PUBLIC_URL", "MINIO_PUBLIC_URL", "SETTINGS_ENCRYPTION_KEY"] as const;
+const SAVED = ["SMARTCARE_EDITION", "WHATSAPP_ACCESS_TOKEN", "WHATSAPP_PHONE_NUMBER_ID", "STORAGE_PUBLIC_URL", "MINIO_PUBLIC_URL", "SETTINGS_ENCRYPTION_KEY", "FOUNDER_HOSTED", "SMTP_HOST", "SMTP_FROM", "SMTP_PORT"] as const;
 const saved: Record<string, string | undefined> = {};
 
 beforeEach(async () => {
@@ -155,14 +167,85 @@ describe("L6: public status endpoints", () => {
         expect(hoisted.bucketExists).toHaveBeenCalledTimes(1);
     });
 
-    it("an address over 60 calls a minute gets 429 on health and on instance; others are fine", async () => {
-        for (let i = 0; i < 60; i++) expect((await ask(healthGet, "/api/health", "9.9.9.9")).status).not.toBe(429);
-        const blocked = await ask(healthGet, "/api/health", "9.9.9.9");
-        expect(blocked.status).toBe(429);
-        expect(blocked.headers.get("retry-after")).toBeTruthy();
-        expect((await ask(healthGet, "/api/health", "8.8.8.8")).status).not.toBe(429);
+    it("health is never rate limited; instance is 60 a minute per address, and 600 for the shared unknown address", async () => {
+        for (let i = 0; i < 70; i++) expect((await ask(healthGet, "/api/health", "9.9.9.9")).status).not.toBe(429);
 
         for (let i = 0; i < 60; i++) expect((await ask(instanceGet, "/api/instance", "7.7.7.7")).status).toBe(200);
-        expect((await ask(instanceGet, "/api/instance", "7.7.7.7")).status).toBe(429);
+        const blocked = await ask(instanceGet, "/api/instance", "7.7.7.7");
+        expect(blocked.status).toBe(429);
+        expect(blocked.headers.get("retry-after")).toBeTruthy();
+        expect((await ask(instanceGet, "/api/instance", "8.8.8.8")).status).toBe(200);
+
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const anonymous = () => instanceGet(new NextRequest("http://x.test/api/instance"));
+        for (let i = 0; i < 70; i++) expect((await anonymous()).status).toBe(200); // past 60, still inside the shared 600
+        expect(warn.mock.calls.filter((c) => String(c[0]).includes("CLIENT_IP_HEADER"))).toHaveLength(1);
+    });
+});
+
+describe("L8: a Founder-hosted copy never connects to a private mail server", () => {
+    beforeEach(() => {
+        process.env.SMARTCARE_EDITION = "single-firm";
+        process.env.SMTP_HOST = "mail.firm.test";
+        process.env.SMTP_FROM = "no-reply@firm.test";
+        hoisted.lookup.mockReset().mockResolvedValue([{ address: "93.184.216.34" }]);
+        hoisted.createTransport.mockClear();
+        hoisted.sendMail.mockClear();
+        hoisted.verify.mockClear();
+        vi.spyOn(console, "info").mockImplementation(() => undefined);
+    });
+    afterEach(() => setLicenseState({ kind: "not-applicable" } as never));
+
+    it("classifies loopback, private, link-local, metadata, CGNAT, multicast and IPv6 equivalents as non-public", () => {
+        for (const bad of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1", "255.255.255.255", "::1", "::", "fe80::1", "fc00::1", "fd12::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1", "ff02::1", "nonsense"]) {
+            expect(isNonPublicAddress(bad), bad).toBe(true);
+        }
+        for (const good of ["93.184.216.34", "8.8.8.8", "172.32.0.1", "100.63.255.255", "2606:4700::1111", "::ffff:8.8.8.8"]) {
+            expect(isNonPublicAddress(good), good).toBe(false);
+        }
+    });
+
+    it("founder-hosted by flag or by the license; not otherwise, and never in SaaS", () => {
+        expect(isFounderHosted()).toBe(false);
+        process.env.FOUNDER_HOSTED = "true";
+        expect(isFounderHosted()).toBe(true);
+        delete process.env.FOUNDER_HOSTED;
+        setLicenseState({ kind: "active", license: { payload: { hosting: "founder" } } } as never);
+        expect(isFounderHosted()).toBe(true);
+        setLicenseState({ kind: "active", license: { payload: { hosting: "self" } } } as never);
+        expect(isFounderHosted()).toBe(false);
+        process.env.FOUNDER_HOSTED = "true";
+        delete process.env.SMARTCARE_EDITION;
+        expect(isFounderHosted()).toBe(false);
+    });
+
+    it("test and real sends refuse a name that resolves to a private address (even one of several), with the one generic message", async () => {
+        process.env.FOUNDER_HOSTED = "true";
+        for (const records of [[{ address: "127.0.0.1" }], [{ address: "93.184.216.34" }, { address: "169.254.169.254" }], [{ address: "10.0.0.5" }]]) {
+            hoisted.lookup.mockResolvedValue(records);
+            expect(await testEmail()).toEqual({ ok: false, detail: "Could not connect to the mail server" });
+            expect(await sendEmail({ to: "a@b.test", subject: "s", text: "t" })).toBe(false);
+        }
+        process.env.SMTP_HOST = "169.254.169.254"; // a literal address needs no lookup
+        expect(await testEmail()).toEqual({ ok: false, detail: "Could not connect to the mail server" });
+        expect(hoisted.createTransport).not.toHaveBeenCalled();
+        expect(hoisted.verify).not.toHaveBeenCalled();
+        expect(hoisted.sendMail).not.toHaveBeenCalled();
+    });
+
+    it("a public name connects to the resolved address (pinned), keeping the name for TLS", async () => {
+        process.env.FOUNDER_HOSTED = "true";
+        expect((await testEmail()).ok).toBe(true);
+        expect(hoisted.createTransport).toHaveBeenCalledWith(expect.objectContaining({ host: "93.184.216.34", tls: { servername: "mail.firm.test" } }));
+        expect(await sendEmail({ to: "a@b.test", subject: "s", text: "t" })).toBe(true);
+    });
+
+    it("a self-hosted install may use a mail server on its own network", async () => {
+        hoisted.lookup.mockResolvedValue([{ address: "192.168.1.20" }]);
+        process.env.SMTP_HOST = "192.168.1.20";
+        expect((await testEmail()).ok).toBe(true);
+        expect(hoisted.lookup).not.toHaveBeenCalled();
+        expect(hoisted.createTransport).toHaveBeenCalledWith(expect.objectContaining({ host: "192.168.1.20" }));
+        expect(await sendEmail({ to: "a@b.test", subject: "s", text: "t" })).toBe(true);
     });
 });

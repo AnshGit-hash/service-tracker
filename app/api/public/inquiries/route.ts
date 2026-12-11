@@ -26,7 +26,7 @@ export async function POST(request: NextRequest) {
         // Single-firm: the inquiry is the firm's own (needs public tracking, M3), and there are no firm registration requests.
         if (isSingleFirm()) {
             if (body.type === "registration_request") throw editionNotAvailable();
-            const refusal = await guardPublic({ firmId: (await getInstallFirm())?._id.toString(), route: "public/inquiries", method: "POST", module: "public-tracking" });
+            const refusal = await guardPublic({ firmId: (await getInstallFirm())?._id.toString(), route: "public/inquiries", method: "POST", module: "public-tracking", gate: "none" });
             if (refusal) return refusal;
         }
 

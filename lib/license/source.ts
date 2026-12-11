@@ -21,7 +21,7 @@ export interface InstallStateDoc {
     lid?: unknown;
     highestSeq?: unknown;
     lastSeenAt?: unknown;
-    problem?: { code?: unknown; since?: unknown; seq?: unknown } | null;
+    problem?: { code?: unknown; since?: unknown; seq?: unknown; lastMismatchAt?: unknown } | null;
     revocation?: { lid?: unknown; seq?: unknown; status?: unknown; checkedAt?: unknown } | null;
 }
 
@@ -45,7 +45,12 @@ async function readLicenseFile(path: string): Promise<string[]> {
 
 function parseProblem(value: InstallStateDoc["problem"]): LicenseInputs["problem"] {
     if (!value || typeof value.code !== "string" || !(value.since instanceof Date)) return null;
-    return typeof value.seq === "number" ? { code: value.code, since: value.since, seq: value.seq } : { code: value.code, since: value.since };
+    return {
+        code: value.code,
+        since: value.since,
+        ...(typeof value.seq === "number" ? { seq: value.seq } : {}),
+        ...(value.lastMismatchAt instanceof Date ? { lastMismatchAt: value.lastMismatchAt } : {}),
+    };
 }
 
 function parseRevocation(value: InstallStateDoc["revocation"]): LicenseInputs["revocation"] {
@@ -72,6 +77,9 @@ export function defaultLicenseSource(): LicenseSource {
         async recordProblem(problem): Promise<void> {
             await (await installState()).updateOne({ _id: INSTALL_ID }, { $set: { problem } });
         },
+        async noteMismatch(at): Promise<void> {
+            await (await installState()).updateOne({ _id: INSTALL_ID, "problem.code": "WRONG_DOMAIN" }, { $max: { "problem.lastMismatchAt": at } });
+        },
         async raiseHighestSeq(lid, seq): Promise<void> {
             await (await installState()).updateOne({ _id: INSTALL_ID }, { $max: { highestSeq: seq }, $setOnInsert: { lid } }, { upsert: true });
         },
@@ -80,7 +88,7 @@ export function defaultLicenseSource(): LicenseSource {
             // Atomic first-writer-wins: only writes when no problem with this code and license seq is stored yet.
             await collection.updateOne(
                 { _id: INSTALL_ID, $nor: [{ "problem.code": problem.code, "problem.seq": problem.seq }] },
-                { $set: { problem: { code: problem.code, since: problem.since, seq: problem.seq } } },
+                { $set: { problem: { code: problem.code, since: problem.since, seq: problem.seq, lastMismatchAt: problem.since } } },
             );
             const doc = await collection.findOne({ _id: INSTALL_ID });
             return doc?.problem?.since instanceof Date ? doc.problem.since : problem.since;

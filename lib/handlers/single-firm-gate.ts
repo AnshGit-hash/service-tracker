@@ -8,6 +8,7 @@ import { isFirmAdminRole } from "@/lib/auth/roles";
 import { edition } from "@/lib/edition";
 import { EntitlementError } from "@/lib/entitlements/errors";
 import { logEntitlementError } from "@/lib/entitlements/fail-open";
+import { ownerMayUseWhenLocked } from "@/lib/handlers/owner-open-paths";
 import { hostBindingRefusal } from "@/lib/handlers/host-binding";
 import { licenseState } from "@/lib/license/state";
 
@@ -16,7 +17,6 @@ type Role = string;
 /** Paths that work before setup is complete (and, for `/api/instance` and `/api/health`, whatever the license says). */
 const SETUP_OPEN_PATHS = ["/api/setup", "/api/instance", "/api/health"];
 /** Paths the owner can still use while the license is invalid, so the problem can be fixed. */
-const LICENSE_RECOVERY_PATHS = ["/api/license", "/api/auth"];
 
 export const isUnder = (route: string, prefixes: string[]) => prefixes.some((prefix) => route === prefix || route.startsWith(`${prefix}/`));
 
@@ -66,19 +66,20 @@ export async function setupGateRefusal(route: string): Promise<NextResponse | nu
     return (await setupIsComplete()) ? null : refuse(new EntitlementError(503, "SETUP_REQUIRED", "This server has not been set up yet."));
 }
 
-/** `SETUP_REQUIRED` / `LICENSE_INVALID` for a single-firm request, or null. Every check that cannot run fails closed. */
-export async function singleFirmGateRefusal(route: string, role: Role, headers: { get(name: string): string | null }): Promise<NextResponse | null> {
+/** `SETUP_REQUIRED` / `LICENSE_INVALID` (and, with `headers`, the wrong-host window) for a single-firm request, or null. Every check that cannot run fails closed. */
+export async function singleFirmGateRefusal(route: string, role: Role, headers?: { get(name: string): string | null }): Promise<NextResponse | null> {
     if (edition() !== "single-firm") return null;
     try {
         if (!isUnder(route, SETUP_OPEN_PATHS) && !(await setupIsComplete())) {
             return refuse(new EntitlementError(503, "SETUP_REQUIRED", "This server has not been set up yet."));
         }
         const license = licenseState();
-        if (license.kind === "unlicensed" && !isUnder(route, ["/api/instance", "/api/health"]) && !(role === "owner" && isUnder(route, LICENSE_RECOVERY_PATHS))) {
+        if (license.kind === "unlicensed" && !isUnder(route, ["/api/instance", "/api/health"]) && !ownerMayUseWhenLocked(role, route)) {
             const reason = isFirmAdminRole(role) ? { reason: license.reason } : {};
             return refuse(new EntitlementError(503, "LICENSE_INVALID", "License problem. Please contact your administrator.", reason));
         }
-        const wrongHost = hostBindingRefusal(headers, route, role);
+        // The host check needs the request's headers; a header-less call (a module-level check) keeps the setup and license gates only.
+        const wrongHost = headers ? hostBindingRefusal(headers, route, role) : null;
         if (wrongHost) return refuse(wrongHost);
     } catch (error) {
         // Single-firm fails closed: a gate that cannot run must not open the API (review C2).
@@ -92,3 +93,26 @@ export function licenseInvalid(): EntitlementError {
     return new EntitlementError(503, "LICENSE_INVALID", "License problem. Please contact your administrator.");
 }
 
+
+/**
+ * Single-firm: may the WhatsApp webhook store messages? Only when setup is complete and the install's firm is not blocked and has
+ * the WhatsApp module (M18). Otherwise the caller answers 200 and drops the message, so Meta does not retry. SaaS: always true.
+ * Any error means "no" (fails closed).
+ */
+export async function singleFirmAcceptsWhatsApp(): Promise<{ ok: true } | { ok: false; reason: string }> {
+    if (edition() !== "single-firm") return { ok: true };
+    try {
+        if (!(await setupIsComplete())) return { ok: false, reason: "setup not complete" };
+        const { getInstallFirm } = await import("@/lib/services/singleFirm.service");
+        const { getEntitlements } = await import("@/lib/entitlements/resolver");
+        const firm = await getInstallFirm();
+        if (!firm) return { ok: false, reason: "no install firm" };
+        const ent = await getEntitlements(firm._id.toString());
+        if (ent.access.state === "blocked") return { ok: false, reason: "license not active" };
+        if (!ent.modules["whatsapp-notifications"]) return { ok: false, reason: "whatsapp module not licensed" };
+        return { ok: true };
+    } catch (error) {
+        logEntitlementError("whatsappWebhookGate", error);
+        return { ok: false, reason: "check failed" };
+    }
+}

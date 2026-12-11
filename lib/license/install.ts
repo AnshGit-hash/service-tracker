@@ -112,7 +112,8 @@ export async function getLicenseView(firmId: string, now: Date = new Date()) {
     const tamperEvents = await db.collection("entitlementAudit").countDocuments({ action: "tamper.detected" });
     // After a recovery token reset the owner's credentials: a banner the owner sees at the next sign-in.
     const notice = ((await db.collection("installState").findOne({ _id: INSTALL_ID as never }, { projection: { recoveryNotice: 1 } })) as { recoveryNotice?: { at?: Date; lid?: string } } | null)?.recoveryNotice;
-    const recoveryNotice = notice?.at instanceof Date ? { at: notice.at.toISOString(), lid: String(notice.lid ?? "") } : null;
+    // Shown for 14 days after the redemption, then it expires (the server never needs a dismiss).
+    const recoveryNotice = notice?.at instanceof Date && now.getTime() - notice.at.getTime() < RECOVERY_NOTICE_DAYS * 86_400_000 ? { at: notice.at.toISOString(), lid: String(notice.lid ?? "") } : null;
     if (state.kind !== "active") {
         const reason = state.kind === "unlicensed" ? state.reason : "MISSING";
         return {
@@ -159,6 +160,8 @@ export async function getLicenseView(firmId: string, now: Date = new Date()) {
 }
 
 // ---- recovery redemption (POST /api/license/recover) ---------------------------------------------------------------------
+
+const RECOVERY_NOTICE_DAYS = 14;
 
 export class RecoveryInvalidError extends Error {
     constructor(readonly reason: RecoveryFailureReason) {
@@ -215,6 +218,7 @@ export async function redeemRecovery(request: RecoveryRequest, ctx: AuditContext
         if (taken) throw new HttpError("This email is already used by another account.", 409, { code: "EMAIL_IN_USE" });
     }
     let oldContact: OldOwnerContact = {};
+    let ownerId: ObjectId | null = null;
 
     await inTransaction(async (session) => {
         // Single use: the nonce is claimed atomically, so two redemptions at once cannot both succeed.
@@ -224,6 +228,7 @@ export async function redeemRecovery(request: RecoveryRequest, ctx: AuditContext
         const users = db.collection("users");
         const owner = await users.findOne({ role: "owner" }, { session });
         if (!owner) throw new HttpError("No owner account exists on this install.", 409, { code: "OWNER_MISSING" });
+        ownerId = owner._id as ObjectId;
         oldContact = { name: typeof owner.name === "string" ? owner.name : null, email: typeof owner.email === "string" ? owner.email : null, phone: typeof owner.phone === "string" ? owner.phone : null };
         // `passwordChangedAt` ends every session the owner already has (checked by withAuth).
         const set: Record<string, unknown> = { password: passwordHash, mustChangePassword: false, updatedAt: now, passwordChangedAt: now };
@@ -232,14 +237,17 @@ export async function redeemRecovery(request: RecoveryRequest, ctx: AuditContext
         await users.updateOne({ _id: owner._id as ObjectId }, { $set: set }, { session });
         await recordAudit(
             ctx,
-            [{ licenseId: checked.payload.lid, action: "recovery.redeem", item: `user:${String(owner._id)}`, before: null, after: { nonce, emailChanged: !!newEmail, phoneChanged: !!request.newPhone, ownerNotified: "attempted-after-commit" } }],
+            [{ licenseId: checked.payload.lid, action: "recovery.redeem", item: `user:${String(owner._id)}`, before: null, after: { nonce, emailChanged: !!newEmail, phoneChanged: !!request.newPhone, ownerNotified: "see recovery.notify" } }],
             session,
         );
     });
 
     // Tell the OLD owner contact, and leave a banner for the owner's next sign-in. Neither can undo or block the recovery.
-    const channels = await notifyOwnerOfRecovery(oldContact, checked.payload.lid, now);
+    const results = await notifyOwnerOfRecovery(oldContact, checked.payload.lid, now);
+    const channels = results.filter((r) => r.outcome === "accepted").map((r) => r.channel);
     await collection.updateOne({ _id: INSTALL_ID }, { $set: { recoveryNotice: { at: now, lid: checked.payload.lid, channels } } }).catch(() => undefined);
-    console.warn(`[license] recovery.redeem lid=${checked.payload.lid} notified=${channels.join(",") || "none"}`);
+    // "accepted" = the provider took it; delivery is not known. Recorded per channel in its own audit entry.
+    await recordAudit(ctx, [{ licenseId: checked.payload.lid, action: "recovery.notify", item: `user:${String(ownerId)}`, before: null, after: { channels: results } }]).catch(() => undefined);
+    console.warn(`[license] recovery.redeem lid=${checked.payload.lid} notice accepted by: ${channels.join(",") || "none"}`);
 }
 

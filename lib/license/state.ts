@@ -10,6 +10,7 @@
 // callers (guard, pages) decide what to show. Clock-rollback detection logs and flags, it never locks.
 
 import { edition } from "@/lib/edition";
+import { reportTamper } from "./tamper";
 import { checkRevocation, REVOCATION_INTERVAL_MS } from "./revocation";
 import { verifyLicenseText, type LicenseFailureReason, type VerifiedLicense } from "./verify";
 
@@ -31,7 +32,7 @@ export interface LicenseInputs {
     /** `installState.lastSeenAt`, for clock sanity. */
     lastSeenAt?: Date | null;
     /** `installState.problem`: when the current problem started, so the warning window survives a restart. */
-    problem?: { code: string; since: Date; seq?: number } | null;
+    problem?: { code: string; since: Date; seq?: number; lastMismatchAt?: Date } | null;
     /** `installState.revocation`: the last accepted answer of the monthly revocation check (P2.10.8). */
     revocation?: { lid: string; seq: number; status: "active" | "revoked" | "superseded" | "unknown"; checkedAt: Date } | null;
 }
@@ -45,6 +46,8 @@ export interface LicenseSource {
     recordProblem?(problem: { code: LicenseProblem["code"]; since: Date; seq?: number } | null): Promise<void>;
     /** Raises `installState.highestSeq` (never lowers it), so a license file has a floor too (M1). Optional. */
     raiseHighestSeq?(lid: string, seq: number): Promise<void>;
+    /** Remembers the last request from a wrong host (`problem.lastMismatchAt`, only moves forward). Optional. */
+    noteMismatch?(at: Date): Promise<void>;
     /** First writer wins: stores `problem` unless a problem with the same code is already stored. Returns the stored `since`. */
     recordProblemOnce?(problem: { code: LicenseProblem["code"]; since: Date; seq: number }): Promise<Date>;
     /** Persist an accepted revocation answer. Optional. */
@@ -55,7 +58,7 @@ export type ClockCheck = { suspect: false } | { suspect: true; reason: "BEHIND_L
 
 /** A problem on a license that is otherwise genuine. T-173 turns it into warning-then-lockout using `problemPhase`. */
 export interface LicenseProblem {
-    code: "WRONG_DOMAIN" | "REVOKED";
+    code: "WRONG_DOMAIN" | "REVOKED" | "SUPERSEDED";
 }
 
 export interface RejectedKey {
@@ -96,8 +99,9 @@ export function checkClock(now: Date, lastSeenAt: Date | null | undefined, issue
 
 /**
  * Pure: verifies every candidate text and picks the state. Among usable keys (genuine, right firm, not older than installed;
- * a wrong domain still counts, as `problem`) the highest `seq` wins, so "boot uses the highest valid seq" and a damaged newer
- * copy falls back to the last good one (P2.10.5).
+ * a wrong domain still counts, as `problem`) the highest `seq` wins. It only chooses among the texts the source gives it, and
+ * today every source (the stored key, or the license file) gives exactly one: a damaged key is therefore "unlicensed" (License
+ * problem page), never a fall back to an older key. A source that returned several texts would get the highest valid one.
  */
 export function computeLicenseState(inputs: LicenseInputs, now: Date, appPublicUrl: string | null | undefined): LicenseState {
     const options = { expectedEdition: "single-firm" as const, installedLid: inputs.installedLid, installedHighestSeq: inputs.highestSeq, appPublicUrl };
@@ -115,11 +119,16 @@ export function computeLicenseState(inputs: LicenseInputs, now: Date, appPublicU
     usable.sort((a, b) => b.license.payload.seq - a.license.payload.seq || Number(a.problem !== null) - Number(b.problem !== null));
     const best = usable[0];
     const answer = inputs.revocation;
-    // "superseded" (a newer seq exists) is treated like revoked for the same version: the firm cannot go back to an older, more generous key.
-    const revoked = best.license.payload.revocationCheck && !!answer && (answer.status === "revoked" || answer.status === "superseded") && answer.lid === best.license.payload.lid && answer.seq === best.license.payload.seq;
-    const problem: LicenseProblem | null = best.problem ?? (revoked ? { code: "REVOKED" } : null);
+    const asked = best.license.payload.revocationCheck && !!answer && answer.lid === best.license.payload.lid && answer.seq === best.license.payload.seq;
+    // Only "revoked" locks. "superseded" (a newer seq exists) is a notice: install the newer key. No lockout (review N5).
+    const revoked = asked && answer!.status === "revoked";
+    const superseded = asked && answer!.status === "superseded";
+    const problem: LicenseProblem | null = best.problem ?? (revoked ? { code: "REVOKED" } : superseded ? { code: "SUPERSEDED" } : null);
     const keepsSince = !!problem && inputs.problem?.code === problem.code;
-    const storedHost = !problem && inputs.problem?.code === "WRONG_DOMAIN" && inputs.problem.seq === best.license.payload.seq ? inputs.problem.since : null;
+    const lastMismatch = inputs.problem?.lastMismatchAt ?? inputs.problem?.since;
+    // A request-host window clears itself after HOST_QUIET_MS without a mismatching request, once the boot check passes (review L1).
+    const quiet = !!lastMismatch && now.getTime() - lastMismatch.getTime() >= HOST_QUIET_MS;
+    const storedHost = !problem && inputs.problem?.code === "WRONG_DOMAIN" && inputs.problem.seq === best.license.payload.seq && !quiet ? inputs.problem.since : null;
     return {
         kind: "active",
         license: best.license,
@@ -133,6 +142,10 @@ export function computeLicenseState(inputs: LicenseInputs, now: Date, appPublicU
     };
 }
 
+/** No mismatching request for this long clears a stored request-host problem. */
+export const HOST_QUIET_MS = 72 * 60 * 60 * 1000;
+const NOTE_THROTTLE_MS = 10 * 60 * 1000;
+
 export type ProblemPhase =
     | { phase: "ok" }
     | { phase: "warning"; lockoutOn: Date }
@@ -143,7 +156,7 @@ export type ProblemPhase =
  * problem page. `since` is stored by the caller (`installState.problem.since`).
  */
 export function problemPhase(problem: LicenseProblem | null, since: Date | null | undefined, warnDays: number, now: Date): ProblemPhase {
-    if (!problem) return { phase: "ok" };
+    if (!problem || problem.code === "SUPERSEDED") return { phase: "ok" }; // a notice, never a lockout
     const lockoutOn = new Date((since ?? now).getTime() + warnDays * DAY_MS);
     return now.getTime() < lockoutOn.getTime() ? { phase: "warning", lockoutOn } : { phase: "locked", lockoutOn };
 }
@@ -199,6 +212,28 @@ async function persistProblem(source: LicenseSource, inputs: LicenseInputs, stat
     else if (!state.problem && stored && !state.hostProblemSince) await source.recordProblem(null).catch(() => undefined);
 }
 
+let lastNoted = 0;
+
+/**
+ * A request came from a host the license does not name: if a request-host problem is stored, remember when (throttled to one write
+ * per 10 minutes), so the window can clear itself after 72 hours without a mismatch. Never throws.
+ */
+export async function noteHostMismatch(now: Date = new Date(), source?: LicenseSource): Promise<void> {
+    const state = licenseState();
+    if (state.kind !== "active" || !state.hostProblemSince || now.getTime() - lastNoted < NOTE_THROTTLE_MS) return;
+    lastNoted = now.getTime();
+    try {
+        await (source ?? (await import("./source")).defaultLicenseSource()).noteMismatch?.(now);
+    } catch {
+        // best effort
+    }
+}
+
+/** Test hook: forget the throttle. */
+export function resetMismatchThrottle(): void {
+    lastNoted = 0;
+}
+
 /**
  * Records that a request came from a host the license does not name (WRONG_DOMAIN), so the warning window survives a restart.
  * The first writer wins: `since` is never moved later, and only a newer license or a resolved problem clears it. Returns the
@@ -239,6 +274,7 @@ export async function refreshLicenseState(source: LicenseSource, now: Date = new
     holder().state = state;
     logState(state);
     await persistProblem(source, inputs, state);
+    if (state.kind === "active" && state.clock.suspect) await reportTamper("install", "clock", [state.clock.reason], now);
     if (state.kind === "active" && source.raiseHighestSeq) await source.raiseHighestSeq(state.license.payload.lid, state.license.payload.seq).catch(() => undefined);
     if (!(state.kind === "active" && state.clock.suspect) && source.touch) {
         await source.touch(now).catch(() => undefined); // lastSeenAt is best effort

@@ -7,6 +7,7 @@ import { firmCache, invalidateAll } from "@/lib/entitlements/cache";
 import { withLimitSlot } from "@/lib/entitlements/limits";
 import { setSetupCompleteCheck, withAuth } from "@/lib/handlers/api-handler";
 import { getDb, resetAll } from "../../ws/helpers";
+import { licenseState, setLicenseState } from "@/lib/license/state";
 import { releaseTestLicense, useTestLicense } from "../fixtures/single-firm-license";
 
 const auth = vi.hoisted(() => ({ token: {} as Record<string, unknown> }));
@@ -103,5 +104,44 @@ describe("limits, single-firm", () => {
     it("a firm without a document cannot create anything (limit 0), not 'unlimited'", async () => {
         await seed();
         await expect(withLimitSlot(String(new ObjectId()), "employees", 1, async () => "created")).rejects.toMatchObject({ code: "LIMIT_REACHED" });
+    });
+});
+
+describe("the owner can still export while the license is broken or locked (PRD Q11)", () => {
+    const asRole = async (role: string) => {
+        await (await getDb()).collection("users").updateOne({ _id: userId }, { $set: { role } });
+        auth.token = { id: String(userId), role, iat: Math.floor(Date.now() / 1000) };
+    };
+    const exportsList = () =>
+        withAuth(ok, ["owner", "firmAdmin"])(new NextRequest("http://localhost/api/firm-admin/exports", { headers: { cookie: "token=abc", host: "firm.test" } }), { params: Promise.resolve({}) });
+
+    it("no valid license: the owner reaches the export, the firm admin and everything else stay blocked", async () => {
+        await seed();
+        setLicenseState({ kind: "unlicensed", reason: "MISSING", rejected: [], checkedAt: new Date() });
+        await asRole("owner");
+        expect((await exportsList()).status).toBe(200);
+        expect((await call("/api/stock")).status).toBe(503);
+        await asRole("firmAdmin");
+        expect((await exportsList()).status).toBe(503);
+    });
+
+    it("wrong-domain lockout: the owner reaches the export; the firm admin and other routes are blocked", async () => {
+        await seed();
+        const state = licenseState();
+        if (state.kind !== "active") throw new Error("expected an active test license");
+        setLicenseState({ ...state, problem: { code: "WRONG_DOMAIN" }, problemSince: new Date(Date.now() - 10 * 86_400_000) });
+        invalidateAll();
+        await asRole("owner");
+        expect((await exportsList()).status).toBe(200);
+        expect((await call("/api/contacts")).status).toBe(403);
+        await asRole("firmAdmin");
+        expect((await exportsList()).status).toBe(403);
+    });
+
+    it("a token without iat is refused once passwordChangedAt is set", async () => {
+        await seed();
+        await (await getDb()).collection("users").updateOne({ _id: userId }, { $set: { passwordChangedAt: new Date(Date.now() - 3600_000) } });
+        auth.token = { id: String(userId), role: "firmAdmin" };
+        expect((await call("/api/contacts")).status).toBe(401);
     });
 });

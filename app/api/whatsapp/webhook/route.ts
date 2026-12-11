@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "crypto";
 import { type NextRequest, NextResponse } from "next/server";
 import { getWhatsAppConfig } from "@/lib/integrations/whatsapp-config";
+import { singleFirmAcceptsWhatsApp } from "@/lib/handlers/single-firm-gate";
 import { getClientIp } from "@/lib/security/client-ip";
 import {
     describeWebhookRequest, processWebhookPayload, recordWebhookOk, recordWebhookRejection, type WebhookRejectCode,
@@ -62,6 +63,12 @@ export async function POST(request: NextRequest) {
     }
 
     await recordWebhookOk();
+    // Single-firm: store nothing until setup is complete and the license is active with the WhatsApp module. Still 200, so Meta does not retry.
+    const accepted = await singleFirmAcceptsWhatsApp();
+    if (!accepted.ok) {
+        console.warn(`[whatsapp] webhook payload dropped: ${accepted.reason}`);
+        return NextResponse.json({ status: "ignored" });
+    }
     try {
         await processWebhookPayload(payload);
     } catch (error) {

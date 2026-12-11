@@ -56,7 +56,7 @@ export async function POST(request: NextRequest) {
         if (role === "customer") {
             // Single-firm customer sign-up exists only while the firm has the customer portal (M2).
             if (isSingleFirm()) {
-                const refusal = await guardPublic({ firmId: (await getInstallFirm())?._id.toString(), route: "auth/register", method: "POST", module: "customer-portal" });
+                const refusal = await guardPublic({ firmId: (await getInstallFirm())?._id.toString(), route: "auth/register", method: "POST", module: "customer-portal", gate: "none" });
                 if (refusal) return refusal;
             }
             await assertCustomerRegistrationAllowed(body);

@@ -9,7 +9,7 @@
 import { ZipArchive } from "archiver";
 import { randomBytes } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, rm, stat, statfs } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -43,13 +43,82 @@ export function exportBucket(): string {
     return process.env.STORAGE_PRIVATE_BUCKET?.trim() || `${getStorageConfig().bucket}-private`;
 }
 
+const checkedBuckets = new Set<string>();
+
+/** True when a bucket policy lets anyone (`Principal: "*"`) read. */
+function grantsPublicRead(policy: string): boolean {
+    try {
+        const statements = [(JSON.parse(policy) as { Statement?: unknown }).Statement ?? []].flat() as { Effect?: string; Principal?: unknown }[];
+        return statements.some((st) => st.Effect === "Allow" && (st.Principal === "*" || JSON.stringify(st.Principal ?? "").includes('"*"')));
+    } catch {
+        return true; // a policy we cannot read is not proof of privacy
+    }
+}
+
+/**
+ * The private export bucket: created when it is missing (no policy is set), and refused when it has a public policy. Checked once
+ * per process and logged either way, so a deploy that exposed it shows up in the log and no zip is ever written there.
+ */
 async function ensureExportBucket(bucket: string): Promise<void> {
+    if (checkedBuckets.has(bucket)) return;
     const client = getMinioClient();
-    if (await client.bucketExists(bucket)) return;
-    await client.makeBucket(bucket); // no policy is set: it stays private
+    if (!(await client.bucketExists(bucket))) {
+        await client.makeBucket(bucket);
+        console.info(`[export] created the private export bucket "${bucket}" with no public policy`);
+    }
+    let policy = "";
+    try {
+        policy = await client.getBucketPolicy(bucket);
+    } catch (error) {
+        if ((error as { code?: string })?.code !== "NoSuchBucketPolicy") {
+            // The policy cannot be read (for example the key may not read policies): do not block exports, but say so.
+            console.warn(`[export] could not read the policy of the export bucket "${bucket}"; check it is private with: mc anonymous get <alias>/${bucket}`);
+            return;
+        }
+    }
+    if (policy && grantsPublicRead(policy)) {
+        console.error(`[export] the export bucket "${bucket}" has a public policy. Refusing to store exports there. Remove it with: mc anonymous set none <alias>/${bucket}`);
+        throw new Error("The export bucket is not private");
+    }
+    checkedBuckets.add(bucket);
+    console.info(`[export] the export bucket "${bucket}" is private`);
+}
+
+/** Test hook: forget which buckets were already checked. */
+export function resetExportBucketChecks(): void {
+    checkedBuckets.clear();
 }
 
 class ExportTooLarge extends Error {}
+
+const GB = 1024 * 1024 * 1024;
+/** Whatever else the server does, an export needs room to stage its files and the zip: at least this much free. */
+const MIN_FREE_BYTES = 5 * GB;
+
+/** Free space (bytes) where the export is staged. */
+async function stagingFreeBytes(): Promise<number> {
+    const info = await statfs(tmpdir());
+    return Number(info.bavail) * Number(info.bsize);
+}
+
+/**
+ * 503 `EXPORT_DISK_LOW` when the staging folder is short of space: the files (up to 2 GB) and the zip are both on disk at once,
+ * so twice the biggest possible set, and never less than 5 GB. Better a clear refusal now than a full disk for every firm.
+ */
+async function assertStagingSpace(): Promise<void> {
+    const needed = Math.max(2 * EXPORT_FILES_MAX_BYTES, MIN_FREE_BYTES);
+    let free: number;
+    try {
+        free = await stagingFreeBytes();
+    } catch (error) {
+        console.error(`[export] could not read the free disk space: ${error instanceof Error ? error.message : "unknown error"}`);
+        return; // cannot measure: do not block exports on that
+    }
+    if (free < needed) {
+        console.error(`[export] refused: ${Math.round(free / GB * 10) / 10} GB free in the staging folder, ${Math.round(needed / GB * 10) / 10} GB needed`);
+        throw new HttpError("The server does not have enough free disk space to build an export right now. Try again later or contact support.", 503, { code: "EXPORT_DISK_LOW" });
+    }
+}
 const COLLECTION = "dataExports";
 
 export type ExportStatus = "queued" | "running" | "ready" | "failed" | "expired";
@@ -207,7 +276,7 @@ export interface ExportActor {
 
 /**
  * Queues an export and starts it in the background. Returns at once with the id and a `done` promise (used by tests; the route
- * ignores it). 409 `EXPORT_RUNNING` when this firm already has one queued or running; 429 `EXPORT_LIMIT` after the daily number.
+ * ignores it). 409 `EXPORT_RUNNING` when this firm already has one queued or running; 429 `EXPORT_LIMIT` after the daily number; 503 `EXPORT_DISK_LOW` when the staging disk is short of space.
  */
 export async function startExport(firmId: string, actor: ExportActor): Promise<{ id: string; status: "queued"; done: Promise<void> }> {
     if (!ObjectId.isValid(firmId)) throw new HttpError("No firm.", 403);
@@ -220,6 +289,7 @@ export async function startExport(firmId: string, actor: ExportActor): Promise<{
     if (recent >= maxExportsPerDay()) {
         throw new HttpError(`You can start ${maxExportsPerDay()} exports per day. Try again tomorrow.`, 429, { code: "EXPORT_LIMIT", retryAfterSeconds: Math.ceil(DAY_MS / 1000) });
     }
+    await assertStagingSpace();
     const doc: ExportDocument = { _id: new ObjectId(), firmId: firmOid, status: "queued", active: true, requestedBy: { id: actor.id, name: actor.name, role: actor.role }, createdAt: new Date(), heartbeatAt: new Date() };
     try {
         await collection.insertOne(doc);
@@ -306,21 +376,35 @@ function csvCell(value: unknown): string {
     return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-/** Every string anywhere in the document that is a link into this install's storage. */
-function collectObjectNames(value: unknown, found: Set<string>): void {
+/** The ids a record carries for itself: what an older object's file name may be (`slips/<rmaNumber>.pdf`). */
+function ownIdentifiers(doc: Document): Set<string> {
+    return new Set([doc._id, doc.rmaNumber, doc.ticket, doc.ticketNumber].filter((v) => typeof v === "string" || v instanceof ObjectId).map(String));
+}
+
+/** The file name without folders and extension: `slips/RMA-9.pdf` -> `RMA-9`. */
+const baseName = (objectName: string) => (objectName.split("/").pop() ?? "").replace(/\.[^.]*$/, "");
+
+/**
+ * Every string anywhere in the document that is a link into this install's storage. `legacyOk` receives the older, firm-less names
+ * (`slips/<rma>.pdf`) that this very record may claim: the link must be exactly `<storage>/<key>` (no query), and the key's file name
+ * must be this record's own id or number. Another firm's file can only be reached by guessing its record's number AND storing it as
+ * one's own, which the exact-name rule rules out.
+ */
+function collectObjectNames(value: unknown, found: Set<string>, legacyOk: Set<string>, own: Set<string>): void {
     if (typeof value === "string") {
         const name = objectNameFromUrl(value);
-        if (name) {
-            try {
-                found.add(decodeURIComponent(name.split("?")[0]));
-            } catch {
-                // a stray "%" in a stored string: not a link we can follow, skip it
-            }
+        if (!name) return;
+        try {
+            const key = decodeURIComponent(name.split("?")[0]);
+            found.add(key);
+            if (name === key && isLegacyObject(key) && own.has(baseName(key))) legacyOk.add(key);
+        } catch {
+            // a stray "%" in a stored string: not a link we can follow, skip it
         }
     } else if (Array.isArray(value)) {
-        for (const item of value) collectObjectNames(item, found);
+        for (const item of value) collectObjectNames(item, found, legacyOk, own);
     } else if (value && typeof value === "object" && !(value instanceof ObjectId) && !(value instanceof Date)) {
-        for (const item of Object.values(value)) collectObjectNames(item, found);
+        for (const item of Object.values(value)) collectObjectNames(item, found, legacyOk, own);
     }
 }
 
@@ -330,10 +414,10 @@ export function isFirmObject(objectName: string, firmId: string): boolean {
     return parts.length >= 3 && parts[1] === firmId && !parts.includes("..") && !parts.includes("");
 }
 
-async function* jsonLines(docs: AsyncIterable<Document>, counter: { count: number }, files: Set<string>): AsyncGenerator<string> {
+async function* jsonLines(docs: AsyncIterable<Document>, counter: { count: number }, files: Set<string>, legacyOk: Set<string>): AsyncGenerator<string> {
     for await (const doc of docs) {
         counter.count++;
-        collectObjectNames(doc, files);
+        collectObjectNames(doc, files, legacyOk, ownIdentifiers(doc));
         yield JSON.stringify(doc) + "\n";
     }
 }
@@ -352,6 +436,7 @@ async function runExport(id: ObjectId): Promise<void> {
         const { db } = await connectToDatabase();
         const counts: Record<string, number> = {};
         const objectNames = new Set<string>();
+        const legacyOk = new Set<string>();
         const startedAt = new Date();
 
         const firm = await db.collection("firms").findOne({ _id: doc.firmId });
@@ -362,13 +447,13 @@ async function runExport(id: ObjectId): Promise<void> {
             const project = (d: Document) => withoutSecrets(d);
             const counter = { count: 0 };
             const cursor = db.collection(name).find(filter).sort({ _id: 1 });
-            await zip.addStream(`data/${name}.jsonl`, jsonLines(mapAsync(cursor, project), counter, objectNames));
+            await zip.addStream(`data/${name}.jsonl`, jsonLines(mapAsync(cursor, project), counter, objectNames, legacyOk));
             counts[name] = counter.count;
             if (csv && counter.count > 0) await addCsv(zip, db.collection(name), filter, name, project);
             await beat();
         }
 
-        const files = await addFiles(zip, firmId, objectNames, beat);
+        const files = await addFiles(zip, firmId, objectNames, legacyOk, beat);
         await zip.addText("files.csv", ["objectName,bytes,included,reason", ...files.map((f) => [f.objectName, f.bytes ?? "", f.included ? "yes" : "no", f.reason ?? ""].map(csvCell).join(","))].join("\r\n") + "\r\n");
         await zip.addText(
             "manifest.json",
@@ -434,9 +519,8 @@ async function addCsv(zip: ExportArchive, source: Collection<Document>, filter: 
 
 /**
  * Objects written by the SaaS server before files were kept under `<folder>/<firmId>/` (for example `slips/<rma>.pdf`). They carry
- * no firm id, so they are attributed through the exporting firm's own records: the name only reaches this check because a record
- * with this firm's id links to it. Anything with another id in its path, anything under `exports/` and anything odd is refused.
- * Only the SaaS edition has such objects.
+ * no firm id, so they are attributed through the exporting firm's own records (see `collectObjectNames`: the record's own number must
+ * be the file name). Anything with an id in its path, anything under `exports/` and anything odd is refused. Only SaaS has such objects.
  */
 export function isLegacyObject(objectName: string): boolean {
     if (!isSaas()) return false;
@@ -453,15 +537,15 @@ interface FileRow {
 }
 
 /** Adds the firm's stored files while the total is under 2 GB. Others are listed with the reason they are not in the zip. */
-async function addFiles(zip: ExportArchive, firmId: string, objectNames: Set<string>, beat: () => Promise<unknown>): Promise<FileRow[]> {
+async function addFiles(zip: ExportArchive, firmId: string, objectNames: Set<string>, legacyOk: Set<string>, beat: () => Promise<unknown>): Promise<FileRow[]> {
     const { bucket } = getStorageConfig();
     const client = getMinioClient();
     const rows: FileRow[] = [];
     let total = 0;
     for (const objectName of [...objectNames].sort()) {
-        const legacy = !isFirmObject(objectName, firmId) && isLegacyObject(objectName);
+        const legacy = !isFirmObject(objectName, firmId) && legacyOk.has(objectName);
         if (!isFirmObject(objectName, firmId) && !legacy) {
-            rows.push({ objectName, included: false, reason: "not stored under this firm" });
+            rows.push({ objectName, included: false, reason: "not stored under this firm or not attributable to one of its records" });
             continue;
         }
         await beat();

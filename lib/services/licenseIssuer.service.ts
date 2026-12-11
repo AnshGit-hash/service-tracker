@@ -105,7 +105,8 @@ const currentVersion = (doc: LicenseDocument): LicenseVersion => doc.versions.fi
 
 /** Issues version 1. `preview` returns the summary only: nothing is signed or stored, and no key is needed. */
 export async function issueLicense(rawBody: unknown, ctx: AuditContext, options: { preview?: boolean } = {}) {
-    const input = issueInputSchema.parse(rawBody);
+    const { password, rest } = splitPassword(rawBody);
+    const input = issueInputSchema.parse(rest);
     const requestedCode = input.directory?.enabled ? input.directory.code : undefined;
 
     if (options.preview) {
@@ -114,6 +115,7 @@ export async function issueLicense(rawBody: unknown, ctx: AuditContext, options:
     }
 
     const key = signingKeyOrRefuse();
+    await confirmIssuer(ctx, password);
     for (let attempt = 0; attempt < 5; attempt++) {
         const directoryCode = input.directory?.enabled ? (requestedCode ?? generateDirectoryCode()) : null;
         try {
@@ -135,7 +137,7 @@ export async function issueLicense(rawBody: unknown, ctx: AuditContext, options:
                     { _id: lid, firm: payload.firm, domains: payload.domains, hosting: payload.hosting, directoryCode, status: "active", currentSeq: 1, versions: [version], createdAt: new Date() },
                     { session },
                 );
-                await recordAudit(ctx, [{ licenseId: lid, action: "license.issue", item: `license:${lid}`, before: null, after: auditShape(payload), note: input.notes ?? null }], session);
+                await recordAudit(ctx, [{ licenseId: lid, action: "license.issue", item: `license:${lid}`, before: null, after: { ...auditShape(payload), passwordConfirmed: true }, note: input.notes ?? null }], session);
                 return { lid, seq: 1, licenseText: signed.licenseText, summary: summarizePayload(payload) };
             });
         } catch (err) {
@@ -163,8 +165,10 @@ export async function reissueLicense(lid: string, rawBody: unknown, ctx: AuditCo
 }
 
 async function reissue(lid: string, rawBody: unknown, ctx: AuditContext) {
-    const body = reissueInputSchema.parse(rawBody);
+    const { password, rest } = splitPassword(rawBody);
+    const body = reissueInputSchema.parse(rest);
     const key = signingKeyOrRefuse();
+    await confirmIssuer(ctx, password);
     return inTransaction(async (session) => {
         const collection = await licenses();
         const doc = await collection.findOne({ _id: lid }, { session });
@@ -211,7 +215,7 @@ async function reissue(lid: string, rawBody: unknown, ctx: AuditContext) {
         await collection.updateOne({ _id: lid }, { $push: { versions: version } }, { session });
         await recordAudit(
             ctx,
-            [{ licenseId: lid, action: "license.reissue", item: `license:${lid}`, before: auditShape(previous), after: auditShape(payload), note: merged.notes ?? null, internalNote: reduced.length ? `reduction confirmed: ${JSON.stringify(reduced)}` : null }],
+            [{ licenseId: lid, action: "license.reissue", item: `license:${lid}`, before: auditShape(previous), after: { ...auditShape(payload), passwordConfirmed: true }, note: merged.notes ?? null, internalNote: reduced.length ? `reduction confirmed: ${JSON.stringify(reduced)}` : null }],
             session,
         );
         return { lid, seq, licenseText: signed.licenseText, summary: summarizePayload(payload), ...(reduced.length ? { reduced } : {}) };
@@ -311,6 +315,24 @@ async function verifyActorPassword(ctx: AuditContext, password: unknown): Promis
     }
     await clearRateLimit("recovery-token:password-fail", actorId);
     return actorId;
+}
+
+const ISSUE_PER_ADMIN_PER_DAY = 20;
+
+/** Splits `password` (the master admin confirming themselves) from the license fields, which are validated without it. */
+function splitPassword(rawBody: unknown): { password: unknown; rest: unknown } {
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) return { password: undefined, rest: rawBody };
+    const { password, ...rest } = rawBody as Record<string, unknown>;
+    return { password, rest };
+}
+
+/**
+ * Issuing or re-issuing a license needs the master admin's own password again (review H1), checked like the recovery token's, with
+ * the same wrong-password limit and a daily cap per admin. Nothing is signed or stored before this passes.
+ */
+async function confirmIssuer(ctx: AuditContext, password: unknown): Promise<void> {
+    const actorId = await verifyActorPassword(ctx, password);
+    await enforceRateLimits([{ scope: "license-issue:admin", subject: actorId, limit: ISSUE_PER_ADMIN_PER_DAY, windowSeconds: DAY_SECONDS }], "Too many licenses were issued today. Please try again tomorrow.");
 }
 
 /**

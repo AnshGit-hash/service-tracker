@@ -8,6 +8,8 @@ import { ObjectId } from "mongodb";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setSetupCompleteCheck } from "@/lib/handlers/api-handler";
+import { getProviderContact, invalidateProvider } from "@/lib/entitlements/provider";
+import { getInstanceInfo } from "@/lib/services/instance.service";
 import { firmCache, invalidateAll } from "@/lib/entitlements/cache";
 import { isEntitlementError } from "@/lib/entitlements/errors";
 import { ensureOwnerIndex } from "@/lib/services/setup.service";
@@ -20,7 +22,7 @@ import { formatLicenseFile, JWS_TYP, signCompactJws } from "@/lib/license/format
 import { buildLicensePayload, issueInputSchema, signLicenseFromInput, signRecoveryToken, signRevocationStatus } from "@/lib/license/issuer";
 import { checkRevocation } from "@/lib/license/revocation";
 import { defaultLicenseSource } from "@/lib/license/source";
-import { licenseState, recordProblem, refreshLicenseState, startLicenseMonitor, stopLicenseMonitor } from "@/lib/license/state";
+import { licenseState, recordProblem, refreshLicenseState, resetMismatchThrottle, startLicenseMonitor, stopLicenseMonitor } from "@/lib/license/state";
 import { resetTamperReports } from "@/lib/license/tamper";
 import { clearTestPublicKeys, registerTestPublicKey } from "@/lib/license/trusted-keys";
 import { MODULE_KEYS } from "@/lib/modules/registry";
@@ -30,6 +32,16 @@ import { POST as recoverRoute } from "@/app/api/license/recover/route";
 import { getDb, resetAll } from "../../ws/helpers";
 import { OTHER_PRIVATE_KEY_PEM, TEST_KID, TEST_PRIVATE_KEY_PEM, TEST_PUBLIC_KEY_PEM } from "../fixtures/test-keys";
 
+const wa = vi.hoisted(() => ({ send: null as null | ((payload: any) => Promise<boolean>) }));
+vi.mock("@/lib/whatsapp-utils", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/whatsapp-utils")>()),
+    sendWhatsAppMessage: async (payload: unknown) => (wa.send ? wa.send(payload) : false),
+}));
+vi.mock("@/lib/integrations/whatsapp-config", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/integrations/whatsapp-config")>()),
+    getWhatsAppConfig: async () => (wa.send ? { phoneNumberId: "1", accessToken: "t" } : null),
+    canSendWithConfig: (config: unknown) => !!config,
+}));
 const mailbox = vi.hoisted(() => ({ send: null as null | ((message: { to: string; text: string }) => Promise<boolean>) }));
 vi.mock("@/lib/integrations/email", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@/lib/integrations/email")>()),
@@ -749,5 +761,228 @@ describe("recovery hardening (review H1, L2)", () => {
         expect(view.recoveryNotice).toMatchObject({ lid: "LIC-2026-0007" });
         expect((await audits("recovery.redeem"))).toHaveLength(1);
         mailbox.send = null;
+    });
+});
+
+describe("superseded is a notice, revoked locks (review N5)", () => {
+    const answerFor = (status: "revoked" | "superseded") => async (url: URL) =>
+        new Response(signRevocationStatus({ lid: url.searchParams.get("lid")!, seq: Number(url.searchParams.get("seq")), status, checkedAt: new Date().toISOString() }, KEY));
+
+    it("a superseded answer shows SUPERSEDED with no lockout, however long it lasts", async () => {
+        const firmId = await seedFirm();
+        await installLicense(key(1, { revocationCheck: true }), ctx);
+        vi.stubGlobal("fetch", vi.fn(answerFor("superseded")));
+        await startLicenseMonitor(defaultLicenseSource());
+        expect(licenseState()).toMatchObject({ kind: "active", problem: { code: "SUPERSEDED" } });
+        const since = (await installDoc())!.problem.since as Date;
+        const later = await getEntitlements(firmId, new Date(since.getTime() + 60 * 86_400_000));
+        expect(later.access).toEqual({ state: "active" });
+        expect(later.license?.problem).toEqual({ code: "SUPERSEDED" });
+        const view = await getLicenseView(firmId, new Date(since.getTime() + 60 * 86_400_000));
+        expect(view.problem).toMatchObject({ code: "SUPERSEDED", phase: "warning", lockoutOn: null });
+    });
+
+    it("a revoked answer still locks after warnDays", async () => {
+        const firmId = await seedFirm();
+        await installLicense(key(1, { revocationCheck: true }), ctx);
+        vi.stubGlobal("fetch", vi.fn(answerFor("revoked")));
+        await startLicenseMonitor(defaultLicenseSource());
+        const since = (await installDoc())!.problem.since as Date;
+        expect((await getEntitlements(firmId, new Date(since.getTime() + 8 * 86_400_000))).access.state).toBe("blocked");
+    });
+});
+
+describe("a mistaken wrong-host visit clears itself (review L1)", () => {
+    it("one admin visit on an alias, then 4 days of correct-host traffic: no lockout", async () => {
+        await seedFirm();
+        await installLicense(key(1), ctx);
+        resetHostProblems();
+        const DAY = 86_400_000;
+        const t0 = new Date("2027-03-01T10:00:00Z");
+        const alias = new Headers({ host: "192.168.1.20" });
+        expect(hostBindingRefusal(alias, "/api/stock", "firmAdmin", t0)).toBeNull();
+        await vi.waitFor(async () => expect((await installDoc())?.problem).toMatchObject({ code: "WRONG_DOMAIN" }));
+        // 4 days later the monitor runs (boot check passes, no wrong-host request since): the problem is cleared
+        stopLicenseMonitor();
+        resetHostProblems();
+        await refreshLicenseState(defaultLicenseSource(), new Date(t0.getTime() + 4 * DAY));
+        expect((await installDoc())!.problem).toBeNull();
+        // the alias is used again on day 9: a NEW window starts, so it is not locked (the old one would have been, 8 days after t0)
+        expect(hostBindingRefusal(alias, "/api/stock", "firmAdmin", new Date(t0.getTime() + 9 * DAY))).toBeNull();
+    });
+
+    it("a mismatch that keeps coming keeps the window alive", async () => {
+        await seedFirm();
+        await installLicense(key(1), ctx);
+        resetHostProblems();
+        resetMismatchThrottle();
+        const DAY = 86_400_000;
+        const t0 = new Date("2027-03-01T10:00:00Z");
+        const alias = new Headers({ host: "192.168.1.20" });
+        hostBindingRefusal(alias, "/api/stock", "firmAdmin", t0);
+        await vi.waitFor(async () => expect((await installDoc())?.problem).toMatchObject({ code: "WRONG_DOMAIN" }));
+        for (const day of [2, 4, 6]) {
+            hostBindingRefusal(new Headers({ host: "192.168.1.20" }), "/api/stock", "employee", new Date(t0.getTime() + day * DAY)); // any source counts
+            await new Promise((resolve) => setTimeout(resolve, 60));
+            resetMismatchThrottle();
+        }
+        stopLicenseMonitor();
+        resetHostProblems();
+        await refreshLicenseState(defaultLicenseSource(), new Date(t0.getTime() + 7 * DAY));
+        expect((await installDoc())!.problem).toMatchObject({ code: "WRONG_DOMAIN" });
+    });
+});
+
+describe("public routes without headers never start a host window (review N1)", () => {
+    it("a valid license, no headers, time advanced past warnDays: still let through; a licensed host with headers too", async () => {
+        const firmId = await seedFirm();
+        await installLicense(key(1), ctx);
+        const restore = setSetupCompleteCheck(async () => true);
+        resetHostProblems();
+        vi.useFakeTimers({ toFake: ["Date"] });
+        try {
+            for (const days of [0, 8, 40]) {
+                vi.setSystemTime(new Date(Date.now() + days * 86_400_000));
+                expect(await guardPublic({ route: "public/inquiries", method: "POST" })).toBeNull();
+                expect(await guardPublic({ route: "public/inquiries", method: "POST", firmId, gate: "none" })).toBeNull();
+                expect(await guardPublic({ route: "public/firms", method: "GET", headers: new Headers({ host: HOST }) })).toBeNull();
+            }
+        } finally {
+            vi.useRealTimers();
+            setSetupCompleteCheck(restore);
+        }
+    });
+});
+
+describe("the recovery notice (review N2)", () => {
+    const sysCtx: AuditContext = { actor: { system: "license" }, requestIp: null, source: "web" };
+    const token = () => signRecoveryToken({ lid: "LIC-2026-0007", domain: HOST, now: new Date() }, KEY).token;
+    const redeem = async () => {
+        await seedFirm();
+        await seedOwner();
+        await installLicense(key(1), ctx);
+        await redeemRecovery({ token: token(), newPassword: "BrandNewPass456", requestHost: HOST }, sysCtx);
+        return (await audits("recovery.notify"))[0]?.after as { channels: { channel: string; outcome: string }[] } | undefined;
+    };
+    afterEach(() => {
+        wa.send = null;
+        mailbox.send = null;
+    });
+
+    it("WhatsApp goes as the recovery_notice template (not free text) with the time and the license id; the outcome is 'accepted' per channel", async () => {
+        const sent: any[] = [];
+        wa.send = async (payload) => {
+            sent.push(payload);
+            return true;
+        };
+        mailbox.send = async () => true;
+        const notify = await redeem();
+        const message = sent[0].messages[0];
+        expect(message.kind).toBe("template");
+        expect(message.template).toMatchObject({ name: "recovery_notice", language: "en" });
+        expect(JSON.stringify(message.template.components)).toContain("LIC-2026-0007");
+        expect(notify!.channels).toEqual([{ channel: "whatsapp", outcome: "accepted" }, { channel: "email", outcome: "accepted" }]);
+    });
+
+    it("a WhatsApp error falls back to email, and a channel that is not set up is recorded as such", async () => {
+        wa.send = async () => false;
+        mailbox.send = async () => true;
+        expect((await redeem())!.channels).toEqual([{ channel: "whatsapp", outcome: "failed" }, { channel: "email", outcome: "accepted" }]);
+    });
+
+    it("nothing configured: both channels are recorded as not configured and the recovery still works", async () => {
+        expect((await redeem())!.channels).toEqual([{ channel: "whatsapp", outcome: "not-configured" }, { channel: "email", outcome: "not-configured" }]);
+    });
+});
+
+describe("provider contact in single-firm (as-built gap 2)", () => {
+    const provider = { name: "SmartCare Support", phone: "+91 90000 00000" };
+
+    it("/api/instance and the provider lookup use the verified license's contact; a bad signature still shows it, marked unverified", async () => {
+        await seedFirm();
+        await installLicense(key(1, { provider }), ctx);
+        expect((await getProviderContact())?.name).toBe("SmartCare Support");
+        // wrong domain: the key is genuine, so the contact is verified
+        process.env.APP_PUBLIC_URL = "https://moved.example";
+        await refreshLicenseState(defaultLicenseSource());
+        const wrongDomain = (await getInstanceInfo()) as { provider?: { name: string }; providerVerified?: boolean };
+        expect(wrongDomain).toMatchObject({ provider: { name: "SmartCare Support" }, providerVerified: true });
+        // damaged signature: unlicensed, the text still parses
+        process.env.APP_PUBLIC_URL = `https://${HOST}`;
+        const stored = (await installDoc())!.licenseJws as string;
+        await (await getDb()).collection("installState").updateOne({ _id: "install" as never }, { $set: { licenseJws: stored.replace(/.$/, (c) => (c === "A" ? "B" : "A")) } });
+        await refreshLicenseState(defaultLicenseSource());
+        expect(licenseState()).toMatchObject({ kind: "unlicensed" });
+        const broken = (await getInstanceInfo()) as { provider?: { name: string; phone: string | null }; providerVerified?: boolean; licenseProblem?: { code: string } };
+        expect(broken).toMatchObject({ licenseProblem: { code: expect.any(String) }, provider: { name: "SmartCare Support", phone: "+91 90000 00000" }, providerVerified: false });
+    });
+
+    it("no contact in the key: the install's own setting is used", async () => {
+        await seedFirm();
+        await (await getDb()).collection("systemSettings").insertOne({ _id: "provider" as never, name: "Local IT", email: "it@acme.example" });
+        invalidateProvider();
+        await installLicense(key(1), ctx);
+        expect(await getProviderContact()).toMatchObject({ name: "Local IT", email: "it@acme.example" });
+    });
+});
+
+describe("recovery notice expires; clock rollback is audited (as-built gaps 3, 4)", () => {
+    it("the owner banner is returned for 14 days only", async () => {
+        const firmId = await seedFirm();
+        await seedOwner();
+        await installLicense(key(1), ctx);
+        const t = signRecoveryToken({ lid: "LIC-2026-0007", domain: HOST, now: new Date() }, KEY).token;
+        await redeemRecovery({ token: t, newPassword: "BrandNewPass456", requestHost: HOST }, { actor: { system: "license" }, requestIp: null, source: "web" });
+        const at = Date.now();
+        expect((await getLicenseView(firmId, new Date(at + 13 * 86_400_000))).recoveryNotice).toMatchObject({ lid: "LIC-2026-0007" });
+        expect((await getLicenseView(firmId, new Date(at + 15 * 86_400_000))).recoveryNotice).toBeNull();
+    });
+
+    it("a clock far behind lastSeenAt writes tamper.detected (clock) once, and GET /api/license keeps `clock`", async () => {
+        const firmId = await seedFirm();
+        await installLicense(key(1), ctx);
+        await (await getDb()).collection("installState").updateOne({ _id: "install" as never }, { $set: { lastSeenAt: new Date(Date.now() + 3 * 86_400_000) } });
+        await refreshLicenseState(defaultLicenseSource());
+        await refreshLicenseState(defaultLicenseSource());
+        const entries = (await audits("tamper.detected")).filter((a) => String(a.item).endsWith(":clock"));
+        expect(entries).toHaveLength(1);
+        expect((await getLicenseView(firmId)).clock).toMatchObject({ suspect: true, reason: "BEHIND_LAST_SEEN" });
+    });
+});
+
+describe("the WhatsApp webhook in single-firm (as-built gap 5)", () => {
+    const payload = {
+        object: "whatsapp_business_account",
+        entry: [{ changes: [{ field: "messages", value: { metadata: { phone_number_id: "1" }, contacts: [{ profile: { name: "X" }, wa_id: "919800000001" }], messages: [{ from: "919800000001", id: "wamid.T1", timestamp: "1700000000", type: "text", text: { body: "hi" } }] } }] }],
+    };
+    const post = async () =>
+        (await import("@/app/api/whatsapp/webhook/route")).POST(new NextRequest("http://localhost/api/whatsapp/webhook", { method: "POST", body: JSON.stringify(payload) }));
+    const stored = async () => (await getDb()).collection("whatsapp_messages").countDocuments({});
+
+    beforeEach(() => {
+        wa.send = async () => true; // only makes the mocked WhatsApp config look configured
+    });
+    afterEach(() => {
+        wa.send = null;
+    });
+
+    it("drops the message with 200 before setup, without the M18 module, and with no license; stores it when everything is on", async () => {
+        const collectionName = (await import("@/lib/services/whatsappInbox.service")) as unknown as { MESSAGES_COLLECTION?: string };
+        void collectionName;
+        await seedFirm();
+        const restore = setSetupCompleteCheck(async () => false);
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        let response = await post();
+        expect([response.status, (await response.json()).status, await stored()]).toEqual([200, "ignored", 0]); // not set up
+        setSetupCompleteCheck(async () => true);
+        await installLicense(key(1, { modules: ["service-requests", "contacts", "products", "companies"] }), ctx);
+        response = await post();
+        expect([response.status, (await response.json()).status, await stored()]).toEqual([200, "ignored", 0]); // no whatsapp module
+        invalidateAll();
+        await installLicense(key(2, { modules: ["service-requests", "contacts", "products", "companies", "whatsapp-notifications"] }), ctx);
+        response = await post();
+        expect([response.status, (await response.json()).status]).toEqual([200, "ok"]);
+        expect(await stored()).toBeGreaterThan(0);
+        setSetupCompleteCheck(restore);
     });
 });
