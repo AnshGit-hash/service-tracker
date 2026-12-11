@@ -377,17 +377,22 @@ Body `{ verifiedHow: string }` (stored in the audit entry). 201 `{ token, expire
 ## L4. Single-firm install: instance, setup wizard, license, owner (R2; SF unless noted)
 
 ### `GET /api/instance` (public; both editions)
-Used by the web login and branding, and by the mobile connect flow.
+Used by the web login and branding, and by the mobile connect flow. No business data, no ids, no secrets.
 ```json
-{ "edition": "single-firm", "firmName": "Acme Electronics", "logoUrl": "https://files.acme.example/smart-care/branding/logo.png",
-  "poweredBy": true, "publicUrl": "https://service.acme.example", "setupComplete": true,
+{ "edition": "single-firm", "firmName": "Acme Electronics", "logoUrl": "https://files.acme.example/smart-care/branding/logo-1767000000000.png",
+  "poweredBy": true, "customerSignup": true, "publicUrl": "https://service.acme.example", "setupComplete": true,
+  "contact": { "email": "office@acme.example", "phone": "9822222222", "address": "12 MG Road, Pune" },
   "instanceCert": "eyJhbGciOiJFZERTQSIsImtpZCI6InNjLWxpYy0yMDI2LTEiLCJ0eXAiOiJzbWFydGNhcmUtaW5zdGFuY2UrandzIn0.…",
   "apiVersion": 1, "appVersion": "2027.1.0" }
 ```
-SaaS returns `firmName: "SmartCare"`, `instanceCert` from `SMARTCARE_INSTANCE_CERT`, `poweredBy: false`.
+- `customerSignup`: the license has M2 (customer portal), so the sign-in page offers customer sign-up. SaaS: `true`.
+- `contact` is the owner-set firm contact (branding PUT, wizard step 4); absent when none is set.
+- `licenseProblem: { code }` is present only when the license has a problem (`MISSING`, `MALFORMED`, `BAD_SIGNATURE`, `UNKNOWN_KEY`, `WRONG_EDITION`, `WRONG_FIRM`, `OLDER_THAN_INSTALLED`, `WRONG_DOMAIN`, `REVOKED`). `provider: { name, email, phone }` (the license's provider contact) is added with it when the license names one.
+- `instanceCert` is `null` before a license is installed.
+- SaaS returns the fixed platform brand from `brand()` (`firmName: "Smart Care"`, `logoUrl: "/logo.png"`), `poweredBy: false`, `customerSignup: true`, `setupComplete: true`, `publicUrl: "https://smarttcare.com"` and `instanceCert` from `SMARTCARE_INSTANCE_CERT` (`null` when unset or invalid).
 
 ### `GET /api/health` (public; both)
-200 `{ ok: true, version, edition, db: "ok", storage: "ok", license: "ok"|"problem"|"n/a" }`, otherwise 503 with the same body. It reveals no business data.
+200 `{ ok: true, version, edition, db: "ok", storage: "ok", license: "ok"|"problem"|"n/a" }`, otherwise 503 with the same body (`db`/`storage` become `"down"`; a license problem makes `ok` false). It reveals no business data.
 
 ### Setup wizard (only while setup is incomplete; every call needs header `X-Setup-Code`)
 | Method + path | Body | 200 response | Errors |
@@ -395,7 +400,7 @@ SaaS returns `firmName: "SmartCare"`, `instanceCert` from `SMARTCARE_INSTANCE_CE
 | `GET /api/setup/state` | none (no setup code needed) | `{ setupComplete: false, steps: { license: "done"\|"todo", domain, owner, firm, integrations, health }, appPublicUrl }` | 404 once complete |
 | `POST /api/setup/license` | `{ licenseText }` | `{ lid, seq, firmLegalName, domains, modules, limits, updatesUntil, whiteLabel }` | 400 `LICENSE_INVALID { reason: "MALFORMED"\|"BAD_SIGNATURE"\|"UNKNOWN_KEY"\|"WRONG_EDITION" }`, 401 bad setup code |
 | `POST /api/setup/domain` | `{ confirm: true }` | `{ appPublicUrl, licensed: true }` | 400 `LICENSE_INVALID { reason: "WRONG_DOMAIN", appPublicHost, licensedDomains }` |
-| `POST /api/setup/owner` | `{ name, email, phone, password }` (≥12 chars, letters + digits) | `{ ownerId }` | 400 VALIDATION, 409 owner exists |
+| `POST /api/setup/owner` | `{ name, email, phone, password, mustChangePassword? }` (default false; true makes the owner choose a new password at first sign-in, for a hand-over) (≥12 chars, letters + digits) | `{ ownerId }` | 400 VALIDATION, 409 owner exists |
 | `PUT /api/setup/firm` | multipart: `name, address, phone, email, website?, logo?` | `{ firmId }` | 400 |
 | `PUT /api/setup/integrations/whatsapp` | `{ phoneNumberId, accessToken, businessAccountId, appSecret, verifyToken, templateMap? }` or `{ skip: true }` | `{ configured: boolean }` | 400 |
 | `PUT /api/setup/integrations/email` | `{ host, port, secure, user, password, from }` or `{ skip: true }` | `{ configured }` | 400 |
@@ -403,7 +408,11 @@ SaaS returns `firmName: "SmartCare"`, `instanceCert` from `SMARTCARE_INSTANCE_CE
 | `GET /api/setup/health` | none | `{ checks: [{ name: "db"\|"replicaSet"\|"storage"\|"license"\|"clock"\|"whatsapp"\|"email", ok, detail }] }` | none |
 | `POST /api/setup/complete` | none | `{ redirect: "/login" }` | 409 if license, owner or firm is missing |
 
-After completion every `/api/setup/*` returns 404. Before completion every other API returns `503 SETUP_REQUIRED`.
+After completion every `/api/setup/*` returns 404 (and in SaaS always). Before completion every other API returns `503 SETUP_REQUIRED` (except `/api/setup/*`, `/api/instance`, `/api/health`), and every page redirects to `/setup`.
+
+**Setup code.** Made at first boot (10 characters, shown as `XXXXX-XXXXX`; case and dash are ignored), valid 24 hours, kept only as a salted hash, never returned by any API. It is printed to the server log and written to `SETUP_CODE_FILE` (default `/data/setup-code.txt`); `npx tsx scripts/lic/print-setup-code.ts [--new]` shows it again (`--new` issues a replacement). Errors: `401 SETUP_CODE_INVALID`, `401 SETUP_CODE_EXPIRED` (a new code is then logged and written), `429` after 10 wrong codes from one address in 15 minutes or 50 in an hour for the whole server. Completing setup deletes the code.
+
+**Other errors:** `409 SETUP_STEP_REQUIRED { step }` (domain before license), `409 OWNER_EXISTS`, `409 EMAIL_IN_USE`, `409 SETUP_INCOMPLETE { missing: ["license"|"owner"|"firm"] }` on complete, `400 VALIDATION { fields }`, `400 LICENSE_INVALID { reason }` (the license step also refuses `WRONG_DOMAIN` with `licensedDomains`, because the key is verified against `APP_PUBLIC_URL` when installed). With `SMARTCARE_LICENSE_FILE` set, the license step ignores `licenseText` and returns the file's license. Every wizard change is audited as `settings.update` by `system:setup` with no secret value.
 
 ### `GET /api/license` (OW, FA read-only view)
 ```json
@@ -424,13 +433,17 @@ Body `{ token, newPassword, newEmail?, newPhone? }`. 200 `{ ok: true }`. 400 `{ 
 | Method + path | Purpose | Body → response |
 |---|---|---|
 | `GET/POST /api/owner/admins`, `PUT /api/owner/admins/[id]`, `PUT /api/owner/admins/[id]/status`, `PUT /api/owner/admins/[id]/password` | firm-admin accounts | same shapes as `firm-admin/employees` (name, email, phone, password) |
-| `GET /api/owner/settings/integrations` | integration status | `{ whatsapp: { configured, phoneNumberId, tokenLast4, templateMap }, email: { configured, host, from }, storage: { ok, publicUrl } }` (secrets are never returned) |
-| `PUT /api/owner/settings/integrations/{whatsapp\|email}` + `POST …/test` | same bodies as the setup endpoints | `{ configured }` / `{ ok, detail }` |
-| `PUT /api/owner/settings/branding` | multipart `firmName?, logo?` | `{ branding }` (`poweredBy` follows the license and cannot be set) |
-| `PUT /api/owner/settings/tally` | `{ collections: string[] \| "all" }` | `{ collections }` |
+| `GET /api/owner/settings/integrations` | integration status | `{ whatsapp: { configured, source: "settings"\|"env", phoneNumberId, businessAccountId, tokenLast4, secrets: { accessToken, appSecret, verifyToken: "set"\|"not set" }, templateMap: { [logicalName]: { name, language } } }, email: { configured, source, host, port, secure, user, from, secrets: { password: "set"\|"not set" } }, storage: { ok, publicUrl } }` (secret values are never returned) |
+| `PUT /api/owner/settings/integrations/{whatsapp\|email}` | partial update: a blank or missing secret keeps the stored one. WhatsApp: `{ phoneNumberId, businessAccountId, accessToken, appSecret, verifyToken, templateMap? }` (a first save needs `phoneNumberId` and `accessToken`; `templateMap` overrides only the logical names the code uses: `rma_generation, service_request_item_update, delivery, service_request_info_update_rma, service_closure_otp, onsite_request_created, onsite_engineer_assigned, onsite_request_closed, onsite_engineer_assignment_internal, uniq_replacement_stock_cycle, direct_stock_bill`). Email: `{ host, port, secure?, user?, password?, from }` | `{ configured }`. 400 `VALIDATION { fields }`; 409 `SETTINGS_KEY_MISSING` (no `SETTINGS_ENCRYPTION_KEY` on the server: nothing is stored); each change is audited (`settings.update`, no secret values) |
+| `POST /api/owner/settings/integrations/{whatsapp\|email\|storage}/test` | body `{ to? }` (mobile number for WhatsApp, address for email; omitted = connection check only) | `{ ok, detail }`, always 200; `detail` never holds a secret. Rate limited (20 per hour) |
+| `GET /api/owner/settings/tally` | Tally collections of this install | `{ available: string[], collections: string[] \| "all" }` (`available` is empty while Tally is not connected) |
+| `PUT /api/owner/settings/tally` | `{ collections: string[] \| "all" }` (names must be in `available`) | `{ collections }`; the literal `"all"` is stored as is and means no filter in Tally Billing |
+| `PUT /api/owner/settings/branding` | multipart `firmName?, logo?, email?, phone?, address?` (the last three are the firm contact shown on the public pages; PNG, JPG, WebP or SVG, 2 MB max; type checked from the file's bytes, SVG with scripts refused) | `{ branding: { firmName, logoUrl, poweredBy, contact: { email, phone, address } } }` (`poweredBy` follows the license and cannot be set) |
 | `POST /api/firm-admin/service-center-accounts` (OW, FA; SF) | SC login for an address-book partner | `{ serviceContactId, name, phone, email?, password }` → 201 `{ userId }` |
 | `GET /api/firm-admin/inquiries`, `PUT /api/firm-admin/inquiries/[id]` (OW, FA; SF, M3) | firm's own inquiries inbox | same shapes as `master-admin/inquiries` |
-| `/api/firm-admin/whatsapp/*` (OW, FA; SF, M18) | firm's own WhatsApp inbox | same shapes as `master-admin/whatsapp/*` |
+| `/api/firm-admin/whatsapp/{conversations, conversations/[waId], directory, media/[mediaId], send-text, send-template, templates, webhook-health}` (OW, FA; SF, M18) | firm's own WhatsApp inbox, sending from the install's own number | same shapes as `master-admin/whatsapp/*` |
+
+**Sign-in codes on a single-firm install** (`auth/send-otp`, `auth/forgot-password/send`, `auth/login-otp/send`, the phone-change code): WhatsApp when set up, then email (SMTP) when set up and the person has an address, otherwise `503 { code: "NO_AUTH_CHANNEL", error: "Ask your administrator..." }` and no code is stored. A code sent by email adds `channel: "email"` and `maskedEmail` to the success body (WhatsApp responses are unchanged). A successful password reset sets `mustChangePassword: false`. SaaS keeps WhatsApp only.
 
 ### Data export (both editions; FA, OW; allowed in read-only)
 - `POST /api/firm-admin/exports` → 202 `{ id, status: "queued" }`. Only one export can run per firm (409 if one is running).

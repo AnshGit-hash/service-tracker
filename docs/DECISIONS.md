@@ -39,3 +39,14 @@
 2026-12-11 | Review H2: entitlement/lifecycle infrastructure errors fail OPEN with a loud error log (never 500 for users); BUSINESS_TIMEZONE validated with fallback Asia/Kolkata; invalid stored expiry dates treated as no expiry + logged (matches today's behaviour) | A config typo or one bad record must not take down all firms | Manager
 2026-12-11 | Review M2: offline writes held during read-only that are older than 72 h are not auto-replayed; the user reviews and sends or discards them | Stale writes landing weeks later is surprising | Manager
 2026-12-11 | Review L: account deletion stays allowed for read-only/blocked firms (data-protection request) | Legal/app-store requirement | Manager
+2026-12-11 | Push feature/lic-r1 to GitHub and open a PR to master (no merge, no deploy) so CI runs the full suite incl. PDF/canvas | Founder review + CI coverage the Mac can't give | Founder
+2026-12-11 | Start R2 (license key + single-firm edition) now, in parallel with the Founder's R1 rollout | Speed; separate code areas | Founder
+2026-12-11 | Test license key may only be trusted when NODE_ENV=test (inlined at build); never via a runtime env var; test key material lives only in tests/ fixtures; CI fails if its kid or marker is in a build | A lifetime firm controls its own server env; a runtime switch would let it forge licenses | Manager
+2026-12-11 | Single-firm owner/admin password rule = 12+ chars with letters and digits (API/ARCH), DESIGN's 10 is superseded | Consistency; stronger for the master login | Manager
+2026-12-11 | Locked-out License-problem page may show the provider (Founder) contact from the license before sign-in | Locked-out firm needs to reach the seller; it is the Founder's business contact, not firm data | Manager
+2026-12-11 | A damaged newest license key does NOT fall back to an older stored key; install becomes unlicensed until the owner re-pastes | Fallback would let a firm damage the newest key to get an older, more generous one back | Manager
+2026-12-11 | Install nodemailer (+@types) and archiver (+@types) from npm | Email OTP fallback (T-177) and one-zip data export (T-179) | Founder
+2026-12-11 | Phone-number change OTP is WhatsApp-only to the NEW number; no email fallback (single-firm without WhatsApp: admin changes it) | Phone is a login identity; must prove ownership of the new number | Manager
+2026-12-11 | Tally collections "all" stored literally = no filter (not a snapshot) | New collections should appear without re-saving | Manager
+2026-12-11 | Wizard steps before an owner exists are audited as system:setup | Every change audited; no fake user | Manager
+2026-12-11 | SETUP_REQUIRED gate fails CLOSED on DB error in single-firm (exception to fail-open) | Before setup there is no owner; an open API on a fresh install is riskier than a 503 | Manager
