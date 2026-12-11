@@ -811,6 +811,29 @@ describe("a mistaken wrong-host visit clears itself (review L1)", () => {
         expect(hostBindingRefusal(alias, "/api/stock", "firmAdmin", new Date(t0.getTime() + 9 * DAY))).toBeNull();
     });
 
+    it("a slow first persist cannot bring back a window that a later boot check already cleared (the CI flake)", async () => {
+        await seedFirm();
+        await installLicense(key(1), ctx);
+        resetHostProblems();
+        const DAY = 86_400_000;
+        const t0 = new Date("2027-03-01T10:00:00Z");
+        const real = defaultLicenseSource();
+        let open!: () => void;
+        const gate = new Promise<void>((resolve) => (open = resolve));
+        // the database write is done, but the in-memory update after it is held back
+        const slow = { ...real, recordProblemOnce: async (problem: Parameters<NonNullable<typeof real.recordProblemOnce>>[0]) => { const at = await real.recordProblemOnce!(problem); await gate; return at; } };
+        const pending = recordProblem("WRONG_DOMAIN", t0, slow);
+        await vi.waitFor(async () => expect((await installDoc())?.problem).toMatchObject({ code: "WRONG_DOMAIN" }));
+        stopLicenseMonitor();
+        await refreshLicenseState(real, new Date(t0.getTime() + 4 * DAY));
+        expect((await installDoc())!.problem).toBeNull();
+        open();
+        await pending;
+        expect(licenseState()).toMatchObject({ kind: "active", hostProblemSince: null });
+        resetHostProblems();
+        expect(hostBindingRefusal(new Headers({ host: "192.168.1.20" }), "/api/stock", "firmAdmin", new Date(t0.getTime() + 9 * DAY))).toBeNull();
+    });
+
     it("a mismatch that keeps coming keeps the window alive", async () => {
         await seedFirm();
         await installLicense(key(1), ctx);
