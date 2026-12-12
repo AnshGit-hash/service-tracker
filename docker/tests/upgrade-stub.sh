@@ -677,6 +677,29 @@ INIT_ARGS="--check-private-only" initrun FAKE_ACCESS_LINE='Access permission for
 check "--check-private-only fails for a public one" [ "$RC" -ne 0 ]
 
 
+echo "33. a package that reuses the installed image's name (a Docker that deletes an image when its last name moves away)"
+setup
+old_id="$(sed -n 's/^id=//p' "$S/images/smartcare_app_old")"
+mkpkg_image "$P" smartcare/app:old "label.version=2027.1.1" "label.featureLine=2027.1" "label.featureLineDate=2027-01-15" label.securityPatch=false label.bad=1
+mksums "$P"
+STUB_COVERAGE="$COVER_ACTIVE" run upgrade --package "$P" --yes
+check "a broken same-name package is rolled back" bash -c "[ $RC -ne 0 ] && grep -q 'rolled back' '$OUT' && ! grep -q 'ALSO failed' '$OUT'"
+check "the installed name points at the OLD image again (it still existed to be put back)" [ "$(sed -n 's/^id=//p' "$S/images/smartcare_app_old")" = "$old_id" ]
+check ".env names the old image and the old app runs" bash -c "[ \"\$(sed -n 's/^SMARTCARE_IMAGE=//p' '$H/.env')\" = smartcare/app:old ] && ! grep -q 'junk-from-new-migration' '$S/db.smartcare'"
+# the rollback name cannot be made: stop before anything changes, before any docker load
+setup
+old_id="$(sed -n 's/^id=//p' "$S/images/smartcare_app_old")"
+mkpkg_image "$P" smartcare/app:old "label.version=2027.1.1" "label.featureLine=2027.1" "label.featureLineDate=2027-01-15" label.securityPatch=false
+mksums "$P"
+: > "$S/calls.log"
+STUB_TAG_FAIL=1 STUB_COVERAGE="$COVER_ACTIVE" run upgrade --package "$P" --yes
+check "refused: no rollback name, nothing changed" bash -c "[ $RC -ne 0 ] && grep -q 'second name' '$OUT' && grep -q 'Nothing was changed' '$OUT'"
+check "no docker load happened and the site was not closed" bash -c "! grep -q '^load' '$S/calls.log' && ! grep -q '^stop ' '$S/calls.log' && [ ! -e '$H/.upgrade-state' ]"
+check "the installed image is untouched" [ "$(sed -n 's/^id=//p' "$S/images/smartcare_app_old")" = "$old_id" ]
+STUB_TAG_FAIL=1 STUB_COVERAGE="$COVER_ACTIVE" run upgrade --image smartcare/app:fix --yes
+check "the same stop applies to --image" bash -c "[ $RC -ne 0 ] && grep -q 'second name' '$OUT'"
+
+
 echo
 echo "passed: $pass  failed: $fail"
 [ "$fail" -eq 0 ]

@@ -526,8 +526,12 @@ jobs:
           printf 'FROM %s\nLABEL ci=2\n' "$mcref" | docker build -q -t smartcare/bundle-mc:ci2-222222222222 - >/dev/null
           installed="$(grep '^SMARTCARE_IMAGE=' .env | cut -d= -f2-)"
           patch_id="$(docker image inspect -f '{{.Id}}' "$installed")"
-          printf 'FROM %s\nLABEL rebuilt=yes\n' "$installed" | docker build -q -t "$installed" - >/dev/null   # same name and version, new image ID
-          rebuilt_id="$(docker image inspect -f '{{.Id}}' "$installed")"
+          # With the containerd image store (the default on newer Docker, also on firms' servers) moving a name to another image DELETES
+          # the old image when it has no other name. So the installed image gets a second name BEFORE anything takes its name over.
+          docker tag "$installed" smartcare/app:ci-keep-patch
+          test "$(docker image inspect -f '{{.Id}}' smartcare/app:ci-keep-patch)" = "$patch_id"
+          printf 'FROM %s\nLABEL rebuilt=yes\n' "$installed" | docker build -q -t "$installed" - >/dev/null   # same name and version, new image
+          test "$(docker image inspect -f '{{.Id}}' "$installed")" != "$patch_id"
           pk="$(mktemp -d)"; mkdir "$pk/images"
           cp docker-compose.yml Caddyfile minio-init.sh mongo-entrypoint.sh mongo-init-app-user.sh mongo-health.js THIRD_PARTY.md smartcare "$pk/"
           echo ci-package-2 > "$pk/VERSION"
@@ -536,14 +540,20 @@ jobs:
           echo 'MC_IMAGE=smartcare/bundle-mc:ci2-222222222222' > "$pk/images/bundle.env"
           ( cd "$pk" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS )
           # put the installed image back to what the stack runs (the rebuild above only exists to be saved)
-          docker tag "$patch_id" "$installed"
-          ids_before="$(docker image inspect -f '{{.RepoTags}} {{.Id}}' "$installed" "$mcref" "$cur" | sort | tr '\n' ' ')"
+          docker tag smartcare/app:ci-keep-patch "$installed"
+          test "$(docker image inspect -f '{{.Id}}' "$installed")" = "$patch_id"
+          # Every installed NAME must keep pointing at the same image ID. (Not the list of tags: `upgrade` adds the name
+          # smartcare/app-rollback:<id> to the installed image, which is intended. And not the ID of a loaded image: under containerd it is
+          # a manifest digest and may differ after save and load, so the rebuilt image is told apart by its label.)
+          name_ids() { local n; for n in "$@"; do echo "$n=$(docker image inspect -f '{{.Id}}' "$n")"; done; }
+          ids_before="$(name_ids "$installed" "$mcref" "$cur" smartcare/app:ci-keep-patch)"
           phase "upgrade 5a: package dry run"
           # 5a. A dry run loads the package (the rebuilt app image takes the installed name for a moment) and must leave EVERY installed
           #     image ID as it was.
           out="$(./smartcare upgrade --package "$pk" --dry-run 2>&1)"; echo "$out"
           grep -q 'Nothing was changed' <<<"$out"
-          test "$(docker image inspect -f '{{.RepoTags}} {{.Id}}' "$installed" "$mcref" "$cur" | sort | tr '\n' ' ')" = "$ids_before"
+          ids_after="$(name_ids "$installed" "$mcref" "$cur" smartcare/app:ci-keep-patch)"
+          if [ "$ids_after" != "$ids_before" ]; then echo "an installed image name moved:" >&2; echo "before: $ids_before" >&2; echo "after:  $ids_after" >&2; exit 1; fi
           test "$(docker image inspect -f '{{.Id}}' "$installed")" = "$patch_id"
           phase "upgrade 5b: damaged image file"
           # 5b. A damaged image file is refused before anything changes.
@@ -556,7 +566,10 @@ jobs:
           # 5c. The real upgrade: the rebuilt app image and the newer third-party image come in, .env names them (version and digest in the name).
           ./smartcare upgrade --package "$pk" --yes
           grep -q '^MC_IMAGE=smartcare/bundle-mc:ci2-222222222222$' .env
-          test "$(docker image inspect -f '{{.Id}}' "$(grep '^SMARTCARE_IMAGE=' .env | cut -d= -f2-)")" = "$rebuilt_id"
+          new_app="$(grep '^SMARTCARE_IMAGE=' .env | cut -d= -f2-)"
+          test "$(docker image inspect -f '{{index .Config.Labels "rebuilt"}}' "$new_app")" = yes   # the rebuilt image, not the old one
+          test "$(docker image inspect -f '{{.Id}}' "$new_app")" != "$patch_id"
+          test "$(docker inspect -f '{{.Image}}' "$(docker compose ps -q app)")" = "$(docker image inspect -f '{{.Id}}' "$new_app")"
           test ! -e .upgrade-state
           test "$(cat VERSION)" = ci-package-2
           healthy

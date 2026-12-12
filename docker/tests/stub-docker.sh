@@ -21,7 +21,10 @@ case "${1:-}" in
     shift; [ "$1" = -i ] || exit 1; f="$2"; [ -f "$f" ] || { echo "no such file" >&2; exit 1; }
     name="$(sed -n 's/^image=//p' "$f" | head -n1)"; [ -n "$name" ] || { echo "not an image archive" >&2; exit 1; }
     grep -v '^image=' "$f" > "$(img_file "$name")"; log "load $name"; echo "Loaded image: $name"; exit 0 ;;
-  tag) f="$(find_img "$2")" || exit 1; cp "$f" "$(img_file "$3")"; exit 0 ;;
+  tag) # STUB_TAG_FAIL=1: tagging a rollback name fails. A name here is a file, so overwriting a name drops an image that has no other
+       # name, as the containerd image store does.
+    case "$3" in smartcare/app-rollback:*) [ -z "${STUB_TAG_FAIL:-}" ] || { echo "Error response from daemon: tag failed" >&2; exit 1; } ;; esac
+    f="$(find_img "$2")" || { echo "Error: No such image: $2" >&2; exit 1; }; cp "$f" "$(img_file "$3")"; exit 0 ;;
   image)
     shift; [ "$1" = inspect ] || exit 1; shift
     fmt=""; if [ "$1" = -f ]; then fmt="$2"; shift 2; fi
@@ -86,7 +89,7 @@ case "$sub" in
       case "$svc" in
         app)
           img="$(app_image)"; echo "$img" > "$S/appimg"; touch "$S/running.app" "$S/seen.app"
-          if [ "$img" = "${STUB_BAD_IMAGE:-none}" ]; then echo unhealthy > "$S/health.app"; echo "junk-from-new-migration" >> "$S/db.smartcare"; echo ci_newcoll >> "$S/colls.smartcare"
+          if [ "$img" = "${STUB_BAD_IMAGE:-none}" ] || grep -q '^label.bad=1' "$(img_file "$img")" 2>/dev/null; then echo unhealthy > "$S/health.app"; echo "junk-from-new-migration" >> "$S/db.smartcare"; echo ci_newcoll >> "$S/colls.smartcare"
             if [ -n "${STUB_APP_CRASH:-}" ]; then echo 3 > "$S/restarts.app"; fi
           else echo healthy > "$S/health.app"; if [ -n "${STUB_SLOW_HEALTH:-}" ]; then echo 1 > "$S/slow.app"; fi; fi
           log "STARTED app image=$img compose=$(head -n1 "$compose_file")" ;;
