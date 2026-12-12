@@ -279,10 +279,37 @@ jobs:
           echo "$health"
           grep -q '"db":"ok"' <<<"$health"
           grep -q '"storage":"ok"' <<<"$health"
-          # The private bucket is not reachable from outside and has no anonymous policy.
-          code="$(curl -ks --max-time 10 -o /dev/null -w '%{http_code}' https://localhost:8443/storage/smart-care-private/x || true)"
-          echo "private bucket answered HTTP $code"
-          [[ "$code" =~ ^4[0-9][0-9]$ ]]   # refused (403/404), not 200 and not a failed connection
+          phase "storage exposure (real objects)"
+          # Real objects, because a request for a file that does not exist proves nothing: before setup is finished the app redirects every
+          # page except /api, /setup and /connect to /setup, so /storage/<private bucket>/x answers 307 whatever the storage does. Caddy sends
+          # only /storage/<public bucket>/* to storage; everything else goes to the app.
+          pub=smart-care; priv=smart-care-private; obj=ci-exposure.txt
+          secret_pub="ci-public-$RANDOM$RANDOM-$SECONDS"; secret_priv="ci-private-$RANDOM$RANDOM-$SECONDS"
+          # put one file with a unique text in each bucket, with the storage ROOT account (the compose mc service has the alias "local")
+          docker compose run --rm -T mc -c "echo '$secret_pub' | mc pipe local/$pub/$obj && echo '$secret_priv' | mc pipe local/$priv/$obj" >/dev/null
+          # positive control: through Caddy the public file comes back with its text (without this, the checks below could pass because nothing works)
+          pub_body="$(curl -ksS --max-time 10 -w '\n%{http_code}' "https://localhost:8443/storage/$pub/$obj")"
+          echo "public file through Caddy: $(tail -n1 <<<"$pub_body")"
+          [ "$(tail -n1 <<<"$pub_body")" = 200 ]
+          grep -qF "$secret_pub" <<<"$pub_body"
+          # the private file through Caddy, and path tricks that try to climb from the public bucket into the private one. Redirects are NOT
+          # followed; a connection failure fails the step (no `|| true`); whatever the status, the private text must not be in the body.
+          for path in "/storage/$priv/$obj" "/storage/$pub/../$priv/$obj" "/storage/$pub/%2e%2e/$priv/$obj" "/storage/$pub/%2E%2E/$priv/$obj" "/storage/$pub/..%2f$priv/$obj" "/storage/$pub/%2e%2e%2f$priv/$obj"; do
+            rcode="$(curl -ksS --max-time 10 --path-as-is -o "$RUNNER_TEMP/exposure.body" -w '%{http_code}' "https://localhost:8443$path")"
+            echo "HTTP $rcode  $path"
+            if grep -qF "$secret_priv" "$RUNNER_TEMP/exposure.body"; then
+              echo "::error::SECURITY: the private bucket file came back through Caddy at $path (HTTP $rcode)" >&2; exit 1
+            fi
+          done
+          # from inside the compose network with NO credentials (Node's fetch in the app container): the private file is refused (403), the
+          # public bucket cannot be listed, and the public file is readable (control).
+          anon() { docker compose exec -T app node -e 'fetch(process.argv[1]).then(async (r) => { const t = await r.text(); console.log(r.status, t.includes(process.argv[2])); }, (e) => { console.error(e); process.exit(1); })' "$1" "$2"; }
+          [ "$(anon "http://minio:9000/$priv/$obj" "$secret_priv" | tail -n1)" = "403 false" ]
+          [ "$(anon "http://minio:9000/$pub/" "$obj" | tail -n1)" = "403 false" ]
+          [ "$(anon "http://minio:9000/$pub/?list-type=2" "$obj" | tail -n1)" = "403 false" ]
+          [ "$(anon "http://minio:9000/$pub/$obj" "$secret_pub" | tail -n1)" = "200 true" ]
+          # remove both files, so later bucket assertions are not affected
+          docker compose run --rm -T mc -c "mc rm local/$pub/$obj local/$priv/$obj" >/dev/null
           # The app uses the bucket-scoped user, not the Silo root account, and that user cannot change bucket policies.
           app_key="$(docker compose exec -T app printenv MINIO_ACCESS_KEY)"
           root_key="$(grep '^MINIO_ROOT_USER=' .env | cut -d= -f2-)"
