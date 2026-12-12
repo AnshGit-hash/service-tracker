@@ -242,3 +242,54 @@ Not covered in this round: the Flutter confirmation dialog on a lid change with 
 Cleanup (exact names): `r3qh_test`, `r3qi_test`, `r3qi_src_test`, `r3qj_test`, `r3qj_src_test`.
 
 Re-run: `WS_TEST_MONGODB_DB=r3qk_test npx vitest run --no-file-parallelism tests/lic/e2e/single-firm/r3-*.test.ts`, then the full suite, `npx tsc --noEmit`, and `cd smart_care_flutter && flutter analyze && flutter test`.
+
+---
+
+## T-236 screen check (2 uncommitted screen changes, real browser)
+
+Run: 2026-12-12. Verdict: **PASS WITH ISSUES** (no Blocker or Major bug; one Minor cosmetic bug, two observations).
+
+How it was run: a separate temporary git worktree (detached at HEAD) with the uncommitted `components/license/{api,wizard}` and `components/owner/*` copied in (owner files copied again after the frontend engineer's `effectiveSecure` fix: it now compares the typed port with the saved port). `next dev` (single-firm, port 3011) against two fresh databases `sc_wiz1_test` (box ticked) and `sc_wiz2_test` (box unticked), the local replica set on 27019, made-up values only, SMTP host `smtp.example.test`. Test setup only, in the worktree copy: the test license public key was added to `PRODUCTION_PUBLIC_KEYS` (dev does not trust it otherwise, see the r3ui note above), the license was signed with the test private key for domain `localhost`. No app code in the main tree was changed. Browser: the built-in browser pane, desktop 1280 wide and phone 375 wide.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Wizard, box ticked: stored | Pass | DB user `role: owner, mustChangePassword: true` |
+| Owner signs in with the password set in the wizard, is shown "Set a new password" | Pass | UI screenshot; `/dashboard` typed in the address bar still shows only that form |
+| Cannot reach the app before changing it | Pass | while forced: `/api/firm-admin/employees`, `/api/owner/admins`, `/api/notifications`, `/api/firm-admin/connect-qr` all 403 `PASSWORD_CHANGE_REQUIRED` |
+| Can use the app afterwards | Pass | after "Change password": dashboard loads, the same APIs return 200, flag cleared in the DB |
+| Old password no longer works | Pass | `POST /api/auth/login` old password: 401 "Invalid credentials"; new password: 200 with a user |
+| Wizard, box unticked (fresh DB `sc_wiz2_test`): straight in | Pass | DB `mustChangePassword: false`; first sign-in lands on the dashboard, no change-password screen; the request body has no `mustChangePassword` key (unit test) |
+| Wizard box default off, help line shown | Pass | screenshot |
+| Wizard box: Tab reaches it, Space toggles, focus ring shown, label click toggles | Pass | `activeElement` was `o-must`, outline `auto`; label click false then true; `aria-describedby="o-must-help"` |
+| Email card: box shown, label text correct | Pass | desktop and phone screenshots |
+| Email card: saved value shown after reload | Pass | saved 587/false, reload: unticked; saved 465/true, reload: ticked; saved 587/true (manual tick, port untouched), reload: ticked |
+| Typing 465 ticks, typing 587 unticks (nothing saved yet) | Pass | read `checked` after each real keystroke sequence |
+| Manual choice wins over the port | Pass | ticked by Space, then port 25 then 465: stays ticked; unticked by label click with 465 typed, then 587: stays unticked |
+| Saving with a blank password keeps the stored one | Pass | encrypted password string and `last4` identical in the DB before and after three saves with the password field empty |
+| Saved as 587 without secure, change only the port to 465, save, reload: box still ticked | Pass | DB `port 465, secure true`; box ticked after reload |
+| Added by coordinator: saved 465 with secure on, change only the port to 587, save, reload: box stays unticked | Pass | box went false on typing 587 (back to 465 in the field: true, the saved value); DB `port 587, secure false`; unticked after reload |
+| Email card: Tab reaches the box, Space toggles, label click toggles | Pass | focus ring `auto`; label click toggles |
+| Layout at desktop and phone width | Pass, one cosmetic issue | no horizontal scroll at 375 (scrollWidth 375); long wizard label wraps cleanly; see BUG-T236-001 |
+| Console errors from these screens | Pass | none from the wizard owner step, the change-password screen, or the Integrations tab. The only errors in the console log were 401/403/404 caused by my own probe requests and by a leftover cookie of the first database while the second one was running (the cookie user did not exist in the new DB); not an app issue |
+
+### Bugs
+
+| ID | Severity | Owner | Steps | Expected | Actual | Evidence |
+|---|---|---|---|---|---|---|
+| BUG-T236-001 | Minor (cosmetic) | frontend-engineer | Open the setup wizard owner step at 375 px wide. | The wizard checkbox is a 16x16 square like the email card's (which measures 16x16). | The wizard checkbox measures 13x16 because the wrapped label text squeezes it (flex item shrinks). Looks slightly narrow and is a small tap target. | `#o-must` `getBoundingClientRect()` 13x16 at 375 px; `#email-secure` 16x16. Fix: add `shrink-0` to the input class in `components/license/wizard.tsx`. |
+
+### Observations (not bugs in the two changes)
+
+- The email card never prefills the Port or Username fields after a reload: Port shows the grey placeholder 587 even when 465 is saved (with the box ticked), and Username is blank though one is saved. The box itself is correct. A reader may think "587 with SSL on" is saved. Pre-existing; consider showing the saved port as the value or in the summary line.
+- Setup wizard step 5 (Connections) has its own email form that also shows "Use a secure connection (SSL/TLS)". Seen, not tested in this round.
+
+### Not tested
+
+- Real sending of mail (the card's "Test connection") against a server; none exists here and no mail was sent.
+- A rendered QR / production-key license (unchanged limitation).
+- Safari/Firefox and a real phone; only the pane's 375 px emulation was used.
+- The wizard Connections-step email checkbox (above), and the file-storage health check (storage is not running, shows "needs attention" as expected).
+
+Cleanup: dev server on 3011 stopped; databases `sc_wiz1_test` and `sc_wiz2_test` dropped (no `sc_*` DB left on 27019); worktree removed; nothing committed, stashed or switched; `.claude/launch.json` untouched. Port 27018 never used, no mongod stopped.
+
+Re-run (manual): create a worktree, copy the five component files, add the test public key to `PRODUCTION_PUBLIC_KEYS` there, sign a license for domain `localhost` with `tests/lic/fixtures/test-keys`, start `next dev -p <spare>` with `SMARTCARE_EDITION=single-firm`, `MONGODB_DB=<name>_test`, then follow the table.
