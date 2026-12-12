@@ -424,6 +424,39 @@ describe("reductions beyond modules and limits (review L3)", () => {
     });
 });
 
+describe("revocation check default", () => {
+    const withoutField = () => {
+        const rest: Record<string, unknown> = body();
+        delete rest.revocationCheck;
+        return rest;
+    };
+    const payloadOf = async (lid: string, seq: number) => {
+        const doc = (await getDb()).collection("licenses").findOne({ _id: lid as never });
+        return ((await doc) as unknown as { versions: { seq: number; payload: { revocationCheck: boolean } }[] }).versions.find((v) => v.seq === seq)!.payload;
+    };
+
+    it("a new license with the field left out has the check on; an explicit false is kept", async () => {
+        const on = (await issueLicense(withoutField(), ctx)) as { lid: string };
+        expect((await payloadOf(on.lid, 1)).revocationCheck).toBe(true);
+        const off = (await issueLicense(body({ revocationCheck: false, directory: { enabled: false } }), ctx)) as { lid: string };
+        expect((await payloadOf(off.lid, 1)).revocationCheck).toBe(false);
+    });
+
+    it("re-issuing without the field keeps a stored false (no injected default, no false 409)", async () => {
+        const { lid } = (await issueLicense(body({ revocationCheck: false }), ctx)) as { lid: string };
+        await reissueLicense(lid, { password: ADMIN_PW, limits: { employees: 40 } }, ctx);
+        expect((await payloadOf(lid, 2)).revocationCheck).toBe(false);
+        await reissueLicense(lid, { password: ADMIN_PW, whiteLabel: true }, ctx);
+        expect((await payloadOf(lid, 3)).revocationCheck).toBe(false);
+    });
+
+    it("turning it on in a re-issue still needs confirmation", async () => {
+        const { lid } = (await issueLicense(body({ revocationCheck: false }), ctx)) as { lid: string };
+        const err = (await rejection(reissueLicense(lid, { password: ADMIN_PW, revocationCheck: true }, ctx))) as PlanError;
+        expect(err.extra.code).toBe("REDUCTION_NOT_CONFIRMED");
+    });
+});
+
 describe("revocation status", () => {
     it("signs active, revoked and unknown answers that installs accept only for their own lid and a fresh time", async () => {
         const { lid } = (await issueLicense(body(), ctx)) as { lid: string };

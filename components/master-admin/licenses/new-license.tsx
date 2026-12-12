@@ -228,7 +228,7 @@ export function NewLicense({ signingMissing, onSigningMissing, onIssued, onGoReg
           </div>
           <div className="flex items-start gap-3">
             <Switch id="li-revoke" checked={form.revocationCheck} onCheckedChange={(c) => set("revocationCheck", c)} className={SWITCH} />
-            <label htmlFor="li-revoke" className="text-sm text-white">Check for revocation online<span className={`block text-xs ${MUTED}`}>Revoking only reaches copies that check in. A copy that never connects keeps working.</span></label>
+            <label htmlFor="li-revoke" className="text-sm text-white">Check for revocation online<span className={`block text-xs ${MUTED}`}>On by default: the copy contacts your server about once a month, and keeps working if it cannot connect. If you turn it off, cancelling the license will not reach that copy.</span></label>
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <FieldBox id="li-warn" label="Warning days" error={errors.warnDays} help="Days an admin banner shows before a license problem locks the copy (0 to 90).">

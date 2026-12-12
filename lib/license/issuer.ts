@@ -99,7 +99,8 @@ export const issueInputSchema = z
         limits: licenseLimitsSchema,
         updatesUntil: dateString,
         whiteLabel: z.boolean().default(false),
-        revocationCheck: z.boolean().default(false),
+        /** On by default for NEW licenses (the Founder's decision). `reissueInputSchema` is `.partial()`, so an omitted field stays undefined there and the stored value is kept. */
+        revocationCheck: z.boolean().default(true),
         warnDays: z.number().int().min(0).max(90).default(7),
         directory: z.object({ enabled: z.boolean(), code: z.string().trim().toUpperCase().regex(DIRECTORY_CODE, "6 characters, no 0 O 1 I L").optional() }).strict().optional(),
         notes: z.string().trim().max(1000).optional(),
