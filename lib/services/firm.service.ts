@@ -1,6 +1,6 @@
 // lib/services/firm.service.ts
 import { connectToDatabase } from "@/lib/mongodb";
-import { ObjectId } from "mongodb";
+import { ObjectId, type ClientSession } from "mongodb";
 import bcrypt from "bcrypt";
 
 import { lifecycle } from "@/lib/entitlements/lifecycle";
@@ -165,6 +165,7 @@ export async function updateFirm(firmId: string, updateData: any) {
  *  - enableWhatsApp: the M18 override, only when it differs from the firm's current value;
  *  - tier: switches between the Legacy templates, and only for a firm that is on one;
  *  - accessibleTallyCollections: a setting, stored as given.
+ * A service center takes only the expiry (stored, audited, never locks it out) and the Tally list; see the branch below.
  */
 export async function updateFirmSubscriptionDetails(
     firmId: string,
@@ -180,8 +181,22 @@ export async function updateFirmSubscriptionDetails(
     if (!ObjectId.isValid(firmId)) {
         throw new Error("Invalid Firm ID format provided for subscription update.");
     }
-    const firm = await db.collection('firms').findOne({ _id: new ObjectId(firmId) }, { projection: { plan: 1, subscriptionTier: 1 } });
+    const firm = await db.collection('firms').findOne({ _id: new ObjectId(firmId) }, { projection: { plan: 1, subscriptionTier: 1, type: 1 } });
     if (!firm) throw new Error("Firm not found.");
+
+    // A service center has fixed entitlements (resolver.ts): no plan, so a tier or a WhatsApp switch would change nothing and is
+    // not stored. Only the end date and the Tally list are saved, together or not at all. Never changes a user.
+    if (firm.type === 'service-center') {
+        const saveTally = async (session?: ClientSession) => {
+            if (changes.accessibleTallyCollections !== undefined) {
+                await db.collection('firms').updateOne({ _id: firm._id }, { $set: { accessibleTallyCollections: changes.accessibleTallyCollections } }, { session });
+            }
+        };
+        if (changes.subscriptionExpiryDate !== undefined) {
+            await setFirmExpiryFromInstant(firmId, changes.subscriptionExpiryDate, context, undefined, { allowServiceCenter: true, alsoInTransaction: saveTally });
+        } else await saveTally();
+        return true;
+    }
 
     if (changes.subscriptionTier) {
         const targetKey = changes.subscriptionTier === 'advanced' ? LEGACY_ADVANCED : LEGACY_BASIC;

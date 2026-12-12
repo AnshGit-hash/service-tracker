@@ -59,15 +59,16 @@ export function endOfDayInZone(date: string, timeZone: string = businessTimezone
     return new Date(instant);
 }
 
-async function loadFirm(db: Db, firmId: string): Promise<FirmAccessRow> {
+async function loadFirm(db: Db, firmId: string, allowServiceCenter = false): Promise<FirmAccessRow> {
     const firm = ObjectId.isValid(firmId)
-        ? await db.collection<FirmAccessRow>(FIRMS).findOne({ _id: new ObjectId(firmId), type: { $ne: "service-center" } }, { projection: { type: 1, subscriptionExpiryDate: 1, legacyExpiryDeactivation: 1, "entitlements.lifecycle": 1 } })
+        ? await db.collection<FirmAccessRow>(FIRMS).findOne({ _id: new ObjectId(firmId), ...(allowServiceCenter ? {} : { type: { $ne: "service-center" } }) }, { projection: { type: 1, subscriptionExpiryDate: 1, legacyExpiryDeactivation: 1, "entitlements.lifecycle": 1 } })
         : null;
     if (!firm) throw new PlanError(404, "Firm not found.");
     return firm;
 }
 
-const toDate = (value: Date | null | undefined): string | null => (value ? dateInZone(new Date(value), businessTimezone()) : null);
+/** The stored end date as a day; none, or one that is not a real date (the app reads that as no end date), gives null. */
+const toDate = (value: Date | null | undefined): string | null => (value && !Number.isNaN(new Date(value).getTime()) ? dateInZone(new Date(value), businessTimezone()) : null);
 
 /** Legacy display mirror: only a blocked firm shows as inactive (grace and read-only still work). */
 const displayStatus = (access: Access) => (access.state === "blocked" ? "inactive" : "active");
@@ -106,27 +107,37 @@ async function reactivateUsers(db: Db, firmId: ObjectId, ids: ObjectId[], sessio
     return result.modifiedCount;
 }
 
+export interface ExpiryOptions {
+    /** Payments and the legacy settings call may name a service center; `PUT …/access` may not. */
+    allowServiceCenter?: boolean;
+    /** More writes that must commit or fail together with the expiry and its audit entry (a payment record, the Tally list). */
+    alsoInTransaction?: (session: ClientSession) => Promise<void>;
+}
+
 /**
  * Sets the expiry date (null = no expiry), mirrors the display status, bumps the entitlements version when the firm has
  * one, audits `expiry.set`, and, when `reactivateUserIds` is present (even empty), reactivates exactly those users and
- * clears `legacyExpiryDeactivation`.
+ * clears `legacyExpiryDeactivation`. A service center (only when `allowServiceCenter`) never expires: its date is stored and
+ * audited, its status stays active, and no user is touched. Everything is checked before the transaction starts.
  */
 export async function setFirmExpiry(
     firmId: string,
     input: { expiryDate: string | null; note?: string; reactivateUserIds?: string[] },
     context: AuditContext,
+    options: ExpiryOptions = {},
 ): Promise<AccessResult> {
     const { db } = await connectToDatabase();
-    const firm = await loadFirm(db, firmId);
+    const firm = await loadFirm(db, firmId, options.allowServiceCenter);
+    const isCenter = firm.type === "service-center";
     const reactivateIds = checkReactivation(firm, input.reactivateUserIds);
 
     const expiry = input.expiryDate ? endOfDayInZone(input.expiryDate) : null;
-    const status = displayStatus(lifecycle(expiry, firm.entitlements?.lifecycle ?? DEFAULT_LIFECYCLE, new Date()));
+    const status = isCenter ? "active" : displayStatus(lifecycle(expiry, firm.entitlements?.lifecycle ?? DEFAULT_LIFECYCLE, new Date()));
     const operation: Document = { $set: { subscriptionStatus: status, ...(expiry ? { subscriptionExpiryDate: expiry } : {}) } };
     const unset: Document = { ...(expiry ? {} : { subscriptionExpiryDate: "" }), ...(input.reactivateUserIds ? { legacyExpiryDeactivation: "" } : {}) };
     if (Object.keys(unset).length > 0) operation.$unset = unset;
     const expiryDraft: AuditDraft = { firmId: firm._id, action: "expiry.set", item: "subscriptionExpiryDate", before: toDate(firm.subscriptionExpiryDate), after: input.expiryDate, note: input.note };
-    // The firm update, the user reactivation and the audit entries commit together: a failure leaves none of them.
+    // The firm update, the user reactivation, the caller's own writes and the audit entries commit together: a failure leaves none of them.
     const reactivated = await inTransaction(async (session) => {
         await db.collection(FIRMS).updateOne({ _id: firm._id }, operation, { session });
         // Clients learn about the change from the version header. Firms without a stored copy keep resolving Legacy defaults.
@@ -137,6 +148,7 @@ export async function setFirmExpiry(
             count = await reactivateUsers(db, firm._id, reactivateIds, session);
             drafts.push({ firmId: firm._id, action: "users.reactivate", item: "users", before: { status: "inactive", userIds: reactivateIds.map(String) }, after: { status: "active", reactivated: count }, note: input.note });
         }
+        await options.alsoInTransaction?.(session);
         await recordAudit(context, drafts, session);
         return count;
     });
@@ -150,8 +162,8 @@ export async function renewFirm(firmId: string, rawBody: unknown, context: Audit
 }
 
 /** Moves the expiry to the day the instant falls on (payments and the legacy subscription call give instants). */
-export async function setFirmExpiryFromInstant(firmId: string, instant: Date | null, context: AuditContext, note?: string): Promise<AccessResult> {
-    return setFirmExpiry(firmId, { expiryDate: instant ? dateInZone(instant, businessTimezone()) : null, note }, context);
+export async function setFirmExpiryFromInstant(firmId: string, instant: Date | null, context: AuditContext, note?: string, options: ExpiryOptions = {}): Promise<AccessResult> {
+    return setFirmExpiry(firmId, { expiryDate: instant ? dateInZone(instant, businessTimezone()) : null, note }, context, options);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -198,6 +210,7 @@ export async function reactivateServiceCenterUsers(id: string, rawBody: unknown,
     }
     const reactivated = await inTransaction(async (session) => {
         const count = await reactivateUsers(db, center._id, ids, session);
+        if (count === 0) return 0; // a double click, or everyone is already on: nothing changed, so nothing is audited
         await recordAudit(context, [{ firmId: center._id, action: "users.reactivate", item: "users", before: { status: "inactive", userIds: ids.map(String) }, after: { status: "active", reactivated: count }, note }], session);
         return count;
     });

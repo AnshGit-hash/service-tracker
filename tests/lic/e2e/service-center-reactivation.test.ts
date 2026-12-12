@@ -124,6 +124,15 @@ describe("master admin switches chosen service-center users back on", () => {
         expect(await status(scActive)).toBe("active");
     });
 
+    it("naming people who are already on changes nothing and writes no audit entry (a double click)", async () => {
+        const body = { reactivateUserIds: [String(scAdmin.id)] };
+        expect((await call(usersRoute, "PUT", "/x", { token: M(), params: sc(), body })).body).toEqual({ reactivated: 1 });
+        expect(await auditCount()).toBe(1);
+        const again = await call(usersRoute, "PUT", "/x", { token: M(), params: sc(), body });
+        expect(again.body).toEqual({ reactivated: 0 });
+        expect(await auditCount()).toBe(1);
+    });
+
     it("validates the body: nothing ticked, bad ids, unknown fields, and plan/expiry fields are refused", async () => {
         for (const body of [{}, { reactivateUserIds: [] }, { reactivateUserIds: ["nope"] }, { reactivateUserIds: [String(scAdmin.id)], expiryDate: "2030-01-01" }, { reactivateUserIds: [String(scAdmin.id)], all: true }]) {
             const res = await call(usersRoute, "PUT", "/x", { token: M(), params: sc(), body });

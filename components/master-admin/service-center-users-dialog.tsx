@@ -36,7 +36,8 @@ export function ServiceCenterUsersDialog({ serviceCenter, onClose, onChanged }: 
     setSaving(true);
     try {
       const res = await masterAdminApi.reactivateServiceCenterUsers(serviceCenter.id, { reactivateUserIds: ids, note: note.trim() || undefined });
-      toast({ title: "Saved", description: `${res.reactivated} ${res.reactivated === 1 ? "person" : "people"} switched back on. Nobody else was changed.` });
+      if (res.reactivated === 0) toast({ title: "Nothing to change", description: "Those people were already switched on. Nobody was changed." });
+      else toast({ title: "Saved", description: `${res.reactivated} ${res.reactivated === 1 ? "person" : "people"} switched back on. Nobody else was changed.` });
       onChanged();
       onClose();
     } catch (e) {
@@ -47,24 +48,24 @@ export function ServiceCenterUsersDialog({ serviceCenter, onClose, onChanged }: 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className={`${DIALOG} w-[calc(100vw-1rem)] max-w-lg max-h-[90vh] overflow-y-auto`}>
-        <DialogHeader>
-          <DialogTitle>Switched-off staff</DialogTitle>
-          <DialogDescription className="text-gray-300">{serviceCenter.name}. The old system switched everyone off when the end date passed. Tick only the people who should work again.</DialogDescription>
+        <DialogHeader className="min-w-0">
+          <DialogTitle className="break-words">Switched-off staff</DialogTitle>
+          <DialogDescription className="break-words text-gray-300">{serviceCenter.name}. The old system switched everyone off when the end date passed. Tick only the people who should work again.</DialogDescription>
         </DialogHeader>
         {loading && !users ? <LoadingBlock rows={3} /> : error && !users ? <ErrorBlock message="Could not load the staff. Nobody was changed." onRetry={reload} /> : users && users.length === 0 ? (
           <EmptyBlock>Nobody is switched off at this service center.</EmptyBlock>
         ) : (
-          <div className="space-y-4">
-            <fieldset className="space-y-2 rounded-md border border-gray-700 p-3">
+          <div className="min-w-0 space-y-4">
+            <fieldset className="min-w-0 space-y-2 rounded-md border border-gray-700 p-3">
               <legend className="px-1 text-sm font-medium text-white">People who are switched off</legend>
               <p className="text-xs text-gray-400">Nobody is ticked. Some people may have been switched off on purpose. The end date and plan do not change.</p>
               <ul className="space-y-1">
                 {(users ?? []).map((u) => (
-                  <li key={u.id} className="flex items-start gap-3 py-1">
-                    <Checkbox id={`scu-${u.id}`} checked={!!picked[u.id]} onCheckedChange={(c) => setPicked((p) => ({ ...p, [u.id]: c === true }))} className="mt-0.5 h-5 w-5 border-gray-400" />
-                    <Label htmlFor={`scu-${u.id}`} className="flex-1 break-words text-sm text-gray-100">
+                  <li key={u.id} className="flex min-w-0 items-start gap-3 py-1">
+                    <Checkbox id={`scu-${u.id}`} checked={!!picked[u.id]} onCheckedChange={(c) => setPicked((p) => ({ ...p, [u.id]: c === true }))} className="mt-0.5 h-5 w-5 shrink-0 border-gray-400" />
+                    <Label htmlFor={`scu-${u.id}`} className="min-w-0 flex-1 text-sm text-gray-100 [overflow-wrap:anywhere]">
                       <span className="font-medium">{u.name}</span>
-                      <span className="block text-gray-400">{[u.email, u.phone].filter(Boolean).join(", ")}</span>
+                      <span className="block text-gray-400 [overflow-wrap:anywhere]">{[u.email, u.phone].filter(Boolean).join(", ")}</span>
                     </Label>
                   </li>
                 ))}

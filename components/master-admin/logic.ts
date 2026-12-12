@@ -427,6 +427,10 @@ export function describeAuditChange(e: AuditEntry): string {
       const from = (e.before as { template?: string } | null)?.template;
       return `Plan ${from ?? "-"} -> ${to}`;
     }
+    case "users.reactivate": {
+      const n = (e.after as { reactivated?: number } | null)?.reactivated ?? (e.before as { userIds?: unknown[] } | null)?.userIds?.length ?? 0;
+      return `${n} ${n === 1 ? "person" : "people"} switched back on`;
+    }
     case "provider.set": return `Support contact ${displayValue(key, e.before)} -> ${displayValue(key, e.after)}`;
     case "template.create": case "template.update": case "template.archive": case "template.propagate":
       return `${auditActionLabel(e.action)}: ${key}`;
