@@ -5,10 +5,12 @@
 # Stages: deps -> build (next build + edition/test-key check) -> pack (prune + listing check) -> runner (what ships).
 # The build FAILS if scripts/check-edition-build.mjs fails or if the packed tree holds sources, tests or source maps.
 
-ARG NODE_VERSION=22
+# The Node base image is pinned by digest (tag 22-bookworm-slim, looked up 2026-12-12), because this image goes to customers. Update the digest
+# on purpose (for the OS and Node security fixes) and check the build; the tag in front of it is only a label for people.
+ARG NODE_IMAGE=node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
 
 # ---- deps: install with the toolchain `canvas` needs when no prebuilt binary matches (cairo/pango headers) ----
-FROM node:${NODE_VERSION}-bookworm-slim AS deps
+FROM ${NODE_IMAGE} AS deps
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates python3 make g++ pkg-config \
       libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev \
@@ -44,20 +46,22 @@ RUN node scripts/check-edition-build.mjs single-firm
 # compiled to ONE ESM file with every pure-JS dependency bundled in; only what the standalone tree really has stays external:
 #   bcrypt (native) and mongodb. `next/server` is replaced by docker/next-server-shim.mjs because next/server.js is not in standalone.
 #   The banner gives bundled CommonJS packages a `require`. The `pack` stage smoke-runs every bundle against the real /out tree.
-#   smartcare setup-code -> print-setup-code.mjs, smartcare import -> import-firm.mjs (through the launcher docker/import-entry.ts).
+#   smartcare setup-code -> print-setup-code.mjs, smartcare import -> import-firm.mjs (launcher docker/import-entry.ts),
+#   smartcare upgrade -> license-coverage.mjs (launcher docker/license-coverage-entry.ts).
 RUN set -e; \
     bundle() { node_modules/.bin/esbuild "$1" --bundle --platform=node --format=esm --target=node22 --tsconfig=tsconfig.json \
       --alias:next/server=./docker/next-server-shim.mjs --external:bcrypt --external:mongodb \
       --banner:js='import { createRequire as __smartcareCreateRequire } from "node:module"; const require = __smartcareCreateRequire(import.meta.url);' \
       --outfile="/src/bin-out/$2.mjs"; }; \
     bundle scripts/lic/print-setup-code.ts print-setup-code; \
-    bundle docker/import-entry.ts import-firm
+    bundle docker/import-entry.ts import-firm; \
+    bundle docker/license-coverage-entry.ts license-coverage
 
 # ---- pack: the exact tree that ships, pruned and checked ----
 FROM build AS pack
 RUN set -eux; \
     mkdir -p /out/.next /out/bin; \
-    cp /src/bin-out/print-setup-code.mjs /src/bin-out/import-firm.mjs /out/bin/; \
+    cp /src/bin-out/print-setup-code.mjs /src/bin-out/import-firm.mjs /src/bin-out/license-coverage.mjs /out/bin/; \
     cp -a .next/standalone/. /out/; \
     cp -a .next/static /out/.next/static; \
     cp -a public /out/public; \
@@ -77,7 +81,7 @@ RUN set -e; for b in /out/bin/*.mjs; do \
     done
 
 # ---- runner ----
-FROM node:${NODE_VERSION}-bookworm-slim AS runner
+FROM ${NODE_IMAGE} AS runner
 # Runtime libraries for `canvas` (PDF and barcode rendering) plus fonts, and tini as PID 1. No compilers.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates tini \
@@ -91,6 +95,8 @@ ARG FEATURE_LINE=unknown
 ARG FEATURE_LINE_DATE=unknown
 ARG GIT_SHA=unknown
 ARG BUILD_DATE=unknown
+# true for a patch build that only carries security fixes on an existing feature line (always installable, P2.13.4)
+ARG SECURITY_PATCH=false
 LABEL org.opencontainers.image.title="SmartCare (single-firm)" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${GIT_SHA}" \
@@ -100,6 +106,7 @@ LABEL org.opencontainers.image.title="SmartCare (single-firm)" \
       featureLineDate="${FEATURE_LINE_DATE}" \
       buildDate="${BUILD_DATE}" \
       gitSha="${GIT_SHA}" \
+      securityPatch="${SECURITY_PATCH}" \
       edition="single-firm"
 
 ENV NODE_ENV=production \

@@ -1,0 +1,4 @@
+# Feature lines and their release dates (docs/ARCHITECTURE.md P2.13.4). One per line: <line> <YYYY-MM-DD>.
+# A release tag v<major>.<minor>.<patch> belongs to feature line <major>.<minor>; its date must be listed here before the
+# release workflow will run for a tag. A patch build keeps its line's date, so security fixes always install.
+# FOUNDER: add a line when you decide a new feature line, for example:   2027.1 2027-01-15

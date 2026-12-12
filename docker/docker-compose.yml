@@ -22,9 +22,11 @@ services:
     environment:
       NODE_ENV: production
       APP_PUBLIC_URL: https://${SMARTCARE_DOMAIN:?run ./smartcare install first}
-      # Caddy overwrites X-Real-IP with the real client address (see Caddyfile).
+      # Caddy overwrites X-Real-IP with the client address (see Caddyfile); a client-supplied header is never trusted.
       CLIENT_IP_HEADER: x-real-ip
       BUSINESS_TIMEZONE: ${BUSINESS_TIMEZONE:-Asia/Kolkata}
+      # "true" on a copy that the Founder hosts for a firm (the email setting then refuses private mail-server addresses). Empty otherwise.
+      FOUNDER_HOSTED: ${FOUNDER_HOSTED:-}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?}
       CRON_SECRET: ${CRON_SECRET:?}
       SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:?}

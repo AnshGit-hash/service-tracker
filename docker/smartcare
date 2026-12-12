@@ -2,10 +2,13 @@
 # smartcare - install and operate a SmartCare single-firm server (Docker Compose).
 #
 #   ./smartcare install --domain service.example.com [--email admin@example.com] [--timezone Asia/Kolkata] [--image smartcare/app:1.0.0-single-firm]
+#                       [--project <name>] [--trusted-proxies "<ip/cidr> ..."] [--public-url https://host[:port]]
 #   ./smartcare status
 #   ./smartcare logs [service] [--no-follow]
 #   ./smartcare backup [--keep N]
 #   ./smartcare restore <backup-folder> [--yes]
+#   ./smartcare upgrade --package <unpacked-release-folder> | --image <tarball|image> [--yes] [--dry-run]
+#   ./smartcare upgrade --recover
 #   ./smartcare setup-code [--new]
 #   ./smartcare import --from <export-folder> [--execute] [--undo <id>]
 #
@@ -18,12 +21,24 @@ ENV_FILE="$DIR/.env"
 COMPOSE_FILE="$DIR/docker-compose.yml"
 BACKUP_ROOT="$DIR/backups"
 MONGO_DBS=(smartcare smartcare_tally)
+# Files that belong to a release (not to this server). `upgrade --package` replaces them and a backup keeps a copy of the current ones.
+# Never in this list (shared by every release, never replaced): .env, secrets/, backups/, caddy-global.d/ and the Docker volumes.
+SUPPORT_FILES=(docker-compose.yml Caddyfile minio-init.sh mongo-entrypoint.sh mongo-init-app-user.sh mongo-health.js THIRD_PARTY.md VERSION)
+STATE_FILE="$DIR/.upgrade-state"
+RESTORE_MARKER="$DIR/.restore-unfinished"
+LOCK_DIR="$DIR/.smartcare.lock"
+SELF="$DIR/smartcare"
 
-say() { printf '%s\n' "$*"; }
-warn() { printf 'warning: %s\n' "$*" >&2; }
-die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+# say/warn/die also append to $SMARTCARE_LOG when it is set (the upgrade's log file). A write to a closed terminal must never end the
+# script (the rollback after a lost SSH session has to go on), hence the "|| true".
+say() { printf '%s\n' "$*" || true; if [ -n "${SMARTCARE_LOG:-}" ]; then printf '%s\n' "$*" >> "$SMARTCARE_LOG" 2>/dev/null || true; fi; }
+warn() { printf 'warning: %s\n' "$*" >&2 || true; if [ -n "${SMARTCARE_LOG:-}" ]; then printf 'warning: %s\n' "$*" >> "$SMARTCARE_LOG" 2>/dev/null || true; fi; }
+die() { printf 'error: %s\n' "$*" >&2 || true; if [ -n "${SMARTCARE_LOG:-}" ]; then printf 'error: %s\n' "$*" >> "$SMARTCARE_LOG" 2>/dev/null || true; fi; exit 1; }
 
-dc() { docker compose --project-directory "$DIR" -f "$COMPOSE_FILE" "$@"; }
+# The compose project name is fixed per folder (COMPOSE_PROJECT_NAME in .env, set by install, default "smartcare"). It is passed with -p
+# so that neither the compose file nor a variable in the shell can change it: an upgrade can never orphan the volumes.
+project_name() { local v; v="${INSTALL_PROJECT:-$(env_get COMPOSE_PROJECT_NAME)}"; echo "${v:-smartcare}"; }
+dc() { docker compose -p "$(project_name)" --project-directory "$DIR" -f "$COMPOSE_FILE" "$@"; }
 
 env_get() { # env_get KEY -> value from .env (empty when missing)
   [ -f "$ENV_FILE" ] || return 0
@@ -37,6 +52,16 @@ valid_timezone() {
   [[ "$1" =~ ^[A-Za-z_]+(/[A-Za-z0-9_+-]+){0,2}$ ]] || return 1
   [ ! -d /usr/share/zoneinfo ] || [ -f "/usr/share/zoneinfo/$1" ]
 }
+valid_project() { [[ "$1" =~ ^[a-z0-9][a-z0-9_-]{0,38}$ ]]; }
+valid_proxies() { # addresses or CIDR ranges; "everyone" (/0) is refused because any visitor could then choose the address the rate limits see
+  local t; for t in $1; do
+    [ "$t" = private_ranges ] && continue
+    [[ "$t" =~ ^[0-9A-Fa-f:.]+(/[0-9]{1,3})?$ ]] || return 1
+    case "$t" in */0) return 1 ;; esac
+  done
+  [ -n "${1// /}" ]
+}
+valid_public_url() { [[ "$1" =~ ^https?://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$ ]] && [ "${#1}" -le 253 ]; }
 valid_image() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._:/@-]*$ ]] && [ "${#1}" -le 300 ]; }
 
 need() { command -v "$1" >/dev/null 2>&1 || die "$1 is required but not installed."; }
@@ -66,8 +91,191 @@ wait_healthy() { # wait_healthy SERVICE SECONDS
   return 1
 }
 
-public_url() { # the site address; includes the port only when HTTPS_PORT was changed from 443
-  local d p; d="$(env_get SMARTCARE_DOMAIN)"; p="$(env_get HTTPS_PORT)"
+wait_exited_ok() { # wait_exited_ok SERVICE SECONDS: a one-shot service (minio-init) must have finished with exit code 0
+  local svc="$1" limit="$2" waited=0 id st
+  while [ "$waited" -lt "$limit" ]; do
+    id="$(dc ps -a -q "$svc" 2>/dev/null | head -n1)"
+    if [ -n "$id" ]; then
+      st="$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$id" 2>/dev/null || true)"
+      case "$st" in "exited 0") return 0 ;; exited\ *) return 1 ;; esac
+    fi
+    sleep 2; waited=$((waited + 2))
+  done
+  return 1
+}
+
+# Waits for the app to be healthy. Docker may call the app "unhealthy" while a long database migration runs, so only the time limit
+# ends the wait. The app's own [migrations] log lines are shown as they change.
+wait_app_healthy() { # wait_app_healthy SECONDS
+  local limit="$1" waited=0 cur last="" id restarts
+  while [ "$waited" -lt "$limit" ]; do
+    [ "$(service_health app)" != healthy ] || return 0
+    # A container that keeps crashing will not come up by waiting: stop after 3 restarts or when the migrations say they stopped.
+    # ("unhealthy" is NOT used for this: a long migration looks the same.)
+    id="$(dc ps -a -q app 2>/dev/null | head -n1)"
+    if [ -n "$id" ]; then
+      restarts="$(docker inspect -f '{{.RestartCount}}' "$id" 2>/dev/null || echo 0)"
+      if [ "${restarts:-0}" -ge 3 ] 2>/dev/null; then warn "the app container has restarted $restarts times; giving up the wait."; return 1; fi
+    fi
+    if dc logs --no-log-prefix --since "${APP_LOG_SINCE:-1970-01-01T00:00:00Z}" --tail=50 app 2>/dev/null | grep -qF '[migrations] STARTUP STOPPED'; then warn "the app reports that its startup was stopped by a migration problem."; return 1; fi
+    if [ $((waited % 30)) -eq 0 ]; then
+      cur="$(dc logs --no-log-prefix --since "${APP_LOG_SINCE:-1970-01-01T00:00:00Z}" --tail=200 app 2>/dev/null | grep -F '[migrations]' | tail -n1 || true)"
+      if [ -n "$cur" ] && [ "$cur" != "$last" ]; then say "  $cur"; last="$cur"; fi
+    fi
+    sleep 3; waited=$((waited + 3))
+  done
+  return 1
+}
+
+# Starts the stack in an order that keeps the site closed until the app answers: database and storage, then the app alone, and only
+# then the rest (Caddy). `up -d` of everything at once would hand users to the app while it is still migrating or failing.
+# COMMIT_HOOK (optional function name) runs after the app is healthy and BEFORE the site opens: it is the point of no return of an
+# upgrade or restore. Returns 0 when everything is up; 1 when the app did not come up or the hook failed (site still closed);
+# 2 when the app is up and the hook ran but the site (Caddy) could not be opened.
+start_stack_staged() { # start_stack_staged APP_WAIT_SECONDS [COMMIT_HOOK]
+  dc up -d mongo minio minio-init || return 1
+  wait_healthy mongo 240 || { warn "MongoDB did not become healthy"; return 1; }
+  wait_exited_ok minio-init 180 || { warn "the storage setup (minio-init) did not finish"; return 1; }
+  # Only log lines written from now on count for crash detection: a container keeps its old log across stop and start, and an old
+  # "STARTUP STOPPED" line must not fail a good start.
+  APP_LOG_SINCE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  dc up -d --no-deps app || return 1
+  wait_app_healthy "$1" || return 1
+  if [ -n "${2:-}" ]; then "$2" || return 1; fi
+  dc up -d --remove-orphans || return 2
+}
+
+# ---- bundled images (offline install / upgrade) ----
+# A package folder carries SHA256SUMS. What is about to be loaded (images/*.tar) must be listed there and must match; a changed support
+# file (for example an edited Caddyfile) is only reported. A missing SHA256SUMS is reported too: it means the package cannot be checked.
+verify_images() { # verify_images PACKAGE_DIR
+  local pkg="$1" f rel line bad
+  { [ -d "$pkg/images" ] || [ -f "$pkg/smartcare-image.tar" ]; } || return 0
+  if [ ! -f "$pkg/SHA256SUMS" ]; then
+    warn "$pkg has no SHA256SUMS, so its image files cannot be checked. Compare the package's SHA-256 with the one your provider sent."
+    return 0
+  fi
+  for f in "$pkg"/images/*.tar "$pkg/smartcare-image.tar"; do
+    [ -f "$f" ] || continue
+    rel="${f#"$pkg"/}"
+    line="$(awk -v p="./$rel" '$2 == p' "$pkg/SHA256SUMS")"
+    [ -n "$line" ] || die "$rel is not listed in SHA256SUMS, so it is not part of this release. Nothing was changed."
+    ( cd "$pkg" && printf '%s\n' "$line" | "${SHA[@]}" -c --quiet - ) >/dev/null 2>&1 || die "$rel does not match SHA256SUMS (damaged or incomplete download). Nothing was changed."
+  done
+  bad="$( { cd "$pkg" && "${SHA[@]}" -c SHA256SUMS 2>&1 || true; } | grep -E 'FAILED' | grep -v '^\./images/' | sed 's/: FAILED.*//' | tr '\n' ' ' || true)"
+  if [ -n "$bad" ]; then warn "these package files differ from SHA256SUMS: $bad"; fi
+}
+
+# Loads every image tarball of a package (images/*.tar, plus the older single smartcare-image.tar) so no registry is needed.
+# Result in globals (this function must not run in a $(...) subshell): LOADED_APP_IMAGE = the smartcare/app:* image that was loaded (or
+# empty), LOADED_BUNDLE_ENV = KEY=value lines (images/bundle.env) that point the third-party images at their local names.
+load_bundled_images() { # load_bundled_images [PACKAGE_DIR]
+  local pkg="${1:-$DIR}" f out cand line key ref
+  LOADED_APP_IMAGE=""; LOADED_BUNDLE_ENV=""
+  verify_images "$pkg"
+  for f in "$pkg"/images/*.tar "$pkg/smartcare-image.tar"; do
+    [ -f "$f" ] || continue
+    echo "Loading $(basename "$f") ..." >&2
+    out="$(docker load -i "$f")" || die "could not load $f"
+    cand="$(printf '%s\n' "$out" | sed -n 's/^Loaded image: //p' | grep '^smartcare/app:' | tail -n1 || true)"
+    if [ -n "$cand" ]; then LOADED_APP_IMAGE="$cand"; fi
+  done
+  # The third-party images are saved under local names (smartcare/bundle:*), because some Docker versions drop the digest-pinned name on
+  # load and would then download them. Every name must resolve now, or the install would silently need the internet.
+  if [ -f "$pkg/images/bundle.env" ]; then
+    while IFS= read -r line; do
+      case "$line" in [A-Z]*_IMAGE=*) ;; *) continue ;; esac
+      key="${line%%=*}"; ref="${line#*=}"
+      docker image inspect "$ref" >/dev/null 2>&1 || die "the package image $ref did not load. Re-download the package. Nothing was changed."
+      LOADED_BUNDLE_ENV="${LOADED_BUNDLE_ENV}${key}=${ref}"$'\n'
+    done < "$pkg/images/bundle.env"
+  fi
+}
+
+# This package is built for x86-64 only. Stop with a plain message instead of "exec format error" later.
+check_image_arch() { # check_image_arch IMAGE
+  local have want; have="$(docker image inspect -f '{{.Architecture}}' "$1" 2>/dev/null || true)"
+  case "$(uname -m)" in x86_64|amd64) want=amd64 ;; aarch64|arm64) want=arm64 ;; *) return 0 ;; esac
+  [ -z "$have" ] || [ "$have" = "$want" ] || die "this release is built for $have, but this server is $want. It cannot run here. Ask your provider for a $want package. Nothing was changed."
+}
+
+img_label() { docker image inspect -f "{{index .Config.Labels \"$2\"}}" "$1" 2>/dev/null || true; }
+img_id() { docker image inspect -f '{{.Id}}' "$1" 2>/dev/null || true; }
+
+env_set() { # env_set KEY VALUE: replace or append one line in .env, keeping mode 600
+  case "$2" in *$'\n'*|*$'\r'*) die "refusing to write a value with a line break to .env" ;; esac
+  local tmp; tmp="$(mktemp "$DIR/.env.XXXXXX")"; chmod 600 "$tmp"
+  if grep -q "^$1=" "$ENV_FILE"; then
+    awk -v k="$1" -v v="$2" 'BEGIN { FS = OFS = "=" } $1 == k { print k "=" v; next } { print }' "$ENV_FILE" > "$tmp"
+  else
+    cat "$ENV_FILE" > "$tmp"
+    # a .env whose last line has no line break would otherwise get the new key glued onto its last value
+    if [ -s "$tmp" ] && [ "$(tail -c1 "$tmp" | wc -l | tr -d ' ')" -eq 0 ]; then printf '\n' >> "$tmp"; fi
+    printf '%s=%s\n' "$1" "$2" >> "$tmp"
+  fi
+  mv "$tmp" "$ENV_FILE"
+}
+
+# ---- release files (support files) and the lock ----
+copy_support_to() { # copy_support_to DEST: the release files in this folder (and the CLI) into DEST
+  local f; mkdir -p "$1"
+  for f in "${SUPPORT_FILES[@]}" smartcare; do if [ -f "$DIR/$f" ]; then cp -p "$DIR/$f" "$1/$f"; fi; done
+}
+install_support_from() { # install_support_from SRC: put SRC's release files here, each one replaced atomically. The CLI is NOT touched.
+  local f
+  for f in "${SUPPORT_FILES[@]}"; do
+    if [ -f "$1/$f" ]; then cp -p "$1/$f" "$DIR/.$f.new" && mv "$DIR/.$f.new" "$DIR/$f"; fi
+  done
+}
+record_support_sums() { # what this folder's release files looked like when they were installed, to notice local edits later
+  local f list=(); for f in "${SUPPORT_FILES[@]}"; do if [ -f "$DIR/$f" ]; then list+=("$f"); fi; done
+  ( cd "$DIR" && "${SHA[@]}" "${list[@]}" > .support.sha256 )
+}
+edited_support_files() { # names of release files that were changed on this server after install/upgrade
+  [ -f "$DIR/.support.sha256" ] || return 0
+  { cd "$DIR" && "${SHA[@]}" -c .support.sha256 2>&1 || true; } | sed -n 's/: FAILED.*//p' | tr '\n' ' '
+}
+
+# The lock is a folder holding the owner's process number and its start time. A process counts as alive only when it exists (any user)
+# AND has the same start time, so a reused process number or a lock left by a power loss never blocks anything.
+proc_start() { ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' || true; }
+acquire_lock() { # acquire_lock WHAT: one backup/restore/upgrade/start/import at a time per folder
+  [ "${SMARTCARE_LOCK_HELD:-}" != 1 ] || return 0
+  if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+    local pid started now; pid="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"; started="$(cat "$LOCK_DIR/started" 2>/dev/null || true)"
+    now=""; if [ -n "$pid" ]; then now="$(proc_start "$pid")"; fi
+    if [ -n "$pid" ] && [ -n "$now" ] && [ "$now" = "$started" ]; then
+      die "another smartcare $(cat "$LOCK_DIR/what" 2>/dev/null) is running (process $pid). Wait for it to finish."
+    fi
+    rm -rf "$LOCK_DIR"; mkdir "$LOCK_DIR" 2>/dev/null || die "could not take the lock $LOCK_DIR"
+  fi
+  echo "$$" > "$LOCK_DIR/pid"; echo "$1" > "$LOCK_DIR/what"; proc_start "$$" > "$LOCK_DIR/started"
+  LOCK_OWNED=1; export SMARTCARE_LOCK_HELD=1
+  trap release_lock EXIT
+}
+release_lock() { if [ "${LOCK_OWNED:-0}" -eq 1 ]; then rm -rf "$LOCK_DIR"; LOCK_OWNED=0; fi; }
+
+# An unfinished upgrade or restore means the data may be half-restored: nothing may start, back up, import or upgrade until it is resolved.
+refuse_if_unfinished() { # refuse_if_unfinished [allow-restore]
+  if [ -f "$STATE_FILE" ]; then die "an upgrade did not finish (see $STATE_FILE). Put the install back first: ./smartcare upgrade --recover"; fi
+  if [ "${1:-}" != allow-restore ] && [ -f "$RESTORE_MARKER" ]; then
+    die "a restore did not finish (backup: $(cat "$RESTORE_MARKER" 2>/dev/null)). The data may be half restored. Run it again: ./smartcare restore <that backup> --yes"
+  fi
+}
+
+check_project_free() { # check_project_free NAME: a second copy on this server must not take over another copy's containers or volumes
+  local name="$1" d vols
+  while IFS= read -r d; do
+    [ -z "$d" ] || [ "$d" = "$DIR" ] || die "the project name '$name' is already used on this server by another SmartCare folder ($d). Give this copy its own name: ./smartcare install --project <other-name> ..."
+  done < <(docker ps -a --filter "label=com.docker.compose.project=$name" --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null | sort -u)
+  vols="$(docker volume ls -q --filter "label=com.docker.compose.project=$name" 2>/dev/null || true)"
+  [ -z "$vols" ] || die "Docker volumes of a project named '$name' already exist on this server. Installing now would mix with that data. Use another name (--project) or remove the old stack and its volumes yourself first."
+}
+
+public_url() { # the site address people open. SMARTCARE_PUBLIC_URL (behind a front proxy) wins; else the domain, with :port only when HTTPS_PORT is not 443
+  local u d p; u="$(env_get SMARTCARE_PUBLIC_URL)"
+  if [ -n "$u" ]; then echo "$u"; return 0; fi
+  d="$(env_get SMARTCARE_DOMAIN)"; p="$(env_get HTTPS_PORT)"
   [ -n "$d" ] || return 0
   if [ -n "$p" ] && [ "$p" != 443 ]; then echo "https://$d:$p"; else echo "https://$d"; fi
 }
@@ -110,7 +318,7 @@ check_cpu() {
       flags="$(grep -m1 '^Features' /proc/cpuinfo 2>/dev/null || true)"
       [ -n "$flags" ] || { warn "cannot read /proc/cpuinfo, so the ARM check was skipped."; return 0; }
       if ! { printf '%s' "$flags" | grep -qw atomics && printf '%s' "$flags" | grep -qw asimdhp; }; then
-        warn "this ARM CPU may not be ARMv8.2-A or newer, which MongoDB 8 requires. If the database container keeps restarting with 'Illegal instruction', use a newer ARM server (for example AWS Graviton2 or newer, Ampere Altra) or an x86-64 server."
+        warn "this ARM CPU may not be ARMv8.2-A or newer, which MongoDB 8 requires. If the database container keeps restarting with 'Illegal instruction', use a newer ARM server. Note that the SmartCare package is built for x86-64 only today, so an ARM server cannot run it yet."
       fi ;;
     *) warn "unrecognised CPU type '$arch'; MongoDB 8 supports x86-64 (with AVX) and ARM64 (ARMv8.2-A) only." ;;
   esac
@@ -118,12 +326,16 @@ check_cpu() {
 
 cmd_install() {
   local domain="" email="" email_given=0 tz="Asia/Kolkata" image="${SMARTCARE_IMAGE:-}" assume_yes=0
+  local project="${COMPOSE_PROJECT_NAME:-smartcare}" proxies="${SMARTCARE_TRUSTED_PROXIES:-}" pub_url="${SMARTCARE_PUBLIC_URL:-}"
   while [ $# -gt 0 ]; do
     case "$1" in
       --domain) domain="${2:?--domain needs a value}"; shift 2 ;;
       --email) email="${2:?--email needs a value}"; email_given=1; shift 2 ;;
       --timezone) tz="${2:?--timezone needs a value}"; shift 2 ;;
       --image) image="${2:?--image needs a value}"; shift 2 ;;
+      --project) project="${2:?--project needs a name}"; shift 2 ;;
+      --trusted-proxies) proxies="${2:?--trusted-proxies needs addresses}"; shift 2 ;;
+      --public-url) pub_url="${2:?--public-url needs a URL}"; shift 2 ;;
       --yes|-y) assume_yes=1; shift ;;
       *) die "unknown option for install: $1" ;;
     esac
@@ -131,7 +343,14 @@ cmd_install() {
   no_newline "--domain" "$domain"; no_newline "--email" "$email"; no_newline "--timezone" "$tz"; no_newline "--image" "$image"
   valid_timezone "$tz" || die "'$tz' is not a valid timezone (examples: Asia/Kolkata, Europe/London, UTC)."
   [ -z "$image" ] || valid_image "$image" || die "'$image' is not a valid image name."
+  no_newline "--project" "$project"; no_newline "--trusted-proxies" "$proxies"; no_newline "--public-url" "$pub_url"
+  valid_project "$project" || die "'$project' is not a valid project name (lowercase letters, digits, - and _; at most 39 characters)."
+  proxies="$(printf '%s' "$proxies" | tr ',' ' ' | xargs)"
+  [ -z "$proxies" ] || valid_proxies "$proxies" || die "--trusted-proxies takes IP addresses or CIDR ranges (for example 10.0.0.0/8 or 203.0.113.7), separated by spaces or commas, or the word private_ranges. A range that matches everyone (/0) is refused."
+  case " $proxies " in *" private_ranges "*) warn "private_ranges trusts every private address. On some servers (IPv6, Docker's user-space proxy) outside visitors reach Caddy from a private Docker address; list your proxy's exact address instead." ;; esac
+  [ -z "$pub_url" ] || valid_public_url "$pub_url" || die "--public-url must look like https://service.example.com or https://service.example.com:8443 (no path)."
   preflight
+  INSTALL_PROJECT="$project"
   [ ! -f "$ENV_FILE" ] || die ".env already exists ($ENV_FILE). This server is already installed. Use 'status'. To reinstall from scratch, remove the stack and its volumes yourself first; the install will not overwrite secrets."
 
   if [ -z "$domain" ]; then
@@ -149,6 +368,7 @@ cmd_install() {
   if [ -n "$email" ]; then valid_email "$email" || die "'$email' is not a valid email address (letters, digits and . _ % + - only)."; fi
 
   check_cpu
+  check_project_free "$project"
 
   # Advanced: HTTP_PORT / HTTPS_PORT in the environment change the host ports (see docker-compose.yml). Numbers only.
   local http_port="${HTTP_PORT:-}" https_port="${HTTPS_PORT:-}" p
@@ -168,37 +388,37 @@ cmd_install() {
   fi
 
   # Image: a tarball shipped next to this script is loaded, otherwise the named image must exist or be pullable.
-  local tarball="$DIR/smartcare-image.tar"
-  if [ -f "$tarball" ]; then
-    say "Loading the image from $(basename "$tarball") ..."
-    local loaded
-    loaded="$(docker load -i "$tarball" | sed -n 's/^Loaded image: //p' | tail -n1)"
-    [ -n "$image" ] || image="$loaded"
-  fi
-  [ -n "$image" ] || die "no image. Put smartcare-image.tar next to this script or pass --image <name>."
+  load_bundled_images
+  [ -n "$image" ] || image="$LOADED_APP_IMAGE"
+  [ -n "$image" ] || die "no image. Put the release's images/ folder (or smartcare-image.tar) next to this script, or pass --image <name>."
   if ! docker image inspect "$image" >/dev/null 2>&1; then
     say "Pulling $image ..."
     docker pull "$image" >/dev/null || die "image $image is not available locally and could not be pulled."
   fi
   local version
   version="$(docker image inspect -f '{{index .Config.Labels "version"}}' "$image" 2>/dev/null || true)"
+  check_image_arch "$image"
 
   say "Generating secrets on this server ..."
   umask 077
   mkdir -p "$DIR/secrets" "$BACKUP_ROOT" "$DIR/caddy-global.d"
   if [ -n "$email" ]; then printf 'email %s\n' "$email" > "$DIR/caddy-global.d/email.caddy"; fi
+  # Opt-in: addresses of a front proxy (load balancer, Cloudflare) whose X-Forwarded-For Caddy may believe. Nothing is trusted by default.
+  if [ -n "$proxies" ]; then printf 'servers {\n\ttrusted_proxies static %s\n\ttrusted_proxies_strict\n}\n' "$proxies" > "$DIR/caddy-global.d/trusted-proxies.caddy"; fi
   openssl rand -base64 96 > "$DIR/secrets/mongo-keyfile"
   chmod 600 "$DIR/secrets/mongo-keyfile"
   {
     echo "# SmartCare server configuration. Generated by 'smartcare install' on $(date -u +%Y-%m-%dT%H:%M:%SZ). Keep this file private (mode 600)"
     echo "# and keep a copy OFF this server: SETTINGS_ENCRYPTION_KEY cannot be recovered, and without it saved SMTP/WhatsApp secrets are lost."
-    echo "COMPOSE_PROJECT_NAME=smartcare"
+    echo "COMPOSE_PROJECT_NAME=$project"
     echo "SMARTCARE_IMAGE=$image"
     echo "SMARTCARE_VERSION=${version:-unknown}"
     echo "SMARTCARE_DOMAIN=$domain"
     echo "BUSINESS_TIMEZONE=$tz"
     [ -z "$http_port" ] || echo "HTTP_PORT=$http_port"
     [ -z "$https_port" ] || echo "HTTPS_PORT=$https_port"
+    [ -z "$pub_url" ] || echo "SMARTCARE_PUBLIC_URL=$pub_url"
+    printf '%s' "$LOADED_BUNDLE_ENV"
     echo "ACME_EMAIL=$email"
     echo "STORAGE_BUCKET=smart-care"
     echo "JWT_SECRET_KEY=$(openssl rand -hex 32)"
@@ -212,11 +432,15 @@ cmd_install() {
     echo "MINIO_APP_PASSWORD=$(openssl rand -hex 24)"
   } > "$ENV_FILE"
   chmod 600 "$ENV_FILE"
+  record_support_sums
 
   say "Starting the stack (first start can take a few minutes) ..."
-  dc up -d --remove-orphans
-  wait_healthy mongo 240 || { dc logs --tail=40 mongo >&2 || true; die "MongoDB did not become healthy. See: ./smartcare logs mongo"; }
-  wait_healthy app 300 || { dc logs --tail=60 app >&2 || true; die "the app did not become healthy. See: ./smartcare logs app"; }
+  # Staged (database, storage, app, then Caddy), and the wait is SMARTCARE_START_WAIT seconds (default 600): a slow first start is not an error.
+  local irc=0; start_stack_staged "${SMARTCARE_START_WAIT:-600}" || irc=$?
+  if [ "$irc" -ne 0 ]; then
+    dc logs --tail=60 app >&2 || true
+    die "the stack did not come up (see above and './smartcare logs'). The settings are saved in .env; when the cause is fixed run './smartcare start'. Do not run install again."
+  fi
 
   # The app issues the code at boot; retry for about a minute. Called directly (not in $(...)) so SETUP_CODE_ERR is kept.
   local code="" codef; codef="$(mktemp)"
@@ -250,10 +474,13 @@ cmd_install() {
 cmd_status() {
   preflight
   [ -f "$ENV_FILE" ] || die "not installed here yet (no .env). Run './smartcare install'."
+  if [ -f "$STATE_FILE" ]; then warn "an upgrade did not finish (step: $(sed -n 's/^step=//p' "$STATE_FILE")). Put the install back with: ./smartcare upgrade --recover"; fi
+  if [ -f "$RESTORE_MARKER" ]; then warn "a restore did not finish (backup: $(cat "$RESTORE_MARKER")). Run it again: ./smartcare restore <that backup> --yes"; fi
   dc ps
   say ""
   local url; url="$(public_url)"
   say "URL: $url"
+  say "Release: $(env_get SMARTCARE_VERSION) ($(env_get SMARTCARE_IMAGE))"
   local health
   if health="$(dc exec -T app node -e "fetch('http://127.0.0.1:'+process.env.PORT+'/api/health').then(r=>r.text()).then(t=>{console.log(t)}).catch(e=>{console.error(e.message);process.exit(1)})" 2>&1)"; then
     say "Health: $health"
@@ -262,8 +489,8 @@ cmd_status() {
   fi
   say ""
   say "Disk (this folder):"; df -h "$DIR" | tail -n1
-  local n; n="$(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l | tr -d ' ')"
-  say "Backups: $n in $BACKUP_ROOT$([ "$n" -gt 0 ] && echo " (latest: $(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d | sort | tail -n1 | xargs basename))")"
+  local n; n="$(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d ! -name '*.partial' 2>/dev/null | wc -l | tr -d ' ')"
+  say "Backups: $n in $BACKUP_ROOT$([ "$n" -gt 0 ] && echo " (latest: $(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d ! -name '*.partial' | sort | tail -n1 | xargs basename))")"
   if read_setup_code >/dev/null 2>&1; then say "Setup: NOT finished (a setup code is waiting; run './smartcare setup-code')."; else say "Setup: finished, or the app is still starting."; fi
 }
 
@@ -292,7 +519,28 @@ cmd_setup_code() {
   fi
 }
 
+# Names of the application collections of a database, one per line (for the "drop collections that are not in the backup" step of a
+# restore). The root password is read from the container's environment inside mongosh, never put on a command line.
+list_collections() { # list_collections DB  (prints ONE line: COLLECTIONS_JSON:["name", ...]; returns 1 on failure)
+  # JSON, so no name (spaces, commas, non-Latin letters, quotes) can be misread later. The tag lets warnings that mongosh may print be ignored.
+  # shellcheck disable=SC2016
+  dc exec -T -e "DBNAME=$1" mongo mongosh --quiet --nodb --eval 'const c = connect("mongodb://root:" + encodeURIComponent(process.env.MONGO_INITDB_ROOT_PASSWORD) + "@127.0.0.1:27017/admin?authSource=admin&directConnection=true"); print("COLLECTIONS_JSON:" + JSON.stringify(c.getSiblingDB(process.env.DBNAME).getCollectionNames().filter((n) => !n.startsWith("system."))))'
+}
+
+# Checks a collection list file: exactly one line, a JSON array of strings, not empty. Used when the backup is made AND when it is restored.
+valid_collection_list() { # valid_collection_list FILE
+  local f="$1" line
+  [ -s "$f" ] || return 1
+  [ "$(wc -l < "$f" | tr -d ' ')" -le 1 ] || return 1
+  line="$(cat "$f")"
+  case "$line" in '["'*'"]') ;; *) return 1 ;; esac
+  # no line break, no control character inside (a JSON string never has one raw)
+  if printf '%s' "$line" | LC_ALL=C grep -q '[[:cntrl:]]'; then return 1; fi
+  return 0
+}
+
 cmd_backup() {
+  acquire_lock backup
   local keep=0
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -303,14 +551,21 @@ cmd_backup() {
   [[ "$keep" =~ ^[0-9]+$ ]] || die "--keep must be a number"
   preflight
   [ -f "$ENV_FILE" ] || die "not installed here yet (no .env)."
-  [ "$(service_health mongo)" = healthy ] || die "MongoDB is not running/healthy. Start the stack first ('docker compose up -d' in $DIR)."
+  # The upgrade (and a manual restore's safety copy) call this with SMARTCARE_INTERNAL_BACKUP=1 while a state file or marker exists.
+  # Otherwise (a scheduled backup) refuse: it would save a half-restored database as a normal backup and, with --keep, delete the good ones.
+  if [ "${SMARTCARE_INTERNAL_BACKUP:-}" != 1 ]; then refuse_if_unfinished; fi
+  [ "$(service_health mongo)" = healthy ] || die "MongoDB is not running/healthy. Start the stack first ('./smartcare start')."
 
   umask 077
-  local ts dir; ts="$(date -u +%Y%m%dT%H%M%SZ)"; dir="$BACKUP_ROOT/$ts"
-  mkdir -p "$dir/minio"
-  # Any exit (die, error, Ctrl-C) before the end removes the partial folder (review L9).
-  BACKUP_PARTIAL="$dir"
-  trap 'if [ -n "${BACKUP_PARTIAL:-}" ]; then rm -rf "$BACKUP_PARTIAL" "$BACKUP_PARTIAL.sums"; echo "backup failed, partial folder removed" >&2; fi' EXIT
+  local ts dir work; ts="$(date -u +%Y%m%dT%H%M%SZ)"; dir="$BACKUP_ROOT/$ts"
+  # two backups in the same second (a safety copy right before a restore) must not share a folder
+  local n=1; while [ -e "$dir" ]; do n=$((n + 1)); dir="$BACKUP_ROOT/$ts-$n"; done
+  work="$dir.partial"
+  rm -rf "$work"; mkdir -p "$work/minio"
+  # The backup is written into <time>.partial and renamed at the very end, so a killed backup never looks complete and --keep
+  # never counts it. Any exit (die, error, Ctrl-C) before the end removes the partial folder.
+  BACKUP_PARTIAL="$work"
+  trap 'if [ -n "${BACKUP_PARTIAL:-}" ]; then rm -rf "$BACKUP_PARTIAL" "$BACKUP_PARTIAL.sums"; echo "backup failed, partial folder removed" >&2; fi; release_lock' EXIT
   trap 'exit 130' INT TERM
 
   say "1/4 Database ..."
@@ -319,52 +574,121 @@ cmd_backup() {
   local db
   for db in "${MONGO_DBS[@]}"; do
     # shellcheck disable=SC2016
-    dc exec -T mongo sh -c 'umask 077; trap "rm -f /tmp/mdb.yml" EXIT; printf "password: %s\n" "$MONGO_INITDB_ROOT_PASSWORD" > /tmp/mdb.yml; mongodump --config /tmp/mdb.yml -u root --authenticationDatabase admin --db "$1" --archive --gzip --quiet' _ "$db" > "$dir/mongo-$db.archive.gz"
-    [ -s "$dir/mongo-$db.archive.gz" ] || die "the database dump of $db is empty"
+    dc exec -T mongo sh -c 'umask 077; trap "rm -f /tmp/mdb.yml" EXIT; printf "password: %s\n" "$MONGO_INITDB_ROOT_PASSWORD" > /tmp/mdb.yml; mongodump --config /tmp/mdb.yml -u root --authenticationDatabase admin --db "$1" --archive --gzip --quiet' _ "$db" > "$work/mongo-$db.archive.gz"
+    [ -s "$work/mongo-$db.archive.gz" ] || die "the database dump of $db is empty"
+    # The collection names, so a restore can drop collections that a failed migration created. A failure only means no such list.
+    if list_collections "$db" 2>/dev/null | sed -n 's/^COLLECTIONS_JSON://p' | head -n1 > "$work/collections-$db.json" && valid_collection_list "$work/collections-$db.json"; then :; else rm -f "$work/collections-$db.json"; warn "could not read a usable collection list of $db; a restore of this backup will not remove extra collections."; fi
   done
 
   say "2/4 Files (storage buckets) ..."
   # The mc container runs as the host user (not root), so the 0700 backup folder is read and written with its own owner's rights
   # and the files in it belong to that user. MC_CONFIG_DIR keeps mc's config out of an unwritable home.
   # shellcheck disable=SC2016  # variables are expanded inside the mc container on purpose
-  dc run --rm -T --user "$(id -u):$(id -g)" -e MC_CONFIG_DIR=/tmp/.mc -v "$dir/minio:/backup" mc -c '
+  dc run --rm -T --user "$(id -u):$(id -g)" -e MC_CONFIG_DIR=/tmp/.mc -v "$work/minio:/backup" mc -c '
     set -e
     for b in "$STORAGE_BUCKET" "$STORAGE_BUCKET-private"; do mkdir -p "/backup/$b"; mc mirror --quiet "local/$b" "/backup/$b"; done'
 
   say "3/4 App data and secrets ..."
-  dc exec -T app tar -C /data -cf - . > "$dir/app-data.tar"
-  cp "$ENV_FILE" "$dir/env"
-  cp "$DIR/secrets/mongo-keyfile" "$dir/mongo-keyfile"
+  # A one-off container that needs no running app (an install whose app cannot start must still be backed up and upgraded).
+  dc run --rm -T --no-deps --entrypoint tar app -C /data -cf - . > "$work/app-data.tar"
+  cp "$ENV_FILE" "$work/env"
+  # The release files of this moment (compose file, scripts, pinned images, CLI), so a rollback can bring them back too, and the
+  # proxy settings (caddy-global.d: ACME email, trusted front proxies), so a restore on a new server keeps them.
+  copy_support_to "$work/support"
+  if [ -d "$DIR/caddy-global.d" ]; then mkdir -p "$work/caddy-global.d"; cp -p "$DIR/caddy-global.d/." "$work/caddy-global.d/" 2>/dev/null || cp -Rp "$DIR/caddy-global.d/." "$work/caddy-global.d/"; fi
+  cp "$DIR/secrets/mongo-keyfile" "$work/mongo-keyfile"
   {
     echo "created=$ts"
     echo "image=$(env_get SMARTCARE_IMAGE)"
     echo "version=$(env_get SMARTCARE_VERSION)"
+    echo "project=$(project_name)"
     echo "domain=$(env_get SMARTCARE_DOMAIN)"
-  } > "$dir/manifest.txt"
+    echo "kind=${SMARTCARE_BACKUP_KIND:-normal}"
+  } > "$work/manifest.txt"
 
   say "4/4 Checksums ..."
-  ( cd "$dir" && find . -type f -exec "${SHA[@]}" {} + > "$dir.sums" )
-  mv "$dir.sums" "$dir/SHA256SUMS"
-  BACKUP_PARTIAL=""; trap - EXIT INT TERM
+  ( cd "$work" && find . -type f -exec "${SHA[@]}" {} + > "$work.sums" )
+  mv "$work.sums" "$work/SHA256SUMS"
+  mv "$work" "$dir"
+  BACKUP_PARTIAL=""; trap - EXIT INT TERM; release_lock
 
-  if [ "$keep" -gt 0 ]; then
-    find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d | sort | head -n -"$keep" | while read -r old; do rm -rf "$old"; echo "removed old backup $(basename "$old")"; done
+  # Pruning (--keep N) counts and removes only NORMAL backups (a backup without a kind line is normal), and never runs for an internal
+  # backup or while anything is unfinished. The newest upgrade backup and the newest safety backup are always kept; older ones of those
+  # kinds are removed.
+  if [ "$keep" -gt 0 ] && [ "${SMARTCARE_INTERNAL_BACKUP:-}" != 1 ] && [ ! -f "$STATE_FILE" ] && [ ! -f "$RESTORE_MARKER" ]; then
+    prune_backups "$keep"
   fi
   say ""
+  if [ -n "${SMARTCARE_BACKUP_RESULT_FILE:-}" ]; then printf '%s\n' "$dir" > "$SMARTCARE_BACKUP_RESULT_FILE"; fi
   say "Backup written: $dir ($(du -sh "$dir" | cut -f1))"
   say "It holds your data AND your secrets (.env, keyfile). Copy it off this server and keep it private/encrypted."
 }
 
+backup_kind() { # backup_kind DIR -> normal | upgrade | safety
+  local k; k="$(sed -n 's/^kind=//p' "$1/manifest.txt" 2>/dev/null | head -n1)"
+  case "$k" in upgrade|safety) printf '%s' "$k" ;; *) printf normal ;; esac
+}
+prune_backups() { # prune_backups KEEP
+  local keep="$1" d k newest_up="" newest_sf="" normals=() olds=() i n
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    k="$(backup_kind "$d")"
+    case "$k" in
+      normal) normals+=("$d") ;;
+      upgrade) [ -z "$newest_up" ] || olds+=("$newest_up"); newest_up="$d" ;;
+      safety) [ -z "$newest_sf" ] || olds+=("$newest_sf"); newest_sf="$d" ;;
+    esac
+  done < <(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d ! -name '*.partial' | sort)
+  n="${#normals[@]}"
+  if [ "$n" -gt "$keep" ]; then for ((i = 0; i < n - keep; i++)); do olds+=("${normals[$i]}"); done; fi
+  for d in "${olds[@]}"; do rm -rf "$d"; echo "removed old backup $(basename "$d")"; done
+  return 0
+}
+
+replace_cli_from() { # replace_cli_from FILE: put FILE in place of this script as a NEW file (the running script keeps its old one)
+  cp -p "$1" "$DIR/.smartcare.new" && mv "$DIR/.smartcare.new" "$SELF"
+}
+
+# Drops the collections of a database that are not in the backup's list (collections a failed migration created). Runs only after the
+# restore of that database succeeded. The names travel as JSON in an environment variable and are only ever compared as strings inside
+# mongosh, never put into a shell or a mongosh expression. Anything doubtful skips the clean-up with a warning (it never stops a restore
+# and never drops a collection whose name might have been misread): an unusable list, a list that names a collection the restore did not
+# bring back, or an empty list.
+drop_extra_collections() { # drop_extra_collections DB LISTFILE
+  local db="$1" listfile="$2" json out
+  if [ ! -f "$listfile" ]; then say "  $db: this backup has no collection list (older backup), so extra collections are not removed."; return 0; fi
+  if ! valid_collection_list "$listfile"; then warn "the collection list of $db in this backup cannot be used; extra collections are not removed."; return 0; fi
+  json="$(cat "$listfile")"
+  # shellcheck disable=SC2016
+  out="$(dc exec -T -e "DBNAME=$db" -e "KEEP_JSON=$json" mongo mongosh --quiet --nodb --eval 'const c = connect("mongodb://root:" + encodeURIComponent(process.env.MONGO_INITDB_ROOT_PASSWORD) + "@127.0.0.1:27017/admin?authSource=admin&directConnection=true"); let keep = null; try { keep = JSON.parse(process.env.KEEP_JSON); } catch (e) { keep = null; } const d = c.getSiblingDB(process.env.DBNAME); const have = d.getCollectionNames().filter((n) => !n.startsWith("system.")); if (!Array.isArray(keep) || keep.length === 0 || keep.some((n) => typeof n !== "string") || keep.some((n) => !have.includes(n))) { print("CLEANUP_SKIPPED"); } else { const k = new Set(keep); for (const n of have) { if (!k.has(n)) { d.getCollection(n).drop(); print("CLEANUP_DROPPED " + n); } } print("CLEANUP_DONE"); }' 2>&1)" \
+    || { warn "could not remove extra collections of $db (the restore itself is complete)."; return 0; }
+  if grep -q '^CLEANUP_SKIPPED' <<<"$out"; then warn "the collection list of $db does not match the restored data, so extra collections are not removed."; return 0; fi
+  if grep -q '^CLEANUP_DONE' <<<"$out"; then grep '^CLEANUP_DROPPED ' <<<"$out" | sed 's/^CLEANUP_DROPPED /  dropped extra collection /' || true; else warn "removing extra collections of $db did not report success (the restore itself is complete)."; fi
+  return 0
+}
+
+# The point of no return of a restore: the data is back and the app is healthy. The marker and a stale upgrade state go away BEFORE the site opens.
+restore_commit() {
+  if [ "${RESTORE_WITH_SUPPORT:-0}" -eq 1 ] && [ -f "${RESTORE_SRC:-}/support/smartcare" ]; then
+    replace_cli_from "$RESTORE_SRC/support/smartcare" || { warn "could not put the saved smartcare script back"; return 1; }
+  fi
+  rm -f "$RESTORE_MARKER" "$STATE_FILE"
+}
+
 cmd_restore() {
-  local src="" assume_yes=0
+  acquire_lock restore
+  local src="" assume_yes=0 with_support=0 project_arg="" skip_safety=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --yes|-y) assume_yes=1; shift ;;
+      --with-support) with_support=1; shift ;;
+      --project) project_arg="${2:?--project needs a name}"; shift 2 ;;
+      --skip-safety-backup) skip_safety=1; shift ;;
       -*) die "unknown option for restore: $1" ;;
       *) [ -z "$src" ] || die "give one backup folder"; src="$1"; shift ;;
     esac
   done
-  [ -n "$src" ] || die "usage: ./smartcare restore <backup-folder> [--yes]"
+  [ -n "$src" ] || die "usage: ./smartcare restore <backup-folder> [--yes] [--with-support] [--project <name>] [--skip-safety-backup]"
   if [ ! -d "$src" ] && [ -d "$BACKUP_ROOT/$src" ]; then src="$BACKUP_ROOT/$src"; fi
   [ -d "$src" ] || die "backup folder not found: $src"
   src="$(cd "$src" && pwd)"
@@ -379,15 +703,44 @@ cmd_restore() {
 
   say "Checking backup checksums ..."
   ( cd "$src" && "${SHA[@]}" -c --quiet SHA256SUMS ) || die "checksum mismatch: the backup is damaged. Nothing was changed."
+  local need_kb avail_kb
+  need_kb="$(du -sk "$src" | cut -f1)"; avail_kb="$(df -Pk "$DIR" | awk 'NR==2 {print $4}')"
+  if [ -n "$avail_kb" ] && [ "$avail_kb" -lt "$need_kb" ] 2>/dev/null; then
+    # The disk check must never block a rollback (the pre-upgrade backup has just used the disk) or a restore that skips the safety
+    # backup: there it only warns. Otherwise a restore that needs a safety backup would run out of space half way.
+    if [ "${SMARTCARE_RESTORE_FROM_ROLLBACK:-}" = 1 ] || [ "$skip_safety" -eq 1 ]; then
+      warn "only ${avail_kb} KB are free in $DIR and the backup is ${need_kb} KB. Going on anyway; the restore may fail for lack of space."
+    else
+      die "not enough free disk space in $DIR (the backup is ${need_kb} KB, ${avail_kb} KB are free). Nothing was changed. Free some space, or repeat with --skip-safety-backup if you do not need a copy of the current data."
+    fi
+  fi
 
   local fresh=0
   if [ ! -f "$ENV_FILE" ]; then
     fresh=1
-    say "No .env here: restoring onto a new server. The secrets stored in the backup will be used."
+    # A restore into a NEW folder uses the backup's .env, and with it the live copy's project name. On a server that already runs that
+    # project it would replace the live firm's data. So the name must be free (or a different one given with --project).
+    local proj
+    proj="${project_arg:-$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$src/env" | head -n1)}"; proj="${proj:-smartcare}"
+    valid_project "$proj" || die "'$proj' is not a valid project name (lowercase letters, digits, - and _; at most 39 characters)."
+    INSTALL_PROJECT="$proj"
+    check_project_free "$proj"
+    say "No .env here: restoring onto a new folder (project '$proj'). The secrets stored in the backup will be used."
   else
+    [ -z "$project_arg" ] || die "--project is only for a restore into a new folder (one without .env)."
     local cur bak
     cur="$(env_get SETTINGS_ENCRYPTION_KEY)"; bak="$(grep -E '^SETTINGS_ENCRYPTION_KEY=' "$src/env" | cut -d= -f2-)"
     [ "$cur" = "$bak" ] || die "this backup was made with different secrets than the ones installed here. Restore it on a fresh folder (no .env) so its own secrets are used, or reinstall from the backup's env file."
+  fi
+
+  # --with-support: also put back the .env, the release files (compose file, scripts, pinned images) and the smartcare script that the
+  # backup saved, for example after an interrupted upgrade. Without it, only the data comes back and the installed release stays.
+  if [ "$with_support" -eq 1 ] && [ ! -d "$src/support" ]; then die "$src has no support/ folder (it was made by an older smartcare). Restore without --with-support."; fi
+  if [ "$with_support" -eq 0 ] && [ -f "$ENV_FILE" ]; then
+    local bimg; bimg="$(sed -n 's/^image=//p' "$src/manifest.txt" 2>/dev/null)"
+    if [ -n "$bimg" ] && [ "$bimg" != "$(env_get SMARTCARE_IMAGE)" ]; then
+      warn "this backup was made with the image $bimg, but $(env_get SMARTCARE_IMAGE) is installed. A newer app will migrate the restored data again. To go back to the old release as well, add --with-support."
+    fi
   fi
 
   if [ "$assume_yes" -ne 1 ]; then
@@ -398,18 +751,58 @@ cmd_restore() {
 
   if [ "$fresh" -eq 1 ]; then
     umask 077
-    mkdir -p "$DIR/secrets"
+    mkdir -p "$DIR/secrets" "$DIR/caddy-global.d"
     cp "$src/env" "$ENV_FILE"; chmod 600 "$ENV_FILE"
     cp "$src/mongo-keyfile" "$DIR/secrets/mongo-keyfile"; chmod 600 "$DIR/secrets/mongo-keyfile"
+    env_set COMPOSE_PROJECT_NAME "$INSTALL_PROJECT"
+    # A practice copy beside the live one needs its own ports (HTTP_PORT / HTTPS_PORT in the environment, as for install).
+    if [ -n "${HTTP_PORT:-}" ]; then env_set HTTP_PORT "$HTTP_PORT"; fi
+    if [ -n "${HTTPS_PORT:-}" ]; then env_set HTTPS_PORT "$HTTPS_PORT"; fi
+    if [ -d "$src/caddy-global.d" ]; then cp -Rp "$src/caddy-global.d/." "$DIR/caddy-global.d/"; fi
     local image; image="$(env_get SMARTCARE_IMAGE)"
-    if [ -f "$DIR/smartcare-image.tar" ]; then docker load -i "$DIR/smartcare-image.tar" >/dev/null; fi
+    load_bundled_images >/dev/null
     docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image" >/dev/null || die "image $image is not available. Put smartcare-image.tar next to this script and run again."
   fi
 
   say "Starting database and storage ..."
   dc up -d mongo minio minio-init
   wait_healthy mongo 240 || die "MongoDB did not become healthy"
+
+  # A manual restore replaces data that may be the only copy of everything saved since the backup. Order: close the site FIRST (nothing
+  # can be saved meanwhile), then save the current data (a safety backup), and only then replace anything (release files, marker, data).
+  # If the safety backup fails the site is opened again on the untouched install, so "nothing was replaced" is true. Not done for a
+  # fresh folder (nothing to save), an upgrade rollback (the live data is the failed migration's), or when an earlier restore is
+  # unfinished (the first safety backup holds the real data; another one would only copy half-restored data).
+  if [ "$fresh" -eq 0 ]; then dc stop caddy app >/dev/null 2>&1 || true; fi
+  if [ "$fresh" -eq 0 ] && [ "${SMARTCARE_RESTORE_FROM_ROLLBACK:-}" != 1 ] && [ "$skip_safety" -eq 0 ]; then
+    if [ -f "$RESTORE_MARKER" ]; then
+      say "An earlier restore did not finish, so no new safety backup is made (the first one holds your data from before it)."
+    else
+      say "The site is closed. Saving the current data first (a safety backup) ..."
+      local sf; sf="$(mktemp)"
+      if SMARTCARE_BACKUP_KIND=safety SMARTCARE_INTERNAL_BACKUP=1 SMARTCARE_BACKUP_RESULT_FILE="$sf" "$SELF" backup; then
+        say "Safety backup of the current data: $(cat "$sf")"; rm -f "$sf"
+      else
+        rm -f "$sf"
+        say "Opening the site again (the install is untouched) ..."
+        start_stack_staged "${SMARTCARE_START_WAIT:-300}" >/dev/null 2>&1 || warn "the site could not be started again. Run: ./smartcare start"
+        die "could not make the safety backup of the current data, so nothing was replaced. If the database cannot be read at all, repeat with --skip-safety-backup."
+      fi
+    fi
+  fi
+
+  # --with-support: only now (after the safety backup) put back the .env and release files that the backup saved.
+  if [ "$with_support" -eq 1 ]; then
+    say "Putting back the .env and release files saved in the backup ..."
+    umask 077; cp "$src/env" "$DIR/.env.restore" && mv "$DIR/.env.restore" "$ENV_FILE"; chmod 600 "$ENV_FILE"
+    install_support_from "$src/support"
+    if [ -d "$src/caddy-global.d" ]; then cp -Rp "$src/caddy-global.d/." "$DIR/caddy-global.d/"; fi
+  fi
+
   dc stop app caddy >/dev/null 2>&1 || true
+  # From here the data is being replaced. The marker stays until the app is healthy again; start, backup, import and upgrade refuse meanwhile.
+  printf '%s\n' "$src" > "$RESTORE_MARKER"
+  RESTORE_SRC="$src"; RESTORE_WITH_SUPPORT="$with_support"
 
   say "1/3 Database ..."
   if [ "$legacy_db" -eq 1 ]; then
@@ -419,6 +812,8 @@ cmd_restore() {
     for db in "${MONGO_DBS[@]}"; do
       # shellcheck disable=SC2016
       dc exec -T mongo sh -c 'umask 077; trap "rm -f /tmp/mdb.yml" EXIT; printf "password: %s\n" "$MONGO_INITDB_ROOT_PASSWORD" > /tmp/mdb.yml; mongorestore --config /tmp/mdb.yml -u root --authenticationDatabase admin --archive --gzip --drop --quiet --nsInclude="$1.*"' _ "$db" < "$src/mongo-$db.archive.gz"
+      # Only after this database was restored successfully: remove collections that the backup does not have.
+      drop_extra_collections "$db" "$src/collections-$db.json"
     done
   fi
 
@@ -436,26 +831,460 @@ cmd_restore() {
   dc run --rm -T --no-deps --entrypoint sh app -c 'find /data -mindepth 1 -delete 2>/dev/null; tar -C /data -xf -' < "$src/app-data.tar"
 
   say "Starting the app ..."
-  dc up -d
-  wait_healthy app 300 || die "restored, but the app is not healthy yet. See: ./smartcare logs app"
-  say "Restore finished. Open $(public_url)"
+  # App first; once it is healthy the marker (and a stale upgrade state) are removed, and only then Caddy opens the site.
+  local rc=0
+  start_stack_staged "${SMARTCARE_START_WAIT:-300}" restore_commit || rc=$?
+  case "$rc" in
+    0) say "Restore finished. Open $(public_url)" ;;
+    2) warn "the data is restored and the app is healthy, but the site (Caddy) could not be opened. Check './smartcare logs caddy' (a port in use?), then run: ./smartcare start"; exit 2 ;;
+    *) die "the data is restored, but the app did not become healthy. See: ./smartcare logs app. The restore marker stays, so nothing starts by itself; fix the cause, then run the restore again." ;;
+  esac
+}
+
+# ---- upgrade (docs/ARCHITECTURE.md P2.13.2, P2.13.4) ----
+# The rule that decides whether this install's license covers a release. It is the ONLY place that holds the rule, so a change of policy
+# is made here and nowhere else.
+# STATUS is the license state kind the app computes. A REVOKED license is NOT a separate state: it is kind "active" with the problem
+# code REVOKED (a wrong domain or a superseded key are problem codes too), so PROBLEM is passed in as well.
+# Founder decision D9: a REVOKED license gets fixes only. Newer feature lines are refused even when dated within updatesUntil; rules 1 and 2
+# (same line and date, or a patch on the installed line) still install. WRONG_DOMAIN and SUPERSEDED do not refuse anything.
+#   coverage_decision STATUS UPDATES_UNTIL TODAY OLD_LINE OLD_DATE NEW_LINE NEW_DATE SECURITY_PATCH [PROBLEM]
+# Returns 0 (covered) or 1 (refused). The reason is in COVERAGE_WHY, an optional warning in COVERAGE_WARN. Empty values mean "unknown".
+coverage_decision() {
+  local status="$1" until="$2" today="$3" old_line="$4" old_date="$5" new_line="$6" new_date="$7" patch="$8" problem="${9:-}"
+  COVERAGE_WHY=""; COVERAGE_WARN=""
+  # 1. Same feature line and same date as the installed build: a fix on the line the firm already has. Always allowed, whatever the
+  #    license says (it gives away nothing), so a fix for a broken license or setup step can always be installed.
+  if [ -n "$new_line" ] && [ -n "$new_date" ] && [ "$new_line" = "$old_line" ] && [ "$new_date" = "$old_date" ]; then
+    COVERAGE_WHY="same feature line ($new_line) and date as the installed build; fixes on your own line are always included"; return 0
+  fi
+  # 2. A patch on the installed (existing) feature line. If the installed line cannot be told, accept it with a warning (never refuse a fix).
+  if [ "$patch" = true ] && [ -n "$new_line" ]; then
+    if [ -z "$old_line" ]; then
+      COVERAGE_WARN="the installed feature line is not recorded, so this patch cannot be matched to it. It is accepted."
+      COVERAGE_WHY="patch on an existing line"; return 0
+    elif [ "$new_line" = "$old_line" ]; then
+      COVERAGE_WHY="patch on your current feature line ($new_line); fixes for your own line are always included"; return 0
+    fi
+  fi
+  # 3. A newer release: its feature-line date must not be after the end of the updates period.
+  if [ "$status" = active ] && [ "$problem" = REVOKED ]; then
+    COVERAGE_WHY="This license is no longer active for new versions. Fixes for your current version can still be installed. Please contact your provider."
+    return 1
+  fi
+  if [ "$status" = active ] && [ -n "$until" ] && [ -n "$new_date" ] && ! [[ "$new_date" > "$until" ]]; then
+    COVERAGE_WHY="release dated $new_date is within your updates period (until $until)"; return 0
+  fi
+  if [ "$status" != active ]; then
+    COVERAGE_WHY="this install has no valid license right now (state: ${status:-unknown}), so only fixes for your current feature line can be installed. Fix the license first (owner: License page), then upgrade."
+  elif [ -z "$new_date" ]; then
+    COVERAGE_WHY="the new image does not say when its feature line was released, so the license check cannot be done."
+  elif [ -n "$until" ] && [[ "$today" > "$until" ]]; then
+    COVERAGE_WHY="your updates period ended on $until; this release (feature line ${new_line:-unknown}, dated $new_date) needs an AMC renewal. Fixes for your current line (${old_line:-unknown}) can still be installed."
+  else
+    COVERAGE_WHY="your license covers releases dated up to ${until:-unknown}; this release (feature line ${new_line:-unknown}) is dated $new_date and needs an AMC renewal."
+  fi
+  return 1
+}
+
+line_of_version() { # 2027.1.3 -> 2027.1 (empty when the version has no such shape)
+  if [[ "$1" =~ ^([0-9]+\.[0-9]+)\.[0-9]+ ]]; then echo "${BASH_REMATCH[1]}"; fi
+}
+# version_lt A B: 0 when A is lower than B (three numbers compared as numbers, so 2027.10 is above 2027.9), 1 when not, 2 when either
+# cannot be read (unknown, a test build): the caller warns and goes on, so a fix is never refused by accident.
+version_lt() {
+  local ar br i
+  [[ "$1" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]] || return 2
+  ar=("${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}")
+  [[ "$2" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]] || return 2
+  br=("${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}")
+  for i in 0 1 2; do
+    if [ $((10#${ar[$i]})) -lt $((10#${br[$i]})) ]; then return 0; fi
+    if [ $((10#${ar[$i]})) -gt $((10#${br[$i]})) ]; then return 1; fi
+  done
+  return 1
+}
+unknown_to_empty() { if [ "$1" = unknown ]; then echo ""; else echo "$1"; fi; }
+
+# The state file says where an unfinished upgrade stands, so Ctrl-C, a lost SSH session or a crash can always be put right.
+# step: stopped (site stopped, backup running) | backed-up (backup done, nothing changed yet) | swapped (new release being installed) | rolling-back
+write_state() { # write_state STEP
+  local tmp; tmp="$(mktemp "$DIR/.upgrade-state.XXXXXX")"
+  {
+    echo "step=$1"; echo "backup=${UP_BACKUP:-}"; echo "old_image=${UP_OLD_IMAGE:-}"; echo "old_id=${UP_OLD_ID:-}"
+    echo "old_version=${UP_OLD_VERSION:-}"; echo "rollback_image=${UP_ROLLBACK_IMAGE:-}"; echo "new_image=${UP_NEW_IMAGE:-}"
+  } > "$tmp"
+  mv "$tmp" "$STATE_FILE"
+}
+read_state() {
+  local k v
+  while IFS='=' read -r k v; do
+    case "$k" in
+      step) UP_STEP="$v" ;; backup) UP_BACKUP="$v" ;; old_image) UP_OLD_IMAGE="$v" ;; old_id) UP_OLD_ID="$v" ;;
+      old_version) UP_OLD_VERSION="$v" ;; rollback_image) UP_ROLLBACK_IMAGE="$v" ;; new_image) UP_NEW_IMAGE="$v" ;;
+    esac
+  done < "$STATE_FILE"
+}
+
+# Tag the installed app image ID back to its own name when loading a new build took that name over (a rebuilt package with the same
+# version). Runs on every exit that did not commit an upgrade: a refusal, a cancel, a dry run, a rollback.
+retag_old_name() {
+  if [ -n "${UP_OLD_ID:-}" ] && [ -n "${UP_OLD_IMAGE:-}" ] && [ "$(img_id "$UP_OLD_IMAGE")" != "$UP_OLD_ID" ]; then
+    docker tag "$UP_OLD_ID" "$UP_OLD_IMAGE" >/dev/null 2>&1 || true
+  fi
+}
+
+# The upgrade did not finish. Put the install back: before the swap that means starting the old site again; after it, the backup, the
+# old .env and release files and the old image. The data restore runs as its own process, so its exit code is seen (a failed restore
+# is never reported as success). Returns 0 when the install is back, 1 when it is not. Never runs after the commit point.
+upgrade_recover() {
+  trap '' INT TERM HUP PIPE
+  [ -f "$STATE_FILE" ] || return 1
+  read_state
+  # "Nothing was lost" is only true when the site (Caddy) was not running meanwhile.
+  local closed=1
+  if [ -n "$(dc ps -q caddy 2>/dev/null | head -n1)" ]; then closed=0; fi
+  case "${UP_STEP:-}" in
+    stopped|backed-up)
+      warn "the upgrade ${UP_REASON:-did not finish} before anything was changed. Starting the site again ..."
+      local src=0; start_stack_staged "${SMARTCARE_START_WAIT:-300}" || src=$?
+      if [ "$src" -eq 2 ]; then
+        rm -f "$STATE_FILE"
+        warn "the old app is running again, but the site (Caddy) could not be opened. Check './smartcare logs caddy', then run: ./smartcare start. Nothing was upgraded."
+        return 1
+      fi
+      if [ "$src" -eq 0 ]; then
+        rm -f "$STATE_FILE"
+        say "The site is running again on ${UP_OLD_VERSION:-the previous version}. Nothing was upgraded."
+        return 0
+      fi
+      rm -f "$STATE_FILE"
+      warn "the site could not be started. Run './smartcare status' and './smartcare logs app'. Nothing was upgraded; your backup is ${UP_BACKUP:-not taken}."
+      return 1 ;;
+    swapped|rolling-back) ;;
+    *) warn "the state file $STATE_FILE is unreadable (step '${UP_STEP:-}'). Check './smartcare status'. If the site looks fine remove that file; if not, restore the newest backup in $BACKUP_ROOT with './smartcare restore <folder> --yes --with-support' and then remove the file."; return 1 ;;
+  esac
+  warn "the upgrade ${UP_REASON:-did not succeed}. Rolling back: the backup, the previous release files and the previous image ..."
+  dc logs --tail=40 app >&2 || true
+  write_state rolling-back
+  [ -n "${UP_BACKUP:-}" ] && [ -d "$UP_BACKUP" ] || { warn "the backup folder ${UP_BACKUP:-?} is missing, so there is nothing to roll back to."; return 1; }
+  umask 077
+  if ! { cp "$UP_BACKUP/env" "$DIR/.env.rollback" && mv "$DIR/.env.rollback" "$ENV_FILE" && chmod 600 "$ENV_FILE"; }; then warn "could not put the old .env back from $UP_BACKUP/env"; return 1; fi
+  if [ -d "$UP_BACKUP/support" ]; then install_support_from "$UP_BACKUP/support" || { warn "could not put the old release files back from $UP_BACKUP/support"; return 1; }; fi
+  # The old image by its old name, unless a new build has taken that name over meanwhile.
+  retag_old_name
+  if [ -n "${UP_OLD_ID:-}" ] && [ -n "${UP_OLD_IMAGE:-}" ] && [ "$(img_id "$UP_OLD_IMAGE")" != "$UP_OLD_ID" ] && [ -n "${UP_ROLLBACK_IMAGE:-}" ]; then
+    env_set SMARTCARE_IMAGE "$UP_ROLLBACK_IMAGE"
+  fi
+  unset MINIO_APP_USER MINIO_APP_PASSWORD
+  local rc=0
+  SMARTCARE_LOCK_HELD=1 SMARTCARE_RESTORE_FROM_ROLLBACK=1 "$SELF" restore "$UP_BACKUP" --yes < /dev/null || rc=$?
+  if [ "$rc" -eq 2 ]; then
+    rm -f "$STATE_FILE"; record_support_sums
+    warn "the upgrade ${UP_REASON:-FAILED}. The backup (data, files and settings) and ${UP_OLD_VERSION:-the previous version} are restored and healthy, but the site (Caddy) could NOT be opened. Check './smartcare logs caddy' (a port in use?), then run: ./smartcare start"
+    return 1
+  fi
+  if [ "$rc" -eq 0 ]; then
+    rm -f "$STATE_FILE"; record_support_sums
+    say ""
+    say "The upgrade ${UP_REASON:-FAILED} and was rolled back: the backup (data, files and settings) and ${UP_OLD_VERSION:-the previous version} are back and running."
+    if [ "$closed" -eq 1 ]; then
+      say "The site was closed from the start of the upgrade, so nothing was lost."
+    else
+      warn "the site was OPEN while this ran. Anything saved after the backup ($(sed -n 's/^created=//p' "$UP_BACKUP/manifest.txt" 2>/dev/null)) is not in it and is lost."
+    fi
+    say "Send the output of './smartcare logs app' to your provider."
+    return 0
+  fi
+  warn "the upgrade ${UP_REASON:-FAILED} and the automatic rollback ALSO failed (restore exit code $rc). Your backup is safe at $UP_BACKUP. The site is NOT running correctly."
+  warn "Run this to try again: ./smartcare upgrade --recover   (or: ./smartcare restore $UP_BACKUP --yes --with-support)"
+  return 1
+}
+
+upgrade_on_exit() {
+  local rc=$?
+  trap '' INT TERM HUP PIPE; trap - EXIT; set +e
+  if [ "${UPGRADE_DONE:-0}" -ne 1 ]; then
+    # A lost terminal (closed SSH session): everything from here goes to the log file, or the first message would end the script.
+    if [ "$rc" -eq 129 ] || { [ -t 1 ] && ! stty -a <&1 >/dev/null 2>&1; }; then
+      if [ -n "${SMARTCARE_LOG:-}" ]; then exec >>"$SMARTCARE_LOG" 2>&1; fi
+    fi
+    if [ -f "$STATE_FILE" ]; then
+      case "$rc" in 129|130|143) UP_REASON="was interrupted" ;; *) UP_REASON="FAILED" ;; esac
+      upgrade_recover
+      [ "$rc" -ne 0 ] || rc=1
+    fi
+    retag_old_name
+  fi
+  release_lock
+  exit "$rc"
+}
+
+# upgrade --recover: puts the install back after an interrupted or failed upgrade. It restores the backup, so it must not run when the
+# site is open: newer data would be lost.
+upgrade_recover_cmd() { # upgrade_recover_cmd ASSUME_YES
+  [ -f "$STATE_FILE" ] || { say "No unfinished upgrade found. Nothing to do."; return 0; }
+  UP_STEP=""; UP_BACKUP=""
+  read_state || true
+  SMARTCARE_LOG="$DIR/upgrade-recover-$(date -u +%Y%m%dT%H%M%SZ).log"; export SMARTCARE_LOG; : > "$SMARTCARE_LOG"; chmod 600 "$SMARTCARE_LOG" 2>/dev/null || true
+  local when=""
+  if [ -n "${UP_BACKUP:-}" ] && [ -f "$UP_BACKUP/manifest.txt" ]; then when="$(sed -n 's/^created=//p' "$UP_BACKUP/manifest.txt" 2>/dev/null || true)"; fi
+  case "${UP_STEP:-}" in
+    swapped|rolling-back) ;;
+    stopped|backed-up|*)
+      # Nothing was replaced yet (or the state is unreadable, which upgrade_recover explains): the data is untouched, so there is no data to lose and no reason to refuse or to ask: this only
+      # starts the old site again. It works even when the backup was never finished.
+      case "${UP_STEP:-}" in stopped|backed-up) say "The upgrade stopped before anything was changed. Starting the old site again ..." ;; esac
+      UP_REASON="was interrupted"
+      upgrade_recover
+      return ;;
+  esac
+  if [ -n "$(dc ps -q caddy 2>/dev/null | head -n1)" ]; then
+    die "the site is OPEN (Caddy is running), so people may have saved data since the backup from ${when:-an unknown time}. Recovering would replace all of it with that backup. If the new version works, nothing needs recovering: remove $STATE_FILE yourself. If you really want to go back, stop the site first (docker compose stop caddy), then run this again."
+  fi
+  if [ -z "${UP_BACKUP:-}" ] || [ ! -d "$UP_BACKUP" ]; then
+    die "the backup of this upgrade (${UP_BACKUP:-none recorded}) is not on this server, so there is nothing to recover from. Look in $BACKUP_ROOT for the newest backup, restore it with './smartcare restore <folder> --yes --with-support', and then remove $STATE_FILE."
+  fi
+  if [ "$1" -ne 1 ]; then
+    [ -t 0 ] || die "need a terminal to confirm, or pass --yes"
+    say "This puts the install back to the state of the backup made at ${when:-an unknown time} (${UP_BACKUP:-no backup}): database, files, app data, .env and release files."
+    read -r -p "Type 'recover' to continue: " ans; [ "$ans" = recover ] || die "cancelled. Nothing was changed."
+  fi
+  UP_REASON="was interrupted"
+  upgrade_recover
+}
+
+# The point of no return of an upgrade: the new app is healthy. From here a failure NEVER restores data. Runs before the site opens.
+upgrade_commit() {
+  local running; running="$(docker inspect -f '{{.Image}}' "$(dc ps -q app | head -n1)" 2>/dev/null || true)"
+  [ "$running" = "$(img_id "$UP_NEW_IMAGE")" ] || { warn "the app is not running the new image ($UP_NEW_IMAGE)."; return 1; }
+  record_support_sums || { warn "could not write the release-file checksums"; return 1; }
+  if [ -n "${UP_PKG:-}" ]; then replace_cli_from "$UP_PKG/smartcare" || { warn "could not install the new smartcare script"; return 1; }; fi
+  rm -f "$STATE_FILE"; UPGRADE_DONE=1
+}
+
+# smartcare upgrade --package <folder> | --image <tarball|image> [--yes] [--dry-run]    smartcare upgrade --recover [--yes]
+# 1 load and check the new release (nothing about the install changes)  2 read its labels, check the version, check the license covers it,
+# check the new compose file against this .env  3 confirm  4 STOP the site (Caddy and app), back up  5 install the release files, migrate
+# .env  6 start database, storage and the app alone; wait for health  7 COMMIT (image check, script, checksums, state file removed)
+# 8 only then open the site (Caddy)  9 on any failure or interruption BEFORE the commit, put back the backup, the old .env, the old
+# release files and the old image.
+cmd_upgrade() {
+  local pkg="" target="" assume_yes=0 dry=0 recover=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --package) pkg="${2:?--package needs the unpacked release folder}"; shift 2 ;;
+      --image) target="${2:?--image needs a tarball or image name}"; shift 2 ;;
+      --yes|-y) assume_yes=1; shift ;;
+      --dry-run) dry=1; shift ;;
+      --recover) recover=1; shift ;;
+      *) die "unknown option for upgrade: $1" ;;
+    esac
+  done
+  preflight
+  [ -f "$ENV_FILE" ] || die "not installed here yet (no .env)."
+  acquire_lock upgrade
+  if [ "$recover" -eq 1 ]; then upgrade_recover_cmd "$assume_yes"; return; fi
+  refuse_if_unfinished
+  [ -n "$pkg" ] || [ -n "$target" ] || die "usage: ./smartcare upgrade --package <unpacked-release-folder>   (or --image <tarball|image> to change only the app image)"
+  no_newline "--image" "$target"; no_newline "--package" "$pkg"
+  local wait_s="${SMARTCARE_UPGRADE_WAIT:-600}"
+  [[ "$wait_s" =~ ^[0-9]+$ ]] || die "SMARTCARE_UPGRADE_WAIT must be a whole number of seconds (for example 900), not '$wait_s'."
+  # From here every exit goes through upgrade_on_exit (name restore, recovery, lock).
+  UPGRADE_DONE=0
+  trap upgrade_on_exit EXIT
+  trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; trap '' PIPE
+  # An install made before the storage app user existed has no MINIO_APP_* in .env, and compose refuses to run any command without
+  # them. Until the real values are written (after the backup) use placeholders from the shell environment; they are unset again.
+  local need_app_user=0
+  if [ -z "$(env_get MINIO_APP_USER)" ] || [ -z "$(env_get MINIO_APP_PASSWORD)" ]; then
+    need_app_user=1
+    export MINIO_APP_USER=smartcare-app MINIO_APP_PASSWORD=pending-migration
+  fi
+
+  # --- 1. the release folder (separate from this install folder: nothing here is replaced until the backup is done)
+  UP_PKG=""
+  if [ -n "$pkg" ]; then
+    [ -d "$pkg" ] || die "package folder not found: $pkg"
+    pkg="$(cd "$pkg" && pwd -P)"; UP_PKG="$pkg"
+    [ "$pkg" != "$(cd "$DIR" && pwd -P)" ] || die "unpack the new release into its OWN folder (not the install folder) and pass that folder to --package."
+    local f
+    for f in docker-compose.yml Caddyfile smartcare; do [ -f "$pkg/$f" ] || die "$pkg is not an unpacked SmartCare release (missing $f)."; done
+    [ "$(sed -n 's/^name:[[:space:]]*//p' "$pkg/docker-compose.yml" | head -n1)" = "$(sed -n 's/^name:[[:space:]]*//p' "$COMPOSE_FILE" | head -n1)" ] \
+      || die "the new compose file names its project differently. The project name must stay the same, or the data volumes would be left behind."
+    local cfg_err
+    cfg_err="$(docker compose -p "$(project_name)" --project-directory "$DIR" -f "$pkg/docker-compose.yml" config -q 2>&1)" \
+      || die "the new release needs settings that this server's .env does not have, or its compose file is invalid:
+$(printf '%s\n' "$cfg_err" | tail -n 3)
+Nothing was changed."
+  fi
+
+  # The database must be up for the license check. Starting the old database and storage is not a change.
+  if [ "$(service_health mongo)" != healthy ]; then
+    say "Starting the database ..."
+    dc up -d mongo minio minio-init >/dev/null || true
+    wait_healthy mongo 240 || die "MongoDB is not running/healthy. See './smartcare logs mongo'. Nothing was changed."
+  fi
+  [ "$(service_health app)" = healthy ] || warn "the app is not healthy right now. An install that cannot start can still be upgraded."
+
+  UP_OLD_IMAGE="$(env_get SMARTCARE_IMAGE)"
+  UP_OLD_ID="$(img_id "$UP_OLD_IMAGE")"
+  [ -n "$UP_OLD_ID" ] || die "the installed image ($UP_OLD_IMAGE) is not on this server, so a rollback would not be possible. Nothing was changed."
+  UP_OLD_VERSION="$(img_label "$UP_OLD_IMAGE" version)"
+  [ -n "$UP_OLD_VERSION" ] || UP_OLD_VERSION="$(env_get SMARTCARE_VERSION)"
+  local old_line old_date
+  old_line="$(unknown_to_empty "$(img_label "$UP_OLD_IMAGE" featureLine)")"; old_date="$(unknown_to_empty "$(img_label "$UP_OLD_IMAGE" featureLineDate)")"
+  [ -n "$old_line" ] || old_line="$(line_of_version "$UP_OLD_VERSION")"
+  [ -n "$old_line" ] || old_line="$(line_of_version "$(env_get SMARTCARE_VERSION)")"
+  # A new build can reuse the installed image's name, which would take the name away from the old build. Keep the old one under its own tag.
+  UP_ROLLBACK_IMAGE="smartcare/app-rollback:${UP_OLD_ID#sha256:}"; UP_ROLLBACK_IMAGE="${UP_ROLLBACK_IMAGE:0:36}"
+  docker tag "$UP_OLD_ID" "$UP_ROLLBACK_IMAGE" >/dev/null 2>&1 || warn "could not tag the installed image for the rollback"
+
+  # --- 2. the new image: from the package's images/, a tarball, or a name that is already on this server
+  local new_image=""
+  if [ -n "$pkg" ]; then load_bundled_images "$pkg"; new_image="$LOADED_APP_IMAGE"; else LOADED_BUNDLE_ENV=""; fi
+  if [ -n "$target" ]; then
+    if [ -f "$target" ]; then
+      if [ -f "$target.sha256" ]; then
+        ( cd "$(dirname "$target")" && "${SHA[@]}" -c --quiet "$(basename "$target").sha256" ) >/dev/null 2>&1 || die "$target does not match $target.sha256. Nothing was changed."
+      else
+        warn "there is no $target.sha256 next to the file, so it cannot be checked."
+      fi
+      say "Loading $target ..."
+      new_image="$(docker load -i "$target" | sed -n 's/^Loaded image: //p' | grep '^smartcare/app:' | tail -n1 || true)"
+      [ -n "$new_image" ] || die "$target does not contain a smartcare/app image."
+    else
+      valid_image "$target" || die "'$target' is neither a file nor a valid image name."
+      new_image="$target"
+      docker image inspect "$new_image" >/dev/null 2>&1 || die "image $new_image is not on this server. Give the release tarball instead."
+    fi
+  fi
+  [ -n "$new_image" ] || die "the package has no app image (images/*.tar). Pass --image <tarball|image> as well."
+  UP_NEW_IMAGE="$new_image"
+  [ "$(img_id "$new_image")" != "$UP_OLD_ID" ] || [ "$dry" -eq 1 ] || die "this image ($new_image) is already the one installed."
+  [ "$(img_label "$new_image" edition)" = single-firm ] || die "$new_image is not a single-firm SmartCare image."
+  check_image_arch "$new_image"
+
+  local new_version new_line new_date patch
+  new_version="$(img_label "$new_image" version)"; new_line="$(unknown_to_empty "$(img_label "$new_image" featureLine)")"
+  new_date="$(unknown_to_empty "$(img_label "$new_image" featureLineDate)")"; patch="$(img_label "$new_image" securityPatch)"
+  say "Installed: ${UP_OLD_VERSION:-unknown} (feature line ${old_line:-unknown}, ${old_date:-no date})  ->  New: ${new_version:-unknown} (feature line ${new_line:-unknown}, ${new_date:-no date})$([ "$patch" = true ] && echo ', patch on an existing line')"
+
+  # A lower version is refused (safety, not licensing, so it is not part of coverage_decision). An equal version (a rebuild) is allowed.
+  local vrc=0; version_lt "$new_version" "$UP_OLD_VERSION" || vrc=$?
+  case "$vrc" in
+    0) die "the new version (${new_version}) is LOWER than the installed one (${UP_OLD_VERSION}). An older app on newer data is not supported. To go back to an older release use a backup made before the upgrade: ./smartcare restore <backup> --with-support. Nothing was changed." ;;
+    2) warn "the version of the installed or the new image cannot be read, so the check against going back to an older version was skipped." ;;
+  esac
+
+  # --- 3. license coverage, read from this install's database with the NEW image's verifier (the key's updatesUntil and problem code)
+  local cov status until problem errf; errf="$(mktemp)"
+  cov="$(SMARTCARE_IMAGE="$new_image" dc run --rm -T --no-deps app node /app/bin/license-coverage.mjs 2>"$errf" | tail -n1 || true)"
+  status="$(printf '%s' "$cov" | sed -n 's/.*"status":"\([a-z-]*\)".*/\1/p')"
+  until="$(printf '%s' "$cov" | sed -n 's/.*"updatesUntil":"\([0-9-]*\)".*/\1/p')"
+  problem="$(printf '%s' "$cov" | sed -n 's/.*"problem":"\([A-Z_]*\)".*/\1/p')"
+  if [ -z "$status" ]; then
+    local why_not; why_not="$(grep -v '^[[:space:]]*$' "$errf" | tail -n1 || true)"; rm -f "$errf"
+    die "could not read the license state with the new image${why_not:+ ($why_not)}. Nothing was changed."
+  fi
+  rm -f "$errf"
+  if ! coverage_decision "$status" "$until" "$(date -u +%F)" "$old_line" "$old_date" "$new_line" "$new_date" "$patch" "$problem"; then
+    die "$COVERAGE_WHY Nothing was changed."
+  fi
+  [ -z "$COVERAGE_WARN" ] || warn "$COVERAGE_WARN"
+  say "License check: OK ($COVERAGE_WHY)."
+
+  local edited=""
+  if [ -n "$pkg" ]; then edited="$(edited_support_files)"; fi
+  if [ -n "$edited" ]; then warn "these release files were changed on this server and will be replaced: $edited. Your copies are saved in the backup (support/ folder)."; fi
+
+  # Free space, checked BEFORE the site is closed: the backup needs room, and the rollback needs the same room again (about twice the
+  # size of the last backup). A rollback itself never refuses for lack of space.
+  local last_bk need_kb avail_kb
+  last_bk="$(find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d ! -name '*.partial' 2>/dev/null | sort | tail -n1 || true)"
+  if [ -n "$last_bk" ]; then
+    need_kb=$(( $(du -sk "$last_bk" | cut -f1) * 2 )); avail_kb="$(df -Pk "$DIR" | awk 'NR==2 {print $4}')"
+    if [ -n "$avail_kb" ] && [ "$avail_kb" -lt "$need_kb" ] 2>/dev/null; then
+      die "not enough free disk space for a safe upgrade in $DIR: about ${need_kb} KB are needed (twice the size of the last backup) and ${avail_kb} KB are free. Free some space (old backups, old Docker images) and try again. Nothing was changed."
+    fi
+  else
+    warn "there is no earlier backup to estimate the disk space from. Make sure there is room for a full backup, twice."
+  fi
+
+  if [ "$dry" -eq 1 ]; then
+    say "Dry run. Would: close the site, take a backup, $([ -n "$pkg" ] && echo 'install the new release files, ')$([ "$need_app_user" -eq 1 ] && echo 'add the storage app user to .env, ')switch SMARTCARE_IMAGE to $new_image, start the database, storage and app, wait up to ${wait_s}s for health, and only then open the site; on any failure put the backup, the old release files and $UP_OLD_IMAGE back. Nothing was changed."
+    return 0
+  fi
+  if [ "$assume_yes" -ne 1 ]; then
+    [ -t 0 ] || die "need a terminal to confirm, or pass --yes"
+    read -r -p "Upgrade now? The site is CLOSED from now until the new version is healthy (the backup alone can take many minutes). [y/N] " ans; [[ "$ans" =~ ^[Yy] ]] || die "cancelled. Nothing was changed."
+  fi
+
+  # --- 4. close the site, back up. From here on any failure, Ctrl-C or lost session puts the install back (upgrade_on_exit).
+  umask 077
+  SMARTCARE_LOG="$DIR/upgrade-$(date -u +%Y%m%dT%H%M%SZ).log"; export SMARTCARE_LOG; : > "$SMARTCARE_LOG"
+  say "Everything is also written to $SMARTCARE_LOG (read it if your connection drops)."
+  UP_BACKUP=""; UP_REASON=""
+  write_state stopped
+  say "Closing the site (Caddy and the app) so nothing can be saved during the backup ..."
+  dc stop caddy app >/dev/null
+  say "Taking a backup ..."
+  local rf rc=0; rf="$(mktemp)"
+  SMARTCARE_BACKUP_KIND=upgrade SMARTCARE_INTERNAL_BACKUP=1 SMARTCARE_BACKUP_RESULT_FILE="$rf" "$SELF" backup || rc=$?
+  UP_BACKUP="$(cat "$rf" 2>/dev/null || true)"; rm -f "$rf"
+  { [ "$rc" -eq 0 ] && [ -n "$UP_BACKUP" ] && [ -d "$UP_BACKUP" ]; } || die "the backup did not finish, so nothing is upgraded."
+  write_state backed-up
+
+  # --- 5. install the new release files and migrate .env (the backup holds the old ones)
+  write_state swapped
+  if [ -n "$pkg" ]; then say "Installing the new release files ..."; install_support_from "$pkg"; fi
+  if [ "$need_app_user" -eq 1 ]; then
+    say "Adding the storage app user to .env ..."
+    unset MINIO_APP_USER MINIO_APP_PASSWORD
+    [ -n "$(env_get MINIO_APP_USER)" ] || env_set MINIO_APP_USER smartcare-app
+    [ -n "$(env_get MINIO_APP_PASSWORD)" ] || env_set MINIO_APP_PASSWORD "$(openssl rand -hex 24)"
+  fi
+  local kv
+  while IFS= read -r kv; do if [ -n "$kv" ]; then env_set "${kv%%=*}" "${kv#*=}"; fi; done <<< "$LOADED_BUNDLE_ENV"
+  env_set SMARTCARE_IMAGE "$new_image"
+  env_set SMARTCARE_VERSION "${new_version:-unknown}"
+
+  # --- 6-8. start without opening the site, wait, COMMIT (upgrade_commit), and only then open the site
+  say "Starting the new version (database migrations run now; the site stays closed until the app is healthy, up to ${wait_s}s) ..."
+  local src=0; start_stack_staged "$wait_s" upgrade_commit || src=$?
+  if [ "$src" -eq 1 ]; then die "the new version did not start or did not become healthy."; fi
+  if [ "$src" -eq 2 ]; then
+    # Committed: the data is the new version's and is never restored from here on.
+    die "the new version is installed and healthy, but the site (Caddy) could not be opened. Nothing was rolled back. Run: ./smartcare start"
+  fi
+  say ""
+  say "Upgrade finished: $(public_url) now runs ${new_version:-$new_image}."
+  say "Backup taken before the upgrade: $UP_BACKUP. The previous image stays on this server (as $UP_ROLLBACK_IMAGE) until you remove it."
+}
+
+# smartcare start: bring the whole stack up (and wait for the app) after a stop, for example after an interrupted import was undone.
+cmd_start() {
+  preflight
+  [ -f "$ENV_FILE" ] || die "not installed here yet (no .env)."
+  acquire_lock start
+  refuse_if_unfinished
+  local rc=0; start_stack_staged "${SMARTCARE_START_WAIT:-300}" || rc=$?
+  case "$rc" in
+    0) ;;
+    2) warn "the app is healthy, but the site (Caddy) could not be opened. See './smartcare logs caddy' (a port in use?). Run './smartcare start' again once that is fixed."; exit 2 ;;
+    *) die "the app did not become healthy. See: ./smartcare logs app" ;;
+  esac
+  say "Running: $(public_url)"
 }
 
 # smartcare import --from <export-folder> [--execute] [--undo <id>] [other importer flags]
 # Runs the compiled importer (/app/bin/import-firm.mjs) in a one-off app container on the internal network. The export folder is
 # mounted read-only. Every other argument is passed through unchanged (the script owns its flags); --db defaults to "smartcare".
-# smartcare start: bring the whole stack up (and wait for the app) after a stop, for example after an interrupted import was undone.
-cmd_start() {
-  preflight
-  [ -f "$ENV_FILE" ] || die "not installed here yet (no .env)."
-  dc up -d
-  wait_healthy app 300 || die "the app did not become healthy. See: ./smartcare logs app"
-  say "Running: $(public_url)"
-}
-
 cmd_import() {
   preflight
   [ -f "$ENV_FILE" ] || die "not installed here yet (no .env)."
+  acquire_lock import
+  refuse_if_unfinished
   local from="" args=() have_db=0
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -509,6 +1338,7 @@ cmd_import() {
 # EXIT handler of a write import. Exit 0 = finished and verified. Exit 3 = the importer refused or rolled back cleanly without leaving
 # data behind (convention proposed to backend; today the importer exits 2 for every refusal, which is treated as "unknown").
 import_finish() {
+  release_lock
   [ "${IMPORT_APP_STOPPED:-0}" -eq 1 ] || return 0
   local rc="${IMPORT_RC:-130}"
   case "$rc" in
@@ -521,12 +1351,17 @@ usage() {
   cat <<'USAGE'
 smartcare - install and operate a SmartCare server
 
-  install --domain <name> [--email <addr>] [--timezone <IANA>] [--image <name>] [--yes]   set up this server
+  install --domain <name> [--email <addr>] [--timezone <IANA>] [--image <name>] [--project <name>]
+          [--trusted-proxies <addresses>] [--public-url <https://...>] [--yes]   set up this server
+  upgrade --package <folder> | --image <tarball|image> [--yes] [--dry-run]   license check, close site, backup, swap, health wait, open site; automatic rollback
+  upgrade --recover                         put the install back after an interrupted or failed upgrade
   start                                     start the stack again (after a stopped import)
   status                                    containers, health, disk, backups
   logs [service] [--no-follow]              service: app, mongo, minio, caddy
   backup [--keep N]                         database + files + app data + secrets into ./backups/<time>
-  restore <backup-folder> [--yes]           replace this server's data with a backup
+  restore <backup-folder> [--yes] [--with-support] [--project <name>] [--skip-safety-backup]
+                                            replace this server's data with a backup (--with-support: and its .env, release files and script;
+                                            --project: name for a restore into a new folder, for a practice copy beside the live one)
   import --from <export-folder> [--execute] [--undo <id>]   SaaS -> this server (dry run unless --execute)
   setup-code [--new]                        show the one-time setup code (until setup is finished); --new issues a fresh one
 USAGE
@@ -534,6 +1369,8 @@ USAGE
 
 main() {
   local cmd="${1:-help}"; [ $# -eq 0 ] || shift
+  # An exported SMARTCARE_IMAGE would override .env in every compose command. Only install reads it (as the image to install).
+  if [ "$cmd" != install ]; then unset SMARTCARE_IMAGE; fi
   case "$cmd" in
     install) cmd_install "$@" ;;
     status) cmd_status "$@" ;;
@@ -543,9 +1380,9 @@ main() {
     setup-code) cmd_setup_code "$@" ;;
     import) cmd_import "$@" ;;
     start) cmd_start "$@" ;;
-    upgrade) die "'upgrade' is added by task T-231." ;;
+    upgrade) cmd_upgrade "$@" ;;
     help|-h|--help) usage ;;
     *) usage >&2; exit 2 ;;
   esac
 }
-main "$@"
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi

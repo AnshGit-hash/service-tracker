@@ -1,0 +1,239 @@
+name: Release package (artifact only)
+
+# Builds the single-firm package and uploads it as a workflow ARTIFACT. It publishes NOTHING: no registry push, no GitHub Release,
+# no deploy. Creating a Release or handing the tarball to a customer is a separate step that needs the Founder's approval.
+#
+# Two ways to run it:
+#   * a tag v<major>.<minor>.<patch>  = a real release. Every guard below is an ERROR (strict mode).
+#   * a manual run (workflow_dispatch) = a TRIAL. The same checks run, but the ones that cannot pass yet (no production license key,
+#     placeholder text in the guides, a branch that is not master) are only warnings, so the pipeline can be tried before the first sale.
+#     GitHub offers the manual run only once this file is on the default branch, so do the trial run well before the first release.
+# The feature line (and its date) is always taken from docker/feature-lines.txt, never typed in. A patch (third number above 0)
+# is a patch release on an existing feature line.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, e.g. 2027.1.0 (three numeric parts). Its feature line must be listed in docker/feature-lines.txt"
+        required: true
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+  checks: read   # read-only: to see that the CI checks of this commit passed
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: Build the package
+    runs-on: ubuntu-latest   # x86-64. The package is x86-64 only; the CLI refuses it on another CPU type.
+    timeout-minutes: 60
+    steps:
+      # Actions are pinned by commit (tag in the comment). persist-credentials: false keeps the token out of the checkout.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Work out version, feature line and date
+        id: meta
+        env:
+          IN_VERSION: ${{ inputs.version }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$REF_TYPE" = tag ]; then version="${REF_NAME#v}"; strict=true; else version="$IN_VERSION"; strict=false; fi
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "version must look like 2027.1.0 (got '$version')" >&2; exit 1; }
+          line="${version%.*}"; third="${version##*.}"
+          # A third number above 0 is a patch release on an existing feature line (the image label is still called securityPatch).
+          if [ "$third" -gt 0 ]; then patch=true; else patch=false; fi
+          # Compare as TEXT (so 2027.10 never matches 2027.1), and reject a line that is listed twice.
+          matches="$(awk -v l="$line" '/^#/ || NF == 0 { next } ($1 "") == (l "") { print $2 }' docker/feature-lines.txt)"
+          count="$(printf '%s\n' "$matches" | grep -c . || true)"
+          [ "$count" -ge 1 ] || { echo "feature line $line has no date in docker/feature-lines.txt. The Founder must add it before releasing." >&2; exit 1; }
+          [ "$count" -eq 1 ] || { echo "feature line $line is listed more than once in docker/feature-lines.txt" >&2; exit 1; }
+          date="$matches"
+          [[ "$date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "the date for $line must be YYYY-MM-DD (got '$date')" >&2; exit 1; }
+          { echo "version=$version"; echo "line=$line"; echo "date=$date"; echo "patch=$patch"; echo "strict=$strict"; } >> "$GITHUB_OUTPUT"
+          echo "Packaging $version (feature line $line, dated $date, patch release on an existing line: $patch, strict: $strict)"
+
+      # Guards that make a package worth giving to a customer. Strict (tag) = error; trial (manual) = warning.
+      - name: Release guards
+        env:
+          STRICT: ${{ steps.meta.outputs.strict }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          problem() { if [ "$STRICT" = true ]; then echo "::error::$1"; fail=1; else echo "::warning::(trial run, would fail a tag release) $1"; fi; }
+          fail=0
+          # 1. A package that cannot be licensed is useless: the production license public key list must not be empty (T-186).
+          decl="$(grep -n 'export const PRODUCTION_PUBLIC_KEYS' lib/license/trusted-keys.ts || true)"
+          [ -n "$decl" ] || { echo "::error::cannot find PRODUCTION_PUBLIC_KEYS in lib/license/trusted-keys.ts"; exit 1; }
+          if grep -Eq '=[[:space:]]*\{[[:space:]]*\}[[:space:]]*;' <<<"$decl"; then problem "PRODUCTION_PUBLIC_KEYS is empty (T-186): no license could ever verify in this package."; fi
+          # 2. The commit must be on master, and its CI checks must have passed.
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then problem "commit $GITHUB_SHA is not on master."; fi
+          # Every check of this commit must be COMPLETED, and the named jobs must have succeeded (CI runs on master pushes too).
+          runs="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100" --jq '[.check_runs[] | select(.name != "Build the package")]')"
+          echo "CI checks of this commit: $(jq -c '[.[] | {name, status, conclusion}]' <<<"$runs")"
+          running="$(jq '[.[] | select(.status != "completed")] | length' <<<"$runs")"
+          if [ "$running" -gt 0 ]; then problem "$running CI check(s) of this commit are still running or queued."; fi
+          for job in "Web (vitest, lint/tsc report)" "Build (saas)" "Build (single-firm)" "Docker image (build, verify, compose config)"; do
+            c="$(jq -r --arg n "$job" '[.[] | select(.name == $n)] | if length == 0 then "missing" else (.[0].conclusion // "none") end' <<<"$runs")"
+            if [ "$c" != success ]; then problem "CI job '$job' is '$c' for this commit (it must be 'success')."; fi
+          done
+          [ "$fail" -eq 0 ] || exit 1
+
+      # The build runs scripts/check-edition-build.mjs and the listing check inside the Dockerfile; it fails if either fails.
+      - name: Build the single-firm image
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          LINE: ${{ steps.meta.outputs.line }}
+          LINE_DATE: ${{ steps.meta.outputs.date }}
+          PATCH: ${{ steps.meta.outputs.patch }}
+        run: |
+          docker build --platform linux/amd64 \
+            --build-arg VERSION="$VERSION" --build-arg FEATURE_LINE="$LINE" --build-arg FEATURE_LINE_DATE="$LINE_DATE" \
+            --build-arg SECURITY_PATCH="$PATCH" --build-arg GIT_SHA="${GITHUB_SHA::7}" --build-arg BUILD_DATE="$(date -u +%FT%TZ)" \
+            -t "smartcare/app:$VERSION-single-firm" .
+
+      - name: Verify the image (no sources, tests or maps; canvas draws)
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: docker/verify-image.sh "smartcare/app:$VERSION-single-firm"
+
+      # check-edition-build.mjs scans .next only. This also scans EVERYTHING in the image (the compiled /app/bin tools included),
+      # binary files too (no -I: a file that grep takes for binary must not hide a key).
+      - name: Fail if test-key material is anywhere in the image
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          needles="$RUNNER_TEMP/needles.txt"
+          { echo SMARTCARE_TEST_LICENSE_KEY_FINGERPRINT; echo sc-lic-test-1
+            for f in tests/lic/fixtures/test-keys/*.pem; do grep -v -e '-----' "$f" | awk 'length($0) >= 20'; done
+          } | sort -u > "$needles"
+          test "$(wc -l < "$needles")" -ge 3
+          hits="$(docker run --rm -v "$needles:/needles.txt:ro" --entrypoint sh "smartcare/app:$VERSION-single-firm" -c 'grep -rlF -f /needles.txt /app /data 2>/dev/null || true')"
+          if [ -n "$hits" ]; then echo "test key material found in the image:" >&2; echo "$hits" >&2; exit 1; fi
+          echo "ok: no test key material in the image"
+
+      - name: Assemble the package (app image + every pinned third-party image + CLI + customer guides + licences)
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          STRICT: ${{ steps.meta.outputs.strict }}
+        run: |
+          set -euo pipefail
+          problem() { if [ "$STRICT" = true ]; then echo "::error::$1"; fail=1; else echo "::warning::(trial run, would fail a tag release) $1"; fi; }
+          fail=0
+          pkg="smartcare-$VERSION"
+          mkdir -p "$pkg/images" "$pkg/caddy-global.d" "$pkg/licenses"
+          cp docker/smartcare docker/docker-compose.yml docker/Caddyfile docker/mongo-entrypoint.sh docker/mongo-init-app-user.sh \
+             docker/mongo-health.js docker/minio-init.sh docker/THIRD_PARTY.md "$pkg/"
+          touch "$pkg/caddy-global.d/.keep"
+          echo "$VERSION" > "$pkg/VERSION"
+
+          # The customer guides (not the internal ones: FOUNDER-HOSTED.md and README-draft.md are never shipped).
+          for g in README INSTALL WHATSAPP EMAIL OPERATIONS; do cp "docs/install/$g.md" "$pkg/$g.md"; done
+          # The guides must be finished and must not point at files that are not in the package.
+          if grep -lE 'DRAFT|<FOUNDER' "$pkg"/*.md; then problem "a packaged text still has a DRAFT or <FOUNDER placeholder (listed above)."; fi
+          for f in "$pkg"/*.md; do
+            while IFS= read -r link; do
+              target="${link%%#*}"
+              [ -z "$target" ] || [ -e "$pkg/$target" ] || problem "$(basename "$f") links to $target, which is not in the package."
+            done < <(grep -oE '\]\([A-Za-z0-9_./-]+\.md(#[A-Za-z0-9_-]*)?\)' "$f" | sed -E 's/^\]\(//; s/\)$//' | sort -u)
+          done
+
+          # Licence texts of the bundled components (AGPL: Silo and mc, SSPL: MongoDB, Apache 2.0: Caddy). Downloaded at build time from
+          # the publishers; the job fails if a text is missing or is not the text it should be.
+          fetch_license() { # fetch_license FILE URL EXPECTED_PHRASE
+            curl -fsSL --retry 3 "$2" -o "$pkg/licenses/$1"
+            grep -q "$3" "$pkg/licenses/$1" || { echo "::error::$1 downloaded from $2 does not look like the expected licence"; exit 1; }
+          }
+          fetch_license AGPL-3.0.txt https://www.gnu.org/licenses/agpl-3.0.txt "GNU AFFERO GENERAL PUBLIC LICENSE"
+          fetch_license Apache-2.0.txt https://www.apache.org/licenses/LICENSE-2.0.txt "Apache License"
+          fetch_license SSPL-1.0.txt https://raw.githubusercontent.com/mongodb/mongo/master/LICENSE-Community.txt "Server Side Public License"
+
+          # The pinned third-party images, exactly as docker-compose.yml names them (tag@digest). Each is saved under a LOCAL name
+          # (smartcare/bundle-<service>:<version>-<digest>) and the package's images/bundle.env points the compose overrides at those names. Some Docker
+          # versions drop the digest-pinned name on save/load and would download the image again; local names cannot be lost that way.
+          cat > "$RUNNER_TEMP/dummy.env" <<'ENVEOF'
+          SMARTCARE_IMAGE=smartcare/app:dummy
+          SMARTCARE_DOMAIN=localhost
+          JWT_SECRET_KEY=x
+          CRON_SECRET=x
+          SETTINGS_ENCRYPTION_KEY=x
+          MONGO_ROOT_PASSWORD=x
+          MONGO_APP_PASSWORD=x
+          MINIO_ROOT_USER=x
+          MINIO_ROOT_PASSWORD=x
+          MINIO_APP_USER=x
+          MINIO_APP_PASSWORD=x
+          ENVEOF
+          cfg="$(docker compose --env-file "$RUNNER_TEMP/dummy.env" -f docker/docker-compose.yml --profile tools config --format json)"
+          : > "$pkg/images/bundle.env"; : > "$pkg/images/third-party.txt"
+          for pair in mongo:MONGO_IMAGE minio:MINIO_IMAGE mc:MC_IMAGE caddy:CADDY_IMAGE; do
+            svc="${pair%%:*}"; key="${pair##*:}"
+            ref="$(jq -r --arg s "$svc" '.services[$s].image' <<<"$cfg")"
+            case "$ref" in *@sha256:*) ;; *) echo "::error::$svc image '$ref' is not pinned by digest"; exit 1 ;; esac
+            # The local name holds the version AND the first 12 characters of the digest: two releases with the same pin share a name, and
+            # different pins never collide, so loading a package can never move a name that the installed release already uses.
+            tagpart="${ref#*:}"; tagpart="${tagpart%%@*}"; digest12="${ref##*@sha256:}"; digest12="${digest12:0:12}"
+            local_name="smartcare/bundle-$svc:$tagpart-$digest12"
+            docker pull "$ref"
+            docker tag "$ref" "$local_name"
+            docker save "$local_name" -o "$pkg/images/third-party-$svc.tar"
+            echo "$key=$local_name" >> "$pkg/images/bundle.env"
+            echo "$ref" >> "$pkg/images/third-party.txt"
+          done
+          cat "$pkg/images/bundle.env"
+          if grep -vE '^[A-Z_]+_IMAGE=smartcare/bundle-[a-z]+:[A-Za-z0-9._-]+-[0-9a-f]{12}$' "$pkg/images/bundle.env"; then echo "::error::bundle.env has a name without version and digest"; exit 1; fi
+          docker save "smartcare/app:$VERSION-single-firm" -o "$pkg/images/app.tar"
+          # The package must be installable OFFLINE: remove every image, load the tarballs, and require that the compose file, with the
+          # package's bundle.env applied, needs no image that is not on this machine.
+          docker image prune -af >/dev/null
+          for f in "$pkg"/images/*.tar; do docker load -i "$f" >/dev/null; done
+          { cat "$RUNNER_TEMP/dummy.env"; cat "$pkg/images/bundle.env"; echo "SMARTCARE_IMAGE=smartcare/app:$VERSION-single-firm"; } > "$RUNNER_TEMP/offline.env"
+          docker compose --env-file "$RUNNER_TEMP/offline.env" -f docker/docker-compose.yml --profile tools config --images | sort -u > "$RUNNER_TEMP/needed.txt"
+          cat "$RUNNER_TEMP/needed.txt"
+          while read -r ref; do docker image inspect "$ref" >/dev/null || { echo "::error::$ref is needed by the compose file but is not in the package"; exit 1; }; done < "$RUNNER_TEMP/needed.txt"
+          [ "$fail" -eq 0 ] || exit 1
+          ( cd "$pkg" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS )
+          tar -czf "$pkg.tar.gz" "$pkg"
+          sha256sum "$pkg.tar.gz" > "$pkg.tar.gz.sha256"
+          ls -lh "$pkg.tar.gz"; cat "$pkg.tar.gz.sha256"
+          echo "PKG=$pkg" >> "$GITHUB_ENV"
+
+      # The finished package must install: unpack it somewhere else, remove every image, and run ./smartcare install from it (the images
+      # come from images/, nothing is pulled). Then bring the stack down again.
+      - name: Install from the finished package (smoke test)
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          d="$(mktemp -d)"
+          tar -xzf "smartcare-$VERSION.tar.gz" -C "$d"
+          docker image prune -af >/dev/null
+          cd "$d/smartcare-$VERSION"
+          trap 'docker compose down -v --remove-orphans || true' EXIT
+          HTTP_PORT=8080 HTTPS_PORT=8443 ./smartcare install --domain localhost --yes
+          health="$(curl -ksS --retry 10 --retry-delay 3 --retry-connrefused https://localhost:8443/api/health)"
+          echo "$health"
+          grep -q '"db":"ok"' <<<"$health"
+          grep -q '^MONGO_IMAGE=smartcare/bundle-mongo:' .env
+
+      # Workflow artifact only (kept 14 days). No release, no registry.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: smartcare-${{ steps.meta.outputs.version }}-package
+          path: |
+            ${{ env.PKG }}.tar.gz
+            ${{ env.PKG }}.tar.gz.sha256
+          retention-days: 14
+          if-no-files-found: error

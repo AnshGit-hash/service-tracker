@@ -25,11 +25,14 @@
 		}
 	}
 
-	# Everything else is the app. X-Real-IP is OVERWRITTEN with the real client address, so rate limits cannot be spoofed.
-	# Behind Cloudflare instead: use `header_up X-Real-IP {header.CF-Connecting-IP}`.
+	# Everything else is the app. X-Real-IP is OVERWRITTEN with the client address, so rate limits cannot be spoofed.
+	# {client_ip} is the address of the connection itself, UNLESS the connection comes from a front proxy you listed with
+	# `smartcare install --trusted-proxies ...` (caddy-global.d/trusted-proxies.caddy): then it is the address that proxy reports in
+	# X-Forwarded-For. Nothing is trusted by default. Behind Cloudflare, list its ranges and add `client_ip_headers CF-Connecting-IP`
+	# to that file (see the operations guide).
 	handle {
 		reverse_proxy app:3000 {
-			header_up X-Real-IP {remote_host}
+			header_up X-Real-IP {client_ip}
 		}
 	}
 }
