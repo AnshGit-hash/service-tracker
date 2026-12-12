@@ -194,11 +194,14 @@ describe("R2 review web items", () => {
         expect(attachmentView("image", "/m/1")).toBe("image");
         expect(attachmentView("audio", "/m/1")).toBe("audio");
         expect(attachmentView("video", "/m/1")).toBe("video");
-        for (const k of ["document", "sticker", "other"]) expect(attachmentView(k, "/m/1")).toBe("download");
+        expect(attachmentView("sticker", "/m/1")).toBe("image");
+        for (const k of ["document", "other"]) expect(attachmentView(k, "/m/1")).toBe("download");
         expect(attachmentView("image", null)).toBeNull();
         const src = read("components/whatsapp-inbox-view.tsx");
         expect(src).not.toMatch(/<iframe|<object|<embed/);
-        expect(src).not.toMatch(/target="_blank"[^>]*>Open</);
+        // Only files we sent (stored on the storage domain) open in a tab; what a customer sent is only ever downloaded.
+        expect(src.match(/target="_blank"/g)).toHaveLength(1);
+        expect(src).toMatch(/out && att\.link\s*\? <a href=\{href\} target="_blank" rel="noopener noreferrer"/);
         expect(src).toMatch(/download=\{att\.filename \|\| true\} rel="noopener noreferrer"/);
     });
     it("sign-in code messages follow the channel and show the server's own text", async () => {
