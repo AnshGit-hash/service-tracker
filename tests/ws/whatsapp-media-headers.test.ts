@@ -41,6 +41,17 @@ describe("WhatsApp media headers", () => {
         expect(mediaHeaders("IMAGE/PNG; x=1")["Content-Type"]).toBe("image/png");
     });
 
+    it("audio is an explicit list: what WhatsApp delivers plays inline, any other audio/* is a download", () => {
+        for (const type of ["audio/ogg", "audio/mpeg", "audio/mp4", "audio/aac", "audio/amr"]) {
+            expect(mediaHeaders(type), type).toMatchObject({ "Content-Type": type, "Content-Disposition": "inline" });
+        }
+        // Voice notes arrive with a codec parameter.
+        expect(mediaHeaders("audio/ogg; codecs=opus")).toMatchObject({ "Content-Type": "audio/ogg", "Content-Disposition": "inline" });
+        for (const type of ["audio/x+xml", "audio/svg+xml", "audio/html", "audio/unknown"]) {
+            expect(mediaHeaders(type), type).toMatchObject({ "Content-Type": "application/octet-stream", "Content-Disposition": "attachment" });
+        }
+    });
+
     it("the master-admin route serves HTML and SVG as downloads and a JPEG inline, and still requires a master admin", async () => {
         const db = await getDb();
         const { insertedId } = await db.collection("users").insertOne({ role: "masterAdmin", status: "active", name: "M", email: "m@x.test", firmId: null });
