@@ -427,7 +427,9 @@ jobs:
             const env = { ...process.env, MC_CONFIG_DIR: "/tmp/.mc", MC_HOST_app: "http://" + process.env.MINIO_ACCESS_KEY + ":" + process.env.MINIO_SECRET_KEY + "@minio:9000" };
             const mc = (...a) => execFileSync("mc", a, { env, encoding: "utf8" });
             const bucket = "app/" + process.env.STORAGE_BUCKET;
-            mc("rm", bucket + "/ci-bucket-marker.txt");
+            // Docker restarts a crashed app, so this script runs again and again: every step must be safe to repeat. On a repeat the
+            // marker is already gone (mc rm then fails with "Object does not exist"), which is fine; what must hold is that it IS gone.
+            try { mc("rm", bucket + "/ci-bucket-marker.txt"); } catch (e) { console.log("ci: marker already removed (restart)"); }
             let gone = false;
             try { mc("stat", bucket + "/ci-bucket-marker.txt"); } catch (e) { gone = true; }
             if (!gone) throw new Error("the bucket marker is still there");
