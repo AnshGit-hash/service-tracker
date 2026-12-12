@@ -165,24 +165,52 @@ function StatusTick({ m }: { m: Message }) {
 export type AttachmentView = "image" | "audio" | "video" | "download"
 export function attachmentView(kind: string, href: string | null): AttachmentView | null {
   if (!href) return null
-  return kind === "image" ? "image" : kind === "audio" ? "audio" : kind === "video" ? "video" : "download"
+  return kind === "image" || kind === "sticker" ? "image" : kind === "audio" ? "audio" : kind === "video" ? "video" : "download"
 }
 
-function Attachment({ att, href, out }: { att: NonNullable<Message["attachment"]>; href: string | null; out: boolean }) {
-  const view = attachmentView(att.kind, href)
+export function Attachment({ att, href, out }: { att: NonNullable<Message["attachment"]>; href: string | null; out: boolean }) {
+  const [failed, setFailed] = useState(false)
+  const view = failed ? "download" : attachmentView(att.kind, href)
   const label = att.filename || att.kind
   const box = `mb-1.5 rounded-lg px-2.5 py-2 text-xs ${out ? "bg-black/20" : "bg-gray-900/60"}`
-  if (view === "image" && href) {
-    // eslint-disable-next-line @next/next/no-img-element
-    return <div className={box}><img src={href} alt={label} loading="lazy" className="max-h-64 max-w-full rounded" /></div>
+  const onError = () => setFailed(true)
+
+  // Files we sent sit on the storage domain, where browsers ignore `download`: a new tab keeps the inbox open.
+  // What a customer sent comes through our own origin and is only ever downloaded.
+  const linkStyle = "ml-auto shrink-0 text-sky-400 hover:underline"
+  const link = !href ? null : out && att.link
+    ? <a href={href} target="_blank" rel="noopener noreferrer" className={linkStyle}>Open</a>
+    : <a href={href} download={att.filename || true} rel="noopener noreferrer" className={linkStyle}>Download</a>
+
+  if (href && view === "image") {
+    const sticker = att.kind === "sticker"
+    // Fixed height: the chat scrolls to the newest message before images have loaded, so they must not grow afterwards.
+    return (
+      <div className={box}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={href} alt={label} loading="lazy" onError={onError} className={`${sticker ? "h-32" : "h-64"} w-auto max-w-full rounded object-contain`} />
+        {!sticker && <div className="mt-1 flex">{link}</div>}
+      </div>
+    )
   }
-  if (view === "audio" && href) return <div className={box}><audio controls preload="none" src={href} className="w-full" aria-label={label} /></div>
-  if (view === "video" && href) return <div className={box}><video controls preload="none" src={href} className="max-h-64 max-w-full rounded" aria-label={label} /></div>
+  if (href && (view === "audio" || view === "video")) {
+    return (
+      <div className={box}>
+        {view === "audio"
+          ? <audio controls preload="none" src={href} onError={onError} className="w-72 max-w-full" aria-label={label} />
+          : <video controls preload="none" src={href} onError={onError} className="max-h-64 max-w-full rounded" aria-label={label} />}
+        <div className="mt-1 flex">{link}</div>
+      </div>
+    )
+  }
   return (
-    <div className={`${box} flex items-center gap-2`}>
-      {att.kind === "document" ? <FileText className="h-4 w-4 text-gray-300" /> : <Paperclip className="h-4 w-4 text-gray-300" />}
-      <span className="truncate text-gray-200">{label}</span>
-      {href && <a href={href} download={att.filename || true} rel="noopener noreferrer" className="ml-auto shrink-0 text-sky-400 hover:underline">Download</a>}
+    <div className={box}>
+      <div className="flex items-center gap-2">
+        {att.kind === "document" ? <FileText className="h-4 w-4 text-gray-300" /> : <Paperclip className="h-4 w-4 text-gray-300" />}
+        <span className="truncate text-gray-200">{label}</span>
+        {link}
+      </div>
+      {failed && <p className="mt-1 text-gray-400">This can&apos;t be shown here.{out ? "" : " Try downloading it. If that fails too, WhatsApp no longer has the file."}</p>}
     </div>
   )
 }

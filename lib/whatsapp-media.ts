@@ -4,7 +4,12 @@ import { NextResponse } from "next/server";
 // So the sender's content type is never trusted: only a short list of passive types may be shown inline; everything else is
 // sent as a download. Applies to the SaaS master-admin route and the single-firm inbox alike.
 
-const INLINE_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4", "video/3gpp", "application/pdf"]);
+const INLINE_TYPES = new Set([
+    "image/jpeg", "image/png", "image/webp", "image/gif",
+    "audio/ogg", "audio/mpeg", "audio/mp4", "audio/aac", "audio/amr", // the audio types WhatsApp delivers
+    "video/mp4", "video/3gpp",
+    "application/pdf",
+]);
 
 /** The bare media type ("text/html; charset=x" -> "text/html"), lower case, or "" when it is not a plain type. */
 function bareType(raw: string | null | undefined): string {
@@ -13,7 +18,7 @@ function bareType(raw: string | null | undefined): string {
 }
 
 export function isInlineSafe(type: string): boolean {
-    return INLINE_TYPES.has(type) || /^audio\/[a-z0-9.+-]+$/.test(type);
+    return INLINE_TYPES.has(type);
 }
 
 /** Response headers for an attachment of the claimed type. */
