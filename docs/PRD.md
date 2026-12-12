@@ -205,7 +205,7 @@ Named bundles of (features + limits + default grace/read-only rules). Editable b
 - The dependency rules (US-003) apply. The summary page lists exactly what the key will unlock before I confirm.
 - On confirm, a signed license key (a single copyable text/file) is produced, the license is recorded in an issued-licenses register (id, firm, date, features, domain, status), and the audit log records it.
 - The key contains no secrets other than what it unlocks, and is tamper-evident: changing any character makes it invalid.
-- I can revoke or re-issue a key (new key replaces old; old one is listed as superseded). Revocation cannot reach a fully offline copy (see Q6). The optional online revocation check is set per license (`revocationCheck`, off by default). When on, "revoked" starts the warning window and then locks; "superseded" only warns and never locks.
+- I can revoke or re-issue a key (new key replaces old; old one is listed as superseded). Revocation cannot reach a fully offline copy (see Q6). The optional online revocation check is set per license (`revocationCheck`). It is on by default for new licenses and can be switched off, for example for an offline copy; existing licenses and re-issues keep their stored value (Founder, 2026-12-12). When on, "revoked" starts the warning window and then locks; "superseded" only warns and never locks. A revoked license gets fixes for its own version only, no newer feature releases.
 - Only the Founder's private signing credential can create keys; no screen in a delivered copy can create or edit keys.
 
 ### I. Lifetime edition: installing a copy
@@ -344,7 +344,7 @@ Principle: the smallest set that lets the Founder (1) tailor SaaS firms without 
 - CSV export of audit log.
 - Integration "Test connection" buttons (WhatsApp, email, storage).
 - Automatic pre-upgrade backup (US-017).
-- License revocation via optional online check, per license, off by default (Q6). Only "revoked" locks (after the warning window); "superseded" only warns.
+- License revocation via optional online check, per license, on by default for new licenses (Q6). Only "revoked" locks (after the warning window); "superseded" only warns.
 
 **Later**
 - Online payment/auto-renewal for SaaS; invoices; reminders by email/WhatsApp before expiry.
@@ -433,7 +433,7 @@ Principle: the smallest set that lets the Founder (1) tailor SaaS firms without 
 | Q3 | Which limits to charge on? | Decided | Employees, engineers, monthly service requests, products, storage (GB), branches. Companies, contacts and service centers unlimited at first. Actual numbers are set after reviewing a per-firm usage report. |
 | Q4 | What happens when a SaaS plan expires? | Decided (changed from default wording) | 5-day grace, then 30 days read-only (view/export only), then blocked. Users' own active/inactive status is never changed on expiry or renewal. Today's behavior (renewal reactivates staff the firm had deactivated) is a defect and must stop (US-008). |
 | Q5 | Update policy for lifetime copies? | Decided | First 12 months of updates and fixes included, then an optional yearly AMC. Security fixes are always offered to every copy. The software keeps running after that (US-018). Founder-hosted copies include updates in the hosting fee. |
-| Q6 | License "phone home"? | Decided | No required phone-home (must work offline). Optional silent monthly revocation check, enabled per license (`revocationCheck`, off by default); it never locks the app if the Founder's server is unreachable. Only "revoked" locks (after the warning window); "superseded" only warns. |
+| Q6 | License "phone home"? | Decided | No required phone-home (must work offline). Optional silent monthly revocation check, set per license (`revocationCheck`): on by default for new licenses, can be switched off; existing licenses and re-issues keep their stored value (Founder, 2026-12-12). It never locks the app if the Founder's server is unreachable. Only "revoked" locks (after the warning window); "superseded" only warns. A revoked license gets fixes for its own version only, no newer feature releases. |
 | Q7 | How "company code" finds a self-hosted server? | Decided | QR code (carries the address) is the main route; typed code works for Founder-hosted copies through a small Founder-run directory. Self-hosted staff can also type the web address. |
 | Q8 | SaaS to lifetime migration? | Decided | Founder-run paid service for the first few deals (export/import scripts). Build a button only after 3+ migrations. |
 | Q9 | Branding? | Decided | Firm's name and logo everywhere; a small "Powered by SmartCare" mark unless the firm buys the white-label option (license flag). |

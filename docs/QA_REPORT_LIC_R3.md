@@ -293,3 +293,19 @@ How it was run: a separate temporary git worktree (detached at HEAD) with the un
 Cleanup: dev server on 3011 stopped; databases `sc_wiz1_test` and `sc_wiz2_test` dropped (no `sc_*` DB left on 27019); worktree removed; nothing committed, stashed or switched; `.claude/launch.json` untouched. Port 27018 never used, no mongod stopped.
 
 Re-run (manual): create a worktree, copy the five component files, add the test public key to `PRODUCTION_PUBLIC_KEYS` there, sign a license for domain `localhost` with `tests/lic/fixtures/test-keys`, start `next dev -p <spare>` with `SMARTCARE_EDITION=single-firm`, `MONGODB_DB=<name>_test`, then follow the table.
+
+### T-236 re-look after the screen polish (2026-12-12)
+
+Same method as above (temporary worktree with the current components copied in, fresh `sc_wiz3_test` for single-firm and `sc_saas_test` for the SaaS check, `next dev` on a spare port, real keystrokes in the built-in browser). Result: **all 5 items pass**, BUG-T236-001 is fixed.
+
+| # | Check | Result | Evidence |
+|---|---|---|---|
+| 1 | Wizard owner checkbox at 375 px is 16x16, not squeezed | Pass (BUG-T236-001 closed) | `#o-must` 16x16, page `scrollWidth` 375 |
+| 2 | Email card after save and reload: Port and Username show the saved values, Password blank, saving untouched changes nothing | Pass | after reload `port=587`, `user=qa-user`, password empty with placeholder "Saved. Leave blank to keep."; saving with no edits left the whole `email` sub-document byte-identical (same encrypted password string) |
+| 3 | Saved 587/off, port to 465 ticks, save, reload still ticked, back to 587 unticks | Pass | typed 465: ticked; DB `465/true`; reload: port 465, ticked; typed 587: unticked |
+| 4 | Wizard Connections step, email form: 465 ticks, 587 unticks, manual click wins | Pass | 465 true, 587 false, label click true, then 587 stays true; checkbox is 16x16 there too |
+| 5 | Master admin, SaaS, New license: "Check for revocation online" on by default, help text reads well | Pass | switch `aria-checked=true`; help text fits and wraps cleanly at 1280 and 375 (form card 293 px wide, text right edge 334 px). No license was issued ("Review license" not clicked) |
+
+Observation (not part of these changes): at 375 px the master admin dashboard is 1065 px wide because its header button row (`div.flex.gap-2`, 624 px wide) does not wrap, so the whole page scrolls sideways. The license form itself fits. Pre-existing; owner frontend-engineer if you want it fixed.
+
+Cleanup: server on the spare port stopped (my processes only), `sc_wiz3_test` and `sc_saas_test` dropped (no `sc_*` database left on 27019), worktree removed, port 27018 never used, no real mail sent. The master admin used for item 5 was created only in the dropped test database.
