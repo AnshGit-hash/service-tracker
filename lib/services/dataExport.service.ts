@@ -144,7 +144,7 @@ interface ExportDocument {
 }
 
 /** Firm-scoped collections: all keyed by `firmId` (ObjectId). `csv` marks the main lists that also get a CSV. */
-const COLLECTIONS: { name: string; csv?: boolean }[] = [
+export const COLLECTIONS: { name: string; csv?: boolean }[] = [
     { name: "users", csv: true },
     { name: "contacts", csv: true },
     { name: "companies", csv: true },
@@ -172,7 +172,7 @@ const COLLECTIONS: { name: string; csv?: boolean }[] = [
 /** Never exported, in any collection or at any depth: credentials, secrets and one-time codes (`pendingOtp`, `closureOtpUsed`, `otp`). */
 const SECRET_KEY = /^(password|passwordHash|apiKey)$|^otp|Otp|secret|token/i;
 
-function withoutSecrets<T>(value: T): T {
+export function withoutSecrets<T>(value: T): T {
     if (Array.isArray(value)) return value.map(withoutSecrets) as T;
     if (value && typeof value === "object" && !(value instanceof ObjectId) && !(value instanceof Date) && !Buffer.isBuffer(value)) {
         return Object.fromEntries(Object.entries(value).filter(([key]) => !SECRET_KEY.test(key)).map(([key, item]) => [key, withoutSecrets(item)])) as T;
@@ -377,7 +377,7 @@ function csvCell(value: unknown): string {
 }
 
 /** The ids a record carries for itself: what an older object's file name may be (`slips/<rmaNumber>.pdf`). */
-function ownIdentifiers(doc: Document): Set<string> {
+export function ownIdentifiers(doc: Document): Set<string> {
     return new Set([doc._id, doc.rmaNumber, doc.ticket, doc.ticketNumber].filter((v) => typeof v === "string" || v instanceof ObjectId).map(String));
 }
 
@@ -390,7 +390,7 @@ const baseName = (objectName: string) => (objectName.split("/").pop() ?? "").rep
  * must be this record's own id or number. Another firm's file can only be reached by guessing its record's number AND storing it as
  * one's own, which the exact-name rule rules out.
  */
-function collectObjectNames(value: unknown, found: Set<string>, legacyOk: Set<string>, own: Set<string>): void {
+export function collectObjectNames(value: unknown, found: Set<string>, legacyOk: Set<string>, own: Set<string>): void {
     if (typeof value === "string") {
         const name = objectNameFromUrl(value);
         if (!name) return;

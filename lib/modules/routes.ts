@@ -78,6 +78,7 @@ export const ROUTE_TABLE: RouteRule[] = [
     rule("/api/me/**", null, { safe: true, exempt: true }),
     rule("/api/meta/**", null, { safe: true, exempt: true }),
     rule("/api/firm-admin/exports/**", null, { safe: true }),
+    rule("/api/firm-admin/connect-qr", null, { safe: true }),
 
     // Other tenants: no firm module at route level, per-record checks live in the services (P2.3.5)
     rule("/api/customer/**", null),
@@ -133,7 +134,6 @@ export const RULES_FOR_FUTURE_ROUTES: readonly string[] = [
     "/api/firm-admin/plan-history",
     "/api/firm-admin/exports/**",
     "/api/licenses/**",
-    "/api/directory/**",
     "/api/setup/**",
     "/api/license/**",
     "/api/firm-admin/service-center-accounts",

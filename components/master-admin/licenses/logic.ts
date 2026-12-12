@@ -36,7 +36,7 @@ export function emptyForm(now: Date = new Date()): IssueForm {
   return {
     legalName: "", contactName: "", email: "", phone: "", address: "", hosting: "self", domains: [],
     modules: noModules(), limits: unlimited(), updatesUntil: addMonthsIso(todayUtc(now), 12), whiteLabel: false, notes: "",
-    revocationCheck: false, warnDays: "7", directoryEnabled: false, directoryCode: "",
+    revocationCheck: true, warnDays: "7", directoryEnabled: false, directoryCode: "",
     providerName: "", providerEmail: "", providerPhone: "",
   };
 }

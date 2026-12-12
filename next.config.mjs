@@ -10,6 +10,11 @@ if (!EDITIONS.includes(edition)) {
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // `next dev` must not write AGENTS.md / CLAUDE.md into the repo root (Next 16 option, default true).
+  agentRules: false,
+  // Self-contained server for the Docker package (Dockerfile sets SMARTCARE_STANDALONE=1): .next/standalone holds only the
+  // traced runtime files. Off by default so the SaaS build and `next start` on smarttcare.com stay exactly as they were.
+  ...(process.env.SMARTCARE_STANDALONE === "1" ? { output: "standalone" } : {}),
   typescript: {
     ignoreBuildErrors: true,
   },

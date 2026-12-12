@@ -196,6 +196,19 @@ class OfflineQueue extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// How many unsent actions are stored on the device, for every user.
+  static Future<int> storedCount() async {
+    final prefs = await SharedPreferences.getInstance();
+    var n = 0;
+    for (final k in prefs.getKeys().where((k) => k.startsWith(_prefsPrefix))) {
+      try {
+        final v = jsonDecode(prefs.getString(k) ?? '[]');
+        if (v is List) n += v.length;
+      } catch (_) {}
+    }
+    return n;
+  }
+
   /// Deletes every stored queue (this user's and any other user's left over
   /// from a previous sign-in) from the device.
   static Future<void> wipeStored({String? exceptUserId}) async {

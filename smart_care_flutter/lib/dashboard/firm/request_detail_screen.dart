@@ -99,7 +99,7 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
               onTap: () => showWhatsAppSheet(
                 context,
                 title: 'WhatsApp update',
-                message: rmaStatusMessage(r, firmName: d.session.user?.firmName),
+                message: rmaStatusMessage(r, firmName: d.session.user?.firmName, trackUrl: d.session.trackUrl),
                 phone: '${requester['phone'] ?? ''}',
                 sendViaServer: () => _resendNotification(d),
               ),

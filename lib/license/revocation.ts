@@ -2,6 +2,7 @@
 // The optional monthly revocation check of an install (docs/ARCHITECTURE.md P2.10.8). Only runs for licenses with
 // `revocationCheck: true`. Sends only `lid`, `seq` and the app version. Any failure (network, timeout, bad answer) changes nothing.
 
+import { appVersion } from "@/lib/version";
 import { verifyRevocationToken, type RevocationPayload } from "./tokens";
 import type { VerifiedLicense } from "./verify";
 
@@ -9,10 +10,8 @@ export const REVOCATION_INTERVAL_MS = 30 * 24 * 60 * 60 * 1000;
 const TIMEOUT_MS = 10_000;
 const DEFAULT_URL = "https://smarttcare.com/api/licenses/status";
 
-/** App version shown on the license page and sent with the revocation check. Set `SMARTCARE_APP_VERSION` in the package build. */
-export function appVersion(): string {
-    return process.env.SMARTCARE_APP_VERSION?.trim() || process.env.npm_package_version || "unknown";
-}
+// The version helpers live in lib/version.ts; re-exported so existing imports keep working.
+export { appVersion };
 
 /** Asks the Founder's server about this license. Returns the verified answer, or `null` when nothing trustworthy came back. */
 export async function checkRevocation(license: VerifiedLicense, now: Date, fetchImpl: typeof fetch = fetch): Promise<RevocationPayload | null> {

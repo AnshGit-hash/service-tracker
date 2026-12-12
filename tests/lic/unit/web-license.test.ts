@@ -6,7 +6,7 @@ import {
   passwordProblem, problemCopy, reasonCopy, readProvider, recoveryCopy, stillToDo, updatesEnded, updatesNote, wizardUpdatesNote, REASON_CODE,
   type SetupSteps,
 } from "@/components/license/messages";
-import { signInPath } from "@/components/license/api";
+import { ownerSetupBody, signInPath } from "@/components/license/api";
 
 const ROOT = resolve(__dirname, "../../..");
 
@@ -160,5 +160,22 @@ describe("license page helpers", () => {
     expect(limitPercent({ resource: "products", limit: null, used: 4, percent: null })).toBeNull();
     expect(limitPercent({ resource: "employees", limit: 10, used: 30, percent: 300 })).toBe(100);
     expect(limitPercent({ resource: "employees", limit: 0, used: 0, percent: null as unknown as number })).toBe(100);
+  });
+});
+
+describe("setup wizard owner step: hand-over password change", () => {
+  const f = { name: " Asha ", email: " asha@firm.test ", phone: " 9876543210 ", password: "A-long-password-123" };
+  it("sends mustChangePassword: true only when the box is ticked", () => {
+    expect(ownerSetupBody(f, false)).toEqual({ name: "Asha", email: "asha@firm.test", phone: "9876543210", password: f.password });
+    expect("mustChangePassword" in ownerSetupBody(f, false)).toBe(false);
+    expect(ownerSetupBody(f, true)).toMatchObject({ mustChangePassword: true });
+  });
+  it("has a labelled, default-off checkbox wired to the helper", () => {
+    const src = readFileSync(resolve(ROOT, "components/license/wizard.tsx"), "utf8");
+    expect(src).toMatch(/useState\(false\);\s*\n\s*const set = /);
+    expect(src).toContain("const [mustChange, setMustChange] = useState(false)");
+    expect(src).toMatch(/<label htmlFor="o-must"[^>]*>[\s\S]*?<input id="o-must" type="checkbox" checked=\{mustChange\}/);
+    expect(src).toContain("Ask the owner to choose a new password at first sign-in");
+    expect(src).toContain("ownerSetupBody(");
   });
 });

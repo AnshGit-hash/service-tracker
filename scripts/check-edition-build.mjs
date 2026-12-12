@@ -111,6 +111,15 @@ if (!allowTestKey) {
   else console.log(`ok: no test key id, marker or test public key in ${dir}`)
 }
 
+// 4. A standalone build (Docker package) must not have traced the project itself. A dynamic file read in server code can make Next
+//    pull the whole repository into .next/standalone, tests and test license keys included (found in R3 CI, setup.service.ts).
+const standalone = join(dir, "standalone")
+if (existsSync(standalone)) {
+  const stray = ["tests", "scripts", "docs", "app", "lib", "components", "design", "smart_care_flutter", "next.config.mjs"].filter((n) => existsSync(join(standalone, n)))
+  if (stray.length) fail(`standalone output contains project folders/files that must not ship: ${stray.join(", ")} (a dynamic fs read traced the whole project; mark it turbopackIgnore)`)
+  else console.log("ok: standalone output holds no project sources, tests or scripts")
+}
+
 if (failures.length) {
   for (const f of failures) console.error(`FAIL: ${f}`)
   process.exit(1)

@@ -14,7 +14,7 @@ export interface OwnerAdmin {
 
 export interface IntegrationsStatus {
     whatsapp: { configured: boolean; phoneNumberId?: string; tokenLast4?: string; templateMap?: Record<string, { name: string; language: string }> };
-    email: { configured: boolean; host?: string; from?: string };
+    email: { configured: boolean; host?: string; port?: number | null; secure?: boolean | null; user?: string; from?: string };
     storage: { ok: boolean; publicUrl?: string };
 }
 

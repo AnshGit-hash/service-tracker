@@ -205,7 +205,7 @@ Named bundles of (features + limits + default grace/read-only rules). Editable b
 - The dependency rules (US-003) apply. The summary page lists exactly what the key will unlock before I confirm.
 - On confirm, a signed license key (a single copyable text/file) is produced, the license is recorded in an issued-licenses register (id, firm, date, features, domain, status), and the audit log records it.
 - The key contains no secrets other than what it unlocks, and is tamper-evident: changing any character makes it invalid.
-- I can revoke or re-issue a key (new key replaces old; old one is listed as superseded). Revocation cannot reach a fully offline copy (see Q6). The optional online revocation check is set per license (`revocationCheck`, off by default). When on, "revoked" starts the warning window and then locks; "superseded" only warns and never locks.
+- I can revoke or re-issue a key (new key replaces old; old one is listed as superseded). Revocation cannot reach a fully offline copy (see Q6). The optional online revocation check is set per license (`revocationCheck`). It is on by default for new licenses and can be switched off, for example for an offline copy; existing licenses and re-issues keep their stored value (Founder, 2026-12-12). When on, "revoked" starts the warning window and then locks; "superseded" only warns and never locks. A revoked license gets fixes for its own version only, no newer feature releases.
 - Only the Founder's private signing credential can create keys; no screen in a delivered copy can create or edit keys.
 
 ### I. Lifetime edition: installing a copy
@@ -260,6 +260,11 @@ Named bundles of (features + limits + default grace/read-only rules). Editable b
 - The Founder publishes versioned install/upgrade packages. A copy shows its version number on the license page.
 - Applying an upgrade preserves data and settings, runs migrations safely, and can be rolled back from a backup taken automatically before the upgrade.
 - Options and recommendation are in Q5.
+- Packaging (Decided 2026-12-11 by Founder):
+  - Object storage in the lifetime package is Silo, an unmodified, MinIO-compatible AGPL component.
+  - Each release bundles all third-party images, so install needs no pulls from the internet.
+  - `THIRD_PARTY.md` (third-party components and licenses) ships inside the package.
+  - The install refuses to run on CPUs without AVX (MongoDB 8 requirement), with a plain-language message naming the cause, before changing anything.
 
 **US-018: As a lifetime firm whose update period ended, I want to keep using what I bought.**
 - When "updates included until" has passed, the software continues to run fully with all licensed modules; only new-version packages are not provided. No lockout, no banner on mobile; an informational note on the license page.
@@ -267,8 +272,16 @@ Named bundles of (features + limits + default grace/read-only rules). Editable b
 ### M. Moving an existing SaaS firm to a lifetime copy
 
 **US-019: As the Founder, I want to hand a SaaS firm's history over to its new lifetime copy.**
-- Product requirement: a firm-scoped data export (all records, files, users with password hashes or forced reset, settings) from SaaS, and an import step in the install wizard.
-- Not in MVP as self-service; it is delivered as a Founder-run service (Q8). After import, record counts per module match the export report, and the SaaS firm is set to read-only/disabled by the Founder.
+- Product requirement: a firm-scoped data export (all records, files, users, settings, billing transactions) from SaaS, and an import step in the install wizard.
+- Not in MVP as self-service; it is delivered as a Founder-run service (Q8). After import, record counts per module match the export report.
+- Decided 2026-12-11 by Founder:
+  - [ ] Only customer accounts that the firm's own records reference are carried over, with minimal fields: name, phone, email, status. Unreferenced customers are left behind.
+  - [ ] No customer passwords are carried. On first login a customer sets a new password through "Forgot password" (OTP).
+  - [ ] Staff keep their existing passwords.
+  - [ ] Billing transactions travel with the firm.
+  - [ ] The import respects the target license's limits (e.g. user and record caps). If a limit would be exceeded, it stops with a clear message and changes nothing.
+  - [ ] If the move is interrupted, `--undo` restores the target to its state before the import.
+  - [ ] Setting the SaaS firm to read-only after hand-over stays a manual, audited Founder step; the tool never does it automatically.
 
 ### N. Mobile app, SaaS vs lifetime server
 
@@ -280,6 +293,11 @@ Named bundles of (features + limits + default grace/read-only rules). Editable b
 - The app downloads the firm's enabled-module list after login and hides off modules; the list is cached so the existing offline queue and screens work without a network, and is refreshed on each launch or foreground.
 - On a lifetime server, the app shows no plan, expiry, purchase or upgrade UI whatsoever; on SaaS it shows no purchase UI either (iOS rule 3.1.1 applies to both stores).
 - Old app versions that do not know the company-code flow continue to work against SaaS.
+- Decided 2026-12-11 by Founder:
+  - [ ] The "Connect the mobile app" QR/code card appears only on lifetime (single-firm) servers: in the owner's Integrations tab and the firm-admin's Employees tab. smarttcare.com (SaaS) is unchanged and shows no such card.
+  - [ ] The `/connect` landing page shows App Store and Google Play links. Until the Founder supplies the real URLs these are placeholders.
+  - [ ] If the server stops matching its license, the app signs staff out with the message "This company's server has changed — Reconnect". Reconnect returns to the server-connect step.
+  - [ ] The app keeps working offline (cached modules and offline queue) when the server is unreachable; the sign-out above applies only when the server answers and does not match.
 
 ---
 
@@ -326,7 +344,7 @@ Principle: the smallest set that lets the Founder (1) tailor SaaS firms without 
 - CSV export of audit log.
 - Integration "Test connection" buttons (WhatsApp, email, storage).
 - Automatic pre-upgrade backup (US-017).
-- License revocation via optional online check, per license, off by default (Q6). Only "revoked" locks (after the warning window); "superseded" only warns.
+- License revocation via optional online check, per license, on by default for new licenses (Q6). Only "revoked" locks (after the warning window); "superseded" only warns.
 
 **Later**
 - Online payment/auto-renewal for SaaS; invoices; reminders by email/WhatsApp before expiry.
@@ -415,7 +433,7 @@ Principle: the smallest set that lets the Founder (1) tailor SaaS firms without 
 | Q3 | Which limits to charge on? | Decided | Employees, engineers, monthly service requests, products, storage (GB), branches. Companies, contacts and service centers unlimited at first. Actual numbers are set after reviewing a per-firm usage report. |
 | Q4 | What happens when a SaaS plan expires? | Decided (changed from default wording) | 5-day grace, then 30 days read-only (view/export only), then blocked. Users' own active/inactive status is never changed on expiry or renewal. Today's behavior (renewal reactivates staff the firm had deactivated) is a defect and must stop (US-008). |
 | Q5 | Update policy for lifetime copies? | Decided | First 12 months of updates and fixes included, then an optional yearly AMC. Security fixes are always offered to every copy. The software keeps running after that (US-018). Founder-hosted copies include updates in the hosting fee. |
-| Q6 | License "phone home"? | Decided | No required phone-home (must work offline). Optional silent monthly revocation check, enabled per license (`revocationCheck`, off by default); it never locks the app if the Founder's server is unreachable. Only "revoked" locks (after the warning window); "superseded" only warns. |
+| Q6 | License "phone home"? | Decided | No required phone-home (must work offline). Optional silent monthly revocation check, set per license (`revocationCheck`): on by default for new licenses, can be switched off; existing licenses and re-issues keep their stored value (Founder, 2026-12-12). It never locks the app if the Founder's server is unreachable. Only "revoked" locks (after the warning window); "superseded" only warns. A revoked license gets fixes for its own version only, no newer feature releases. |
 | Q7 | How "company code" finds a self-hosted server? | Decided | QR code (carries the address) is the main route; typed code works for Founder-hosted copies through a small Founder-run directory. Self-hosted staff can also type the web address. |
 | Q8 | SaaS to lifetime migration? | Decided | Founder-run paid service for the first few deals (export/import scripts). Build a button only after 3+ migrations. |
 | Q9 | Branding? | Decided | Firm's name and logo everywhere; a small "Powered by SmartCare" mark unless the firm buys the white-label option (license flag). |

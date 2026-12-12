@@ -170,3 +170,28 @@ describe("SaaS-only mounting", () => {
     }
   });
 });
+
+describe("revocation check default (new licenses only)", () => {
+  const base = () => buildIssueBody(valid());
+  it("the empty form has it on, and an explicit off is sent as false", () => {
+    expect(emptyForm(NOW).revocationCheck).toBe(true);
+    expect(base().revocationCheck).toBe(true);
+    const f = valid(); f.revocationCheck = false;
+    expect(buildIssueBody(f).revocationCheck).toBe(false);
+  });
+  it("the API schema defaults a left-out field to true and respects an explicit false", () => {
+    const rest: Record<string, unknown> = { ...base() };
+    delete rest.revocationCheck;
+    expect(issueInputSchema.parse(rest).revocationCheck).toBe(true);
+    expect(issueInputSchema.parse({ ...rest, revocationCheck: false }).revocationCheck).toBe(false);
+  });
+  it("the re-issue schema does not inject the default, and the re-issue form never sends the field", () => {
+    expect("revocationCheck" in reissueInputSchema.parse({})).toBe(false);
+    expect("revocationCheck" in reissueInputSchema.parse({ limits: { employees: 40 } })).toBe(false);
+    expect(reissueInputSchema.parse({ revocationCheck: false }).revocationCheck).toBe(false);
+    const p = payload({ revocationCheck: false });
+    const d = draftFromPayload(p);
+    expect(buildReissueBody(p, d, false)).toEqual({});
+    expect(findReductions(p, d)).toEqual([]);
+  });
+});

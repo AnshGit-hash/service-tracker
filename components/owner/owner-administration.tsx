@@ -15,6 +15,7 @@ import { DataExportPanel } from "@/components/data-export/data-export-panel";
 import { BrandingPanel } from "./branding-panel";
 import { FirmAdminsPanel } from "./firm-admins-panel";
 import { InquiriesPanel } from "./inquiries-panel";
+import { ConnectMobile } from "./connect-mobile";
 import { IntegrationsPanel } from "./integrations-panel";
 import { isOwnerAdminTab, OWNER_ADMIN_TABS, type OwnerAdminTab } from "./logic";
 import { TallyPanel } from "./tally-panel";
@@ -65,7 +66,7 @@ export function OwnerAdministration({ onBack }: { onBack: () => void }) {
                     <TabsContent value="firm-admins"><FirmAdminsPanel /></TabsContent>
                     <TabsContent value="users"><UsersPanel /></TabsContent>
                     <TabsContent value="branding"><BrandingPanel /></TabsContent>
-                    <TabsContent value="integrations"><IntegrationsPanel /></TabsContent>
+                    <TabsContent value="integrations" className="space-y-6"><IntegrationsPanel /><ConnectMobile /></TabsContent>
                     <TabsContent value="tally"><TallyPanel /></TabsContent>
                     <TabsContent value="inquiries"><InquiriesPanel /></TabsContent>
                     <TabsContent value="export"><DataExportPanel /></TabsContent>

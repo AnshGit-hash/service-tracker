@@ -70,3 +70,19 @@ export function formatDate(iso?: string): string {
     const d = new Date(iso);
     return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString();
 }
+
+/**
+ * The secure-connection value to show: a newly typed port that differs from the saved one decides (465 -> on),
+ * else the saved value, else true for a saved port of 465. A click on the box is applied by the caller on top.
+ */
+export function effectiveSecure(saved: boolean | null | undefined, savedPort: number | null | undefined, typedPort?: number | null): boolean {
+    const typed = typeof typedPort === "number" && Number.isInteger(typedPort) && typedPort >= 1 && typedPort <= 65535 ? typedPort : null;
+    if (typed !== null && typed !== (savedPort ?? null)) return typed === 465;
+    if (typeof saved === "boolean") return saved;
+    return (savedPort ?? null) === 465;
+}
+
+/** What the email card sends: only typed fields (a blank secret keeps the stored one), plus the secure choice shown. */
+export function emailSaveBody(typed: Record<string, unknown>, secure: boolean): Record<string, unknown> {
+    return { ...typed, secure };
+}

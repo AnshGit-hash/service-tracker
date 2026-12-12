@@ -5,9 +5,14 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { isSetupComplete } from "@/lib/services/setup.service";
 
+/** Pages that must open before setup is finished: the wizard itself, and the static `/connect` landing page a phone camera opens (US-020). */
+const OPEN_BEFORE_SETUP = ["/setup", "/connect"];
+
+const isOpenBeforeSetup = (pathname: string) => OPEN_BEFORE_SETUP.some((base) => pathname === base || pathname.startsWith(`${base}/`));
+
 export async function proxy(request: NextRequest) {
     if (process.env.SMARTCARE_EDITION !== "single-firm") return NextResponse.next();
-    if (request.nextUrl.pathname === "/setup" || request.nextUrl.pathname.startsWith("/setup/")) return NextResponse.next();
+    if (isOpenBeforeSetup(request.nextUrl.pathname)) return NextResponse.next();
     try {
         if (await isSetupComplete()) return NextResponse.next();
     } catch (error) {
