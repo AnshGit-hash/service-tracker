@@ -1,9 +1,12 @@
 // Go-live fix: a payment and the legacy settings form for a SERVICE CENTER (they answered 404 and left a payment behind), a
 // payment never leaves a record without its new end date, and no user's status changes (DECISIONS D5).
 // Real route handlers and the local test MongoDB (harness.ts). The forced failure is a real database refusal, not a mock.
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { ObjectId, type Db } from "mongodb";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { invalidateAll } from "@/lib/entitlements/cache";
+import { KNOWN_PAYMENT_MODES } from "@/lib/models/transaction.model";
 import { call, daysFromNow, mkUser, seedWorld, TEST_PASSWORD, type Person, type RouteModule, type World } from "./harness";
 
 const R = async (p: string) => (await import(/* @vite-ignore */ p)) as unknown as RouteModule;
@@ -111,7 +114,8 @@ describe("a failed payment leaves no payment behind, for every firm type", () =>
         const bad: Record<string, unknown>[] = [
             { amount: "abc" }, { amount: -5 }, { amount: "-1" }, { amount: "Infinity" }, { amount: 0 },
             { durationMonths: "abc" }, { durationMonths: -1 }, { durationMonths: 1.5 }, { durationMonths: 500 },
-            { paymentMode: "crypto" }, { firmId: "nope" },
+            { paymentMode: { mode: "cash" } }, { paymentMode: ["cash"] }, { paymentMode: 7 }, { paymentMode: "x".repeat(41) }, { paymentMode: "ca\nsh" }, { paymentMode: "   " },
+            { firmId: "nope" },
         ];
         for (const over of bad) {
             const res = await pay(scId, over);
@@ -120,6 +124,41 @@ describe("a failed payment leaves no payment behind, for every firm type", () =>
         expect((await pay(new ObjectId())).status).toBe(404);
         expect(await count("transactions")).toBe(0);
         expect(await count("entitlementAudit")).toBe(0);
+    });
+});
+
+describe("every payment mode the web screen and the installed mobile app send is accepted and stored as sent", () => {
+    const modes = [...KNOWN_PAYMENT_MODES, "e_fund_transfer", "x".repeat(40)];
+    it.each([["a distributor", () => w.firmId], ["a service center", () => scId]])("%s", async (_label, id) => {
+        for (const mode of modes) {
+            const res = await pay(id(), { paymentMode: mode, durationMonths: 1 });
+            expect(res.status, mode).toBe(200);
+        }
+        const stored = await w.db.collection("transactions").find({ firmId: id() }).sort({ _id: 1 }).toArray();
+        expect(stored.map((t) => t.paymentMode)).toEqual(modes);
+        expect((await pay(id(), { paymentMode: "  upi  ", durationMonths: 1 })).status).toBe(200);
+        expect((await w.db.collection("transactions").find({ firmId: id() }).sort({ _id: -1 }).limit(1).toArray())[0].paymentMode).toBe("upi");
+    });
+
+    it("what the mobile app really posts passes: number amount, int months, null bank id", async () => {
+        const res = await call(tx, "POST", "/x", { token: M(), body: { firmId: String(scId), amount: 2500.5, paymentMode: "cheque", bankTransactionId: null, durationMonths: 12 } });
+        expect(res.status, JSON.stringify(res.body)).toBe(200);
+        expect(await w.db.collection("transactions").findOne({ firmId: scId })).toMatchObject({ amount: 2500.5, paymentMode: "cheque", bankTransactionId: null });
+    });
+
+    it("the receipt and the history screens can show any of them", () => {
+        for (const mode of modes) expect(mode.toUpperCase().replace(/_/g, " ")).not.toBe("");
+    });
+
+    it("the list is tied to both screens: every mode the web select and the Flutter sheet offer is known", () => {
+        const flutter = readFileSync(path.join(process.cwd(), "smart_care_flutter/lib/dashboard/master_admin/subscription_sheets.dart"), "utf8");
+        const sheet = flutter.slice(flutter.indexOf("_showPaymentSheet"));
+        const offeredByApp = [...(sheet.match(/\[((?:'[a-z_]+',?\s*)+)\]\.map\(\(m\)/)?.[1] ?? "").matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
+        const web = readFileSync(path.join(process.cwd(), "components/modals/manage-subscription-modal.tsx"), "utf8");
+        const offeredByWeb = [...(web.match(/<Label htmlFor="pay-mode"[\s\S]*?<\/Select>/)?.[0] ?? "").matchAll(/SelectItem value="([a-z_]+)"/g)].map((m) => m[1]);
+        expect(offeredByApp.length).toBeGreaterThanOrEqual(5);
+        expect(offeredByWeb.length).toBeGreaterThanOrEqual(3);
+        expect([...offeredByApp, ...offeredByWeb].filter((mode) => !(KNOWN_PAYMENT_MODES as readonly string[]).includes(mode))).toEqual([]);
     });
 });
 

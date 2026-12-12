@@ -33,7 +33,7 @@ const getHandler = async (request: NextRequest, token: DecodedToken) => {
     }
 };
 
-const PAYMENT_MODES: PaymentMode[] = ['cash', 'online', 'bank_transfer'];
+const MAX_PAYMENT_MODE_LENGTH = 40;
 const MAX_DURATION_MONTHS = 120;
 
 const refuse = (error: string) => NextResponse.json({ error }, { status: 400 });
@@ -42,6 +42,12 @@ const refuse = (error: string) => NextResponse.json({ error }, { status: 400 });
 const parseMonths = (value: unknown): number | null => {
     const months = Number(value);
     return Number.isInteger(months) && months >= 1 && months <= MAX_DURATION_MONTHS ? months : null;
+};
+
+/** The payment mode as plain text, trimmed (1 to 40 characters, no control characters), or null. Any such word is kept, as at 5b961a6. */
+const parsePaymentMode = (value: unknown): PaymentMode | null => {
+    const mode = typeof value === 'string' ? value.trim() : '';
+    return mode.length >= 1 && mode.length <= MAX_PAYMENT_MODE_LENGTH && !/[\u0000-\u001f\u007f]/.test(mode) ? mode : null;
 };
 
 /** Start from today when the firm has no usable end date or it has passed; otherwise add to the current end date. */
@@ -69,7 +75,8 @@ const postHandler = async (request: NextRequest, token: DecodedToken) => {
         const months = parseMonths(durationMonths);
         if (!Number.isFinite(paid) || paid <= 0) return refuse("Amount must be a number above 0.");
         if (months === null) return refuse(`Duration must be a whole number of months from 1 to ${MAX_DURATION_MONTHS}.`);
-        if (!PAYMENT_MODES.includes(paymentMode)) return refuse("Payment mode must be cash, online or bank_transfer.");
+        const mode = parsePaymentMode(paymentMode);
+        if (mode === null) return refuse(`Payment mode must be plain text of 1 to ${MAX_PAYMENT_MODE_LENGTH} characters.`);
         if (typeof firmId !== 'string' || !ObjectId.isValid(firmId) || !ObjectId.isValid(token.id)) return refuse("Invalid firm.");
 
         const { db } = await connectToDatabase();
@@ -90,7 +97,7 @@ const postHandler = async (request: NextRequest, token: DecodedToken) => {
             firmId: new ObjectId(firmId),
             amount: paid,
             currency: 'INR',
-            paymentMode,
+            paymentMode: mode,
             bankTransactionId: bankTransactionId || null,
             systemTransactionId,
             type: 'subscription_payment',
