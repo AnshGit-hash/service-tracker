@@ -1,3 +1,7 @@
+import { HttpError } from "@/lib/security/validation";
+import { errorResponse } from "@/lib/security/http";
+import { isEntitlementError } from "@/lib/entitlements/errors";
+import { withLimitSlot } from "@/lib/entitlements/limits";
 import { type NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
 import { connectToDatabase } from "@/lib/mongodb";
@@ -107,10 +111,12 @@ export const POST = withAuth(async (request, token) => {
             updatedAt: new Date(),
         };
 
-        const result = await db.collection('users').insertOne(newEngineer);
+        const result = await withLimitSlot(token.firmId as string, 'engineers', 1, () => db.collection('users').insertOne(newEngineer));
 
         return NextResponse.json({ success: true, id: result.insertedId });
     } catch (error: any) {
+        if (error instanceof HttpError) return errorResponse(error);
+        if (isEntitlementError(error)) return NextResponse.json(error.toBody(), { status: error.status });
         if (error instanceof OnSiteFlowError) return NextResponse.json({ error: error.message }, { status: 400 });
         return NextResponse.json({ error: error.message }, { status: 500 });
     }

@@ -1,3 +1,4 @@
+import { isEntitlementError } from "@/lib/entitlements/errors";
 import { NextResponse } from "next/server";
 import { HttpError } from "@/lib/security/validation";
 
@@ -10,6 +11,7 @@ export function errorResponse(
     fallbackMessage = "Something went wrong. Please try again.",
     options: { exposeUnexpectedMessage?: boolean } = {}
 ) {
+    if (isEntitlementError(error)) return NextResponse.json(error.toBody(), { status: error.status });
     if (error instanceof HttpError) {
         const headers: Record<string, string> = {};
         const retry = error.extra.retryAfterSeconds;

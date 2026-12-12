@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useToast } from "@/hooks/use-toast"
+import { useEntitlements } from "@/components/entitlements/entitlements-provider"
 
 const MAX_VALUES = 500
 const MAX_LENGTH = 64
@@ -25,7 +26,13 @@ const normalize = (v: string) => v.trim().replace(/\s+/g, " ").toUpperCase()
 const asStrings = (x: unknown): string[] => (Array.isArray(x) ? x.filter((v): v is string => typeof v === "string") : [])
 
 /** Firm admin: the firm's own list of serial values that never get a saved purchase date. */
+/** Renders nothing (and never calls the endpoint) while Serial Purchase-Date Tracking is off. */
 export function PlaceholderSerialsSettings() {
+    const { isModuleOn } = useEntitlements()
+    return isModuleOn("serial-anchors") ? <PlaceholderSerialsSettingsBody /> : null
+}
+
+function PlaceholderSerialsSettingsBody() {
     const { toast } = useToast()
     const [loading, setLoading] = useState(true)
     const [loadError, setLoadError] = useState<string | null>(null)

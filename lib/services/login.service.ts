@@ -5,11 +5,21 @@ import { getJwtSecretKey } from "@/lib/auth";
 import { ObjectId } from "mongodb";
 import { HttpError } from "@/lib/security/validation";
 import { withinRateLimits } from "@/lib/security/rate-limit";
+import { clientEntitlements, type ClientEntitlements } from "@/lib/entitlements/client-view";
+import { logEntitlementError } from "@/lib/entitlements/fail-open";
+import type { EntitlementError } from "@/lib/entitlements/errors";
+import { evaluateGuard, modeFor } from "@/lib/entitlements/guard";
+import { getProviderContact } from "@/lib/entitlements/provider";
+import { getEntitlements } from "@/lib/entitlements/resolver";
+import type { EffectiveEntitlements } from "@/lib/models/entitlement.model";
+import { FIRM_BOUND_ROLES, type Role } from "@/lib/modules/registry";
 
 // A simple regex to check if the identifier is an email.
 const isEmail = (identifier: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identifier);
 
 type LoginPayloadOptions = {
+    /** Request carried `X-SC-Client: mobile/*`. */
+    mobileClient?: boolean;
     masterOverride?: boolean;
     impersonatedBy?: {
         id: string;
@@ -42,38 +52,60 @@ async function findMasterAdminByPassword(db: any, password: string) {
     return null;
 }
 
+/** `null` when the firm has no entitlements (unknown firm) or they cannot be read (logged): the user signs in as before. */
+async function firmEntitlementsOrNull(firmId: string): Promise<EffectiveEntitlements | null> {
+    try {
+        return await getEntitlements(firmId);
+    } catch (error) {
+        if (!(error instanceof Error && error.message === "Firm not found.")) logEntitlementError("login", error, `firm=${firmId}`);
+        return null;
+    }
+}
+
+/**
+ * Which refusal, if any, stops this sign-in (ARCHITECTURE P2.3.1, P2.6). A blocked firm is refused while LIMITS_ENFORCEMENT is
+ * `on` (the default, as the old expiry rule did). Module refusals (role module off, mobile-app off) follow
+ * ENTITLEMENTS_ENFORCEMENT like the API guard. In `shadow` a refusal is only logged.
+ * A masterOverride session skips the lifecycle only. Nothing is written.
+ */
+function loginRefusal(ent: EffectiveEntitlements, user: { role: string }, firmType: string | undefined, options: LoginPayloadOptions): EntitlementError | null {
+    const firmBound = (FIRM_BOUND_ROLES as readonly string[]).includes(user.role) && firmType !== "service-center";
+    const refusal = evaluateGuard({
+        ent,
+        role: firmBound ? (user.role as Role) : undefined,
+        method: "GET",
+        mobileClient: firmBound && options.mobileClient,
+        masterOverride: options.masterOverride,
+    });
+    if (!refusal) return null;
+    const mode = modeFor(refusal);
+    if (mode === "shadow") console.warn(`[entitlements] would-deny code=${refusal.code} firm=${ent.firmId} route=login role=${user.role}`);
+    return mode === "on" ? refusal : null;
+}
+
 export async function createTokenAndUserPayload(user: any, db: any, options: LoginPayloadOptions = {}) {
     let firmName = null;
     let isGracePeriod = false;
-    let gracePeriodEndDate = null;
+    let gracePeriodEndDate: string | null = null;
+    let entitlements: ClientEntitlements | undefined;
 
     if (user.firmId) {
-        const firm = await db.collection('firms').findOne({ _id: user.firmId });
+        const firm = await db.collection('firms').findOne({ _id: user.firmId }, { projection: { name: 1, type: 1 } });
         if (firm) {
             firmName = firm.name;
-
-            // --- GRACE PERIOD LOGIC START ---
-            if (!options.masterOverride && firm.subscriptionExpiryDate) {
-                const expiryDate = new Date(firm.subscriptionExpiryDate);
-                const now = new Date();
-                
-                // Grace period is 5 days after expiry
-                const gracePeriodDays = 5;
-                const graceDate = new Date(expiryDate);
-                graceDate.setDate(graceDate.getDate() + gracePeriodDays);
-
-                if (now > graceDate) {
-                    // 1. Strict Block: Grace period is over
-                    await db.collection('firms').updateOne({ _id: firm._id }, { $set: { subscriptionStatus: 'inactive' } });
-                    await db.collection('users').updateMany({ firmId: firm._id }, { $set: { status: 'inactive' } });
-                    throw new HttpError('Your subscription has expired and the grace period has ended. Please contact support.', 403);
-                } else if (now > expiryDate) {
-                    // 2. Grace Period Active: Allow login but flag it
+            const ent = await firmEntitlementsOrNull(user.firmId.toString());
+            if (ent) {
+                const refusal = loginRefusal(ent, user, firm.type, options);
+                if (refusal) throw refusal;
+                // Grace and read-only both flag the session so older clients show their banner. Expiry never changes a user.
+                if (!options.masterOverride && (ent.access.state === 'grace' || ent.access.state === 'readOnly')) {
                     isGracePeriod = true;
-                    gracePeriodEndDate = graceDate.toISOString();
+                    gracePeriodEndDate = (ent.access.state === 'grace' ? ent.access.graceEndsOn : ent.access.readOnlyEndsOn) ?? null;
+                }
+                if ((FIRM_BOUND_ROLES as readonly string[]).includes(user.role)) {
+                    entitlements = clientEntitlements(user.role, ent, await getProviderContact().catch(() => null), { masterOverride: options.masterOverride });
                 }
             }
-            // --- GRACE PERIOD LOGIC END ---
         }
     }
 
@@ -119,7 +151,7 @@ export async function createTokenAndUserPayload(user: any, db: any, options: Log
         });
     }
 
-    return { user: tokenPayload, token };
+    return { user: tokenPayload, token, ...(entitlements ? { entitlements } : {}) };
 }
 
 /** Why a correctly-authenticated user still can't sign in; null when their account is active. */
@@ -129,9 +161,14 @@ function inactiveLoginError(user: Record<string, any>): HttpError | null {
     return new HttpError('Your account is inactive. Please contact an administrator.', 403);
 }
 
+/** `X-SC-Client: mobile/<version>` (docs/API.md conventions). */
+export function isMobileClient(request: { headers: { get(name: string): string | null } }): boolean {
+    return (request.headers.get('x-sc-client') ?? '').startsWith('mobile');
+}
+
 const INVALID_CREDENTIALS = () => new HttpError('Invalid credentials', 401);
 
-export async function handleLogin(identifier: string, password: string, selectedUserId?: string) {
+export async function handleLogin(identifier: string, password: string, selectedUserId?: string, client: { mobileClient?: boolean } = {}) {
     // Defence in depth: the route validates too, but a non-string here would reach a Mongo filter as an operator document.
     if (typeof identifier !== 'string' || typeof password !== 'string' || (selectedUserId !== undefined && typeof selectedUserId !== 'string')) {
         throw new HttpError('Identifier and password must be text.', 400);
@@ -153,6 +190,7 @@ export async function handleLogin(identifier: string, password: string, selected
         const inactive = !masterAdmin ? inactiveLoginError(user) : null;
         if (inactive) throw inactive;
         return createTokenAndUserPayload(user, db, masterAdmin ? {
+            ...client,
             masterOverride: true,
             impersonatedBy: {
                 id: masterAdmin._id.toString(),
@@ -160,7 +198,7 @@ export async function handleLogin(identifier: string, password: string, selected
                 email: masterAdmin.email,
                 phone: masterAdmin.phone,
             },
-        } : {});
+        } : client);
     }
 
     let user: any = null;
@@ -224,6 +262,7 @@ export async function handleLogin(identifier: string, password: string, selected
     if (inactive) throw inactive;
 
     return createTokenAndUserPayload(user, db, masterAdmin ? {
+        ...client,
         masterOverride: true,
         impersonatedBy: {
             id: masterAdmin._id.toString(),
@@ -231,5 +270,5 @@ export async function handleLogin(identifier: string, password: string, selected
             email: masterAdmin.email,
             phone: masterAdmin.phone,
         },
-    } : {});
+    } : client);
 }

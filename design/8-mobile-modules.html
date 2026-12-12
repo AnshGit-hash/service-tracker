@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>8. Mobile: modules, read-only and blocked - SmartCare</title>
+<link rel="stylesheet" href="assets/style.css"><link rel="stylesheet" href="assets/mobile.css">
+</head><body>
+<div class="proto-top"><a href="index.html">&larr; All prototypes</a><span>Screen <b>8. Mobile: disabled modules, read-only, blocked</b> (static gallery, Nocturne). Wording is the same on iOS and Android and never mentions plans or prices.</span></div>
+<div class="phones" id="gallery"></div>
+<script src="assets/app.js"></script>
+<script>
+(function(){
+  var SB='<div class="status"><span>9:41</span><span>5G &nbsp;100%</span></div>';
+  function tabs(items,cur){ return '<div class="m-tabbar">'+items.map(function(t){ return '<button '+(t[0]===cur?'aria-current="page"':'')+'>'+icon(t[1])+t[0]+'</button>'; }).join('')+'</div>'; }
+  var T_FULL=[['Home','home'],['RMAs','clipboard'],['Stock','box'],['Challans','truck'],['More','menu']];
+  var T_CUT=[['Home','home'],['RMAs','clipboard'],['Stock','box'],['More','menu']];
+  function row(t,s,pill){ return '<div><span style="flex:1"><span class="m-row-title">'+t+'</span><br><span class="m-row-sub">'+s+'</span></span>'+(pill||'')+'</div>'; }
+  var P=[
+   {t:'Tabs follow what the firm has',d:'This firm has no Transport Challans. The tab is not greyed out, it is simply gone and the others share the space. Staff also lose tabs they have no permission for.',h:
+     SB+'<div class="m-appbar"><span class="ttl" style="font-size:22px;padding-left:8px">Home</span></div><div class="m-body"><div class="m-card"><span class="m-sub">Open RMAs</span><div style="font-size:32px;font-weight:600;color:#fff">38</div></div><div class="m-list">'+row('RMA-48213 Rohit Mehta','Samsung 1.5 ton split AC','<span class="m-pill warn">Gone</span>')+row('RMA-48212 Anita Desai','LG 55 inch smart TV','<span class="m-pill">In</span>')+'</div></div>'+tabs(T_CUT,'Home')},
+   {t:'More menu: only what exists',d:'Before: On-Site Service, Installation, Tally Billing and Deletion Log. After: only the items in this firm\'s license, and only those the person may use. Nothing is greyed out or labelled "locked".',h:
+     SB+'<div class="m-appbar"><span class="ttl" style="font-size:22px;padding-left:8px">More</span></div><div class="m-body"><div class="m-list"><div>'+icon('users')+'Contacts<span class="r">'+icon('right')+'</span></div><div>'+icon('box')+'Products<span class="r">'+icon('right')+'</span></div><div>'+icon('building')+'Companies<span class="r">'+icon('right')+'</span></div><div>'+icon('tool')+'Installation<span class="r">'+icon('right')+'</span></div></div>'+
+     '<p class="m-note">Hidden for this firm: On-Site Service, Tally Billing</p><div class="m-list"><div>'+icon('user')+'Profile<span class="r">'+icon('right')+'</span></div><div>'+icon('building')+'Switch company<span class="r">'+icon('right')+'</span></div></div></div>'+tabs(T_CUT,'More')},
+   {t:'Old link or alert to an off module',d:'Opened from an old notification, a shared link or a saved shortcut. Plain wording, no price, no upgrade button.',h:
+     SB+'<div class="m-appbar"><button class="back" aria-label="Back">'+icon('left','lg')+'</button></div><div class="m-body m-center" style="justify-content:center;gap:14px"><div class="m-logo">'+icon('lock','lg')+'</div><h1 class="m-h2">Not available</h1><p class="m-sub">This feature is not available for your organization. Please contact your administrator.</p><button class="m-btn">Go to Home</button></div>'},
+   {t:'Limit reached',d:'Shown when someone taps + for something the firm has hit the limit on. Existing records stay fully usable. Admins also see this as an alert, with no upsell words.',h:
+     SB+'<div class="m-appbar"><span class="ttl" style="font-size:22px;padding-left:8px">RMAs</span></div><div class="m-body"><div class="m-list">'+row('RMA-48213 Rohit Mehta','Samsung 1.5 ton split AC','<span class="m-pill warn">Gone</span>')+row('RMA-48212 Anita Desai','LG 55 inch smart TV','<span class="m-pill">In</span>')+'</div></div><div class="m-fab">'+icon('plus','lg')+'</div>'+tabs(T_CUT,'RMAs')+
+     '<div class="m-sheet-dim"><div class="m-sheet"><div class="m-grab"></div><h2 class="m-h2">Limit reached</h2><p class="m-sub">Your organization has reached its limit of 500 service requests this month. Existing requests can still be updated. Please ask your administrator.</p><button class="m-btn">OK</button></div></div>'},
+   {t:'Grace period (neutral notice)',d:'A calm, dismissable-for-the-day banner. Shown to admins and staff. No price, no renew button.',h:
+     SB+'<div class="m-appbar"><span class="ttl" style="font-size:22px;padding-left:8px">Home</span></div><div class="m-body"><div class="m-banner warn">'+icon('clock')+'<div><b>Access ends soon</b>Your organization\'s access ends on 13 Dec 2026. Please contact your administrator.</div></div><div class="m-card"><span class="m-sub">Open RMAs</span><div style="font-size:32px;font-weight:600;color:#fff">38</div></div><div class="m-list">'+row('RMA-48213 Rohit Mehta','Samsung 1.5 ton split AC','<span class="m-pill warn">Gone</span>')+'</div></div>'+tabs(T_CUT,'Home')},
+   {t:'Read-only (view and export)',d:'Banner stays on top. Add buttons are removed, edit and status actions are disabled with a short explanation when tapped. Open, search, share PDF and export still work.',h:
+     SB+'<div class="m-appbar"><span class="ttl" style="font-size:22px;padding-left:8px">RMAs</span></div><div class="m-body"><div class="m-banner danger">'+icon('lock')+'<div><b>View only</b>Your organization\'s access is limited right now. You can view and share, but not add or change.</div></div><div class="m-list">'+row('RMA-48213 Rohit Mehta','Samsung 1.5 ton split AC','<span class="m-pill warn">Gone</span>')+row('RMA-48212 Anita Desai','LG 55 inch smart TV','<span class="m-pill">In</span>')+'</div></div>'+tabs(T_CUT,'RMAs')+'<div class="m-snack">View only. This action is not available right now.</div>'},
+   {t:'Blocked at sign-in',d:'Same words on both stores. The offline queue is paused: unsent changes stay on the phone and are kept until access returns.',h:
+     SB+'<div class="m-body m-center" style="justify-content:center;gap:14px"><div class="m-logo firm">SE</div><h1 class="m-h2">Sharma Electronics</h1><div class="m-banner danger" style="text-align:left">'+icon('lock')+'<div><b>Access has ended</b>Your organization\'s access has ended. Please contact your administrator.</div></div><button class="m-btn ghost">Switch company</button><button class="m-btn text">Track a repair with a code</button></div>'},
+   {t:'Lifetime copy: license problem',d:'Same neutral wording. No reason codes shown to staff; the owner sees the code on the web.',h:
+     SB+'<div class="m-body m-center" style="justify-content:center;gap:14px"><div class="m-logo firm">AA</div><h1 class="m-h2">Acme Appliances</h1><p class="m-sub">This company\'s SmartCare is not available right now. Please contact your administrator.</p><button class="m-btn ghost">Try again</button><button class="m-btn text">Switch company</button></div>'}
+  ];
+  document.getElementById('gallery').innerHTML=P.map(function(p,i){ return '<div class="phone-wrap"><div class="phone"><div class="notch"></div><div class="screen">'+p.h+'</div><div class="home-ind"></div></div><div class="phone-cap"><b>'+(i+1)+'. '+p.t+'</b>'+p.d+'</div></div>'; }).join('');
+})();
+</script>
+</body></html>

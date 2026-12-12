@@ -303,7 +303,7 @@ class OnsiteDetailScreen extends StatelessWidget {
       actions.add(const SizedBox(height: 9));
       // Only before the visit starts, and only for the firm's own office (a center can't hand its ticket back).
       final firmStaff = session.user?.role == 'firmAdmin' || session.user?.role == 'employee';
-      if (firmStaff && canRouteToCenter(r) && (centers.isNotEmpty || centerNameOf(r) != null)) {
+      if (firmStaff && session.moduleOn('branches') && canRouteToCenter(r) && (centers.isNotEmpty || centerNameOf(r) != null)) {
         actions.add(ScButton(
           label: centerNameOf(r) == null ? 'Send to a service center' : 'Change service center',
           icon: PhosphorIconsRegular.buildings,
@@ -352,8 +352,11 @@ class OnsiteDetailScreen extends StatelessWidget {
       ],
       ScButton(label: 'Request a part', icon: PhosphorIconsRegular.package, kind: ScButtonKind.secondary, expand: true, onTap: () => _requestPart(context, r)),
       const SizedBox(height: 9),
-      ScButton(label: 'Request DOA (beyond repair)', icon: PhosphorIconsRegular.warning, kind: ScButtonKind.secondary, expand: true, onTap: () => _requestDoa(context, r)),
-      const SizedBox(height: 9),
+      // A DOA hands over a unit from firm stock or a center's shelf: with neither module on there is no such action.
+      if (context.read<AppSession>().moduleOn('stock') || context.read<AppSession>().moduleOn('branches')) ...[
+        ScButton(label: 'Request DOA (beyond repair)', icon: PhosphorIconsRegular.warning, kind: ScButtonKind.secondary, expand: true, onTap: () => _requestDoa(context, r)),
+        const SizedBox(height: 9),
+      ],
     ];
   }
 

@@ -2,7 +2,14 @@
 import { connectToDatabase } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
 import bcrypt from "bcrypt";
-import { Firm } from "@/lib/models/firm.model"; // Import the Firm model
+
+import { lifecycle } from "@/lib/entitlements/lifecycle";
+import { LEGACY_ADVANCED, LEGACY_BASIC, builtInTemplate, isLegacyKey } from "@/lib/entitlements/templates";
+import type { AuditContext } from "@/lib/services/entitlementAudit.service";
+import { setFirmExpiryFromInstant } from "@/lib/services/firmAccess.service";
+import { applyTemplateToFirm, getFirmEntitlements, setFirmOverrides } from "@/lib/services/plan.service";
+
+const DEFAULT_LIFECYCLE = builtInTemplate(LEGACY_BASIC)!.lifecycle;
 
 // --- READ ---
 export async function getAllFirms() {
@@ -58,15 +65,8 @@ export async function getAllFirms() {
                 employeeCount: 1,
                 registrationDate: { $ifNull: ["$createdAt", new Date()] },
                 subscriptionTier: { $ifNull: ['$subscriptionTier', 'basic'] },
-                subscriptionStatus: {
-                     $cond: {
-                         // Check if expiryDate exists and is in the past
-                         if: { $and: [ "$subscriptionExpiryDate", { $gt: [ new Date(), "$subscriptionExpiryDate" ] } ] },
-                         then: "inactive",
-                         // Otherwise, use stored status or default to active
-                         else: { $ifNull: ['$subscriptionStatus', 'active'] }
-                     }
-                 },
+                subscriptionStatus: { $ifNull: ['$subscriptionStatus', 'active'] },
+                lifecycleConfig: '$entitlements.lifecycle',
                 subscriptionExpiryDate: '$subscriptionExpiryDate',
                 enableWhatsApp: { $ifNull: ['$enableWhatsApp', false] },
                 accessibleTallyCollections: { $ifNull: ['$accessibleTallyCollections', []] } // Include new field
@@ -75,8 +75,11 @@ export async function getAllFirms() {
     ]).toArray();
 
     // Convert ObjectId to string safely at the application level
-    return firms.map(firm => ({
+    const now = new Date();
+    return firms.map(({ lifecycleConfig, ...firm }) => ({
         ...firm,
+        // Same lifecycle rule as login and the guard: only a blocked firm shows as inactive (grace and read-only still work).
+        subscriptionStatus: lifecycle(firm.subscriptionExpiryDate, lifecycleConfig ?? DEFAULT_LIFECYCLE, now).state === 'blocked' ? 'inactive' : 'active',
         id: firm._id.toString(), // Convert _id here
         adminId: firm.adminId ? firm.adminId.toString() : null // Convert adminId here if it exists
     }));
@@ -118,15 +121,8 @@ export async function getAllServiceCenters() {
                  // Use adminInfo status if available, otherwise check subscription
                 status: { $ifNull: ['$adminInfo.status', 'inactive'] }, // Show admin status primarily
                 subscriptionTier: { $ifNull: ['$subscriptionTier', 'basic'] },
-                 subscriptionStatus: {
-                     $cond: {
-                          // Check if expiryDate exists and is in the past
-                         if: { $and: [ "$subscriptionExpiryDate", { $gt: [ new Date(), "$subscriptionExpiryDate" ] } ] },
-                         then: "inactive",
-                         // Otherwise, use stored status or default to active
-                         else: { $ifNull: ['$subscriptionStatus', 'active'] }
-                     }
-                 },
+                // Service centers are free tenants: an expiry date no longer makes them inactive.
+                subscriptionStatus: { $ifNull: ['$subscriptionStatus', 'active'] },
                 subscriptionExpiryDate: '$subscriptionExpiryDate',
                 enableWhatsApp: { $ifNull: ['$enableWhatsApp', false] },
                 accessibleTallyCollections: { $ifNull: ['$accessibleTallyCollections', []] } // Include new field
@@ -162,50 +158,50 @@ export async function updateFirm(firmId: string, updateData: any) {
     return true;
 }
 
-// --- MODIFIED: Renamed and updated function to handle tier, expiry, WhatsApp, and Tally collections ---
+/**
+ * Legacy `PUT /master-admin/firms/[id]/subscription` adapter (kept for old Android builds and the web Tally tab).
+ * Only the fields that are present are applied; nothing is reset. Never writes to `users`.
+ *  - expiry: as `PUT …/access` (the day of the given instant, end of day in the business timezone); `null` clears it;
+ *  - enableWhatsApp: the M18 override, only when it differs from the firm's current value;
+ *  - tier: switches between the Legacy templates, and only for a firm that is on one;
+ *  - accessibleTallyCollections: a setting, stored as given.
+ */
 export async function updateFirmSubscriptionDetails(
-    firmId: string, 
-    subscriptionTier: 'basic' | 'advanced', 
-    subscriptionExpiryDate: Date | null,
-    enableWhatsApp: boolean | undefined,
-    accessibleTallyCollections: string[] | undefined // <-- ADD new parameter
+    firmId: string,
+    changes: {
+        subscriptionTier?: 'basic' | 'advanced';
+        subscriptionExpiryDate?: Date | null;
+        enableWhatsApp?: boolean;
+        accessibleTallyCollections?: string[];
+    },
+    context: AuditContext
 ) {
     const { db } = await connectToDatabase();
-
-     // Validate firmId before converting
     if (!ObjectId.isValid(firmId)) {
         throw new Error("Invalid Firm ID format provided for subscription update.");
     }
+    const firm = await db.collection('firms').findOne({ _id: new ObjectId(firmId) }, { projection: { plan: 1, subscriptionTier: 1 } });
+    if (!firm) throw new Error("Firm not found.");
 
-    let subscriptionStatus: Firm['subscriptionStatus'] = 'active'; // Default to active
-    // Check if expiry date is provided AND if it's in the past
-    if (subscriptionExpiryDate && new Date() > subscriptionExpiryDate) {
-        subscriptionStatus = 'inactive';
+    if (changes.subscriptionTier) {
+        const targetKey = changes.subscriptionTier === 'advanced' ? LEGACY_ADVANCED : LEGACY_BASIC;
+        const currentKey: string = firm.plan?.templateKey ?? (firm.subscriptionTier === 'advanced' ? LEGACY_ADVANCED : LEGACY_BASIC);
+        if (isLegacyKey(currentKey) && currentKey !== targetKey) {
+            await applyTemplateToFirm(firmId, { templateKey: targetKey, clearOverrides: false }, context);
+        }
     }
-
-    const updatePayload: Partial<Firm> = {
-        subscriptionTier,
-        subscriptionExpiryDate: subscriptionExpiryDate ?? undefined,
-        subscriptionStatus,
-        enableWhatsApp: enableWhatsApp ?? false,
-        accessibleTallyCollections: accessibleTallyCollections ?? [], // <-- ADD THIS LINE
-    };
-
-
-    const result = await db.collection<Firm>("firms").updateOne(
-        { _id: new ObjectId(firmId) },
-        { $set: updatePayload }
-    );
-
-    if (result.matchedCount === 0) throw new Error("Firm not found.");
-
-    // Update associated users' status based on the new subscription status
-    const newStatus = subscriptionStatus === 'active' ? 'active' : 'inactive';
-    await db.collection('users').updateMany(
-        { firmId: new ObjectId(firmId) },
-        { $set: { status: newStatus } }
-    );
-
+    if (changes.enableWhatsApp !== undefined) {
+        const current = await getFirmEntitlements(firmId);
+        if (current.modules['whatsapp-notifications'] !== changes.enableWhatsApp) {
+            await setFirmOverrides(firmId, { modules: { 'whatsapp-notifications': changes.enableWhatsApp } }, context);
+        }
+    }
+    if (changes.subscriptionExpiryDate !== undefined) {
+        await setFirmExpiryFromInstant(firmId, changes.subscriptionExpiryDate, context);
+    }
+    if (changes.accessibleTallyCollections !== undefined) {
+        await db.collection('firms').updateOne({ _id: new ObjectId(firmId) }, { $set: { accessibleTallyCollections: changes.accessibleTallyCollections } });
+    }
     return true;
 }
 

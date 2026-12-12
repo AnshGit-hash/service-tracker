@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { X, Upload, CheckCircle, Loader2, DownloadCloud } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
+import { useEntitlements } from "@/components/entitlements/entitlements-provider"
 import { useToast } from "@/hooks/use-toast"
 import { Combobox } from "@/components/ui/combobox"
 import { ProductForm } from "@/components/modals/product-form"
@@ -58,6 +59,8 @@ interface CreateServiceRequestModalProps {
 
 export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRequestModalProps) {
   const { user } = useAuth()
+  // The pre-RMA code lookup belongs to the Customer Portal module: hidden while that is off.
+  const preRmaOn = useEntitlements().isModuleOn("customer-portal")
   const { toast } = useToast()
 
   const [firmDetails, setFirmDetails] = useState<FirmDetails | null>(null);
@@ -309,7 +312,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
           ) : (
             <div className="space-y-6">
                 {/* PRE-RMA SECTION */}
-                <div className="bg-yellow-900/20 border border-yellow-700/50 p-4 rounded-lg flex gap-4 items-end">
+                {preRmaOn && <div className="bg-yellow-900/20 border border-yellow-700/50 p-4 rounded-lg flex gap-4 items-end">
                     <div className="flex-1 space-y-2">
                         <Label className="text-yellow-400">Fetch Pre-RMA Code (Customer Self-Service)</Label>
                         <Input 
@@ -323,7 +326,7 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
                         {isFetchingPreRma ? <Loader2 className="h-4 w-4 animate-spin" /> : <DownloadCloud className="h-4 w-4 mr-2" />}
                         Fetch Data
                     </Button>
-                </div>
+                </div>}
 
             <form onSubmit={handleSubmit} className="space-y-6">
               <div className="space-y-4 p-4 border border-gray-700 rounded-lg">

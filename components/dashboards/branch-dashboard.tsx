@@ -11,6 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Plus, LogOut, Edit, Search, Eye, Trash2, RefreshCw, Settings, Users, AlertTriangle, CalendarClock, Building2, Bell, MapPin, List } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
+import { AccessBanner, Gated, useDashboardTab, useEntitlements, useWriteGate } from "@/components/entitlements"
 import { useToast } from "@/hooks/use-toast"
 import { ProfileSettingsModal } from "@/components/modals/profile-settings-modal"
 import { CreateOnSiteRequestModal } from "@/components/modals/create-on-site-request-modal"
@@ -60,7 +61,10 @@ export function BranchDashboard() {
   const { user, logout } = useAuth()
   const { toast } = useToast()
 
-  const [tab, setTab] = useState("tickets")
+  // Tabs follow the firm's modules (tickets/schedule: On-Site, engineers: Engineers, stock/transfers: Branches).
+  const { tab, setTab, has } = useDashboardTab("tickets")
+  const { isModuleOn, isLegacyFallback, ready } = useEntitlements()
+  const gate = useWriteGate()
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false)
@@ -109,11 +113,12 @@ export function BranchDashboard() {
   }, [])
 
   useEffect(() => {
-    if (!user) return
-    fetchRequests()
-    fetchEngineers()
+    if (!user || !ready) return // hold module-gated fetches until entitlements are loaded
+    if (isModuleOn("on-site")) fetchRequests()
+    if (isModuleOn("engineers")) fetchEngineers()
     fetchNotifications()
-  }, [user, refreshKey, fetchRequests, fetchEngineers, fetchNotifications])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, refreshKey, fetchRequests, fetchEngineers, fetchNotifications, isModuleOn("on-site"), isModuleOn("engineers"), ready])
 
   const handleRefresh = () => {
     setIsRefreshing(true)
@@ -322,13 +327,15 @@ export function BranchDashboard() {
           </button>
         </div>
 
+        {!isLegacyFallback && <div className="empty:hidden"><AccessBanner role={user?.role} /></div>}
+
         <Tabs value={tab} onValueChange={setTab} className="space-y-6">
           <TabsList className="bg-gray-800 border-gray-700 overflow-x-auto flex-wrap h-auto">
-            <TabsTrigger value="tickets" className="data-[state=active]:bg-indigo-600">Tickets</TabsTrigger>
-            <TabsTrigger value="schedule" className="data-[state=active]:bg-indigo-600">Today&apos;s Schedule</TabsTrigger>
-            <TabsTrigger value="engineers" className="data-[state=active]:bg-indigo-600">Engineers</TabsTrigger>
-            <TabsTrigger value="stock" className="data-[state=active]:bg-indigo-600">Stock</TabsTrigger>
-            <TabsTrigger value="transfers" className="data-[state=active]:bg-indigo-600">Transfers</TabsTrigger>
+            {has("tickets") && <TabsTrigger value="tickets" className="data-[state=active]:bg-indigo-600">Tickets</TabsTrigger>}
+            {has("schedule") && <TabsTrigger value="schedule" className="data-[state=active]:bg-indigo-600">Today&apos;s Schedule</TabsTrigger>}
+            {has("engineers") && <TabsTrigger value="engineers" className="data-[state=active]:bg-indigo-600">Engineers</TabsTrigger>}
+            {has("stock") && <TabsTrigger value="stock" className="data-[state=active]:bg-indigo-600">Stock</TabsTrigger>}
+            {has("transfers") && <TabsTrigger value="transfers" className="data-[state=active]:bg-indigo-600">Transfers</TabsTrigger>}
           </TabsList>
 
           <TabsContent value="tickets" className="space-y-4">
@@ -352,7 +359,7 @@ export function BranchDashboard() {
                     {Object.entries(ON_SITE_STATUS_LABELS).map(([status, label]) => <SelectItem key={status} value={status}>{label}</SelectItem>)}
                   </SelectContent>
                 </Select>
-                <Button onClick={() => setShowCreate(true)} className="bg-blue-600 hover:bg-blue-700"><Plus className="h-4 w-4 mr-2" /> New On-Site Request</Button>
+                <Gated gate={gate()}><Button onClick={() => setShowCreate(true)} disabled={gate().disabled} className="bg-blue-600 hover:bg-blue-700"><Plus className="h-4 w-4 mr-2" /> New On-Site Request</Button></Gated>
               </div>
             </div>
 
@@ -499,7 +506,7 @@ export function BranchDashboard() {
                 <h3 className="text-lg font-medium text-white">Engineers at {centerName}</h3>
                 <p className="text-sm text-gray-400">Field engineers who work this center&apos;s tickets and carry its parts.</p>
               </div>
-              <Button onClick={() => setShowCreateEngineer(true)} className="bg-green-600 hover:bg-green-700"><Plus className="h-4 w-4 mr-2" /> Enroll Engineer</Button>
+              <Gated gate={gate()}><Button onClick={() => setShowCreateEngineer(true)} disabled={gate().disabled} className="bg-green-600 hover:bg-green-700"><Plus className="h-4 w-4 mr-2" /> Enroll Engineer</Button></Gated>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {engineers.map((eng) => (

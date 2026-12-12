@@ -10,6 +10,8 @@ import { markReplacementStockAsUsed } from "./replacementStock.service";
 import { deletePreServiceRequest } from "./preServiceRequest.service";
 import { getCollectibleBreakdown, type PaymentMode } from "@/lib/utils/service-charges";
 import { normalizeSerial } from "@/lib/utils";
+import { reserveMonthlyServiceRequest } from "@/lib/entitlements/limits";
+import { canSendFirmWhatsApp, requireModuleForAction } from "@/lib/entitlements/firm-checks";
 import { generateRmaCode } from "@/lib/utils/rma-code";
 import { localPhoneDigits } from "@/lib/utils/phone";
 import type { DoaRequest, OnSiteRequest } from "@/lib/models/onSiteRequest.model";
@@ -382,6 +384,8 @@ export async function createServiceRequest(
     if (!contactId || !servicedProducts || servicedProducts.length === 0) {
         throw new Error("Missing required fields (contactId, servicedProducts).");
     }
+    // Converting a customer's pre-service request is a Customer Portal feature (P2.1.4 rule 1).
+    if (preRmaCode) await requireModuleForAction(firmId, 'customer-portal', 'rma-pre-service-request');
 
     const userDetails = await db.collection('users').findOne({ _id: new ObjectId(userId) });
     const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
@@ -389,14 +393,6 @@ export async function createServiceRequest(
 
     if (!firmDetails || !contactDetails || !userDetails) {
         throw new Error("Could not find firm, contact, or user details to process the request.");
-    }
-
-    if (firmDetails.subscriptionTier === 'basic' && (firmDetails.monthlyRequestCount ?? 0) >= 100) {
-        throw new Error("You have reached the 100 service requests limit for the Basic plan this month.");
-    }
-
-    if (firmDetails.subscriptionTier === 'advanced' && (firmDetails.monthlyRequestCount ?? 0) >= 200) {
-        throw new Error("You have reached the 200 service requests limit for the Advanced plan this month.");
     }
 
     const rmaCode = await generateRmaCode(db);
@@ -422,6 +418,9 @@ export async function createServiceRequest(
             }
         }
     }
+
+    // Takes this month's slot (the plan limit) now that nothing refusable is left; given back below if the save fails.
+    const reservation = await reserveMonthlyServiceRequest(firmId);
 
     const registeredSerials: string[] = [];
     const buildItems = async (p: any): Promise<ServicedItem[]> => {
@@ -471,6 +470,7 @@ export async function createServiceRequest(
         }
     } catch (error) {
         await releaseRegisteredSerials(firmId, registeredSerials, anchorJob);
+        await reservation.release();
         throw error;
     }
 
@@ -509,13 +509,11 @@ export async function createServiceRequest(
         result = await db.collection('serviceRequests').insertOne({ ...finalRequestDoc, _id: requestId } as any);
     } catch (error) {
         await releaseRegisteredSerials(firmId, registeredSerials, anchorJob);
+        await reservation.release();
         throw error;
     }
 
-    await db.collection('firms').updateOne(
-        { _id: new ObjectId(firmId) },
-        { $inc: { monthlyRequestCount: 1 } }
-    );
+    await reservation.commit();
 
     await notifyRmaCreated(
         { _id: result.insertedId, rmaCode, firmId: new ObjectId(firmId), createdByUserId: new ObjectId(userId), contactId: new ObjectId(contactId) },
@@ -533,7 +531,7 @@ export async function createServiceRequest(
     }
 
     try {
-        if (!firmDetails.enableWhatsApp) {
+        if (!(await canSendFirmWhatsApp(firmDetails._id, 'service-requests', firmDetails.enableWhatsApp))) {
             console.log(`WhatsApp disabled for firm ${firmId}. Skipping rma_generation notification.`);
         }
         else if (contactDetails.phone && rmaSlipUrl) {
@@ -658,6 +656,7 @@ export async function updateServiceRequestItemStatus(
     if (!firmDetails) throw new Error("Firm details not found.");
 
     if (details.replacementStockId) {
+        await requireModuleForAction(firmId, 'stock', 'rma-replacement-stock');
         try {
             const stockItem = await markReplacementStockAsUsed(
                 details.replacementStockId,
@@ -757,7 +756,7 @@ export async function updateServiceRequestItemStatus(
             const challanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, { ...existingRequest, status: overallStatus, statusUpdates: [...existingRequest.statusUpdates, newLogEntry] }, userDetails.name, allTerminalItems);
             updateOperation.$set.finalChallanUrl = challanUrl;
 
-            if (notifyCustomer && firmDetails.enableWhatsApp && challanUrl && contactDetails.phone) {
+            if (notifyCustomer && (await canSendFirmWhatsApp(firmDetails._id, 'service-requests', firmDetails.enableWhatsApp)) && challanUrl && contactDetails.phone) {
                 try {
                     await sendWhatsAppMessage({
                         recipient_mobile_number: contactDetails.phone,
@@ -797,7 +796,7 @@ export async function updateServiceRequestItemStatus(
             }
         }
     } else {
-        if (notifyCustomer && firmDetails.enableWhatsApp && contactDetails && contactDetails.phone) {
+        if (notifyCustomer && (await canSendFirmWhatsApp(firmDetails._id, 'service-requests', firmDetails.enableWhatsApp)) && contactDetails && contactDetails.phone) {
             const productForItem = updatedServicedProducts.find(p => p.items.some(i => normalizeSerial(i.serialNumber) === normalizeSerial(serialNumber)));
 
             if (productForItem) {
@@ -853,7 +852,7 @@ export async function notifyCustomersItemsBackFromService(firmId: string, serial
     try {
         const { db } = await connectToDatabase();
         const firm = await db.collection("firms").findOne({ _id: new ObjectId(firmId) }, { projection: { name: 1, enableWhatsApp: 1 } });
-        if (!firm?.enableWhatsApp) return;
+        if (!firm || !(await canSendFirmWhatsApp(firmId, 'service-requests', firm.enableWhatsApp))) return;
 
         for (const [requestId, serials] of serialsByRequest) {
             try {
@@ -941,6 +940,7 @@ export async function batchUpdateServiceRequestItemStatus(
         let itemUpdated = false;
 
         if (details.replacementStockId) {
+            await requireModuleForAction(firmId, 'stock', 'rma-replacement-stock');
             try {
                 const stockItem = await markReplacementStockAsUsed(
                     details.replacementStockId,
@@ -1024,7 +1024,7 @@ export async function batchUpdateServiceRequestItemStatus(
             const challanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, { ...existingRequest, servicedProducts: updatedServicedProducts, statusUpdates: [...existingRequest.statusUpdates, ...newLogEntries] }, userDetails.name, allTerminalItems);
             updateOperation.$set.finalChallanUrl = challanUrl;
 
-            if (notifyCustomer && firmDetails.enableWhatsApp && challanUrl && contactDetails.phone) {
+            if (notifyCustomer && (await canSendFirmWhatsApp(firmDetails._id, 'service-requests', firmDetails.enableWhatsApp)) && challanUrl && contactDetails.phone) {
                 try {
                     await sendWhatsAppMessage({
                         recipient_mobile_number: contactDetails.phone,
@@ -1065,7 +1065,7 @@ export async function batchUpdateServiceRequestItemStatus(
         }
     }
 
-    if (notifyCustomer && !anyTerminal && firmDetails.enableWhatsApp && contactDetails && contactDetails.phone) {
+    if (notifyCustomer && !anyTerminal && (await canSendFirmWhatsApp(firmDetails._id, 'service-requests', firmDetails.enableWhatsApp)) && contactDetails && contactDetails.phone) {
         const statusTexts = updates.map(update => {
             const { serialNumber, newStatus } = update;
             const productForItem = updatedServicedProducts.find(p => p.items.some(i => normalizeSerial(i.serialNumber) === normalizeSerial(serialNumber)));
@@ -1764,7 +1764,7 @@ export async function updateServiceRequestInfo(
         );
     }
 
-    if (firmDetails?.enableWhatsApp && contactDetails.phone && newRmaSlipUrl) {
+    if (firmDetails && (await canSendFirmWhatsApp(firmDetails._id, 'service-requests', firmDetails.enableWhatsApp)) && contactDetails.phone && newRmaSlipUrl) {
         try {
             await sendWhatsAppMessage({
                 recipient_mobile_number: contactDetails.phone,
@@ -2143,7 +2143,7 @@ export async function resendWhatsAppNotification(
         throw new Error("Could not find firm or contact details.");
     }
 
-    if (!firmDetails.enableWhatsApp) {
+    if (!(await canSendFirmWhatsApp(firmDetails._id, 'service-requests', firmDetails.enableWhatsApp))) {
         throw new Error("Cannot resend notification; WhatsApp messages are disabled for this firm.");
     }
 

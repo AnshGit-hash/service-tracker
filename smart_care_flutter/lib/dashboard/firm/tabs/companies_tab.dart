@@ -9,6 +9,7 @@ import '../../../widgets/common.dart';
 import '../../../widgets/dynamic_form_sheet.dart';
 import '../../../widgets/sheet_scaffold.dart';
 import '../firm_data.dart';
+import '../../shared/access_notice.dart';
 
 class CompaniesTab extends StatefulWidget {
   const CompaniesTab({super.key});
@@ -30,7 +31,7 @@ class _CompaniesTabState extends State<CompaniesTab> with AutomaticKeepAliveClie
 
     return Scaffold(
       appBar: AppHeader(title: 'Companies', subtitle: '${d.companies.length} brands'),
-      floatingActionButton: FloatingActionButton(
+      floatingActionButton: WriteFab(
         onPressed: () => _create(d),
         child: const Icon(PhosphorIconsRegular.plus),
       ),

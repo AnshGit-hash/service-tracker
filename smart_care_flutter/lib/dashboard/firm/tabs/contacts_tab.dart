@@ -7,6 +7,7 @@ import '../../../theme/ph_icons.dart';
 import '../../../widgets/common.dart';
 import '../../../widgets/dynamic_form_sheet.dart';
 import '../firm_data.dart';
+import '../../shared/access_notice.dart';
 
 class ContactsTab extends StatefulWidget {
   const ContactsTab({super.key});
@@ -35,7 +36,7 @@ class _ContactsTabState extends State<ContactsTab> with AutomaticKeepAliveClient
 
     return Scaffold(
       appBar: AppHeader(title: 'Contacts', subtitle: '${d.contacts.length} customers and dealers'),
-      floatingActionButton: FloatingActionButton(
+      floatingActionButton: WriteFab(
         onPressed: () => _create(d),
         child: const Icon(PhosphorIconsRegular.plus),
       ),

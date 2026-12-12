@@ -234,7 +234,7 @@ class _PartCard extends StatelessWidget {
     final path = '/api/on-site/requests/${recordId(job)}/part-requests/${recordId(part)}';
     // A ticket that belongs to a service center can hand the part over from that center's shelf.
     var options = StockIssueOptions();
-    if (job['branchId'] != null) {
+    if (job['branchId'] != null && session.moduleOn('branches')) {
       try {
         options = StockIssueOptions.fromJson((await session.api.request('GET', '$path/stock-options')).data);
       } catch (e) {

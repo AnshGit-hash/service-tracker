@@ -557,6 +557,7 @@ export async function notifyBranchTransferSent(t: BranchTransferRef, actorId: st
             title: t.direction === "to_branch" ? "Stock is on its way to your service center" : `${branchName} sent stock back`,
             message: join(t.transferNo, `${n} ${n === 1 ? "item" : "items"}`),
             dedupeKey: `branch-transfer:${t._id}:sent`,
+            module: "branches",
         });
     } catch (err) {
         console.error("notifyBranchTransferSent failed:", err);
@@ -573,6 +574,7 @@ export async function notifyBranchTransferReceived(t: BranchTransferRef, actorId
             title: t.direction === "to_branch" ? `${branchName} received the stock` : "Your returned stock was received",
             message: t.transferNo,
             dedupeKey: `branch-transfer:${t._id}:received`,
+            module: "branches",
         });
     } catch (err) {
         console.error("notifyBranchTransferReceived failed:", err);
@@ -589,6 +591,7 @@ export async function notifyBranchTransferCancelled(t: BranchTransferRef, actorI
             title: t.direction === "to_branch" ? "A stock transfer to you was cancelled" : `${branchName} cancelled a return shipment`,
             message: join(t.transferNo, reason),
             dedupeKey: `branch-transfer:${t._id}:cancelled`,
+            module: "branches",
         });
     } catch (err) {
         console.error("notifyBranchTransferCancelled failed:", err);

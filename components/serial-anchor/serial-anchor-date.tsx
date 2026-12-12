@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { GrandfatheredNote, GrandfatherReviewButton, isGrandfathered } from "@/components/serial-anchor/grandfathered-note"
 import { AnchorCorrectButton } from "@/components/serial-anchor/anchor-correct-button"
+import { useEntitlements } from "@/components/entitlements/entitlements-provider"
 import { anchorIsEnforced, anchorLocksDate, anchorRequiresDate, todayIst, useSerialAnchor, type SerialAnchorView } from "@/hooks/use-serial-anchor"
 
 interface Props {
@@ -47,7 +48,9 @@ export function SerialAnchorDate({
     id, serial, value, onChange, onAutofill, onAnchor, companyId, jobKind, jobId, refreshToken, disabled = false, label = "Purchase Date", requiredAlways = false, max,
     labelClassName = "text-white text-xs", inputClassName = "bg-gray-800 border-gray-600 text-white", suggestion, children,
 }: Props) {
-    const { anchor, loading, error, refresh } = useSerialAnchor({ serial, companyId, jobKind, jobId, refreshToken })
+    // Serial Purchase-Date Tracking off: no lookup (GET /api/serial-anchors would answer 403), plain date field.
+    const { isModuleOn } = useEntitlements()
+    const { anchor, loading, error, refresh } = useSerialAnchor({ serial, companyId, jobKind, jobId, refreshToken, enabled: isModuleOn("serial-anchors") })
     const locked = anchorLocksDate(anchor) && !anchor!.canEditOnThisJob
     const required = requiredAlways || anchorRequiresDate(anchor)
     const enforced = anchorIsEnforced(anchor)

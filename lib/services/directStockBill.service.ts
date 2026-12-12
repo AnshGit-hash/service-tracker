@@ -1,3 +1,4 @@
+import { canSendFirmWhatsApp } from "@/lib/entitlements/firm-checks";
 import { ObjectId } from "mongodb";
 import { connectToDatabase } from "@/lib/mongodb";
 import { DirectStockBill, DirectStockBillDisplay, DirectStockBillDetail, DirectStockBillPaymentMode, UpdateDirectStockBillInput } from "@/lib/models/directStockBill.model";
@@ -248,7 +249,7 @@ export async function createDirectStockBill(
         customerPhone
     );
 
-    if (firm.enableWhatsApp) {
+    if (await canSendFirmWhatsApp(firmId, 'stock', firm.enableWhatsApp)) {
         const sent = await notifyDirectStockBill(customerPhone, customerName, billNumber, invoiceUrl, firm.name);
         if (sent) {
             const sentAt = new Date();

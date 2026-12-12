@@ -5,6 +5,7 @@ import JsBarcode from 'jsbarcode';
 import { createCanvas } from 'canvas';
 import * as Minio from "minio";
 import crypto from "crypto";
+import { recordStoredFile } from "@/lib/entitlements/limits";
 import { ObjectId } from "mongodb";
 import { ServiceRequest } from "@/lib/models/serviceRequest.model";
 import { Transaction } from "@/lib/models/transaction.model";
@@ -46,12 +47,15 @@ function safeObjectPart(value: string): string {
  *  - 128 random bits make the link unguessable, so documents can't be enumerated from sequential RMA codes,
  *    ticket numbers or bill numbers the way the old `<folder>/<reference>.pdf` names could.
  * Every upload gets a fresh name, so regenerating a document yields a new link and never replaces an old one in place.
+ * The bytes count against the firm's storage, but a generated document is never refused at the limit: a firm must always
+ * be able to produce its paperwork. Only user uploads (`/api/upload`) are refused.
  */
 async function uploadPdfToMinio(buffer: Buffer, type: PdfFolder, fileName: string, firmId: unknown): Promise<string> {
     const scope = firmId ? safeObjectPart(String(firmId)) : 'unscoped';
     const token = crypto.randomBytes(16).toString('hex');
     const objectName = `${type}/${scope}/${safeObjectPart(fileName)}-${token}.pdf`;
     await minioClient.putObject(BUCKET_NAME, objectName, buffer, buffer.length, { 'Content-Type': 'application/pdf' });
+    if (firmId) await recordStoredFile(String(firmId), objectName, buffer.length, type);
     return `${MINIO_PUBLIC_URL}/${BUCKET_NAME}/${objectName}`;
 }
 

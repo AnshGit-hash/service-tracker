@@ -11,6 +11,7 @@ import '../../../widgets/dynamic_form_sheet.dart';
 import '../../shared/error_retry.dart';
 import '../firm_data.dart';
 import '../../../widgets/pdf_viewer_screen.dart';
+import '../../shared/access_notice.dart';
 
 class StockTab extends StatefulWidget {
   const StockTab({super.key});
@@ -89,7 +90,7 @@ class _StockTabState extends State<StockTab> with AutomaticKeepAliveClientMixin 
 
     return Scaffold(
       appBar: AppHeader(title: 'Stock', subtitle: _loading && lists.every((l) => l.isEmpty) ? null : '${_inStock.length + _sentForService.length} units tracked'),
-      floatingActionButton: _view == 2 ? FloatingActionButton(onPressed: () => _addReplacement(d), child: const Icon(PhosphorIconsRegular.plus)) : null,
+      floatingActionButton: _view == 2 ? WriteFab(onPressed: () => _addReplacement(d), child: const Icon(PhosphorIconsRegular.plus)) : null,
       body: Column(
         children: [
           Padding(

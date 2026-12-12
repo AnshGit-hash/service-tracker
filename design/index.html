@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SmartCare LIC design prototypes</title>
+<link rel="stylesheet" href="assets/style.css">
+<style>.tile{display:block;padding:16px;border:1px solid var(--border);border-radius:12px;background:var(--card);color:var(--fg);text-decoration:none}.tile:hover{border-color:var(--primary);text-decoration:none}.tile b{display:block;margin-bottom:4px}.tile span{color:var(--muted-fg);font-size:13px}.n{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--primary-solid);color:#fff;font-size:12px;margin-right:8px}h2{margin:28px 0 12px}</style>
+</head><body>
+<div style="max-width:980px;margin:0 auto;padding:40px 20px">
+  <div class="brand"><span class="logo">S</span><div>SmartCare<small>LIC: modular features, plans and lifetime edition</small></div></div>
+  <h1>Design prototypes</h1>
+  <p class="muted mt-s">Click through each screen. Controls inside a dashed box are for the prototype only (they switch between states such as loading, error, grace). Specs are in <span class="mono">docs/DESIGN.md</span>. Nothing here is saved.</p>
+
+  <h2>Web: Founder's master admin (subscription edition)</h2>
+  <div class="grid g3">
+    <a class="tile" href="1-plans.html"><b><span class="n">1</span>Plans</b><span>Plan templates, module checklist with dependency prompts, limits, "unlimited", Legacy locked.</span></a>
+    <a class="tile" href="2-firm-plan.html"><b><span class="n">2</span>Firm: Plan and features</b><span>Assign plan, overrides marked, expiry, state, usage vs limits, save confirmation, history.</span></a>
+    <a class="tile" href="3-license-issuer.html"><b><span class="n">3</span>License issuer</b><span>Issue lifetime key, result and copy, issued list, add-on key, 48-hour recovery token.</span></a>
+  </div>
+
+  <h2>Web: firm side</h2>
+  <div class="grid g3">
+    <a class="tile" href="4-firm-plan-view.html"><b><span class="n">4</span>Your plan, banners, disabled modules</b><span>Read-only plan view, 80% / limit / grace / read-only / blocked, "not in your plan" page, permission editor.</span></a>
+  </div>
+
+  <h2>Web: lifetime single-firm install</h2>
+  <div class="grid g3">
+    <a class="tile" href="5-setup-wizard.html"><b><span class="n">5</span>First-run setup wizard</b><span>Paste key, verify, firm and logo, owner login, WhatsApp and storage, done. Error samples included.</span></a>
+    <a class="tile" href="6-owner-settings.html"><b><span class="n">6</span>Owner settings</b><span>License (read-only features, paste new key), users and roles, branding, connections, license problem states.</span></a>
+  </div>
+
+  <h2>Mobile (Flutter, iOS + Android, Nocturne)</h2>
+  <div class="grid g3">
+    <a class="tile" href="7-mobile-connect.html"><b><span class="n">7</span>Connect to your company</b><span>SmartCare cloud or company: QR scan, code or address, company name shown, switch later, errors.</span></a>
+    <a class="tile" href="8-mobile-modules.html"><b><span class="n">8</span>Disabled modules, read-only, blocked</b><span>Static gallery: tabs and menus shrink, not-available page, limit, grace, view-only, blocked.</span></a>
+  </div>
+</div>
+<script src="assets/app.js"></script>
+</body></html>

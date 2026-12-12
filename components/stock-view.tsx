@@ -18,6 +18,8 @@ import { DirectStockBillModal } from "@/components/modals/direct-stock-bill-moda
 import { EditDirectStockBillModal } from "@/components/modals/edit-direct-stock-bill-modal";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { exportStockToXlsx } from "@/lib/export-stock";
+import { Gated, useWriteGate, useEntitlements, visibleStockSubTabs } from "@/components/entitlements";
+import { useAuth } from "@/components/auth-provider";
 
 // Mapping from status keys to labels and colors (reuse from dashboards)
 const statusLabels: Record<ServiceStatus, string> = { in_for_service: "In for Service", gone_for_service: "Gone for Service", in_house_repair: "In House Repair", same_day_replacement: "Same Day Replacement", back_from_service: "Back from Service", rejected_for_service: "Rejected for Service", closed: "Closed", };
@@ -74,6 +76,10 @@ const formatDateForInput = (date: Date | undefined): string => {
 
 export function StockView() {
     const { toast } = useToast();
+    const { user } = useAuth();
+    const { entitlements } = useEntitlements();
+    const gate = useWriteGate();
+    const subTabs = visibleStockSubTabs(user?.role ?? "", user?.permissions, entitlements);
     const [stockData, setStockData] = useState<StockData>({ inStockItems: [], sentForServiceItems: [], replacementStockItems: [] });
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -376,6 +382,7 @@ export function StockView() {
                                                 variant="outline"
                                                 size="sm"
                                                 onClick={() => setItemToBill(item)}
+                                                disabled={gate().disabled}
                                                 className="border-emerald-600 text-emerald-300 hover:bg-emerald-600 hover:text-white bg-transparent"
                                                 title="Bill this stock item"
                                             >
@@ -405,6 +412,7 @@ export function StockView() {
                                                 variant="outline"
                                                 size="sm"
                                                 onClick={() => setBillToEdit(item.directStockBillId!)}
+                                                disabled={gate().disabled}
                                                 className="border-blue-600 text-blue-300 hover:bg-blue-600 hover:text-white bg-transparent"
                                                 title="Edit bill"
                                             >
@@ -508,34 +516,34 @@ export function StockView() {
                 <CardContent className="p-0">
                     <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
                         <TabsList className="bg-gray-900/50 border-b border-gray-700 rounded-none p-0 mx-6 grid grid-cols-3">
-                            <TabsTrigger
+                            {subTabs.includes("inStock") && <TabsTrigger
                                 value="inStock"
                                 className="flex-1 data-[state=active]:bg-red-600 data-[state=active]:text-white rounded-none py-3"
                             >
                                 <Package className="h-4 w-4 mr-2" />
                                 In Stock ({stockData.inStockItems.length})
-                            </TabsTrigger>
-                            <TabsTrigger
+                            </TabsTrigger>}
+                            {subTabs.includes("sentForService") && <TabsTrigger
                                 value="sentForService"
                                 className="flex-1 data-[state=active]:bg-red-600 data-[state=active]:text-white rounded-none py-3"
                             >
                                 <Send className="h-4 w-4 mr-2" />
                                 Sent for Service ({stockData.sentForServiceItems.length})
-                            </TabsTrigger>
-                            <TabsTrigger
+                            </TabsTrigger>}
+                            {subTabs.includes("replacementStock") && <TabsTrigger
                                 value="replacementStock"
                                 className="flex-1 data-[state=active]:bg-red-600 data-[state=active]:text-white rounded-none py-3"
                             >
                                 <Package className="h-4 w-4 mr-2" />
                                 Replacement Stock ({stockData.replacementStockItems.length})
-                            </TabsTrigger>
+                            </TabsTrigger>}
                         </TabsList>
                          {/* Add Replacement Stock Button - moved outside TabsList */}
                          {activeTab === 'replacementStock' && (
                             <div className="px-6 pt-4 flex justify-end">
-                                <Button onClick={() => setShowAddReplacementModal(true)} className="bg-red-600 hover:bg-red-700">
+                                <Gated gate={gate()}><Button onClick={() => setShowAddReplacementModal(true)} className="bg-red-600 hover:bg-red-700" disabled={gate().disabled}>
                                     <Plus className="h-4 w-4 mr-2" /> Add Replacement Stock
-                                </Button>
+                                </Button></Gated>
                             </div>
                         )}
                         <div className="p-6 pt-2"> {/* Adjusted padding top */}

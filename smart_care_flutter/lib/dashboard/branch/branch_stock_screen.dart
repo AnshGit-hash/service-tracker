@@ -11,6 +11,7 @@ import '../../widgets/dynamic_form_sheet.dart';
 import '../../widgets/sheet_scaffold.dart';
 import '../shared/error_retry.dart';
 import 'branch_transfers_screen.dart';
+import '../shared/access_notice.dart';
 
 const _kViews = ['Parts', 'Units', 'History'];
 const _kUnitFilters = ['all', 'available', 'faulty', 'used', 'returned'];
@@ -117,7 +118,7 @@ class _BranchStockScreenState extends State<BranchStockScreen> {
       ),
       floatingActionButton: _view == 'History'
           ? null
-          : FloatingActionButton(onPressed: _view == 'Parts' ? _addPart : _addUnit, child: const Icon(PhosphorIconsRegular.plus)),
+          : WriteFab(onPressed: _view == 'Parts' ? _addPart : _addUnit, child: const Icon(PhosphorIconsRegular.plus)),
       body: Column(
         children: [
           Padding(

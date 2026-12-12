@@ -3,6 +3,8 @@
 import type React from "react";
 import { createContext, useContext, useState, useEffect } from "react";
 import { jwtDecode } from "jwt-decode";
+import { EntitlementsProvider } from "@/components/entitlements/entitlements-provider";
+import { clearEntitlementsCache, writeEntitlementsCache } from "@/components/entitlements/cache";
 
 // --- UPDATED INTERFACE ---
 interface User {
@@ -44,7 +46,7 @@ interface AuthContextType {
   user: User | null;
   login: (payload: { identifier: string; password: string; selectedUserId?: string }) => Promise<LoginResult>;
   /** Applies a session already established elsewhere (e.g. OTP login, which posts to its own routes then hands the resulting token/user here) — same effect as a successful password login. */
-  applySession: (token: string, user: User) => void;
+  applySession: (token: string, user: User, entitlements?: unknown) => void;
   logout: () => void;
   loading: boolean;
 }
@@ -96,7 +98,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const applySession = (token: string, user: User) => {
+  const applySession = (token: string, user: User, entitlements?: unknown) => {
+    // Entitlements from the login response: hand them to EntitlementsProvider via its cache
+    // before the user is set, so the first render already has them. Absent (older server) =>
+    // the provider fetches /api/me/entitlements, and falls back to "everything on".
+    if (entitlements && user?.id) writeEntitlementsCache(user.id, entitlements);
     setUser(user);
     localStorage.setItem("auth_token", token);
     localStorage.setItem("user_data", JSON.stringify(user));
@@ -127,7 +133,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         // Case 2: Successful login, API returns token
         if (data.token) {
-          applySession(data.token, data.user);
+          applySession(data.token, data.user, data.entitlements);
           return { success: true };
         }
       }
@@ -145,11 +151,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(null);
     localStorage.removeItem("auth_token");
     localStorage.removeItem("user_data");
+    clearEntitlementsCache();
   };
 
   return (
     <AuthContext.Provider value={{ user, login, applySession, logout, loading }}>
-      {children}
+      <EntitlementsProvider>{children}</EntitlementsProvider>
     </AuthContext.Provider>
   );
 }

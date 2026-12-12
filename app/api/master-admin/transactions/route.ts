@@ -5,6 +5,8 @@ import { ObjectId } from "mongodb";
 import { Transaction } from "@/lib/models/transaction.model";
 import { generateSubscriptionReceipt } from "@/lib/pdf-utils";
 import { DecodedToken } from "@/lib/models/user.model";
+import { auditContextFrom } from "@/lib/services/entitlementAudit.service";
+import { setFirmExpiryFromInstant } from "@/lib/services/firmAccess.service";
 
 // --- GET Handler: Fetch Transactions for a Firm ---
 const getHandler = async (request: NextRequest, token: DecodedToken) => {
@@ -84,16 +86,8 @@ const postHandler = async (request: NextRequest, token: DecodedToken) => {
         // 5. Insert Transaction
         await db.collection('transactions').insertOne(newTransaction);
 
-        // 6. Update Firm Subscription
-        await db.collection('firms').updateOne(
-            { _id: new ObjectId(firmId) },
-            { 
-                $set: { 
-                    subscriptionStatus: 'active',
-                    subscriptionExpiryDate: newExpiryDate
-                } 
-            }
-        );
+        // 6. Extend the expiry through the same path as `PUT …/access`: audited, and no user is changed.
+        await setFirmExpiryFromInstant(firmId, newExpiryDate, auditContextFrom(request, token), `Payment ${systemTransactionId}`);
 
         return NextResponse.json({ success: true, message: "Payment recorded successfully", receiptUrl }, { status: 200 });
 

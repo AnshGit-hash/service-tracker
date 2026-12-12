@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>6. Owner settings - SmartCare (lifetime)</title>
+<link rel="stylesheet" href="assets/style.css">
+</head><body data-lic="ok" data-wl="no" data-page="settings" data-upload="idle">
+<div class="proto-top"><a href="index.html">&larr; All prototypes</a><span>Screen <b>6. Owner (master login) settings</b> (lifetime copy)</span></div>
+
+<!-- License problem banners / page -->
+<div data-when="lic:warn"><div class="alert danger banner"><i data-i="alert"></i><div><span class="a-t">There is a problem with your license.</span>This copy is running at an address your license does not cover. Everything works for 5 more days, until 15 Dec 2026. Paste a new key in Settings, License, or contact SmartCare. Code LIC-DOMAIN.</div><div class="alert-act"><button class="btn sm outline" data-set="page=settings">Open License</button></div></div></div>
+
+<div data-when="page:settings">
+<div class="app" style="min-height:auto">
+  <aside class="sidebar">
+    <div class="brand"><span class="logo firm">AA</span><div>Acme Appliances<small>Owner</small></div></div>
+    <nav class="nav" aria-label="Main">
+      <a href="#"><i data-i="clipboard"></i>Service Requests</a>
+      <a href="#"><i data-i="tool"></i>On-Site Service</a>
+      <a href="#"><i data-i="tool"></i>Installation</a>
+      <a href="#"><i data-i="box"></i>Stock</a>
+      <a href="#"><i data-i="users"></i>Contacts</a>
+      <div class="nav-label">Owner</div>
+      <a href="#" aria-current="page"><i data-i="sliders"></i>Settings</a>
+    </nav>
+    <div class="sidebar-foot"><span data-when="wl:no">Powered by SmartCare</span><span data-when="wl:yes">Acme Appliances</span></div>
+  </aside>
+  <div class="main"><div class="content">
+    <div class="proto-bar">Prototype: license state <div class="seg"><button aria-pressed="true" data-set="lic=ok">Normal</button><button aria-pressed="false" data-set="lic=old">Updates ended</button><button aria-pressed="false" data-set="lic=warn">Problem, 5 days left</button><button aria-pressed="false" data-set="page=locked">Locked page</button></div>
+      <span style="margin-left:12px">White-label</span><div class="seg"><button aria-pressed="true" data-set="wl=no">No</button><button aria-pressed="false" data-set="wl=yes">Yes</button></div></div>
+
+    <div class="page-head"><div><h1>Settings</h1><p>Manage your people, look and connections.</p></div></div>
+    <div class="tabs" role="tablist" data-tabs="#panels"><button role="tab" aria-selected="true" data-tab="license">License</button><button role="tab" aria-selected="false" data-tab="users">Users and roles</button><button role="tab" aria-selected="false" data-tab="brand">Branding</button><button role="tab" aria-selected="false" data-tab="services">Service connections</button></div>
+
+    <div id="panels">
+    <!-- LICENSE -->
+    <div data-panel="license" class="stack">
+      <div class="alert lock"><i data-i="lock"></i><div><span class="a-t">Your features are set by your license.</span>You can see them here but not change them. To add features or raise a limit, ask SmartCare for a new key and paste it below.</div></div>
+      <div data-when="lic:old" class="alert info"><i data-i="info"></i><div><span class="a-t">Free updates ended on 10 Dec 2026.</span>Everything you bought keeps working. New versions are not included. Contact SmartCare if you want updates again.</div></div>
+
+      <div class="grid g3">
+        <div class="card card-b stat"><div class="l">Status</div><div class="v"><span class="badge success" data-when="lic:ok,old">Licensed</span><span class="badge danger" data-when="lic:warn">Problem</span></div><div class="l">Acme Appliances Pvt Ltd</div></div>
+        <div class="card card-b stat"><div class="l">Updates until</div><div class="v" data-when="lic:ok,warn">10 Dec 2027</div><div class="v" data-when="lic:old">10 Dec 2026</div><div class="l" data-when="lic:ok,warn">Then it still works</div><div class="l" data-when="lic:old">Ended today</div></div>
+        <div class="card card-b stat"><div class="l">Software version</div><div class="v">3.4.1</div><div class="l">Up to date</div></div>
+      </div>
+
+      <div class="card card-b"><dl class="kv"><dt>License number</dt><dd class="mono">LIC-2026-0004, version 1</dd><dt>Web address</dt><dd class="mono">service.acmeappliances.in</dd><dt>Issued to</dt><dd>Acme Appliances Pvt Ltd</dd><dt>Issued on</dt><dd>10 Dec 2026</dd><dt>Branding</dt><dd><span data-when="wl:no">Shows "Powered by SmartCare"</span><span data-when="wl:yes">White-label: your name only</span></dd></dl></div>
+
+      <div class="card"><div class="card-h"><h3>Usage and limits</h3></div><div class="card-b">
+        <div class="usage"><b>Employees</b><div class="bar warn"><i style="width:84%"></i></div><span>21 of 25</span></div>
+        <div class="usage"><b>Engineers</b><div class="bar"><i style="width:60%"></i></div><span class="muted">6 of 10</span></div>
+        <div class="usage"><b>Service requests this month</b><div class="bar"><i style="width:23%"></i></div><span class="muted">116 of 500</span></div>
+        <div class="usage"><b>File storage</b><div class="bar"><i style="width:18%"></i></div><span class="muted">9.1 of 50 GB</span></div>
+        <div class="usage"><b>Products</b><div class="bar"><i style="width:9%"></i></div><span class="muted">45 of 500</span></div></div></div>
+
+      <div><h2 class="mb">Features</h2><div id="mods"></div></div>
+
+      <div class="card"><div class="card-h"><h3>Add features or raise a limit</h3><p>Paste the new key you received from SmartCare.</p></div>
+        <div class="card-b"><div class="field"><label class="lbl" for="newkey">New license key</label><textarea class="input mono" id="newkey" style="font-size:12px" placeholder="SCL1...."></textarea>
+          <div class="err-msg" id="newkey-err" hidden><i data-i="alert"></i><span></span></div></div>
+          <div id="newkey-ok" class="alert success" hidden><i data-i="check"></i><div><span class="a-t">New key accepted (version 2).</span>Branches and Transfers will appear within a minute. Nothing needs restarting and no data changes.</div></div></div>
+        <div class="card-f"><button class="btn" id="apply-key">Apply key</button><button class="btn outline" data-set="demo=1" id="try-bad">Try a wrong key</button></div></div>
+    </div>
+
+    <!-- USERS -->
+    <div data-panel="users" hidden class="stack">
+      <div class="row"><h2>Users and roles</h2><button class="btn right" data-open="adduser"><i data-i="plus"></i>Add user</button></div>
+      <div class="card"><div class="table-wrap"><table>
+        <thead><tr><th>Name</th><th>Role</th><th>Mobile</th><th>Status</th><th></th></tr></thead>
+        <tbody>
+          <tr><td><b>Sunil Verma</b> <span class="badge outline">You</span></td><td>Owner</td><td>+91 98260 11223</td><td><span class="badge success">Active</span></td><td></td></tr>
+          <tr><td><b>Neha Joshi</b></td><td>Firm admin</td><td>+91 98270 45521</td><td><span class="badge success">Active</span></td><td><button class="btn sm outline" data-open="perm">Permissions</button></td></tr>
+          <tr><td><b>Rahul Singh</b></td><td>Employee</td><td>+91 98930 77812</td><td><span class="badge success">Active</span></td><td><button class="btn sm outline" data-open="perm">Permissions</button></td></tr>
+          <tr><td><b>Imran Khan</b></td><td>Engineer</td><td>+91 99260 33410</td><td><span class="badge">Switched off</span></td><td><button class="btn sm outline" data-toast="Imran Khan switched on.">Switch on</button></td></tr>
+        </tbody></table></div></div>
+      <p class="help">21 of 25 employees used. <a href="#" data-toast="A temporary support user lets SmartCare help you. You remove it when done.">Need help from SmartCare? Create a support user</a></p>
+    </div>
+
+    <!-- BRANDING -->
+    <div data-panel="brand" hidden class="stack">
+      <div class="grid g2">
+        <div class="card card-b"><h3>Your firm</h3>
+          <div class="field mt-s"><label class="lbl" for="bn">Firm name</label><input class="input" id="bn" value="Acme Appliances Pvt Ltd"></div>
+          <div class="field"><span class="lbl">Logo</span><div class="row"><div class="logo-drop" style="background:#1f6f5b;color:#fff;font-size:28px;font-weight:700;border-style:solid">AA</div><div><button class="btn outline sm" data-toast="Choose a picture from your computer.">Change logo</button><div class="help">Shows in the top left, on printed papers and in WhatsApp messages.</div></div></div></div>
+          <button class="btn" data-toast="Branding saved.">Save</button></div>
+        <div class="card card-b"><h3>Preview</h3><div class="card card-b mt-s" style="background:#0d0d0d"><div class="brand" style="padding:0"><span class="logo firm">AA</span><div>Acme Appliances<small>Owner</small></div></div><hr style="border:0;border-top:1px solid var(--border);margin:14px 0"><p class="small muted"><span data-when="wl:no">Powered by SmartCare</span><span data-when="wl:yes">Acme Appliances</span></p></div>
+          <div class="alert lock mt-s"><i data-i="lock"></i><div><span data-when="wl:no">"Powered by SmartCare" is part of your license. Ask SmartCare if you want to remove it.</span><span data-when="wl:yes">Your license removes "Powered by SmartCare".</span></div></div></div>
+      </div>
+    </div>
+
+    <!-- SERVICES -->
+    <div data-panel="services" hidden class="stack">
+      <div class="card"><div class="card-h"><h3>File storage</h3><span class="badge success right">Connected</span></div><div class="card-b"><dl class="kv"><dt>Where</dt><dd>This server's disk</dd><dt>Used</dt><dd>9.1 of 50 GB</dd></dl></div><div class="card-f"><button class="btn outline sm" data-toast="Storage test passed.">Test connection</button><button class="btn outline sm" data-toast="Switching storage needs help from SmartCare. Please contact support.">Change</button></div></div>
+      <div class="card"><div class="card-h"><h3>WhatsApp Business</h3><span class="badge warning right">Setup needed</span><p>You skipped this during setup.</p></div>
+        <div class="card-b grid g2"><div class="field"><label class="lbl" for="sp">Phone number ID</label><input class="input mono" id="sp" placeholder="1098765432101234"></div><div class="field"><label class="lbl" for="st">Access token</label><input class="input" id="st" type="password" placeholder="Paste the permanent token"></div></div>
+        <div class="card-f"><button class="btn outline sm" data-toast="Add the phone number ID and token first." >Test connection</button><button class="btn sm" data-toast="Saved. Run the test to check it.">Save</button><a class="right small" href="#">Step-by-step guide</a></div></div>
+      <div class="card"><div class="card-h"><h3>Message templates</h3><span class="muted small">Needed for automatic WhatsApp messages</span></div><div class="table-wrap"><table><thead><tr><th>Template</th><th>Used for</th><th>Status</th></tr></thead><tbody>
+        <tr><td class="mono">rma_created</td><td>Customer told a repair is logged</td><td><span class="badge">Not checked</span></td></tr>
+        <tr><td class="mono">delivery_otp</td><td>Delivery code to customer</td><td><span class="badge">Not checked</span></td></tr>
+        <tr><td class="mono">onsite_engineer_assigned</td><td>Customer told who is coming</td><td><span class="badge">Not checked</span></td></tr></tbody></table></div></div>
+      <div class="card"><div class="card-h"><h3>Mobile app</h3></div><div class="card-b row" style="align-items:flex-start;gap:16px"><div class="logo-drop" style="width:96px;height:96px;background:#fff;color:#000;font-weight:600">QR</div><div><p class="muted">Staff scan this code in the SmartCare app, or type the company code <b class="mono">ACME-4821</b>.</p><div class="row mt-s"><button class="btn outline sm" data-toast="Downloaded company-qr.png"><i data-i="download"></i>Download QR</button></div></div></div></div>
+    </div>
+    </div>
+  </div>
+  <div class="footer-brand"><span data-when="wl:no">Powered by SmartCare</span><span data-when="wl:yes">Acme Appliances</span></div></div>
+</div></div>
+
+<!-- LOCKED: license problem full page -->
+<div data-when="page:locked">
+  <div class="center-page" style="justify-content:center"><div class="center-card" style="max-width:520px;text-align:center">
+    <div class="card card-b" style="padding:32px 24px">
+      <div class="big" style="width:64px;height:64px;border-radius:50%;background:var(--muted);display:grid;place-items:center;margin:0 auto 16px;color:var(--primary)"><i data-i="key" data-c="lg"></i></div>
+      <h1>License problem</h1>
+      <p class="muted mt-s">This copy of SmartCare cannot start because its license does not match this web address. Your data is safe and has not been touched.</p>
+      <dl class="kv mt" style="text-align:left;grid-template-columns:120px 1fr"><dt>Reason</dt><dd class="mono">LIC-DOMAIN</dd><dt>License is for</dt><dd class="mono">service.acmeappliances.in</dd><dt>Running at</dt><dd class="mono">care.acme-old.in</dd></dl>
+      <div class="row mt" style="justify-content:center"><a class="btn" href="#">Contact SmartCare</a></div>
+      <p class="help mt">The owner can sign in to paste a new key.</p>
+      <div class="field mt" style="text-align:left"><label class="lbl" for="ok">Owner sign-in</label><div class="input-group"><input class="input" id="ok" placeholder="Mobile number"><button class="btn outline" data-set="page=settings" data-toast="Signed in. Only the License page is available while there is a problem.">Open License page</button></div></div>
+      <p class="mt"><button class="btn sm ghost" data-set="page=settings">Back to prototype</button></p>
+    </div></div></div>
+</div>
+
+<div class="overlay" id="adduser" role="dialog" aria-modal="true" aria-labelledby="au-t"><div class="modal">
+  <div class="modal-h"><h2 id="au-t">Add user</h2></div>
+  <div class="modal-b"><div class="field"><label class="lbl" for="au-n">Name</label><input class="input" id="au-n"></div><div class="field"><label class="lbl" for="au-p">Mobile number</label><input class="input" id="au-p"></div>
+    <div class="field" style="margin:0"><label class="lbl" for="au-r">Role</label><select class="input" id="au-r"><option>Employee</option><option>Firm admin</option><option>Engineer</option><option>Branch manager</option></select><div class="help">Branch manager is shown only because Branches and Transfers is in your license.</div></div></div>
+  <div class="modal-f"><button class="btn outline" data-close>Cancel</button><button class="btn" data-close data-toast="User added. They get a WhatsApp message to set a password.">Add user</button></div></div></div>
+<div class="overlay" id="perm" role="dialog" aria-modal="true" aria-labelledby="pm-t"><div class="modal">
+  <div class="modal-h"><h2 id="pm-t">Rahul Singh: what can he use?</h2></div>
+  <div class="modal-b"><div class="alert lock mb"><i data-i="lock"></i><div>Only features in your license are listed. These cannot be added here.</div></div>
+    <div class="col">
+      <label class="check"><input type="checkbox" checked>Service Requests</label><label class="check"><input type="checkbox" checked>On-Site Service</label><label class="check"><input type="checkbox">Installation</label><label class="check"><input type="checkbox" checked>Contacts</label><label class="check"><input type="checkbox">Products</label><label class="check"><input type="checkbox">Companies</label><label class="check"><input type="checkbox" checked>Stock</label></div></div>
+  <div class="modal-f"><button class="btn outline" data-close>Cancel</button><button class="btn" data-close data-toast="Saved.">Save</button></div></div></div>
+
+<script src="assets/app.js"></script><script src="assets/modules.js"></script>
+<script>
+(function(){
+  var on=new Set(['M1','M2','M3','M4','M5','M7','M8','M9','M10']);
+  MOD.render(document.getElementById('mods'),{on:on,mode:'view',offLabel:'Not in your license. Contact SmartCare to add it.'});
+  // lic=old|warn also shows the normal settings page
+  document.addEventListener('click',function(e){ var t=e.target.closest('[data-set^="lic"]'); if(t) setState('page','settings'); });
+  var bad='';
+  document.getElementById('try-bad').addEventListener('click',function(){ document.getElementById('newkey').value='SCL1.eyJ-WRONG-FIRM'; });
+  document.getElementById('apply-key').addEventListener('click',function(){
+    var v=document.getElementById('newkey').value.trim(), er=document.getElementById('newkey-err'), ok=document.getElementById('newkey-ok');
+    ok.hidden=true; er.hidden=true;
+    if(!v){ er.hidden=false; er.querySelector('span').textContent='Paste your new key first.'; return; }
+    if(v.indexOf('WRONG')>-1){ er.hidden=false; er.querySelector('span').textContent='This key is for a different firm, or is older than your current key. Your features did not change. Quote LIC-MISMATCH to SmartCare.'; return; }
+    ok.hidden=false; toast('New key applied.');
+  });
+  // default new-key sample on second click if the textarea is empty
+  document.getElementById('newkey').addEventListener('focus',function(){ });
+})();
+</script>
+</body></html>

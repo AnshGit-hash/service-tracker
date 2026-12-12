@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/helpers.dart';
+import '../../../core/session.dart';
 import '../../../core/rma_row.dart';
 import '../../../sheets/status_update_sheet.dart' show kServiceStatuses;
 import '../../../theme/app_theme.dart';
@@ -15,14 +16,13 @@ import '../request_wizard_screen.dart';
 import 'challans_tab.dart';
 import 'onsite_tab.dart';
 import 'stock_tab.dart';
-import '../../../core/store_policy.dart';
+import '../../shared/access_notice.dart';
 
 /// The dashboard landing tab — mirrors the original design's `FirmDash` /
 /// `EmployeeHome` (KPI grid, status pipeline, quick actions, workload),
-/// wired to real `FirmData` instead of mock state. Since real quota/limit
-/// numbers depend on the firm's subscription plan (not duplicated
-/// client-side), the quota KPI shows the persisted `monthlyRequestCount`
-/// and plan tier rather than a fabricated "of X allowed".
+/// wired to real `FirmData` instead of mock state. The monthly KPI shows the
+/// persisted `monthlyRequestCount`; limits and access notices come from the
+/// entitlements (banner and Alerts), never as plan or price wording.
 class DashboardTab extends StatelessWidget {
   const DashboardTab({super.key, required this.employeeMode, this.onSeeRequests});
   final bool employeeMode;
@@ -35,10 +35,10 @@ class DashboardTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final d = context.watch<FirmData>();
-    // Same module keys firm_shell.dart/more_screen.dart gate the bottom nav
-    // and More menu on — the quick actions and FAB below reach the same
-    // screens, so they need the same check.
-    bool canSee(String key) => d.session.user?.hasModuleAccess(key) ?? true;
+    // Same check firm_shell.dart/more_screen.dart gate the bottom nav and More
+    // menu on — the quick actions and FAB below reach the same screens.
+    final session = context.watch<AppSession>();
+    bool canSee(String key) => session.canUse(key);
     final requests = d.serviceRequests;
     final onSite = d.onSiteRequests;
     final today = DateTime.now();
@@ -56,15 +56,31 @@ class DashboardTab extends StatelessWidget {
       ...requests.where((r) => r['status'] == 'in_for_service'),
     ];
 
+    final showRma = canSee('service-requests');
+    final showOnSite = canSee('on-site');
+    final tiles = <Widget>[
+      if (employeeMode) ...[
+        if (showRma) KpiTile(label: 'Logged today', value: '$loggedToday', sub: '${requests.length} total'),
+        if (showRma) KpiTile(label: 'Under repair', value: '$underRepair', sub: 'bench + centre'),
+        if (showRma) KpiTile(label: 'Ready to hand over', value: '${readyToHandOver.length}', sub: 'call customer'),
+        if (showOnSite) KpiTile(label: 'Open on-site', value: '$openOnSite', sub: '${onSite.length} total'),
+      ] else ...[
+        if (showRma) KpiTile(label: 'RMAs this month', value: '${session.entitlements?.monthlyRequestsUsed ?? d.firm?['monthlyRequestCount'] ?? requests.length}', sub: 'this month'),
+        if (showRma) KpiTile(label: 'Open RMAs', value: '${requests.length - closed}', sub: '$closed closed'),
+        if (showOnSite) KpiTile(label: 'Open on-site', value: '$openOnSite', sub: '${onSite.length} total'),
+        if (showRma) KpiTile(label: 'Collectible due', value: formatRupees(collectibleDue), sub: 'across all RMAs'),
+      ],
+    ];
+
     return Scaffold(
       appBar: AppHeader(
         title: employeeMode ? 'Today' : (d.session.user?.firmName ?? 'SmartCare'),
-        subtitle: employeeMode ? [d.session.user?.name ?? '', if ((d.session.user?.firmName ?? '').isNotEmpty) '${d.session.user!.firmName} front desk'].where((e) => e.isNotEmpty).join(' · ') : (hideBusinessSubscriptionUi || d.firm?['subscriptionTier'] == null ? 'Firm admin' : 'Firm admin · ${labelize('${d.firm?['subscriptionTier']}')} plan'),
+        subtitle: employeeMode ? [d.session.user?.name ?? '', if ((d.session.user?.firmName ?? '').isNotEmpty) '${d.session.user!.firmName} front desk'].where((e) => e.isNotEmpty).join(' · ') : 'Firm admin',
         showBack: false,
         actions: [Builder(builder: (context) => AlertsBell(onOpen: (ctx, alert) => openFirmAlert(ctx, d, alert)))],
       ),
       floatingActionButton: canSee('service-requests')
-          ? FloatingActionButton(
+          ? WriteFab(
               onPressed: () => _push(context, d, const RequestWizardScreen()),
               child: const Icon(PhosphorIconsRegular.plus),
             )
@@ -74,40 +90,17 @@ class DashboardTab extends StatelessWidget {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(18, 4, 18, 90),
           children: [
-            // The website shows this as a persistent top-of-page banner
-            // (firm-admin-dashboard.tsx); mobile previously only toasted it
-            // once at login, so it was easy to miss on a later session.
-            if (!employeeMode && !hideBusinessSubscriptionUi && d.session.user?.isGracePeriod == true) ...[
-              InfoBanner(
-                icon: PhosphorIconsRegular.warning,
-                color: AppColors.dangerText,
-                text: 'Payment overdue: your subscription has expired. Your account will be locked on '
-                    '${d.session.user?.gracePeriodEndDate != null ? formatDate(d.session.user!.gracePeriodEndDate) : 'soon'}. '
-                    'Please renew immediately.',
-              ),
-              const SizedBox(height: 14),
-            ],
-            _kpiGrid(employeeMode
-                ? [
-                    KpiTile(label: 'Logged today', value: '$loggedToday', sub: '${requests.length} total'),
-                    KpiTile(label: 'Under repair', value: '$underRepair', sub: 'bench + centre'),
-                    KpiTile(label: 'Ready to hand over', value: '${readyToHandOver.length}', sub: 'call customer'),
-                    KpiTile(label: 'Open on-site', value: '$openOnSite', sub: '${onSite.length} total'),
-                  ]
-                : [
-                    KpiTile(label: 'RMAs this month', value: '${d.firm?['monthlyRequestCount'] ?? requests.length}', sub: hideBusinessSubscriptionUi || d.firm?['subscriptionTier'] == null ? 'this month' : '${labelize('${d.firm?['subscriptionTier']}')} plan'),
-                    KpiTile(label: 'Open RMAs', value: '${requests.length - closed}', sub: '$closed closed'),
-                    KpiTile(label: 'Open on-site', value: '$openOnSite', sub: '${onSite.length} total'),
-                    KpiTile(label: 'Collectible due', value: formatRupees(collectibleDue), sub: 'across all RMAs'),
-                  ]),
+            // Grace and view-only notices are the shell's neutral AccessBanner (no dates or payment wording).
+            // A tile only shows for a module the firm has (and the person may use).
+            if (tiles.isNotEmpty) _kpiGrid(tiles),
             // The pipeline is the firm admin's overview; the employee's Today is
             // KPIs, shortcuts and what needs doing.
-            if (!employeeMode) ...[
+            if (!employeeMode && showRma) ...[
               const SizedBox(height: 14),
               _pipeline(requests),
             ],
             const SizedBox(height: 14),
-            Row(
+            if (canSee('service-requests') || canSee('on-site') || canSee('stock') || canSee('transport-challans')) Row(
               spacing: 8,
               children: [
                 if (canSee('service-requests')) QuickAction(icon: PhosphorIconsRegular.plus, label: 'New RMA', onTap: () => _push(context, d, const RequestWizardScreen())),
@@ -117,13 +110,13 @@ class DashboardTab extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 22),
-            if (!employeeMode) ...[
+            if (!employeeMode && canSee('engineers') && showOnSite) ...[
               const SectionLabel('Engineer workload'),
               if (d.engineers.isEmpty)
                 Text('No engineers added yet.', style: TextStyle(fontSize: 12, color: AppColors.textMuted(0.5)))
               else
                 ..._workload(d),
-            ] else ...[
+            ] else if (employeeMode && showRma) ...[
               SectionLabel(needsAttention.length > _attentionRows ? 'Needs your attention · ${needsAttention.length}' : 'Needs your attention'),
               if (needsAttention.isEmpty)
                 const EmptyState(icon: PhosphorIconsRegular.checkCircle, text: 'Nothing needs attention right now.')

@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>5. First-run setup - SmartCare</title>
+<link rel="stylesheet" href="assets/style.css">
+</head><body data-step="1" data-key="idle" data-wa="idle" data-st="idle">
+<div class="proto-top"><a href="index.html">&larr; All prototypes</a><span>Screen <b>5. First-run setup wizard</b> (lifetime copy, runs once)</span></div>
+<div class="center-page">
+  <div class="center-card">
+    <div class="brand" style="justify-content:center;padding-bottom:20px"><span class="logo">S</span><div>SmartCare setup</div></div>
+    <ol class="steps" id="steps" aria-label="Setup steps"><li class="cur">License</li><li>Your firm</li><li>Owner login</li><li>Connections</li><li>Done</li></ol>
+
+    <div class="proto-bar">Prototype: fill the key box with a sample
+      <button class="btn sm outline" data-sample="valid">Valid</button><button class="btn sm outline" data-sample="tampered">Changed key</button><button class="btn sm outline" data-sample="domain">Wrong domain</button><button class="btn sm outline" data-sample="old">Updates ended</button><button class="btn sm outline" data-sample="">Empty</button></div>
+
+    <!-- STEP 1 -->
+    <section data-when="step:1" class="card">
+      <div class="card-h"><h2>Welcome. Paste your license key.</h2><p>You received this key from SmartCare when you bought the software. It starts with SCL1.</p></div>
+      <div class="card-b">
+        <div class="field"><label class="lbl" for="key">License key</label><textarea class="input mono" id="key" placeholder="Paste your key here" style="min-height:110px;font-size:12px"></textarea>
+          <div class="err-msg" id="key-empty" hidden><i data-i="alert"></i>Paste your license key to continue.</div></div>
+
+        <div data-when="key:checking" class="row"><span class="m-spin" style="width:18px;height:18px;border:2px solid #444;border-top-color:var(--primary);border-radius:50%;display:inline-block;animation:spin .8s linear infinite"></span><span class="muted">Checking your key. This works offline.</span></div>
+
+        <div data-when="key:invalid" class="alert danger"><i data-i="alert"></i><div><span class="a-t">This key is not valid.</span>It may have been changed or copied wrongly. Copy it again from the email you received, with no spaces at the start or end. If it still fails, contact SmartCare and quote <b class="mono">LIC-SIGNATURE</b>.</div></div>
+
+        <div data-when="key:domain" class="alert danger"><i data-i="alert"></i><div><span class="a-t">This key is for a different web address.</span>It is made for <b class="mono">service.acmeappliances.in</b>, but this copy is running at <b class="mono">localhost:3000</b>. Open the software at the right address, or ask SmartCare for a key for this address. Quote <b class="mono">LIC-DOMAIN</b>.</div></div>
+
+        <div data-when="key:ok,old" class="stack">
+          <div class="alert success"><i data-i="check"></i><div><span class="a-t">Key checked. This is what you bought.</span></div></div>
+          <div data-when="key:old" class="alert info"><i data-i="info"></i><div><span class="a-t">Your free updates ended on 10 Dec 2026.</span>The software still works fully, with everything listed below. You just will not receive new versions unless you renew support.</div></div>
+          <div class="card"><div class="card-b"><dl class="kv">
+            <dt>Firm</dt><dd><b>Acme Appliances Pvt Ltd</b></dd>
+            <dt>Web address</dt><dd class="mono">service.acmeappliances.in</dd>
+            <dt>Features</dt><dd>9 of 21<div class="row wrap mt-s"><span class="badge success">Service Requests</span><span class="badge success">Customer Portal</span><span class="badge success">Public Tracking</span><span class="badge success">On-Site Service</span><span class="badge success">Engineers</span><span class="badge success">Products</span><span class="badge success">Companies</span><span class="badge success">Stock</span><span class="badge success">Installation</span></div></dd>
+            <dt>Limits</dt><dd>25 employees, 10 engineers, 500 requests per month, 50 GB files</dd>
+            <dt>Updates until</dt><dd id="upd-until">10 Dec 2027</dd>
+            <dt>License number</dt><dd class="mono">LIC-2026-0004 (version 1)</dd></dl></div></div>
+        </div>
+      </div>
+      <div class="card-f"><span class="lock-note"><i data-i="lock"></i>Nothing is sent to SmartCare. Checking happens on this computer.</span><button class="btn right" id="check">Check key</button><button class="btn right" id="next1" hidden>Continue</button></div>
+    </section>
+
+    <!-- STEP 2 -->
+    <section data-when="step:2" class="card">
+      <div class="card-h"><h2>About your firm</h2><p>This shows on your screens, printed papers and WhatsApp messages.</p></div>
+      <div class="card-b grid g2">
+        <div class="field" style="grid-column:1/-1"><label class="lbl" for="fn">Firm name</label><input class="input" id="fn" value="Acme Appliances Pvt Ltd"><div class="help">Filled in from your license. You can shorten it.</div></div>
+        <div class="field"><label class="lbl" for="fa">Address</label><input class="input" id="fa" value="Plot 14, Industrial Area, Indore 452001"></div>
+        <div class="field"><label class="lbl" for="fp">Phone for customers</label><input class="input" id="fp" value="+91 731 555 0142"></div>
+        <div class="field"><label class="lbl" for="fg">GST number (optional)</label><input class="input" id="fg" placeholder="23AABCA1234F1Z5"></div>
+        <div class="field"><span class="lbl">Logo</span><div class="row"><div class="logo-drop" id="logo-box">No logo</div><div><button class="btn outline sm" id="logo-btn">Choose picture</button><div class="help">PNG or JPG, square, at least 256 px.</div></div></div></div>
+      </div>
+      <div class="card-f"><button class="btn outline" data-go="1">Back</button><button class="btn right" data-go="3">Continue</button></div>
+    </section>
+
+    <!-- STEP 3 -->
+    <section data-when="step:3" class="card">
+      <div class="card-h"><h2>Create the owner login</h2><p>This is the main login for your firm. It adds staff, sets roles and manages settings. It cannot change which features you have.</p></div>
+      <div class="card-b grid g2">
+        <div class="field"><label class="lbl" for="on">Your name</label><input class="input" id="on" value="Sunil Verma"></div>
+        <div class="field"><label class="lbl" for="oph">Mobile number</label><input class="input" id="oph" value="+91 98260 11223"><div class="help">Used to sign in.</div></div>
+        <div class="field" style="grid-column:1/-1"><label class="lbl" for="oe">Email (optional)</label><input class="input" id="oe" type="email" placeholder="sunil@acmeappliances.in"></div>
+        <div class="field"><label class="lbl" for="pw">Password</label><input class="input" id="pw" type="password" autocomplete="new-password"><div class="pw-meter" id="meter"><i></i><i></i><i></i><i></i></div><div class="help" id="pw-h">At least 10 characters. Mix letters and numbers.</div></div>
+        <div class="field"><label class="lbl" for="pw2">Type it again</label><input class="input" id="pw2" type="password" autocomplete="new-password"><div class="err-msg" id="pw-err" hidden><i data-i="alert"></i><span></span></div></div>
+      </div>
+      <div class="card-b" style="padding-top:0"><div class="alert info"><i data-i="info"></i><div><span class="a-t">If you forget this password</span>Call SmartCare. After they check it is you, they give you a code that works for 48 hours on your address only. Write this down and keep it safe.</div></div></div>
+      <div class="card-f"><button class="btn outline" data-go="2">Back</button><button class="btn right" id="to4">Create login</button></div>
+    </section>
+
+    <!-- STEP 4 -->
+    <section data-when="step:4" class="stack">
+      <div class="card">
+        <div class="card-h"><h2>Connect your services</h2><p>You can finish these later from Settings. Only connect what you have now.</p></div>
+        <div class="card-b">
+          <h3>File storage</h3><p class="help mb">Where photos, bills and PDFs are kept.</p>
+          <div class="col">
+            <label class="check"><input type="radio" name="stor" checked data-stor="local"><span><b>This server's disk</b> <span class="badge">Recommended to start</span><span class="help" style="display:block">Nothing to set up. Make sure the server is backed up.</span></span></label>
+            <label class="check"><input type="radio" name="stor" data-stor="s3"><span><b>My own file storage</b> (S3, MinIO)<span class="help" style="display:block">Use if your IT team gave you storage details.</span></span></label>
+          </div>
+          <div id="s3" class="grid g2 mt" hidden>
+            <div class="field"><label class="lbl" for="s3e">Address</label><input class="input" id="s3e" placeholder="https://files.acmeappliances.in"></div>
+            <div class="field"><label class="lbl" for="s3b">Folder name (bucket)</label><input class="input" id="s3b" placeholder="smartcare"></div>
+            <div class="field"><label class="lbl" for="s3k">Access key</label><input class="input" id="s3k"></div>
+            <div class="field"><label class="lbl" for="s3s">Secret key</label><input class="input" id="s3s" type="password"></div>
+            <div style="grid-column:1/-1" class="row"><button class="btn outline sm" id="test-st">Test connection</button><span data-when="st:ok" class="badge success"><i data-i="check"></i>Connected</span><span data-when="st:fail" class="err-msg">Could not reach it. Check the address and keys.</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-h"><h3>WhatsApp Business</h3><span class="badge right">Optional now</span><p>Your own WhatsApp number sends messages to your customers and staff.</p></div>
+        <div class="card-b">
+          <div class="alert lock mb"><i data-i="info"></i><div>You need a WhatsApp Business account from Meta. <a href="#" data-toast="Opens the step-by-step guide (PDF).">Open the step-by-step guide</a>.</div></div>
+          <div class="grid g2">
+            <div class="field"><label class="lbl" for="wpid">Phone number ID</label><input class="input mono" id="wpid" placeholder="1098765432101234"><div class="help">A long number from your Meta dashboard. It is not your phone number.</div></div>
+            <div class="field"><label class="lbl" for="wtok">Access token</label><input class="input" id="wtok" type="password" placeholder="Paste the permanent token"><div class="help">Stays on your server. Never shown again.</div></div>
+          </div>
+          <div class="row"><button class="btn outline sm" id="test-wa">Test connection</button></div>
+          <div data-when="wa:loading" class="row mt-s muted"><span style="width:16px;height:16px;border:2px solid #444;border-top-color:var(--primary);border-radius:50%;display:inline-block;animation:spin .8s linear infinite"></span>Testing...</div>
+          <div data-when="wa:ok" class="mt-s">
+            <div class="alert success"><i data-i="check"></i><div><span class="a-t">Connected to +91 731 555 0142.</span>Message templates found:</div></div>
+            <ul class="diff-list mt-s">
+              <li><i data-i="check"></i>rma_created <span class="badge success right">Approved</span></li>
+              <li><i data-i="check"></i>rma_status_update <span class="badge success right">Approved</span></li>
+              <li><i data-i="alert"></i>delivery_otp <span class="badge warning right">Waiting for Meta approval</span></li>
+              <li><i data-i="x"></i>onsite_engineer_assigned <span class="badge danger right">Not found</span></li></ul>
+            <p class="help mt-s">Missing templates can be added later. Messages that need them will not send until then.</p></div>
+          <div data-when="wa:fail" class="alert danger mt-s"><i data-i="alert"></i><div><span class="a-t">WhatsApp did not accept these details.</span>Check the phone number ID and token, then try again. Meta said: "Invalid OAuth access token".</div></div>
+          <div class="proto-bar mt-s">Prototype: next test result <div class="seg"><button aria-pressed="true" data-wa-res="ok">Works</button><button aria-pressed="false" data-wa-res="fail">Fails</button></div></div>
+        </div>
+      </div>
+      <div class="alert warning" id="skip-note" hidden><i data-i="alert"></i><div><span class="a-t">If you skip WhatsApp</span>Automatic messages will not be sent and WhatsApp Notifications will show "Setup needed". You can still sign in with your password. Sign-in by WhatsApp code and "forgot password" by code will not work until you connect it.</div></div>
+      <div class="row"><button class="btn outline" data-go="3">Back</button><button class="btn ghost right" id="skip-wa">Skip WhatsApp for now</button><button class="btn" id="to5">Continue</button></div>
+    </section>
+
+    <!-- STEP 5 -->
+    <section data-when="step:5" class="stack">
+      <div class="card card-b" style="text-align:center;padding:32px 24px">
+        <div style="width:64px;height:64px;border-radius:50%;background:var(--success-bg);color:var(--success-fg);display:grid;place-items:center;margin:0 auto 12px"><i data-i="check" data-c="lg"></i></div>
+        <h1>Acme Appliances is ready</h1><p class="muted mt-s">Sign in with the number you just set up.</p>
+        <div class="row mt" style="justify-content:center"><a class="btn lg" href="6-owner-settings.html">Open SmartCare</a></div>
+      </div>
+      <div class="card"><div class="card-h"><h3>Still to do</h3></div><div class="card-b col" id="todo"></div></div>
+      <div class="card card-b"><div class="row" style="align-items:flex-start;gap:16px"><div class="logo-drop" style="width:96px;height:96px;background:#fff;color:#000;font-weight:600">QR</div><div><h3>Connect the mobile app</h3><p class="muted mt-s">Staff install SmartCare from the app store, then scan this code. Or type the company code <b class="mono">ACME-4821</b>. You can find this again in Settings.</p></div></div></div>
+    </section>
+  </div>
+</div>
+
+<script src="assets/app.js"></script>
+<script>
+(function(){
+  var S={valid:'SCL1.eyJpZCI6IkxJQy0yMDI2LTAwMDQifQ.MEUCIQDk2v8c1n0Qp7rT4mXb9aLwYh3sJ0eZ5fVq1uCkR8oA',
+    tampered:'SCL1.eyJpZCI6IkxJQy0yMDI2LTAwMDQifQ.MEUCIQDk2v8c1n0Qp7rT4mXb9aLwYh3sJ0eZ5fVq1uCkR8oA-EDITED',
+    domain:'SCL1.WRONGDOMAIN.eyJpZCI6IkxJQy0yMDI2LTAwMDMifQ.MEUCIQDk2v8c1n0Qp7rT4mXb9aLwYh3s',
+    old:'SCL1.UPDATESENDED.eyJpZCI6IkxJQy0yMDI2LTAwMDIifQ.MEUCIQDk2v8c1n0Qp7rT4mXb9aLwYh3s'};
+  var waRes='ok', waDone=false, stDone=false, skipped=false, step=1;
+  var key=document.getElementById('key');
+  document.querySelectorAll('[data-sample]').forEach(function(b){ b.addEventListener('click',function(){ key.value=S[b.dataset.sample]||''; setState('key','idle'); document.getElementById('check').hidden=false; document.getElementById('next1').hidden=true; document.getElementById('key-empty').hidden=true; if(b.dataset.sample) document.getElementById('check').click(); }); });
+  document.getElementById('check').addEventListener('click',function(){
+    var v=key.value.trim(); if(!v){ document.getElementById('key-empty').hidden=false; key.classList.add('error'); key.focus(); return; }
+    key.classList.remove('error'); document.getElementById('key-empty').hidden=true; setState('key','checking');
+    setTimeout(function(){
+      var r = v.indexOf('EDITED')>-1||v.indexOf('SCL1.')!==0 ? 'invalid' : v.indexOf('WRONGDOMAIN')>-1 ? 'domain' : v.indexOf('UPDATESENDED')>-1 ? 'old' : 'ok';
+      setState('key',r); var good=(r==='ok'||r==='old'); document.getElementById('next1').hidden=!good; document.getElementById('check').hidden=good;
+      if(r==='old') document.getElementById('upd-until').textContent='10 Dec 2026 (ended)';
+    },800);
+  });
+  key.addEventListener('input',function(){ setState('key','idle'); document.getElementById('check').hidden=false; document.getElementById('next1').hidden=true; });
+  function go(n){ step=n; setState('step',String(n)); document.querySelectorAll('#steps li').forEach(function(li,i){ li.className=i+1<n?'done':(i+1===n?'cur':''); }); if(n===5) todo(); window.scrollTo(0,0); }
+  document.getElementById('next1').addEventListener('click',function(){ go(2); });
+  document.querySelectorAll('[data-go]').forEach(function(b){ b.addEventListener('click',function(){ go(parseInt(b.dataset.go,10)); }); });
+  document.getElementById('logo-btn').addEventListener('click',function(){ var b=document.getElementById('logo-box'); b.textContent='AA'; b.style.cssText='background:#1f6f5b;color:#fff;font-size:28px;font-weight:700;border-style:solid'; toast('Logo added. It will show in the top left.'); });
+  var pw=document.getElementById('pw');
+  pw.addEventListener('input',function(){ var v=pw.value, s=0; if(v.length>=10)s++; if(/[a-z]/.test(v)&&/[A-Z]/.test(v))s++; if(/\d/.test(v))s++; if(/[^A-Za-z0-9]/.test(v)||v.length>=14)s++; var m=document.getElementById('meter'); m.className='pw-meter'+(s>=3?' strong':''); m.querySelectorAll('i').forEach(function(i,k){ i.className=k<s?'on':''; }); document.getElementById('pw-h').textContent=s<3?'Too easy to guess. Use at least 10 characters with letters and numbers.':'Good password.'; });
+  document.getElementById('to4').addEventListener('click',function(){
+    var e=document.getElementById('pw-err'), msg=e.querySelector('span'), p1=pw.value, p2=document.getElementById('pw2').value;
+    if(p1.length<10){ e.hidden=false; msg.textContent='Use at least 10 characters.'; return; }
+    if(p1!==p2){ e.hidden=false; msg.textContent='The two passwords are not the same.'; return; }
+    e.hidden=true; go(4); });
+  document.querySelectorAll('[data-stor]').forEach(function(r){ r.addEventListener('change',function(){ document.getElementById('s3').hidden=r.dataset.stor!=='s3'; setState('st','idle'); stDone=false; }); });
+  document.getElementById('test-st').addEventListener('click',function(){ var ok=document.getElementById('s3e').value.trim()!==''; setState('st',ok?'ok':'fail'); stDone=ok; });
+  document.querySelectorAll('[data-wa-res]').forEach(function(b){ b.addEventListener('click',function(){ waRes=b.dataset.waRes; b.parentNode.querySelectorAll('button').forEach(function(x){ x.setAttribute('aria-pressed',x===b?'true':'false'); }); }); });
+  document.getElementById('test-wa').addEventListener('click',function(){ setState('wa','loading'); setTimeout(function(){ setState('wa',waRes); waDone=(waRes==='ok'); hydrateIcons(); },900); });
+  document.getElementById('skip-wa').addEventListener('click',function(){ skipped=true; document.getElementById('skip-note').hidden=false; toast('WhatsApp skipped. You can connect it later in Settings.'); });
+  document.getElementById('to5').addEventListener('click',function(){ go(5); });
+  function todo(){
+    var items=[];
+    if(!waDone) items.push(['alert','Connect WhatsApp','Settings, Service connections. Needed for automatic messages and sign-in by code.']);
+    else items.push(['alert','Add the missing WhatsApp templates','2 templates are not ready yet. See Settings, Service connections.']);
+    items.push(['users','Add your staff','Settings, Users and roles.']);
+    items.push(['shield','Save your recovery note','Keep the SmartCare support number where you can find it.']);
+    document.getElementById('todo').innerHTML=items.map(function(i){ return '<div class="row" style="align-items:flex-start"><span class="muted">'+icon(i[0])+'</span><div><b>'+i[1]+'</b><div class="help">'+i[2]+'</div></div></div>'; }).join('');
+  }
+})();
+</script>
+</body></html>

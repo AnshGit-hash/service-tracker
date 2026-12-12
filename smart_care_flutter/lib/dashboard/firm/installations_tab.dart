@@ -8,6 +8,7 @@ import '../../widgets/common.dart';
 import '../../widgets/dynamic_form_sheet.dart';
 import '../shared/error_retry.dart';
 import 'installation_detail_screen.dart';
+import '../shared/access_notice.dart';
 
 /// Office-facing installation list — mirrors the website's Installation tab
 /// (create, search, tap into full detail). See API_REFERENCE.md
@@ -107,7 +108,7 @@ class _InstallationsTabState extends State<InstallationsTab> {
     final rows = _filtered;
     return Scaffold(
       appBar: AppHeader(title: 'Installations', subtitle: _loading && _installations.isEmpty ? null : '${_installations.length} ${_installations.length == 1 ? 'ticket' : 'tickets'}'),
-      floatingActionButton: FloatingActionButton(onPressed: _create, child: const Icon(PhosphorIconsRegular.plus)),
+      floatingActionButton: WriteFab(onPressed: _create, child: const Icon(PhosphorIconsRegular.plus)),
       body: Padding(
         padding: const EdgeInsets.fromLTRB(14, 4, 14, 0),
         child: Column(

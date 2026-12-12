@@ -40,17 +40,26 @@ class _BranchShellState extends State<BranchShell> {
     super.dispose();
   }
 
-  List<NavSpec> get _tabs => [
-        NavSpec(icon: PhosphorIconsRegular.squaresFour, iconFilled: PhosphorIconsFill.squaresFour, label: 'Today', screen: BranchHomeTab(onSeeTickets: () => setState(() => _index = 1))),
-        NavSpec(icon: PhosphorIconsRegular.houseLine, iconFilled: PhosphorIconsFill.houseLine, label: 'Tickets', screen: const OnsiteTab()),
-        NavSpec(icon: PhosphorIconsRegular.usersThree, iconFilled: PhosphorIconsFill.usersThree, label: 'Team', screen: const EmployeesTab()),
-        NavSpec(icon: PhosphorIconsRegular.package, iconFilled: PhosphorIconsFill.package, label: 'Stock', screen: const BranchStockScreen()),
+  // A center's tabs follow the firm's modules: tickets need On-Site Service, the team is Engineers and the
+  // shelf is Branches and Transfers. (A firm with Branches off cannot sign a manager in at all; this is the
+  // defence for a switch made while they are.)
+  List<NavSpec> get _tabs {
+    final s = data.session;
+    final tickets = s.canUse('on-site');
+    return [
+        NavSpec(icon: PhosphorIconsRegular.squaresFour, iconFilled: PhosphorIconsFill.squaresFour, label: 'Today', screen: BranchHomeTab(onSeeTickets: tickets ? () => setState(() => _index = 1) : null)),
+        if (tickets) NavSpec(icon: PhosphorIconsRegular.houseLine, iconFilled: PhosphorIconsFill.houseLine, label: 'Tickets', screen: const OnsiteTab()),
+        if (s.canUse('engineers')) NavSpec(icon: PhosphorIconsRegular.usersThree, iconFilled: PhosphorIconsFill.usersThree, label: 'Team', screen: const EmployeesTab()),
+        if (s.canUse('branches')) NavSpec(icon: PhosphorIconsRegular.package, iconFilled: PhosphorIconsFill.package, label: 'Stock', screen: const BranchStockScreen()),
         NavSpec(icon: PhosphorIconsRegular.dotsThreeCircle, iconFilled: PhosphorIconsFill.dotsThreeCircle, label: 'More', screen: const _BranchMore()),
-      ];
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
+    context.watch<AppSession>();
     final tabs = _tabs;
+    if (_index >= tabs.length) _index = tabs.length - 1;
     return ChangeNotifierProvider.value(
       value: data,
       child: Consumer<FirmData>(builder: (context, d, _) {
@@ -93,13 +102,15 @@ class _BranchMore extends StatelessWidget {
             onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => AlertsScreen(onOpen: (ctx, alert) => openFirmAlert(ctx, d, alert)))),
           ),
           const SizedBox(height: 9),
-          MenuRow(
-            icon: PhosphorIconsRegular.truck,
-            label: 'Transfers',
-            sub: 'Parts and units to and from the firm',
-            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const BranchTransfersScreen())),
-          ),
-          const SizedBox(height: 9),
+          if (d.session.canUse('branches')) ...[
+            MenuRow(
+              icon: PhosphorIconsRegular.truck,
+              label: 'Transfers',
+              sub: 'Parts and units to and from the firm',
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const BranchTransfersScreen())),
+            ),
+            const SizedBox(height: 9),
+          ],
           MenuRow(
             icon: PhosphorIconsRegular.cloudArrowUp,
             label: 'Offline queue',

@@ -54,7 +54,7 @@ class AlertsScreen extends StatelessWidget {
         actions: [if (store.unread > 0) ScIconButton(icon: PhosphorIconsRegular.checks, onTap: store.markAllRead)],
       ),
       body: RefreshIndicator(
-        onRefresh: () => store.refresh(announce: false),
+        onRefresh: () => Future.wait([store.refresh(announce: false), store.refreshUsage()]),
         child: alerts.isEmpty
             ? ListView(children: [EmptyState(icon: PhosphorIconsRegular.bellSimple, text: store.loadedOnce ? 'No alerts yet.\nYou\'ll see updates that concern you here.' : 'Loading…', padding: const EdgeInsets.symmetric(vertical: 70))])
             : ListView.separated(

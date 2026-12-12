@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useBranchOptions } from "@/components/on-site/use-branch-options"
+import { useEntitlements } from "@/components/entitlements/entitlements-provider"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -211,6 +212,7 @@ export function OnSiteTicketFormModal({ mode, request, onClose, onSubmit }: Prop
     // ---- service center (firm staff only) and the engineers of the team that takes the call
     const FIRM_TEAM = "__firm__"
     const [branchId, setBranchId] = useState<string>(FIRM_TEAM)
+    const branchesOn = useEntitlements().isModuleOn("branches") // the "Handled by" center picker is a Branches feature
     const { branches, suggestions: branchSuggestions } = useBranchOptions(!editing && isOffice, form.customerPincode)
     useEffect(() => {
         if (editing || !canAssignNow) return
@@ -668,7 +670,7 @@ export function OnSiteTicketFormModal({ mode, request, onClose, onSubmit }: Prop
                     {!editing && canAssignNow && (
                         <Section title={isOffice ? "Service center & assignment" : "Assign now"} hint="Optional. Leave it as “Assign later” to pick an engineer from the ticket afterwards.">
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                {isOffice && (
+                                {isOffice && branchesOn && (
                                     <Field label="Handled by" className="md:col-span-2">
                                         <Select value={branchId} onValueChange={setBranchId}>
                                             <SelectTrigger className={inputClass}><SelectValue /></SelectTrigger>

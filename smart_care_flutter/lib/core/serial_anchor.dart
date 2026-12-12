@@ -203,8 +203,10 @@ Future<SerialAnchor?> fetchSerialAnchor(
   String? companyId,
   String? jobKind,
   String? jobId,
+  bool enabled = true,
 }) async {
-  if (serial.trim().isEmpty) return null;
+  // Pass `session.moduleOn('serial-anchors')`: with the module off the server answers 403, so never ask.
+  if (!enabled || serial.trim().isEmpty) return null;
   try {
     final res = await api.request('GET', '/api/serial-anchors', query: {
       'serial': serial.trim(),
