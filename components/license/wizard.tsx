@@ -8,7 +8,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { setupApi, signInPath, type ApiResult, type HealthCheck, type SetupLicense, type SetupState } from "./api";
+import { effectiveSecure } from "@/components/owner/logic";
+import { ownerSetupBody, setupApi, signInPath, type ApiResult, type HealthCheck, type SetupLicense, type SetupState } from "./api";
 import {
   canComplete, canEnterStep, firstOpenStep, formatYmd, LOGO_TOO_BIG, MAX_LOGO_BYTES, MIN_PASSWORD, moduleLists, limitName, passwordProblem,
   passwordStrength, reasonCopy, STEP_LABEL, stillToDo, updatesEnded, WIZARD_STEPS, wizardUpdatesNote, type WizardStep,
@@ -276,6 +277,7 @@ function OwnerStep({ gate, next, back, done, onEmail }: StepProps & { done: bool
   const [serverErr, setServerErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState(false);
+  const [mustChange, setMustChange] = useState(false);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
   const strength = passwordStrength(f.pw);
 
@@ -290,7 +292,7 @@ function OwnerStep({ gate, next, back, done, onEmail }: StepProps & { done: bool
     setErrors(er); setServerErr(null);
     if (Object.keys(er).length) return;
     setBusy(true);
-    const r = await gate((c) => setupApi.owner(c, { name: f.name.trim(), email: f.email.trim(), phone: f.phone.trim(), password: f.pw }));
+    const r = await gate((c) => setupApi.owner(c, ownerSetupBody({ name: f.name, email: f.email, phone: f.phone, password: f.pw }, mustChange)));
     setBusy(false);
     if (r.ok) { onEmail(f.email.trim()); setCreated(true); return; }
     if (r.status === 409) setServerErr("An owner login already exists for this copy. Continue to the next step.");
@@ -320,6 +322,12 @@ function OwnerStep({ gate, next, back, done, onEmail }: StepProps & { done: bool
             {strength === "good" ? "Good password." : strength === "ok" ? "Getting there." : "Too short."}</p>}
         </Field>
         <Field id="o-again" label="Type it again"><input id="o-again" type="password" className={inputCls} value={f.again} onChange={set("again")} autoComplete="new-password" /></Field>
+        <div className="space-y-1.5">
+          <label htmlFor="o-must" className="flex items-center gap-2 text-sm text-gray-200">
+            <input id="o-must" type="checkbox" checked={mustChange} onChange={(e) => setMustChange(e.target.checked)} aria-describedby="o-must-help" className="h-4 w-4 shrink-0" /> Ask the owner to choose a new password at first sign-in
+          </label>
+          <p id="o-must-help" className="text-xs text-gray-400">Tick this when you are setting up this copy for someone else. They sign in with the password above, then must choose their own.</p>
+        </div>
         <Notice tone="info" title="If you forget this password">
           Call SmartCare. After they check it is you, they give you a code that works for 48 hours on your address only. Write this down and keep it safe.
         </Notice>
@@ -410,6 +418,9 @@ function IntegrationsStep({ gate, next, back, ownerEmail, skipped, setSkipped }:
   const [waTo, setWaTo] = useState("");
   const [waErr, setWaErr] = useState<string | null>(null);
   const [em, setEm] = useState({ host: "", port: "587", secure: false, user: "", password: "", from: "" });
+  // The box follows the port (465 -> on) until the user clicks it.
+  const [emSecureTouched, setEmSecureTouched] = useState(false);
+  const emSecure = emSecureTouched ? em.secure : effectiveSecure(null, null, Number(em.port));
   const [emState, setEmState] = useState<"open" | "saved" | "skipped">("open");
   const [emTest, setEmTest] = useState<TestState>({ s: "idle" });
   const [emTo, setEmTo] = useState(ownerEmail);
@@ -443,7 +454,7 @@ function IntegrationsStep({ gate, next, back, ownerEmail, skipped, setSkipped }:
       setEmErr("Fill in the server, a port number, user, password and sender address, or skip email for now."); return;
     }
     setEmErr(null); setEmTest({ s: "testing" });
-    const s = await gate((c) => setupApi.email(c, { host: em.host.trim(), port, secure: em.secure, user: em.user.trim(), password: em.password, from: em.from.trim() }));
+    const s = await gate((c) => setupApi.email(c, { host: em.host.trim(), port, secure: emSecure, user: em.user.trim(), password: em.password, from: em.from.trim() }));
     if (!s.ok) { setEmTest({ s: "idle" }); if (s.status !== 401 && s.status !== 404) setEmErr(failText(s)); return; }
     setEmState("saved");
     const t = await gate((c) => setupApi.test(c, "email", emTo.trim() || undefined));
@@ -507,7 +518,7 @@ function IntegrationsStep({ gate, next, back, ownerEmail, skipped, setSkipped }:
           <form onSubmit={saveEmail} className="mt-3 space-y-3" noValidate>
             <Field id="em-host" label="Mail server"><input id="em-host" className={inputCls} value={em.host} onChange={(e) => setEm({ ...em, host: e.target.value })} autoComplete="off" /></Field>
             <Field id="em-port" label="Port"><input id="em-port" inputMode="numeric" className={inputCls} value={em.port} onChange={(e) => setEm({ ...em, port: e.target.value })} /></Field>
-            <label className="flex items-center gap-2 text-sm text-gray-200"><input type="checkbox" checked={em.secure} onChange={(e) => setEm({ ...em, secure: e.target.checked })} className="h-4 w-4" /> Use a secure connection (SSL/TLS)</label>
+            <label className="flex items-center gap-2 text-sm text-gray-200"><input type="checkbox" checked={emSecure} onChange={(e) => { setEmSecureTouched(true); setEm({ ...em, secure: e.target.checked }); }} className="h-4 w-4 shrink-0" /> Use a secure connection (SSL/TLS)</label>
             <Field id="em-user" label="User name"><input id="em-user" className={inputCls} value={em.user} onChange={(e) => setEm({ ...em, user: e.target.value })} autoComplete="off" /></Field>
             <Field id="em-pw" label="Password" help="Stays on your server. Never shown again."><input id="em-pw" type="password" className={inputCls} value={em.password} onChange={(e) => setEm({ ...em, password: e.target.value })} autoComplete="off" /></Field>
             <Field id="em-from" label="Send from"><input id="em-from" className={inputCls} value={em.from} onChange={(e) => setEm({ ...em, from: e.target.value })} autoComplete="off" /></Field>

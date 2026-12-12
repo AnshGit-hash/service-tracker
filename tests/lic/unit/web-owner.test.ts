@@ -13,8 +13,9 @@ import {
 import { FIRM_ADMIN_PASSWORD_POLICY, passwordPolicyFor, validatePassword, validatePasswordChange } from "@/components/auth/password-policy";
 import { isUnavailableStatus, ownerRequest, toLoadState } from "@/components/owner/api";
 import {
-    connectionState, isOwnerAdminTab, OWNER_ADMIN_TABS, ownerAreaFromParam, tallySelection, validateAdminForm, validateResetPassword,
+    connectionState, effectiveSecure, emailSaveBody, isOwnerAdminTab, OWNER_ADMIN_TABS, ownerAreaFromParam, tallySelection, validateAdminForm, validateResetPassword,
 } from "@/components/owner/logic";
+import { emailValues } from "@/components/owner/integrations-panel";
 import { dashboardKeyFor } from "@/components/owner/routing";
 
 const ROOT = resolve(__dirname, "../../..");
@@ -346,5 +347,55 @@ describe("single-firm bundle hygiene (T-190 follow-up)", () => {
         const src = read("components/dashboards/firm-admin-dashboard.tsx");
         expect(src).toContain('if (entitlements.edition === "saas") fetchTransactions();');
         expect(src.match(/fetchTransactions\(\)/g)).toHaveLength(1);
+    });
+});
+
+describe("email card: secure connection", () => {
+    it("a newly typed port decides, else the saved value, else the saved port", () => {
+        expect(effectiveSecure(false, 587, 465)).toBe(true);
+        expect(effectiveSecure(true, 465, 587)).toBe(false);
+        expect(effectiveSecure(true, 587, 587)).toBe(true);
+        expect(effectiveSecure(true, 587)).toBe(true);
+        expect(effectiveSecure(true, 587, NaN)).toBe(true);
+        expect(effectiveSecure(false, 465)).toBe(false);
+        expect(effectiveSecure(null, 465)).toBe(true);
+        expect(effectiveSecure(null, 587)).toBe(false);
+        expect(effectiveSecure(null, null, 465)).toBe(true);
+        expect(effectiveSecure(undefined, null)).toBe(false);
+    });
+    it("sends the shown value with the typed fields and never invents a password", () => {
+        expect(emailSaveBody({ port: 465 }, true)).toEqual({ port: 465, secure: true });
+        const body = emailSaveBody({ host: "mail.x.test" }, false);
+        expect(body).toEqual({ host: "mail.x.test", secure: false });
+        expect("password" in body).toBe(false);
+    });
+    it("the card has a labelled checkbox, only on the email card, loaded from the saved value", () => {
+        const src = read("components/owner/integrations-panel.tsx");
+        expect(src).toMatch(/<label htmlFor=\{`\$\{id\}-secure`\}[\s\S]*?type="checkbox" checked=\{secure\}/);
+        expect(src).toContain("Use a secure connection (SSL/TLS)");
+        expect(src).toContain("savedSecure={state.data.email.secure ?? null}");
+        expect(src).toContain("secureChoice ?? effectiveSecure(savedSecure, savedPort,");
+        expect(src).toContain("setSecureChoice(null)");
+        expect(src).toContain("hasSecure ? emailSaveBody(body, secure) : body");
+    });
+});
+
+describe("email card pre-fill and wizard follow-the-port", () => {
+    it("pre-fills host, port, user and from; never a password", () => {
+        const v = emailValues({ configured: true, host: "mail.x.test", port: 465, secure: true, user: "me", from: "a@x.test" });
+        expect(v).toEqual({ host: "mail.x.test", port: "465", user: "me", from: "a@x.test" });
+        expect(emailValues({ configured: false })).toEqual({ host: "", port: "", user: "", from: "" });
+    });
+    it("a pre-filled port equals the saved port, so the saved secure value stays until the port is edited", () => {
+        expect(effectiveSecure(false, 587, 587)).toBe(false);
+        expect(effectiveSecure(false, 587, 465)).toBe(true);
+    });
+    it("the wizard email form follows the port until the box is clicked", () => {
+        expect(effectiveSecure(null, null, 587)).toBe(false);
+        expect(effectiveSecure(null, null, 465)).toBe(true);
+        const src = read("components/license/wizard.tsx");
+        expect(src).toContain("emSecureTouched ? em.secure : effectiveSecure(null, null, Number(em.port))");
+        expect(src).toContain("secure: emSecure,");
+        expect(src.match(/className="h-4 w-4 shrink-0"/g)?.length).toBe(2);
     });
 });

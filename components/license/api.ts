@@ -76,12 +76,18 @@ const json = (method: string, body: unknown): RequestInit => ({ method, body: JS
 /* ---- public ---- */
 export const getInstance = () => call<InstanceInfo>("/api/instance");
 
+/** `mustChangePassword` is only ever sent as true: left out, the owner keeps the password chosen here. */
+export interface OwnerInput { name: string; email: string; phone: string; password: string; mustChangePassword?: true }
+export function ownerSetupBody(f: { name: string; email: string; phone: string; password: string }, mustChangePassword: boolean): OwnerInput {
+  return { name: f.name.trim(), email: f.email.trim(), phone: f.phone.trim(), password: f.password, ...(mustChangePassword ? { mustChangePassword: true as const } : {}) };
+}
+
 /* ---- setup wizard (X-Setup-Code on every call except state) ---- */
 export const setupApi = {
   state: () => call<SetupState>("/api/setup/state"),
   license: (code: string, licenseText: string) => call<SetupLicense>("/api/setup/license", json("POST", { licenseText }), code),
   domain: (code: string) => call<{ appPublicUrl: string; licensed: true }>("/api/setup/domain", json("POST", { confirm: true }), code),
-  owner: (code: string, b: { name: string; email: string; phone: string; password: string }) =>
+  owner: (code: string, b: OwnerInput) =>
     call<{ ownerId: string }>("/api/setup/owner", json("POST", b), code),
   firm: (code: string, form: FormData) => call<{ firmId: string }>("/api/setup/firm", { method: "PUT", body: form }, code),
   whatsapp: (code: string, b: WhatsAppInput | { skip: true }) =>

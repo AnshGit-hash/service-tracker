@@ -15,10 +15,15 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { ownerRequest, useOwnerResource } from "./api";
 import { FormRow } from "./form-row";
-import { connectionState } from "./logic";
+import { connectionState, effectiveSecure, emailSaveBody } from "./logic";
 import { PanelError, PanelLoading, PanelUnavailable } from "./panel-states";
 import { INPUT, OK_BADGE, OUTLINE_BTN, PRIMARY_BTN, WARN_BADGE } from "./styles";
 import type { IntegrationsStatus, TestResult } from "./types";
+
+/** Saved, non-secret email values to pre-fill. The password is never returned. */
+export function emailValues(e: IntegrationsStatus["email"]): Record<string, string> {
+    return { host: e.host ?? "", port: e.port ? String(e.port) : "", user: e.user ?? "", from: e.from ?? "" };
+}
 
 const BASE = "/api/owner/settings/integrations";
 
@@ -60,7 +65,7 @@ export function IntegrationsPanel() {
                     <ConnectionCard
                         id="email" title="Email" description="Sends reports and notices from your own mail server." fields={EMAIL_FIELDS}
                         status={connectionState(state.data, "email")} summary={state.data.email.configured ? `${state.data.email.host ?? ""}${state.data.email.from ? `, from ${state.data.email.from}` : ""}` : undefined}
-                        values={{ host: state.data.email.host ?? "", from: state.data.email.from ?? "" }} testRecipientLabel="Send a test email to" onSaved={reload}
+                        values={emailValues(state.data.email)} savedSecure={state.data.email.secure ?? null} savedPort={state.data.email.port ?? null} testRecipientLabel="Send a test email to" onSaved={reload}
                     />
                     <ConnectionCard
                         id="storage" title="File storage" description="Where photos, PDFs and logos are kept. Set when the system was installed."
@@ -82,10 +87,13 @@ interface CardProps {
     values?: Record<string, string>;
     readOnly?: boolean;
     testRecipientLabel?: string;
+    /** Email only: the saved secure flag (null when never set) and port, to show what the server would use. */
+    savedSecure?: boolean | null;
+    savedPort?: number | null;
     onSaved: () => void;
 }
 
-function ConnectionCard({ id, title, description, fields = [], status, summary, values = {}, readOnly, testRecipientLabel, onSaved }: CardProps) {
+function ConnectionCard({ id, title, description, fields = [], status, summary, values = {}, readOnly, testRecipientLabel, savedSecure, savedPort, onSaved }: CardProps) {
     const { toast } = useToast();
     const [form, setForm] = useState<Record<string, string>>(() => ({ ...values }));
     const [to, setTo] = useState("");
@@ -94,6 +102,11 @@ function ConnectionCard({ id, title, description, fields = [], status, summary, 
     const [testing, setTesting] = useState(false);
     const [test, setTest] = useState<TestResult | null>(null);
     const [missing, setMissing] = useState(false);
+    const hasSecure = id === "email";
+    // Click wins; else a newly typed port decides (465 -> on); else the saved value; else 465 -> on.
+    const [secureChoice, setSecureChoice] = useState<boolean | null>(null);
+    const typedPort = Number((form.port ?? "").trim());
+    const secure = secureChoice ?? effectiveSecure(savedSecure, savedPort, typedPort > 0 ? typedPort : null);
     const set = (name: string) => (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [name]: e.target.value }));
 
     const save = async (e: React.FormEvent) => {
@@ -110,10 +123,11 @@ function ConnectionCard({ id, title, description, fields = [], status, summary, 
         }
         setError(null);
         setSaving(true);
-        const result = await ownerRequest("PUT", `${BASE}/${id}`, body);
+        const result = await ownerRequest("PUT", `${BASE}/${id}`, hasSecure ? emailSaveBody(body, secure) : body);
         setSaving(false);
         if (result.ok) {
             toast({ title: `${title} saved` });
+            setSecureChoice(null);
             setTest(null);
             onSaved();
         } else if (result.unavailable) setMissing(true);
@@ -154,6 +168,13 @@ function ConnectionCard({ id, title, description, fields = [], status, summary, 
                                 />
                             </FormRow>
                         ))}
+                        {hasSecure && (
+                            <div className="space-y-1">
+                                <label htmlFor={`${id}-secure`} className="flex items-center gap-2 text-sm text-white">
+                                    <input id={`${id}-secure`} type="checkbox" checked={secure} onChange={(e) => setSecureChoice(e.target.checked)} className="h-4 w-4 shrink-0" /> Use a secure connection (SSL/TLS)
+                                </label>
+                            </div>
+                        )}
                         {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
                         <Button type="submit" disabled={saving} className={PRIMARY_BTN}>{saving ? "Saving..." : "Save"}</Button>
                     </form>
