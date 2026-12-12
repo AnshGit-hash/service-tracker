@@ -940,7 +940,8 @@ read_state() {
 # version). Runs on every exit that did not commit an upgrade: a refusal, a cancel, a dry run, a rollback.
 retag_old_name() {
   if [ -n "${UP_OLD_ID:-}" ] && [ -n "${UP_OLD_IMAGE:-}" ] && [ "$(img_id "$UP_OLD_IMAGE")" != "$UP_OLD_ID" ]; then
-    docker tag "$UP_OLD_ID" "$UP_OLD_IMAGE" >/dev/null 2>&1 || true
+    # by ID, else by the rollback name (an image with no name left cannot be found by ID on some Docker versions)
+    docker tag "$UP_OLD_ID" "$UP_OLD_IMAGE" >/dev/null 2>&1 || { [ -z "${UP_ROLLBACK_IMAGE:-}" ] || docker tag "$UP_ROLLBACK_IMAGE" "$UP_OLD_IMAGE" >/dev/null 2>&1; } || true
   fi
 }
 
@@ -1148,7 +1149,12 @@ Nothing was changed."
   [ -n "$old_line" ] || old_line="$(line_of_version "$(env_get SMARTCARE_VERSION)")"
   # A new build can reuse the installed image's name, which would take the name away from the old build. Keep the old one under its own tag.
   UP_ROLLBACK_IMAGE="smartcare/app-rollback:${UP_OLD_ID#sha256:}"; UP_ROLLBACK_IMAGE="${UP_ROLLBACK_IMAGE:0:36}"
-  docker tag "$UP_OLD_ID" "$UP_ROLLBACK_IMAGE" >/dev/null 2>&1 || warn "could not tag the installed image for the rollback"
+  # The rollback name is made BEFORE any `docker load` (package, tarball or --image). With some Docker versions (containerd image store)
+  # moving a name to another image DELETES the old image when it has no other name, and a new build that reuses the installed name
+  # would then destroy the only copy of the installed app and make a rollback impossible. So no name, no upgrade.
+  if ! docker tag "$UP_OLD_ID" "$UP_ROLLBACK_IMAGE" >/dev/null 2>&1 || [ "$(img_id "$UP_ROLLBACK_IMAGE")" != "$UP_OLD_ID" ]; then
+    die "could not give the installed image ($UP_OLD_IMAGE) a second name ($UP_ROLLBACK_IMAGE) to roll back to, so an upgrade is not safe. Nothing was changed."
+  fi
 
   # --- 2. the new image: from the package's images/, a tarball, or a name that is already on this server
   local new_image=""
