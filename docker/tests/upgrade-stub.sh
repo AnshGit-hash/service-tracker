@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016  # the backquotes in the fake mc output (group 32) are literal text
 # Tests the risky shell logic of docker/smartcare (upgrade, rollback, interruption, refusal, install checks) with a fake `docker`.
 # No Docker needed:   bash docker/tests/upgrade-stub.sh
 # What it cannot prove: real Docker, Compose, MongoDB or Silo behaviour. That is what the CI smoke-up is for.
@@ -632,6 +633,48 @@ printf 'oops\n' > "$bk/collections-smartcare_tally.json"; ( cd "$bk" && find . -
 echo "keep_me" >> "$S/colls.smartcare_tally"
 run restore "$bk" --yes
 check "a damaged list still skips the clean-up" bash -c "[ $RC -eq 0 ] && grep -q 'cannot be used' '$OUT' && grep -q keep_me '$S/colls.smartcare_tally'"
+
+
+echo "31. a log reader that stops early must not lose the match (pipe race)"
+setup
+STUB_STARTUP_STOPPED=1 STUB_LOGS_BIG=1 STUB_SLOW_HEALTH=1 run start
+check "STARTUP STOPPED is seen although the log is long" bash -c "[ $RC -ne 0 ] && grep -q 'startup was stopped' '$OUT'"
+check "the project script has no 'docker ... | head -n1' left" bash -c "! grep -nE 'dc ps[^|]*\| *head' '$CLI'"
+
+echo "32. minio-init: the private-bucket guard works with only builtins and mc, and fails closed"
+setup
+mkdir -p "$ROOT/tools"; ln -s "$(command -v cat)" "$ROOT/tools/cat"
+cat > "$ROOT/tools/mc" <<'MCEOF'
+#!/bin/sh
+case "$1 $2" in
+  "anonymous get")
+    if [ -n "$FAKE_MC_FAIL" ]; then echo "mc: <ERROR> boom" >&2; exit 1; fi
+    printf '%s\n' "$FAKE_ACCESS_LINE" ;;
+  *) exit 0 ;;
+esac
+MCEOF
+chmod +x "$ROOT/tools/mc"
+INIT="${INIT_UNDER_TEST:-$HERE/../minio-init.sh}"
+initrun() { OUT="$ROOT/out.txt"; env -i PATH="$ROOT/tools" MINIO_APP_USER=u MINIO_APP_PASSWORD=p "$@" /bin/sh "$INIT" $INIT_ARGS > "$OUT" 2>&1; RC=$?; }
+PRIV_LINE='Access permission for `local/smart-care-private` is set to `private`'
+INIT_ARGS="" initrun FAKE_ACCESS_LINE="$PRIV_LINE"
+check "private: succeeds, no 'not found' (no grep, awk or sed needed)" bash -c "[ $RC -eq 0 ] && ! grep -qi 'not found' '$OUT' && grep -q 'smart-care-private: access private' '$OUT'"
+INIT_ARGS="" initrun FAKE_ACCESS_LINE='Access permission for `local/smart-care-private` is set to `download`'
+check "an anonymous policy fails the script" bash -c "[ $RC -ne 0 ] && grep -q \"anonymous access 'download'\" '$OUT'"
+INIT_ARGS="" initrun FAKE_ACCESS_LINE='Access permission for `local/smart-care-private` is set to `custom`'
+check "a custom policy fails" [ "$RC" -ne 0 ]
+INIT_ARGS="" initrun FAKE_MC_FAIL=1
+check "an mc error fails closed" bash -c "[ $RC -ne 0 ] && grep -q 'NOT known to be private' '$OUT'"
+INIT_ARGS="" initrun FAKE_ACCESS_LINE=''
+check "empty output fails closed" [ "$RC" -ne 0 ]
+INIT_ARGS="" initrun FAKE_ACCESS_LINE='something unexpected'
+check "output in an unknown form fails closed" [ "$RC" -ne 0 ]
+INIT_ARGS="" initrun STORAGE_BUCKET=public-download-files FAKE_ACCESS_LINE='Access permission for `local/public-download-files-private` is set to `private`'
+check "a bucket name that contains 'public' or 'download' is not mistaken for an access value" [ "$RC" -eq 0 ]
+INIT_ARGS="--check-private-only" initrun FAKE_ACCESS_LINE="$PRIV_LINE"
+check "--check-private-only passes for a private bucket" [ "$RC" -eq 0 ]
+INIT_ARGS="--check-private-only" initrun FAKE_ACCESS_LINE='Access permission for `local/smart-care-private` is set to `download`'
+check "--check-private-only fails for a public one" [ "$RC" -ne 0 ]
 
 
 echo

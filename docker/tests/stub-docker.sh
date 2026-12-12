@@ -76,6 +76,8 @@ case "$sub" in
     echo "[migrations] 3 of 5 done"
     [ -z "${STUB_STARTUP_STOPPED:-}" ] || echo "[migrations] STARTUP STOPPED"
     if [ "$since" = 0 ] && [ -n "${STUB_OLD_STOPPED:-}" ]; then echo "[migrations] STARTUP STOPPED"; fi
+    # a long output after the interesting line: a reader that quits at the first match (grep -q) would close the pipe on us (SIGPIPE)
+    if [ -n "${STUB_LOGS_BIG:-}" ]; then exec awk 'BEGIN { for (i = 0; i < 300000; i++) print "filler log line " i }'; fi
     exit 0 ;;
   up)
     svcs=(); for x in "$@"; do case "$x" in -*) ;; *) svcs+=("$x") ;; esac; done

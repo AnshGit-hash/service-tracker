@@ -74,9 +74,13 @@ preflight() {
 
 if command -v sha256sum >/dev/null 2>&1; then SHA=(sha256sum); else SHA=(shasum -a 256); fi
 
+# Reads ALL of its input and prints the first line. `head -n1` stops after one line, and a docker command that is still writing then
+# gets a closed pipe and fails (with pipefail the whole pipeline fails, timing dependent). Use this after any docker command.
+first_line() { awk 'NR == 1'; }
+
 service_health() { # service_health SERVICE -> healthy | unhealthy | starting | none | missing
   local id
-  id="$(dc ps -q "$1" 2>/dev/null | head -n1)"
+  id="$(dc ps -q "$1" 2>/dev/null | first_line)"
   [ -n "$id" ] || { echo missing; return; }
   docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$id" 2>/dev/null || echo missing
 }
@@ -94,7 +98,7 @@ wait_healthy() { # wait_healthy SERVICE SECONDS
 wait_exited_ok() { # wait_exited_ok SERVICE SECONDS: a one-shot service (minio-init) must have finished with exit code 0
   local svc="$1" limit="$2" waited=0 id st
   while [ "$waited" -lt "$limit" ]; do
-    id="$(dc ps -a -q "$svc" 2>/dev/null | head -n1)"
+    id="$(dc ps -a -q "$svc" 2>/dev/null | first_line)"
     if [ -n "$id" ]; then
       st="$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$id" 2>/dev/null || true)"
       case "$st" in "exited 0") return 0 ;; exited\ *) return 1 ;; esac
@@ -107,17 +111,19 @@ wait_exited_ok() { # wait_exited_ok SERVICE SECONDS: a one-shot service (minio-i
 # Waits for the app to be healthy. Docker may call the app "unhealthy" while a long database migration runs, so only the time limit
 # ends the wait. The app's own [migrations] log lines are shown as they change.
 wait_app_healthy() { # wait_app_healthy SECONDS
-  local limit="$1" waited=0 cur last="" id restarts
+  local limit="$1" waited=0 cur last="" id restarts recent
   while [ "$waited" -lt "$limit" ]; do
     [ "$(service_health app)" != healthy ] || return 0
     # A container that keeps crashing will not come up by waiting: stop after 3 restarts or when the migrations say they stopped.
     # ("unhealthy" is NOT used for this: a long migration looks the same.)
-    id="$(dc ps -a -q app 2>/dev/null | head -n1)"
+    id="$(dc ps -a -q app 2>/dev/null | first_line)"
     if [ -n "$id" ]; then
       restarts="$(docker inspect -f '{{.RestartCount}}' "$id" 2>/dev/null || echo 0)"
       if [ "${restarts:-0}" -ge 3 ] 2>/dev/null; then warn "the app container has restarted $restarts times; giving up the wait."; return 1; fi
     fi
-    if dc logs --no-log-prefix --since "${APP_LOG_SINCE:-1970-01-01T00:00:00Z}" --tail=50 app 2>/dev/null | grep -qF '[migrations] STARTUP STOPPED'; then warn "the app reports that its startup was stopped by a migration problem."; return 1; fi
+    # Captured first, then matched: `docker logs | grep -q` can lose the match when grep quits early and docker gets a closed pipe.
+    recent="$(dc logs --no-log-prefix --since "${APP_LOG_SINCE:-1970-01-01T00:00:00Z}" --tail=50 app 2>/dev/null || true)"
+    if grep -qF '[migrations] STARTUP STOPPED' <<<"$recent"; then warn "the app reports that its startup was stopped by a migration problem."; return 1; fi
     if [ $((waited % 30)) -eq 0 ]; then
       cur="$(dc logs --no-log-prefix --since "${APP_LOG_SINCE:-1970-01-01T00:00:00Z}" --tail=200 app 2>/dev/null | grep -F '[migrations]' | tail -n1 || true)"
       if [ -n "$cur" ] && [ "$cur" != "$last" ]; then say "  $cur"; last="$cur"; fi
@@ -578,7 +584,7 @@ cmd_backup() {
     dc exec -T mongo sh -c 'umask 077; trap "rm -f /tmp/mdb.yml" EXIT; printf "password: %s\n" "$MONGO_INITDB_ROOT_PASSWORD" > /tmp/mdb.yml; mongodump --config /tmp/mdb.yml -u root --authenticationDatabase admin --db "$1" --archive --gzip --quiet' _ "$db" > "$work/mongo-$db.archive.gz"
     [ -s "$work/mongo-$db.archive.gz" ] || die "the database dump of $db is empty"
     # The collection names, so a restore can drop collections that a failed migration created. A failure only means no such list.
-    if list_collections "$db" 2>/dev/null | sed -n 's/^COLLECTIONS_JSON://p' | head -n1 > "$work/collections-$db.json" && valid_collection_list "$work/collections-$db.json"; then :; else rm -f "$work/collections-$db.json"; warn "could not read a usable collection list of $db; a restore of this backup will not remove extra collections."; fi
+    if list_collections "$db" 2>/dev/null | awk '/^COLLECTIONS_JSON:/ && !n++ { sub(/^COLLECTIONS_JSON:/, ""); print }' > "$work/collections-$db.json" && valid_collection_list "$work/collections-$db.json"; then :; else rm -f "$work/collections-$db.json"; warn "could not read a usable collection list of $db; a restore of this backup will not remove extra collections."; fi
   done
 
   say "2/4 Files (storage buckets) ..."
@@ -947,7 +953,7 @@ upgrade_recover() {
   read_state
   # "Nothing was lost" is only true when the site (Caddy) was not running meanwhile.
   local closed=1
-  if [ -n "$(dc ps -q caddy 2>/dev/null | head -n1)" ]; then closed=0; fi
+  if [ -n "$(dc ps -q caddy 2>/dev/null | first_line)" ]; then closed=0; fi
   case "${UP_STEP:-}" in
     stopped|backed-up)
       warn "the upgrade ${UP_REASON:-did not finish} before anything was changed. Starting the site again ..."
@@ -1043,7 +1049,7 @@ upgrade_recover_cmd() { # upgrade_recover_cmd ASSUME_YES
       upgrade_recover
       return ;;
   esac
-  if [ -n "$(dc ps -q caddy 2>/dev/null | head -n1)" ]; then
+  if [ -n "$(dc ps -q caddy 2>/dev/null | first_line)" ]; then
     die "the site is OPEN (Caddy is running), so people may have saved data since the backup from ${when:-an unknown time}. Recovering would replace all of it with that backup. If the new version works, nothing needs recovering: remove $STATE_FILE yourself. If you really want to go back, stop the site first (docker compose stop caddy), then run this again."
   fi
   if [ -z "${UP_BACKUP:-}" ] || [ ! -d "$UP_BACKUP" ]; then
@@ -1060,7 +1066,7 @@ upgrade_recover_cmd() { # upgrade_recover_cmd ASSUME_YES
 
 # The point of no return of an upgrade: the new app is healthy. From here a failure NEVER restores data. Runs before the site opens.
 upgrade_commit() {
-  local running; running="$(docker inspect -f '{{.Image}}' "$(dc ps -q app | head -n1)" 2>/dev/null || true)"
+  local running; running="$(docker inspect -f '{{.Image}}' "$(dc ps -q app | first_line)" 2>/dev/null || true)"
   [ "$running" = "$(img_id "$UP_NEW_IMAGE")" ] || { warn "the app is not running the new image ($UP_NEW_IMAGE)."; return 1; }
   record_support_sums || { warn "could not write the release-file checksums"; return 1; }
   if [ -n "${UP_PKG:-}" ]; then replace_cli_from "$UP_PKG/smartcare" || { warn "could not install the new smartcare script"; return 1; }; fi

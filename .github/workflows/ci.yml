@@ -310,6 +310,22 @@ jobs:
           [ "$(anon "http://minio:9000/$pub/$obj" "$secret_pub" | tail -n1)" = "200 true" ]
           # remove both files, so later bucket assertions are not affected
           docker compose run --rm -T mc -c "mc rm local/$pub/$obj local/$priv/$obj" >/dev/null
+          phase "minio-init guard (private bucket)"
+          # The init script runs inside the mc image, which has no grep, awk or sed. A missing command used to make the guard silently
+          # false, so: no "not found" anywhere in its log, and the guard line must be there.
+          init_log="$(docker compose logs --no-log-prefix minio-init 2>&1)"
+          echo "$init_log" | tail -n 12
+          if grep -qi 'not found' <<<"$init_log"; then echo "::error::minio-init used a command that its image does not have" >&2; exit 1; fi
+          grep -q "$priv: access private" <<<"$init_log"
+          # The guard fires: give the private bucket an anonymous policy, run ONLY the guard (the whole script would reset it to private
+          # first), expect failure, put the bucket back to private BEFORE asserting, then expect success again.
+          docker compose run --rm -T minio-init --check-private-only
+          docker compose run --rm -T mc -c "mc anonymous set download local/$priv" >/dev/null
+          if docker compose run --rm -T minio-init --check-private-only; then guard_rc=0; else guard_rc=$?; fi
+          docker compose run --rm -T mc -c "mc anonymous set none local/$priv" >/dev/null
+          echo "guard exit code with a public private bucket: $guard_rc"
+          [ "$guard_rc" -ne 0 ]
+          docker compose run --rm -T minio-init --check-private-only
           # The app uses the bucket-scoped user, not the Silo root account, and that user cannot change bucket policies.
           app_key="$(docker compose exec -T app printenv MINIO_ACCESS_KEY)"
           root_key="$(grep '^MINIO_ROOT_USER=' .env | cut -d= -f2-)"
@@ -410,7 +426,8 @@ jobs:
           # The broken image changes the database AND the bucket (with the pinned mc binary: the app image has no S3 client), proves the
           # bucket change with mc stat, prints a fixed line, and only then fails. The job requires that line, so a script that dies early
           # can never make the bucket checks pass by accident.
-          mcref_b="$(docker compose config --images | awk '/\/mc:/ { print; exit }')"
+          mcref_b="$(docker compose config --images | awk '/\/mc:/ && !n++')"
+          test -n "$mcref_b"
           mcpath="$(docker run --rm --entrypoint sh "$mcref_b" -c 'command -v mc' 2>/dev/null || true)"
           mcpath="${mcpath:-/usr/bin/mc}"
           docker run --rm --entrypoint sh "$mcref_b" -c "test -x $mcpath"   # the binary really is there
@@ -503,7 +520,7 @@ jobs:
           # 5. A real small package, built like the release package (release.yml): images/ from docker save, SHA256SUMS, bundle.env, and TWO
           #    versions of one third-party image (the installed one and a newer one under versioned names). A same-version app image
           #    (a rebuild that takes over the installed name) is in it too.
-          mcref="$(docker compose config --images | awk '/\/mc:/ { print; exit }')"
+          mcref="$(docker compose config --images | awk '/\/mc:/ && !n++')"
           test -n "$mcref"
           docker tag "$mcref" smartcare/bundle-mc:ci1-111111111111
           printf 'FROM %s\nLABEL ci=2\n' "$mcref" | docker build -q -t smartcare/bundle-mc:ci2-222222222222 - >/dev/null
