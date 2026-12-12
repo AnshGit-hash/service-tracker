@@ -16,6 +16,10 @@
  * users inactive while the firm is expired, and storage. Storage is two columns: `storageAccountedBytes` (the `fileObjects`
  * register, empty before R1) and `storageEstimatedBytes`, a best-effort estimate of legacy stored PDFs (documents that carry
  * a PDF url x `--assumed-pdf-kb`). The estimate is a report column only; nothing is written anywhere.
+ *
+ * A firm whose `subscriptionExpiryDate` is not a real date (for example "n/a") is reported like any other, with `expiry` empty
+ * and `invalidExpiry` holding the stored value, exactly as the running app treats it: no expiry (lifecycle.ts). The count is
+ * printed as a warning. Reports made before this column existed compare cleanly with new ones.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -36,6 +40,8 @@ export interface UsageRow {
     templateKey: string;
     migrated: boolean;
     expiry: string | null;
+    /** The stored value when `subscriptionExpiryDate` is not a real date (the firm is then treated as having no expiry), else null. */
+    invalidExpiry: string | null;
     oldAccessState: "active" | "grace" | "blocked";
     newAccessState: string;
     modulesWithData: string[];
@@ -91,6 +97,14 @@ const PDF_FIELDS: { collection: string; fields: string[] }[] = [
     { collection: "onSiteRequests", fields: ["completionReportUrl", "fsrUrl"] },
     { collection: "transactions", fields: ["receiptUrl"] },
 ];
+
+/** The firm's expiry as the app reads it (lifecycle.ts): empty or not a real date = no expiry, and the unreadable value is kept for the report. */
+export function readExpiry(raw: unknown): { expiry: Date | null; invalidExpiry: string | null } {
+    if (!raw) return { expiry: null, invalidExpiry: null };
+    const expiry = raw instanceof Date ? raw : new Date(raw as string);
+    if (!Number.isNaN(expiry.getTime())) return { expiry, invalidExpiry: null };
+    return { expiry: null, invalidExpiry: typeof raw === "object" && !(raw instanceof Date) ? JSON.stringify(raw) : String(raw) };
+}
 
 /** The rule before R1: no expiry = active; past expiry = grace for 5 days; after that blocked (and users deactivated at login). */
 export function oldAccessState(expiry: Date | null | undefined, now: Date): UsageRow["oldAccessState"] {
@@ -167,7 +181,7 @@ export async function buildUsageReport(db: Db, options: { now?: Date; assumedPdf
         const key = doc.plan?.templateKey ?? legacyKeyFor(doc as { subscriptionTier?: "basic" | "advanced" });
         const template = templates.get(key) ?? builtInTemplate(key) ?? builtInTemplate(LEGACY_BASIC)!;
         const { entitlements } = resolveFirm(doc as never, template, now);
-        const expiry: Date | null = doc.subscriptionExpiryDate ? new Date(doc.subscriptionExpiryDate) : null;
+        const { expiry, invalidExpiry } = readExpiry(doc.subscriptionExpiryDate);
         const monthlyActual = monthly.get(id) ?? 0;
         const stored = typeof doc.monthlyRequestCount === "number" ? doc.monthlyRequestCount : null;
         const inactive = usersInactive.get(id) ?? 0;
@@ -178,6 +192,7 @@ export async function buildUsageReport(db: Db, options: { now?: Date; assumedPdf
             templateKey: template.key,
             migrated: !!doc.entitlements,
             expiry: expiry ? dateInZone(expiry, businessTimezone()) : null,
+            invalidExpiry,
             oldAccessState: oldAccessState(expiry, now),
             newAccessState: entitlements.access.state,
             modulesWithData: MODULE_KEYS.filter((module) => (moduleCounts.get(module) ?? []).some((counts) => (counts.get(id) ?? 0) > 0)),
@@ -214,6 +229,9 @@ export interface UsageDiff {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
+/** A column an older report does not have reads as null, so a report made by the old script compares cleanly with a new one. */
+const valueOf = (row: UsageRow, key: keyof UsageRow) => row[key] ?? null;
+
 /** Firm by firm, field by field. `migrated` is ignored: it is expected to change when the migration runs. */
 export function compareReports(a: UsageReport, b: UsageReport, ignore: string[] = ["migrated"]): UsageDiff {
     const left = new Map(a.firms.map((row) => [row.id, row]));
@@ -223,8 +241,8 @@ export function compareReports(a: UsageReport, b: UsageReport, ignore: string[] 
         const rowB = right.get(id);
         if (!rowB) continue;
         const fields: Record<string, { a: unknown; b: unknown }> = {};
-        for (const key of Object.keys(rowA) as (keyof UsageRow)[]) {
-            if (!ignore.includes(key) && !same(rowA[key], rowB[key])) fields[key] = { a: rowA[key], b: rowB[key] };
+        for (const key of new Set([...Object.keys(rowA), ...Object.keys(rowB)]) as Set<keyof UsageRow>) {
+            if (!ignore.includes(key) && !same(valueOf(rowA, key), valueOf(rowB, key))) fields[key] = { a: valueOf(rowA, key), b: valueOf(rowB, key) };
         }
         if (Object.keys(fields).length > 0) changed.push({ id, name: rowA.name, fields });
     }
@@ -261,7 +279,7 @@ export function writeOutputs(base: string, json: unknown, columns: string[], row
 }
 
 const REPORT_COLUMNS: (keyof UsageRow)[] = [
-    "id", "name", "tier", "templateKey", "migrated", "expiry", "oldAccessState", "newAccessState", "modulesWithData", "modulesOn",
+    "id", "name", "tier", "templateKey", "migrated", "expiry", "invalidExpiry", "oldAccessState", "newAccessState", "modulesWithData", "modulesOn",
     "employees", "engineers", "products", "branches", "monthlyRequestsStored", "monthlyRequestsActual", "monthlyRequestsDifference",
     "usersTotal", "usersInactive", "inactiveUsersWhileExpired", "whatsappOn", "storageAccountedBytes", "storageEstimatedBytes",
 ];
@@ -341,6 +359,8 @@ export async function main(argv: string[]): Promise<number> {
     try {
         const report = await buildUsageReport(client.db(args.db), { assumedPdfKb: args.assumedPdfKb });
         console.log(`${report.firms.length} firms, ${report.skipped.serviceCenterOrganisations} service-center organisations skipped. Read only: nothing was written.`);
+        const invalid = report.firms.filter((row) => row.invalidExpiry !== null).length;
+        if (invalid > 0) console.warn(`Warning: ${invalid} firm(s) have an expiry date that is not a real date. They are reported with no expiry, as the app treats them; see the invalidExpiry column.`);
         console.log(`Wrote ${writeOutputs(args.out, report, REPORT_COLUMNS, report.firms as unknown as Record<string, unknown>[]).join(" and ")}`);
     } finally {
         await client.close();

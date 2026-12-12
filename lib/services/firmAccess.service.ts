@@ -3,6 +3,8 @@
 // Expiry is a date. What it means (active, grace, read-only, blocked) is computed per request by the lifecycle function.
 // Nothing here changes a user's status, with one exception: `reactivateUserIds`, the Founder's explicit, audited choice
 // from the list of users the old expiry rule deactivated (`firms.legacyExpiryDeactivation`, P2.6.3).
+// Service centres have no expiry and no such list (the migration skips them): the master admin names the users to switch back on
+// from the service centre's own inactive users (`reactivateServiceCenterUsers`).
 
 import { ObjectId, type ClientSession, type Db, type Document } from "mongodb";
 import { z } from "zod";
@@ -150,4 +152,54 @@ export async function renewFirm(firmId: string, rawBody: unknown, context: Audit
 /** Moves the expiry to the day the instant falls on (payments and the legacy subscription call give instants). */
 export async function setFirmExpiryFromInstant(firmId: string, instant: Date | null, context: AuditContext, note?: string): Promise<AccessResult> {
     return setFirmExpiry(firmId, { expiryDate: instant ? dateInZone(instant, businessTimezone()) : null, note }, context);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Service centres: switching users back on. No plan, limit or expiry is touched (they never expire).
+// ---------------------------------------------------------------------------------------------------------------------
+
+export const serviceCenterUsersSchema = z
+    .object({
+        reactivateUserIds: z.array(z.string().regex(/^[a-f0-9]{24}$/i, "Must be a user id.")).min(1, "Pick at least one user.").max(500),
+        note: z.string().trim().max(500).optional(),
+    })
+    .strict();
+
+async function loadServiceCenter(db: Db, id: string): Promise<{ _id: ObjectId }> {
+    const center = ObjectId.isValid(id) ? await db.collection(FIRMS).findOne({ _id: new ObjectId(id), type: "service-center" }, { projection: { _id: 1 } }) : null;
+    if (!center) throw new PlanError(404, "Service center not found.");
+    return { _id: center._id };
+}
+
+/** The service centre's users that are switched off, for the master admin to choose from. Nobody is pre-selected by the screen. */
+export async function listServiceCenterInactiveUsers(id: string) {
+    const { db } = await connectToDatabase();
+    const center = await loadServiceCenter(db, id);
+    const docs = await db
+        .collection("users")
+        .find({ firmId: center._id, status: "inactive" }, { projection: { name: 1, role: 1, email: 1, phone: 1 } })
+        .sort({ name: 1 })
+        .toArray();
+    return { users: docs.map((doc) => ({ id: doc._id.toString(), name: String(doc.name ?? ""), role: String(doc.role ?? ""), email: (doc.email as string | undefined) ?? null, phone: (doc.phone as string | undefined) ?? null })) };
+}
+
+/**
+ * Switches back on exactly the named users of this service centre. Every id must belong to it (anything else is a 400 and
+ * nothing changes); one that is already active is left as it is. The users and the audit entry commit together.
+ */
+export async function reactivateServiceCenterUsers(id: string, rawBody: unknown, context: AuditContext): Promise<{ reactivated: number }> {
+    const { reactivateUserIds, note } = parseInput(serviceCenterUsersSchema, rawBody);
+    const { db } = await connectToDatabase();
+    const center = await loadServiceCenter(db, id);
+    const ids = [...new Set(reactivateUserIds.map((value) => value.toLowerCase()))].map((value) => new ObjectId(value));
+    const own = await db.collection("users").countDocuments({ _id: { $in: ids }, firmId: center._id });
+    if (own !== ids.length) {
+        throw new PlanError(400, "Invalid request.", { code: "VALIDATION", fields: { reactivateUserIds: "Only users of this service center can be switched on." } });
+    }
+    const reactivated = await inTransaction(async (session) => {
+        const count = await reactivateUsers(db, center._id, ids, session);
+        await recordAudit(context, [{ firmId: center._id, action: "users.reactivate", item: "users", before: { status: "inactive", userIds: ids.map(String) }, after: { status: "active", reactivated: count }, note }], session);
+        return count;
+    });
+    return { reactivated };
 }

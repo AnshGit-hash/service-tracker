@@ -131,6 +131,15 @@ export interface FirmAccess {
   legacyExpiryDeactivation: { detectedAt: string | null; users: LegacyExpiryUser[] } | null;
 }
 
+/** A service-center user who is switched off (GET /api/master-admin/service-centers/[id]/users). */
+export interface ServiceCenterUser {
+  id: string;
+  name: string;
+  role: string;
+  email: string | null;
+  phone: string | null;
+}
+
 export interface RenewalInput {
   expiryDate: string | null;
   note?: string;

@@ -318,6 +318,13 @@ Body `{ expiryDate: "YYYY-MM-DD" | null, note?: string, reactivateUserIds?: stri
 - 200 `{ access: { state, expiresOn, graceEndsOn, readOnlyEndsOn }, reactivated: number }`.
 - `GET /api/master-admin/firms/[id]/access` → `{ access, legacyExpiryDeactivation: { detectedAt, users: [{ id, name, role, email }] } | null }` for the renewal dialog.
 
+### `GET` / `PUT /api/master-admin/service-centers/[id]/users` (switch service-center users back on)
+*Added in the go-live fix.* Service centers never expire, but the old build set every user of a service center to `inactive` when someone signed in more than 5 days after its end date, and nothing in the new build could undo that (`PUT …/access` refuses service centers, and the migration records no list for them). Auth: MA (SaaS only; the single-firm edition has no such route). `[id]` must be a firm of type `service-center`, otherwise `404 { error }`.
+- `GET` → `{ users: [{ id, name, role, email, phone }] }`: the users of that service center whose `status` is `inactive`, by name. No password data.
+- `PUT` body `{ reactivateUserIds: string[] (1 to 500 ids), note?: string (max 500) }`, nothing else (`400 VALIDATION` on any other field, an empty list or a malformed id). Every id must be a user of that service center, else `400 VALIDATION { fields: { reactivateUserIds } }` and **nothing at all changes**. Only users whose status is `inactive` are changed (a `pending` or `rejected` user, or one already active, is left as it is). No automatic selection: the caller names each user (DECISIONS D5).
+- 200 `{ reactivated: number }`. The users and one `users.reactivate` audit entry (`firmId` = the service center, `before { status: "inactive", userIds }`, `after { status: "active", reactivated }`, `note`) commit in one transaction.
+- Changes no plan, limit, expiry or `subscriptionStatus`. A stale `subscriptionStatus: "inactive"` on a service center blocks nothing in the new build (login and the guard look at the user's status; service-center entitlements ignore the firm's status).
+
 ### Changed: `PUT /api/master-admin/firms/[id]/subscription` (legacy adapter, kept for old Android builds)
 *As built in T-116.* Body as today, `{ subscriptionTier?, subscriptionExpiryDate?, enableWhatsApp?, accessibleTallyCollections? }`, but **only the fields present are applied**. Omitted fields are never reset to false or empty.
 - `subscriptionExpiryDate` is handled as in `/access`.
