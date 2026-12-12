@@ -244,21 +244,45 @@ jobs:
         working-directory: docker
         timeout-minutes: 35
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
           # Never pipe into `grep -q`/`head` under pipefail (the writer can get SIGPIPE and fail the step): capture first, then match.
-          healthy() { local b; b="$(curl -ksS --retry 10 --retry-delay 3 --retry-connrefused https://localhost:8443/api/health)"; grep -q '"db":"ok"' <<<"$b"; }
+          # A bare `test` or `grep -q` that fails under `set -e` prints nothing by itself, so every failing command is reported here
+          # with the phase it was in (ERR is not raised for commands inside `if`, `&&`, `||`).
+          PHASE="start"
+          phase() { PHASE="$*"; echo; echo "=================== PHASE: $* ==================="; }
+          # (Only the main shell reports: a failing command inside $( ) makes the surrounding command fail, which is then reported once.)
+          trap 'rc=$?; if [ "${BASHPID:-$$}" = "$$" ]; then echo "::error::smoke-up FAILED in phase \"$PHASE\" (exit $rc), script line $LINENO: $BASH_COMMAND" >&2; fi' ERR
+          # The site is reachable only some seconds after a start: Docker's port proxy accepts the connection before Caddy listens, so the
+          # TLS handshake can break (curl error 35, which --retry does not retry). One retry loop for every connection and TLS error, with
+          # a total time limit. It still fails when the site keeps answering without "db":"ok" (the last answer is printed).
+          LAST_HEALTH=""
+          site_health() { # site_health [SECONDS]
+            local deadline=$((SECONDS + ${1:-180})) b="" rc=0
+            while [ "$SECONDS" -lt "$deadline" ]; do
+              rc=0; b="$(curl -ksS --max-time 10 https://localhost:8443/api/health 2>&1)" || rc=$?
+              if [ "$rc" -eq 0 ] && grep -q '"db":"ok"' <<<"$b"; then LAST_HEALTH="$b"; return 0; fi
+              sleep 3
+            done
+            echo "the site did not report db ok within the limit; curl exit $rc, last answer: $b" >&2
+            return 1
+          }
+          healthy() { site_health 180; }
           # What holds 80/443 on the runner (a previous run failed with "address already in use")? Informational.
           sudo ss -ltnp | grep -E ':(80|443)\b' || true
           # Free high ports for Caddy (HTTP_PORT/HTTPS_PORT are advanced settings of the compose file).
+          phase "install"
           HTTP_PORT=8080 HTTPS_PORT=8443 ./smartcare install --domain localhost --yes --image smartcare/app:ci
+          phase "health, private bucket, app user"
           # Through Caddy (localhost uses Caddy's internal CA, hence -k). The license is not set up, so only db/storage must be ok.
-          health="$(curl -ksS --retry 10 --retry-delay 3 --retry-connrefused https://localhost:8443/api/health)"
+          site_health 240
+          health="$LAST_HEALTH"
           echo "$health"
           grep -q '"db":"ok"' <<<"$health"
           grep -q '"storage":"ok"' <<<"$health"
           # The private bucket is not reachable from outside and has no anonymous policy.
-          code="$(curl -ks -o /dev/null -w '%{http_code}' https://localhost:8443/storage/smart-care-private/x)"
-          test "$code" != 200
+          code="$(curl -ks --max-time 10 -o /dev/null -w '%{http_code}' https://localhost:8443/storage/smart-care-private/x || true)"
+          echo "private bucket answered HTTP $code"
+          [[ "$code" =~ ^4[0-9][0-9]$ ]]   # refused (403/404), not 200 and not a failed connection
           # The app uses the bucket-scoped user, not the Silo root account, and that user cannot change bucket policies.
           app_key="$(docker compose exec -T app printenv MINIO_ACCESS_KEY)"
           root_key="$(grep '^MINIO_ROOT_USER=' .env | cut -d= -f2-)"
@@ -267,6 +291,7 @@ jobs:
           if docker compose run --rm -T -e "MC_HOST_app=http://$app_key:$app_secret@minio:9000" mc -c 'mc anonymous set download app/smart-care-private' ; then
             echo "app user could change a bucket policy" >&2; exit 1
           fi
+          phase "setup code"
           # Setup code is available, backup works and verifies, restore works.
           code_out="$(./smartcare setup-code)"; echo "$code_out"
           grep -Eq '^[A-Z0-9]{5}-[A-Z0-9]{5}$' <<<"$code_out"
@@ -274,13 +299,14 @@ jobs:
           # broken /app/bin/print-setup-code.mjs. This calls it directly, so it must print a code on its own.
           direct="$(docker compose exec -T app node /app/bin/print-setup-code.mjs)"; echo "$direct"
           grep -Eq '[A-Z0-9]{5}-[A-Z0-9]{5}' <<<"$direct"
+          phase "importer"
           # Importer (N6): the packaged bundle runs through the CLI as the folder's owner. A fixture folder (0700, owned by the
           # runner) has no usable export, so the importer must REFUSE for that reason, not fail on permissions or a missing module.
           # The app stays up (dry run does not stop it).
           fixture="$(mktemp -d)"; chmod 700 "$fixture"; echo '{}' > "$fixture/manifest.json"; chmod 600 "$fixture/manifest.json"
           # --over-limits: an unlicensed install would otherwise refuse earlier ("No valid license ... limits cannot be checked") without
           # ever reading the folder, which is the thing this step proves. Exit 3 = refused before any write (import-firm.ts EXIT_NOTHING_LEFT).
-          set +e; out="$(./smartcare import --from "$fixture" --over-limits 2>&1)"; rc=$?; set -e
+          if out="$(./smartcare import --from "$fixture" --over-limits 2>&1)"; then rc=0; else rc=$?; fi
           echo "$out"; echo "import exit code: $rc"
           test "$rc" -eq 3
           # A permission problem must FAIL the job: the folder is 0700 and read as its owner, so none of these may appear.
@@ -289,6 +315,7 @@ jobs:
           grep -q 'Unsupported export version' <<<"$out"
           test "$(docker compose ps --status running --format '{{.Service}}' | grep -c '^app$')" = 1
           rm -rf "$fixture"
+          phase "backup and restore"
           ./smartcare backup
           latest="$(ls -1d backups/*/ | sort | tail -n1)"
           test -s "$latest/mongo-smartcare.archive.gz"
@@ -297,6 +324,7 @@ jobs:
           healthy
 
           # ---- upgrade (T-231) ----
+          phase "upgrade setup"
           export SMARTCARE_UPGRADE_WAIT=90 SMARTCARE_START_WAIT=120
           cur="$(grep '^SMARTCARE_IMAGE=' .env | cut -d= -f2-)"
           curid="$(docker image inspect -f '{{.Id}}' "$cur")"
@@ -326,10 +354,11 @@ jobs:
           echo '# ci-package' >> "$pkg/Caddyfile"; echo ci-package > "$pkg/VERSION"
           touch VERSION; echo ci-installed > VERSION
           sums_before="$(sums)"
+          phase "upgrade 1: refused by the coverage rule"
           # 1. The coverage rule, refused: a different feature line, not a patch on an existing line, and this install has no license. Nothing may change.
           printf 'FROM %s\n' "$cur" | docker build -q --label version=9.9.9-ci --label featureLine=ci-next -t smartcare/app:ci-next - >/dev/null
           backups_before="$(ls -1 backups | wc -l)"
-          set +e; out="$(./smartcare upgrade --package "$pkg" --image smartcare/app:ci-next --yes 2>&1)"; rc=$?; set -e
+          if out="$(./smartcare upgrade --package "$pkg" --image smartcare/app:ci-next --yes 2>&1)"; then rc=0; else rc=$?; fi
           echo "$out"; test "$rc" -ne 0
           grep -q 'no valid license' <<<"$out"
           grep -q 'Nothing was changed' <<<"$out"
@@ -338,6 +367,7 @@ jobs:
           test "$(ls -1 backups | wc -l)" = "$backups_before"
           test ! -e .upgrade-state
           healthy
+          phase "upgrade 2: covered, dry run"
           # 2. The coverage rule, covered: a build with the SAME feature line and date as the installed one (a fix on the firm's own line)
           #    is allowed even without a license, and a dry run changes nothing. (The "date within the updates period" rule needs an active
           #    license, which cannot exist in this image; docker/tests/upgrade-stub.sh covers it.)
@@ -347,14 +377,16 @@ jobs:
           grep -q 'Nothing was changed' <<<"$out"
           test "$(grep '^SMARTCARE_IMAGE=' .env | cut -d= -f2-)" = "$cur"
           test "$(sums)" = "$sums_before"
+          phase "upgrade 3: forced failure, rollback"
           # 3. Forced failure: the new image CHANGES THE DATABASE and exits. The upgrade must roll back: the old image runs, the marker data
           #    is exactly as before, what the broken image wrote is gone, the old release files are back, the site answers again.
           # The broken image changes the database AND the bucket (with the pinned mc binary: the app image has no S3 client), proves the
           # bucket change with mc stat, prints a fixed line, and only then fails. The job requires that line, so a script that dies early
           # can never make the bucket checks pass by accident.
           mcref_b="$(docker compose config --images | awk '/\/mc:/ { print; exit }')"
-          mcpath="$(docker run --rm --entrypoint sh "$mcref_b" -c 'command -v mc')"
-          test -n "$mcpath"
+          mcpath="$(docker run --rm --entrypoint sh "$mcref_b" -c 'command -v mc' 2>/dev/null || true)"
+          mcpath="${mcpath:-/usr/bin/mc}"
+          docker run --rm --entrypoint sh "$mcref_b" -c "test -x $mcpath"   # the binary really is there
           mkdir -p "$RUNNER_TEMP/broken"
           cat > "$RUNNER_TEMP/broken/ci-broken.js" <<'EOF'
           const { MongoClient } = require("mongodb");
@@ -388,7 +420,7 @@ jobs:
           CMD ["node","/app/ci-broken.js"]
           EOF
           docker build -q -t smartcare/app:ci-broken "$RUNNER_TEMP/broken" >/dev/null
-          set +e; out="$(./smartcare upgrade --package "$pkg" --image smartcare/app:ci-broken --yes 2>&1)"; rc=$?; set -e
+          if out="$(./smartcare upgrade --package "$pkg" --image smartcare/app:ci-broken --yes 2>&1)"; then rc=0; else rc=$?; fi
           echo "$out"; test "$rc" -ne 0
           grep -q 'was rolled back' <<<"$out"
           grep -q 'ci: bucket changed' <<<"$out"   # the broken image really changed the bucket before failing
@@ -401,18 +433,20 @@ jobs:
           test ! -e .upgrade-state
           healthy
           marker_ok
+          phase "upgrade 3b: damaged backup"
           # 3b. A damaged backup must make a restore FAIL and leave the data alone.
           bad="$(mktemp -d)/bk"; cp -a "$latest" "$bad"; chmod -R u+w "$bad"; printf 'x' >> "$bad/mongo-smartcare.archive.gz"
-          set +e; out="$(./smartcare restore "$bad" --yes 2>&1)"; rc=$?; set -e
+          if out="$(./smartcare restore "$bad" --yes 2>&1)"; then rc=0; else rc=$?; fi
           echo "$out"; test "$rc" -ne 0
           grep -q 'checksum mismatch' <<<"$out"
           marker_ok
+          phase "upgrade 3c: SIGTERM during the upgrade"
           # 3c. Interrupted (SIGTERM, like a lost SSH session) while the broken image is starting: the same rollback must happen.
           ./smartcare upgrade --package "$pkg" --image smartcare/app:ci-broken --yes > "$RUNNER_TEMP/interrupted.log" 2>&1 &
           upid=$!
           for _ in $(seq 1 120); do if grep -q 'Starting the new version' "$RUNNER_TEMP/interrupted.log"; then break; fi; sleep 2; done
           grep -q 'Starting the new version' "$RUNNER_TEMP/interrupted.log"
-          kill -TERM "$upid"; set +e; wait "$upid"; rc=$?; set -e
+          kill -TERM "$upid"; if wait "$upid"; then rc=0; else rc=$?; fi
           cat "$RUNNER_TEMP/interrupted.log"; test "$rc" -ne 0
           grep -q 'rolled back' "$RUNNER_TEMP/interrupted.log"
           test "$(grep '^SMARTCARE_IMAGE=' .env | cut -d= -f2-)" = "$cur"
@@ -420,6 +454,7 @@ jobs:
           test ! -e .upgrade-state
           healthy
           marker_ok
+          phase "upgrade 4: older install, good fix"
           # 4. A good fix on an "older install" (the storage app user lines removed from .env): installs the release files, adds the user,
           #    keeps the project name and every volume, keeps the data, and the app runs as the bucket-scoped user.
           sed -i '/^MINIO_APP_USER=/d;/^MINIO_APP_PASSWORD=/d' .env
@@ -435,6 +470,7 @@ jobs:
           test "$(docker compose exec -T app printenv MINIO_ACCESS_KEY)" = "$(grep '^MINIO_APP_USER=' .env | cut -d= -f2-)"
           healthy
           marker_ok
+          phase "upgrade 5: real package"
           # 5. A real small package, built like the release package (release.yml): images/ from docker save, SHA256SUMS, bundle.env, and TWO
           #    versions of one third-party image (the installed one and a newer one under versioned names). A same-version app image
           #    (a rebuild that takes over the installed name) is in it too.
@@ -456,18 +492,21 @@ jobs:
           # put the installed image back to what the stack runs (the rebuild above only exists to be saved)
           docker tag "$patch_id" "$installed"
           ids_before="$(docker image inspect -f '{{.RepoTags}} {{.Id}}' "$installed" "$mcref" "$cur" | sort | tr '\n' ' ')"
+          phase "upgrade 5a: package dry run"
           # 5a. A dry run loads the package (the rebuilt app image takes the installed name for a moment) and must leave EVERY installed
           #     image ID as it was.
           out="$(./smartcare upgrade --package "$pk" --dry-run 2>&1)"; echo "$out"
           grep -q 'Nothing was changed' <<<"$out"
           test "$(docker image inspect -f '{{.RepoTags}} {{.Id}}' "$installed" "$mcref" "$cur" | sort | tr '\n' ' ')" = "$ids_before"
           test "$(docker image inspect -f '{{.Id}}' "$installed")" = "$patch_id"
+          phase "upgrade 5b: damaged image file"
           # 5b. A damaged image file is refused before anything changes.
           cp -a "$pk" "$pk-bad"; printf 'x' >> "$pk-bad/images/bundle-mc.tar"
-          set +e; out="$(./smartcare upgrade --package "$pk-bad" --yes 2>&1)"; rc=$?; set -e
+          if out="$(./smartcare upgrade --package "$pk-bad" --yes 2>&1)"; then rc=0; else rc=$?; fi
           echo "$out"; test "$rc" -ne 0
           grep -q 'does not match SHA256SUMS' <<<"$out"
           test ! -e .upgrade-state
+          phase "upgrade 5c: the real package upgrade"
           # 5c. The real upgrade: the rebuilt app image and the newer third-party image come in, .env names them (version and digest in the name).
           ./smartcare upgrade --package "$pk" --yes
           grep -q '^MC_IMAGE=smartcare/bundle-mc:ci2-222222222222$' .env
@@ -475,9 +514,10 @@ jobs:
           test ! -e .upgrade-state
           test "$(cat VERSION)" = ci-package-2
           healthy
+          phase "upgrade 5d: lower version"
           # 5d. A lower version is refused before anything is closed.
           docker build -q --label version=0.0.0-ci -t smartcare/app:ci-lower - >/dev/null <<<"FROM $installed"
-          set +e; out="$(./smartcare upgrade --package "$pk" --image smartcare/app:ci-lower --yes 2>&1)"; rc=$?; set -e
+          if out="$(./smartcare upgrade --package "$pk" --image smartcare/app:ci-lower --yes 2>&1)"; then rc=0; else rc=$?; fi
           echo "$out"; test "$rc" -ne 0
           grep -q 'LOWER' <<<"$out"
           healthy
