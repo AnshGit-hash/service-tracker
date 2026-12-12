@@ -527,13 +527,14 @@ list_collections() { # list_collections DB  (prints ONE line: COLLECTIONS_JSON:[
   dc exec -T -e "DBNAME=$1" mongo mongosh --quiet --nodb --eval 'const c = connect("mongodb://root:" + encodeURIComponent(process.env.MONGO_INITDB_ROOT_PASSWORD) + "@127.0.0.1:27017/admin?authSource=admin&directConnection=true"); print("COLLECTIONS_JSON:" + JSON.stringify(c.getSiblingDB(process.env.DBNAME).getCollectionNames().filter((n) => !n.startsWith("system."))))'
 }
 
-# Checks a collection list file: exactly one line, a JSON array of strings, not empty. Used when the backup is made AND when it is restored.
+# Checks a collection list file: exactly one line, a JSON array of strings (possibly empty). Used when the backup is made AND when it is restored.
 valid_collection_list() { # valid_collection_list FILE
   local f="$1" line
   [ -s "$f" ] || return 1
   [ "$(wc -l < "$f" | tr -d ' ')" -le 1 ] || return 1
   line="$(cat "$f")"
-  case "$line" in '["'*'"]') ;; *) return 1 ;; esac
+  # `[]` is valid: a database that has no collections yet (an empty Tally database)
+  case "$line" in '[]'|'["'*'"]') ;; *) return 1 ;; esac
   # no line break, no control character inside (a JSON string never has one raw)
   if printf '%s' "$line" | LC_ALL=C grep -q '[[:cntrl:]]'; then return 1; fi
   return 0
@@ -652,15 +653,15 @@ replace_cli_from() { # replace_cli_from FILE: put FILE in place of this script a
 # Drops the collections of a database that are not in the backup's list (collections a failed migration created). Runs only after the
 # restore of that database succeeded. The names travel as JSON in an environment variable and are only ever compared as strings inside
 # mongosh, never put into a shell or a mongosh expression. Anything doubtful skips the clean-up with a warning (it never stops a restore
-# and never drops a collection whose name might have been misread): an unusable list, a list that names a collection the restore did not
-# bring back, or an empty list.
+# and never drops a collection whose name might have been misread): an unusable or damaged list, or a list that names a collection the
+# restore did not bring back. An empty list `[]` is valid: the backup had no collections, so only what a failed migration added is removed.
 drop_extra_collections() { # drop_extra_collections DB LISTFILE
   local db="$1" listfile="$2" json out
   if [ ! -f "$listfile" ]; then say "  $db: this backup has no collection list (older backup), so extra collections are not removed."; return 0; fi
   if ! valid_collection_list "$listfile"; then warn "the collection list of $db in this backup cannot be used; extra collections are not removed."; return 0; fi
   json="$(cat "$listfile")"
   # shellcheck disable=SC2016
-  out="$(dc exec -T -e "DBNAME=$db" -e "KEEP_JSON=$json" mongo mongosh --quiet --nodb --eval 'const c = connect("mongodb://root:" + encodeURIComponent(process.env.MONGO_INITDB_ROOT_PASSWORD) + "@127.0.0.1:27017/admin?authSource=admin&directConnection=true"); let keep = null; try { keep = JSON.parse(process.env.KEEP_JSON); } catch (e) { keep = null; } const d = c.getSiblingDB(process.env.DBNAME); const have = d.getCollectionNames().filter((n) => !n.startsWith("system.")); if (!Array.isArray(keep) || keep.length === 0 || keep.some((n) => typeof n !== "string") || keep.some((n) => !have.includes(n))) { print("CLEANUP_SKIPPED"); } else { const k = new Set(keep); for (const n of have) { if (!k.has(n)) { d.getCollection(n).drop(); print("CLEANUP_DROPPED " + n); } } print("CLEANUP_DONE"); }' 2>&1)" \
+  out="$(dc exec -T -e "DBNAME=$db" -e "KEEP_JSON=$json" mongo mongosh --quiet --nodb --eval 'const c = connect("mongodb://root:" + encodeURIComponent(process.env.MONGO_INITDB_ROOT_PASSWORD) + "@127.0.0.1:27017/admin?authSource=admin&directConnection=true"); let keep = null; try { keep = JSON.parse(process.env.KEEP_JSON); } catch (e) { keep = null; } const d = c.getSiblingDB(process.env.DBNAME); const have = d.getCollectionNames().filter((n) => !n.startsWith("system.")); if (!Array.isArray(keep) || keep.some((n) => typeof n !== "string") || keep.some((n) => !have.includes(n))) { print("CLEANUP_SKIPPED"); } else { const k = new Set(keep); for (const n of have) { if (!k.has(n)) { d.getCollection(n).drop(); print("CLEANUP_DROPPED " + n); } } print("CLEANUP_DONE"); }' 2>&1)" \
     || { warn "could not remove extra collections of $db (the restore itself is complete)."; return 0; }
   if grep -q '^CLEANUP_SKIPPED' <<<"$out"; then warn "the collection list of $db does not match the restored data, so extra collections are not removed."; return 0; fi
   if grep -q '^CLEANUP_DONE' <<<"$out"; then grep '^CLEANUP_DROPPED ' <<<"$out" | sed 's/^CLEANUP_DROPPED /  dropped extra collection /' || true; else warn "removing extra collections of $db did not report success (the restore itself is complete)."; fi
@@ -791,6 +792,12 @@ cmd_restore() {
     fi
   fi
 
+  # From here something is being replaced (release files, then data). The marker is written BEFORE the first replacement, so a power cut
+  # in between cannot leave the old release on newer data unnoticed. It stays until the app is healthy again; start, backup, import and
+  # upgrade refuse meanwhile. (Not written when the safety backup failed: nothing was replaced then.)
+  printf '%s\n' "$src" > "$RESTORE_MARKER"
+  RESTORE_SRC="$src"; RESTORE_WITH_SUPPORT="$with_support"
+
   # --with-support: only now (after the safety backup) put back the .env and release files that the backup saved.
   if [ "$with_support" -eq 1 ]; then
     say "Putting back the .env and release files saved in the backup ..."
@@ -800,9 +807,6 @@ cmd_restore() {
   fi
 
   dc stop app caddy >/dev/null 2>&1 || true
-  # From here the data is being replaced. The marker stays until the app is healthy again; start, backup, import and upgrade refuse meanwhile.
-  printf '%s\n' "$src" > "$RESTORE_MARKER"
-  RESTORE_SRC="$src"; RESTORE_WITH_SUPPORT="$with_support"
 
   say "1/3 Database ..."
   if [ "$legacy_db" -eq 1 ]; then

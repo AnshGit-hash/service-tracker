@@ -111,7 +111,7 @@ try:
     keep = json.loads(keepj)
 except Exception:
     keep = None
-if not isinstance(keep, list) or not keep or any(not isinstance(n, str) for n in keep) or any(n not in have for n in keep):
+if not isinstance(keep, list) or any(not isinstance(n, str) for n in keep) or any(n not in have for n in keep):
     print("CLEANUP_SKIPPED")
     open(logf, "a").write("drop-extra %s skipped\n" % db)
 else:

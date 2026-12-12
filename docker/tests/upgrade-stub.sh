@@ -17,7 +17,8 @@ check() { # check NAME COMMAND...
 }
 has() { grep -qF -- "$2" "$1"; }          # has FILE TEXT
 hasnt() { ! grep -qF -- "$2" "$1" 2>/dev/null; }
-mode_of() { stat -f %Lp "$1" 2>/dev/null || stat -c %a "$1"; }
+SHA256=(sha256sum); command -v sha256sum >/dev/null || SHA256=(shasum -a 256)
+mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }   # GNU first: its `stat -f` means "filesystem" and prints text before failing
 
 mkimage() { # mkimage NAME VERSION LINE DATE PATCH
   local f; f="$S/images/$(printf '%s' "$1" | tr '/:@' '___')"
@@ -539,14 +540,14 @@ check "an unusable list is left out of the backup, with a warning" bash -c "[ $R
 # a damaged list inside an existing backup: the restore still works, the clean-up is skipped with a warning
 setup
 run backup; bk="$(find "$H/backups" -mindepth 1 -maxdepth 1 -type d | head -n1)"
-printf 'oops\nnot json\n' > "$bk/collections-smartcare.json"; ( cd "$bk" && find . -type f ! -name SHA256SUMS -exec shasum -a 256 {} + > "$ROOT/sums.new" ) && mv "$ROOT/sums.new" "$bk/SHA256SUMS"
+printf 'oops\nnot json\n' > "$bk/collections-smartcare.json"; ( cd "$bk" && find . -type f ! -name SHA256SUMS -exec "${SHA256[@]}" {} + > "$ROOT/sums.new" ) && mv "$ROOT/sums.new" "$bk/SHA256SUMS"
 echo "extra_collection" >> "$S/colls.smartcare"
 run restore "$bk" --yes
 check "a damaged list: restore works, clean-up skipped with a warning, nothing dropped" bash -c "[ $RC -eq 0 ] && grep -q 'cannot be used' '$OUT' && grep -q 'extra_collection' '$S/colls.smartcare'"
 # a list that names a collection that is not in the restored database: the clean-up is skipped
 setup
 run backup; bk="$(find "$H/backups" -mindepth 1 -maxdepth 1 -type d | head -n1)"
-printf '["users","jobs","ci_marker","ghost"]\n' > "$bk/collections-smartcare.json"; ( cd "$bk" && find . -type f ! -name SHA256SUMS -exec shasum -a 256 {} + > "$ROOT/sums.new" ) && mv "$ROOT/sums.new" "$bk/SHA256SUMS"
+printf '["users","jobs","ci_marker","ghost"]\n' > "$bk/collections-smartcare.json"; ( cd "$bk" && find . -type f ! -name SHA256SUMS -exec "${SHA256[@]}" {} + > "$ROOT/sums.new" ) && mv "$ROOT/sums.new" "$bk/SHA256SUMS"
 echo "extra_collection" >> "$S/colls.smartcare"
 run restore "$bk" --yes
 check "a list that does not match the data: nothing is dropped" bash -c "[ $RC -eq 0 ] && grep -q 'does not match' '$OUT' && grep -q 'extra_collection' '$S/colls.smartcare'"
@@ -605,6 +606,32 @@ if (
   coverage_decision active 2027-12-31 2027-05-01 2027.1 2027-01-15 2027.2 2027-06-01 false WRONG_DOMAIN || rc=1
   exit "$rc"
 ); then ok "REVOKED refuses newer lines, WRONG_DOMAIN alone does not"; else bad "REVOKED refuses newer lines, WRONG_DOMAIN alone does not"; fi
+
+
+echo "30. T-248: the marker comes before the release files are replaced; an empty collection list is valid"
+setup
+run backup; bk="$(find "$H/backups" -mindepth 1 -maxdepth 1 -type d | head -n1)"
+mkdir "$H/.env.restore"   # makes the replacement of .env fail, as a power cut between the steps would
+run restore "$bk" --yes --with-support
+check "a failure while replacing the release files leaves the marker" bash -c "[ $RC -ne 0 ] && [ -e '$H/.restore-unfinished' ]"
+run start
+check "start refuses because of the marker" has "$OUT" "restore did not finish"
+setup
+run backup; bk="$(find "$H/backups" -mindepth 1 -maxdepth 1 -type d | head -n1)"
+mkdir "$H/.env.restore"
+STUB_BACKUP_FAIL=1 run restore "$bk" --yes --with-support
+check "a failed safety backup still writes no marker" bash -c "[ $RC -ne 0 ] && [ ! -e '$H/.restore-unfinished' ] && grep -q 'nothing was replaced' '$OUT'"
+setup
+: > "$S/colls.smartcare_tally"
+run backup; bk="$(find "$H/backups" -mindepth 1 -maxdepth 1 -type d | head -n1)"
+check "an empty collection list is accepted silently at backup" bash -c "[ $RC -eq 0 ] && [ \"\$(cat '$bk/collections-smartcare_tally.json')\" = '[]' ] && ! grep -q 'usable collection list' '$OUT'"
+echo "added_by_failed_migration" >> "$S/colls.smartcare_tally"
+run restore "$bk" --yes
+check "restore with an empty list removes only what was added" bash -c "[ $RC -eq 0 ] && grep -q 'dropped extra collection added_by_failed_migration' '$OUT' && [ ! -s '$S/colls.smartcare_tally' ] && ! grep -q 'cannot be used' '$OUT'"
+printf 'oops\n' > "$bk/collections-smartcare_tally.json"; ( cd "$bk" && find . -type f ! -name SHA256SUMS -exec "${SHA256[@]}" {} + > "$ROOT/sums.new" ) && mv "$ROOT/sums.new" "$bk/SHA256SUMS"
+echo "keep_me" >> "$S/colls.smartcare_tally"
+run restore "$bk" --yes
+check "a damaged list still skips the clean-up" bash -c "[ $RC -eq 0 ] && grep -q 'cannot be used' '$OUT' && grep -q keep_me '$S/colls.smartcare_tally'"
 
 
 echo
