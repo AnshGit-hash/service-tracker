@@ -5,7 +5,7 @@ import type { DecodedToken } from "@/lib/models/user.model";
 import type { DoaRequest, OnSiteRequest } from "@/lib/models/onSiteRequest.model";
 import { cancelActivePartRequest, getAuthorizedOnSiteRequest } from "@/lib/services/onSiteRequest.service";
 import { OnSiteFlowError } from "@/lib/services/on-site-flow-error";
-import { PUBLIC_URL_BASE } from "@/lib/services/upload.service";
+import { storageUrlBases } from "@/lib/storage/config";
 import { getAvailableReplacementStock, reserveReplacementStockForOnSite } from "@/lib/services/replacementStock.service";
 import { availableBranchUnits, reserveBranchUnit } from "@/lib/services/branchStock.service";
 import { releaseDoaReplacement } from "@/lib/services/onSiteDoaCleanup";
@@ -63,7 +63,7 @@ function photoList(value: unknown): string[] {
     if (!Array.isArray(value) || value.length === 0) throw new OnSiteFlowError("Add at least one photo showing why the product can't be repaired.");
     if (value.length > MAX_PHOTOS) throw new OnSiteFlowError(`At most ${MAX_PHOTOS} photos can be added.`);
     try {
-        return value.map((u) => assertOnsiteUploadUrl(u, PUBLIC_URL_BASE, "photo"));
+        return value.map((u) => assertOnsiteUploadUrl(u, storageUrlBases(), "photo"));
     } catch (e: any) {
         throw new OnSiteFlowError(e.message);
     }

@@ -27,6 +27,8 @@ import { PlansView } from "@/components/master-admin/plans-view"
 import { AuditView } from "@/components/master-admin/audit-view"
 import { LimitAlertsView } from "@/components/master-admin/limit-alerts-view"
 import { LicTabTriggers } from "@/components/master-admin/tab-triggers"
+import { LicensesTabContent } from "@/components/master-admin/licenses"
+import { isSaas } from "@/lib/edition"
 import { StateChip } from "@/components/master-admin/shared"
 import { formatDay } from "@/components/master-admin/logic"
 import type { FirmSummary } from "@/components/master-admin/types"
@@ -230,6 +232,7 @@ export function MasterAdminDashboard() {
             <TabsTrigger value="inquiries" className="data-[state=active]:bg-red-600">Inquiries</TabsTrigger>
             <TabsTrigger value="firms" className="data-[state=active]:bg-red-600">Firms</TabsTrigger>
             <LicTabTriggers alertCount={alertCount} />
+            {isSaas() && <TabsTrigger value="licenses" className="data-[state=active]:bg-red-600">Licenses</TabsTrigger>}
             <TabsTrigger value="service-centers" className="data-[state=active]:bg-red-600">Service Centers</TabsTrigger>
             <TabsTrigger value="firmAdmins" className="data-[state=active]:bg-red-600">Firm Admins</TabsTrigger>
             <TabsTrigger value="customers" className="data-[state=active]:bg-red-600">Customers</TabsTrigger>
@@ -319,6 +322,7 @@ export function MasterAdminDashboard() {
           <TabsContent value="plans"><PlansView /></TabsContent>
           <TabsContent value="limit-alerts"><LimitAlertsView onChanged={fetchFirms} /></TabsContent>
           <TabsContent value="audit"><AuditView firms={firms} /></TabsContent>
+          <LicensesTabContent />
 
           <TabsContent value="service-centers" className="space-y-6">
             <div className="flex justify-between items-center">

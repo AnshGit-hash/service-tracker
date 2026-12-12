@@ -35,6 +35,8 @@ vi.mock("@/lib/handlers/api-handler", async (importOriginal) => {
 import { withAuth as newWithAuth } from "@/lib/handlers/api-handler";
 import { oldWithAuth } from "./old-with-auth";
 import { ALL_EMPLOYEE_PERMISSION_KEYS } from "@/lib/permissions";
+import { matchRoute } from "@/lib/modules/routes";
+import { isNewSingleFirmOnlyRoute } from "./pre-r1";
 import { applyTemplateToFirm } from "@/lib/services/plan.service";
 import { invalidateAll } from "@/lib/entitlements/cache";
 import { getDb, resetAll } from "../../ws/helpers";
@@ -125,6 +127,8 @@ beforeAll(async () => {
             if (typeof exported !== "function") continue;
             if (!exported.__guard) continue;
             any = true;
+            // Routes that are new in R2 and single-firm only (404 in SaaS) have no pre-R1 behaviour to compare with. A pre-R1 route is never skipped.
+            if (isNewSingleFirmOnlyRoute(path.relative(process.cwd(), file), pathname, method)) continue;
             guarded.push({ file: path.relative(process.cwd(), file), pathname, method, ...exported.__guard });
         }
         if (!any) NO_GUARD.push(path.relative(process.cwd(), file));
@@ -193,8 +197,11 @@ describe("route inventory", () => {
             [
                 "app/api/auth/forgot-password/lookup/route.ts", "app/api/auth/forgot-password/reset/route.ts", "app/api/auth/forgot-password/send-otp/route.ts",
                 "app/api/auth/login-otp/send/route.ts", "app/api/auth/login-otp/verify/route.ts", "app/api/auth/login/route.ts", "app/api/auth/logout/route.ts",
-                "app/api/auth/register/route.ts", "app/api/auth/send-otp/route.ts", "app/api/cron/reset-monthly-counts/route.ts",
-                "app/api/public/firms/route.ts", "app/api/public/inquiries/route.ts", "app/api/public/service-requests/[rma]/route.ts", "app/api/whatsapp/webhook/route.ts",
+                "app/api/auth/register/route.ts", "app/api/auth/send-otp/route.ts", "app/api/cron/reset-monthly-counts/route.ts", "app/api/health/route.ts", "app/api/instance/route.ts", "app/api/license/recover/route.ts", "app/api/licenses/status/route.ts",
+                "app/api/public/firms/route.ts", "app/api/public/inquiries/route.ts", "app/api/public/service-requests/[rma]/route.ts",
+                "app/api/setup/complete/route.ts", "app/api/setup/domain/route.ts", "app/api/setup/firm/route.ts", "app/api/setup/health/route.ts",
+                "app/api/setup/integrations/[kind]/test/route.ts", "app/api/setup/integrations/email/route.ts", "app/api/setup/integrations/whatsapp/route.ts",
+                "app/api/setup/license/route.ts", "app/api/setup/owner/route.ts", "app/api/setup/state/route.ts", "app/api/whatsapp/webhook/route.ts",
             ].sort(),
         );
         expect(guardedFiles.size).toBeGreaterThanOrEqual(145);

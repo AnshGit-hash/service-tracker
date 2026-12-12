@@ -58,7 +58,10 @@ const READ_ONLY_SAFE_CALLS = [
     "POST /api/auth/logout",
     "POST /api/auth/register",
     "POST /api/auth/send-otp",
+    "POST /api/license",
+    "POST /api/license/recover",
     "PATCH /api/firm-admin/notifications",
+    "POST /api/firm-admin/exports",
     "PATCH /api/notifications/sample/read",
     "POST /api/notifications/read-all",
     "POST /api/profile/delete-account",
@@ -115,7 +118,7 @@ describe("route table coverage", () => {
         }
         const notRouted = MODULE_KEYS.filter((key) => !used.has(key));
         // Modules that gate behaviour rather than a route folder.
-        expect(notRouted.sort()).toEqual(["mobile-app", "public-tracking", "whatsapp-notifications"]);
+        expect(notRouted.sort()).toEqual(["mobile-app"]);
     });
 
     it("normalises the path before matching: percent-encoding, double and trailing slashes, dot segments", () => {

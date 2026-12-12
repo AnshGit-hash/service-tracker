@@ -1,3 +1,4 @@
+import { guardPublic } from "@/lib/entitlements/guard-public";
 import { NextResponse } from 'next/server';
 import { handleLogin } from '@/lib/services/login.service';
 import { isEntitlementError } from '@/lib/entitlements/errors';
@@ -15,6 +16,8 @@ const PER_IP = { limit: 60, windowSeconds: 900 };
 const PER_IDENTIFIER = { limit: 10, windowSeconds: 900 };
 
 export async function POST(request: Request) {
+    const gate = await guardPublic({ route: "auth/login", method: "POST", gate: "setup-only" });
+    if (gate) return gate;
     try {
         const body = await readJsonObject(request);
         const identifier = requireString(body.identifier, 'Identifier', 254).trim();
@@ -34,7 +37,7 @@ export async function POST(request: Request) {
 
         if ('user' in result && 'token' in result) {
             await clearRateLimit('login:identifier', identifierKey(identifier));
-            const response = NextResponse.json({ user: result.user, token: result.token, ...('entitlements' in result && result.entitlements ? { entitlements: result.entitlements } : {}) });
+            const response = NextResponse.json({ user: result.user, token: result.token, ...('mustChangePassword' in result && result.mustChangePassword ? { mustChangePassword: true } : {}), ...('entitlements' in result && result.entitlements ? { entitlements: result.entitlements } : {}) });
             setSessionCookie(response, result.token);
             return response;
         }

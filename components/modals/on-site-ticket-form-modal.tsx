@@ -22,6 +22,7 @@ import { isValidPhone10 } from "@/lib/utils/phone"
 import { SerialAnchorDate } from "@/components/serial-anchor/serial-anchor-date"
 import { AnchorSummary } from "@/components/serial-anchor/anchor-summary"
 import { anchorErrorMessage, anchorIsEnforced, anchorRequiresDate, todayIst, validatePurchaseDate, type SerialAnchorView } from "@/hooks/use-serial-anchor"
+import { isFirmAdminRole } from "@/lib/auth/roles"
 
 type Mode = "create" | "edit"
 
@@ -116,7 +117,7 @@ function Field({ label, required, children, className = "" }: { label: string; r
 export function OnSiteTicketFormModal({ mode, request, onClose, onSubmit }: Props) {
     const { toast } = useToast()
     const { user } = useAuth()
-    const isOffice = user?.role === "firmAdmin" || user?.role === "employee"
+    const isOffice = isFirmAdminRole(user?.role) || user?.role === "employee"
     const isCenterManager = user?.role === "branchManager"
     // The firm picks which service center takes the call; a center's own manager always logs it for their center.
     const canAssignNow = isOffice || isCenterManager

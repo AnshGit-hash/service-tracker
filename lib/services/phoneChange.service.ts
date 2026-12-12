@@ -1,6 +1,6 @@
 import { ObjectId } from "mongodb";
 import { connectToDatabase } from "@/lib/mongodb";
-import { sendWhatsAppMessage } from "@/lib/whatsapp-utils";
+import { sendAuthCode } from "@/lib/auth-channels";
 import { checkStoredOtp, generateOtp, otpFailure } from "@/lib/security/otp";
 import { enforceRateLimits } from "@/lib/security/rate-limit";
 import { HttpError, isPlausiblePhone, maskPhone } from "@/lib/security/validation";
@@ -30,7 +30,7 @@ export async function sendPhoneChangeOtp(userId: string, rawPhone: string, ip: s
     ]);
 
     const { db } = await connectToDatabase();
-    const user = await db.collection("users").findOne({ _id: new ObjectId(userId) }, { projection: { phone: 1, name: 1 } });
+    const user = await db.collection("users").findOne({ _id: new ObjectId(userId) }, { projection: { phone: 1, name: 1, email: 1 } });
     if (!user) throw new HttpError("User not found.", 404);
     if (user.phone && samePhone(phone, String(user.phone))) {
         throw new HttpError("That is already your phone number.", 400);
@@ -40,24 +40,7 @@ export async function sendPhoneChangeOtp(userId: string, rawPhone: string, ip: s
     assertResendCooldown(await collection.findOne({ userId: user._id }));
 
     const otp = generateOtp();
-    const sent = await sendWhatsAppMessage({
-        recipient_mobile_number: phone,
-        customer_name: user.name || "User",
-        messages: [
-            {
-                kind: "template",
-                template: {
-                    name: "service_closure_otp",
-                    language: "en",
-                    components: [
-                        { type: "body", parameters: [{ type: "text", text: otp }] },
-                        { type: "button", sub_type: "url", index: "0", parameters: [{ type: "text", text: otp }] },
-                    ],
-                },
-            },
-        ],
-    });
-    if (!sent) throw new HttpError("Failed to send OTP via WhatsApp. Please try again.", 502);
+    const channel = await sendAuthCode({ name: user.name, whatsappPhone: phone, email: user.email }, otp, "phone-change");
 
     await collection.updateOne(
         { userId: user._id },
@@ -66,7 +49,11 @@ export async function sendPhoneChangeOtp(userId: string, rawPhone: string, ip: s
     );
     await collection.createIndex({ createdAt: 1 }, { expireAfterSeconds: OTP_TTL_SECONDS }).catch(() => undefined);
 
-    return { message: "OTP sent to the new number.", maskedPhone: maskPhone(phone) };
+    return {
+        message: channel === "whatsapp" ? "OTP sent to the new number." : "OTP sent to your email.",
+        maskedPhone: maskPhone(phone),
+        ...(channel === "email" ? { channel } : {}),
+    };
 }
 
 /** Consumes the code sent to [phone] for [userId]; throws a 400 (429 when locked) unless it is right. */

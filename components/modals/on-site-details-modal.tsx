@@ -24,6 +24,7 @@ import { activeDoa } from "@/lib/utils/on-site-doa"
 import { summarizeCorrectionChanges, formatDetailValue } from "@/lib/utils/history-display"
 import { getOnSiteEditableStatuses } from "@/lib/utils/on-site"
 import { ISSUE_CATEGORIES, PRIORITIES, SERVICE_TYPES, TIME_SLOTS } from "@/lib/utils/on-site-ticket"
+import { isFirmAdminRole } from "@/lib/auth/roles"
 
 interface OnSiteDetailsModalProps {
     request: any
@@ -141,7 +142,7 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onAssig
     const showPartsAndDoa = isModuleOn("on-site") && (isModuleOn("stock") || branchesOn)
     const [isResending, setIsResending] = useState(false)
     const [showCorrection, setShowCorrection] = useState(false)
-    const canCorrectClosed = user?.role === "firmAdmin" && request.status === "closed"
+    const canCorrectClosed = isFirmAdminRole(user?.role) && request.status === "closed"
     const isActive = request.status !== "closed" && request.status !== "cancelled"
     const statusOptions = onStatusChange ? getOnSiteEditableStatuses(request.status).filter((s) => s !== "closed") : []
     const doa = activeDoa<any>(request)

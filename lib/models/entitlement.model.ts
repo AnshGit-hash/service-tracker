@@ -45,6 +45,8 @@ export interface EffectiveEntitlements {
     limits: Record<LimitKey, number | null>;
     access: Access;
     setupNeeded: ModuleKey[];
+    /** Single-firm only (API.md L1): what the verified license says. Absent in SaaS. */
+    license?: { lid: string; seq: number; updatesUntil: string; whiteLabel: boolean; problem?: { code: string; lockoutOn?: string } };
     branding: { firmName: string; logoUrl: string | null; poweredBy: boolean };
 }
 

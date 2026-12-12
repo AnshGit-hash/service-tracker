@@ -7,6 +7,9 @@ import { Plus, LogOut, Users, Settings, Package, Building2, Edit, Search, Eye, F
   from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { MyPlanPage } from "@/components/my-plan"
+import { OwnerLicenseNotices } from "@/components/owner/license-notices"
+import { isSingleFirm } from "@/lib/edition"
+import { ExportDialogButton } from "@/components/data-export/export-dialog-button"
 import {
   AccessBanner, Gated, LimitBanners, formatYmd, useDashboardTab, useEntitlements, useUsage, useWriteGate, visibleSubTabs,
 } from "@/components/entitlements"
@@ -164,7 +167,7 @@ export function FirmAdminDashboard() {
   const { usage } = useUsage();
   const gate = useWriteGate(usage);
   // Tabs this firm admin may see. Off modules are hidden, not greyed. `?tab=<off module>` -> /not-included.
-  const { tab: activeTab, setTab: setActiveTab, tabs: visibleTabList, has } = useDashboardTab("requests", ["plan"]);
+  const { tab: activeTab, setTab: setActiveTab, tabs: visibleTabList, has } = useDashboardTab("requests", entitlements.edition === "saas" ? ["plan"] : []);
   const onSiteSubTabs = useMemo(() => visibleSubTabs("firmAdmin", "on-site", undefined, entitlements), [entitlements]);
   const subHas = (v: string) => onSiteSubTabs.includes(v);
 
@@ -253,7 +256,8 @@ export function FirmAdminDashboard() {
       if (moduleOn("service-requests")) fetchServiceRequests();
       fetchFirmDetails();
       if (moduleOn("deleted-logs")) fetchDeletionLogs();
-      fetchTransactions();
+      // Subscription payments exist only in SaaS; the route is a 404 in a single-firm build.
+      if (entitlements.edition === "saas") fetchTransactions();
       fetchNotifications();
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -572,6 +576,9 @@ export function FirmAdminDashboard() {
         </div>
       )}
 
+      {/* Single-firm firm admin: license notices (wrong web address, newer key, server clock). The owner dashboard shows its own. */}
+      {isSingleFirm() && user?.role !== "owner" && <OwnerLicenseNotices />}
+
       <header className="bg-gray-800 shadow-sm border-b border-gray-700">
         <div className=" px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between items-center py-4">
@@ -590,7 +597,11 @@ export function FirmAdminDashboard() {
                 Refresh Data
               </Button>
 
-              <Button
+              {/* Full data export: owner and firm admin, both editions, also when the plan is read-only (it is a read). */}
+              <ExportDialogButton />
+
+              {/* "My plan" is the SaaS subscription view; a single-firm install has the read-only license page instead. */}
+              {entitlements.edition === "saas" && <Button
                 variant="outline"
                 size="sm"
                 onClick={() => setActiveTab("plan")}
@@ -599,7 +610,7 @@ export function FirmAdminDashboard() {
               >
                 <FileText className="h-4 w-4 mr-2" />
                 My plan
-              </Button>
+              </Button>}
 
               {moduleOn("reports") && <Button
                 variant="ghost"
@@ -1254,9 +1265,9 @@ export function FirmAdminDashboard() {
             </Card>
           </TabsContent>
           {/* My plan: opened from the header button or ?tab=plan; not part of the tab strip. */}
-          <TabsContent value="plan" className="space-y-6">
+          {entitlements.edition === "saas" && <TabsContent value="plan" className="space-y-6">
             <MyPlanPage onClose={() => setActiveTab(visibleTabList[0] ?? "requests")} />
-          </TabsContent>
+          </TabsContent>}
         </Tabs>
         )}
       </main>

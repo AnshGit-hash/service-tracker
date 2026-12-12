@@ -12,12 +12,16 @@ export async function getDb(): Promise<Db> {
     return db;
 }
 
-/** Empties every collection (indexes stay, so the unique anchor index keeps working). */
+/**
+ * Empties every collection (indexes stay, so the unique anchor index keeps working). The single-owner index is dropped: tests seed
+ * several owners, and a test that needs the index creates it (`ensureOwnerIndex`).
+ */
 export async function resetAll() {
     const db = await getDb();
     for (const c of await db.listCollections().toArray()) {
         await db.collection(c.name).deleteMany({});
     }
+    await db.collection("users").dropIndex("single_owner").catch(() => undefined);
 }
 
 export interface World {

@@ -1,27 +1,9 @@
-import * as Minio from "minio";
 import { assertStorageAvailable, recordStoredFile } from "@/lib/entitlements/limits";
+import { getMinioClient } from "@/lib/storage/client";
+import { getStorageConfig, objectNameFromUrl } from "@/lib/storage/config";
 
-const MINIO_ACCESS_KEY = process.env.MINIO_ACCESS_KEY;
-const MINIO_SECRET_KEY = process.env.MINIO_SECRET_KEY;
-
-if (!MINIO_ACCESS_KEY) {
-    throw new Error('Please define the MINIO_ACCESS_KEY environment variable inside .env.local');
-}
-
-if (!MINIO_SECRET_KEY) {
-    throw new Error('Please define the MINIO_SECRET_KEY environment variable inside .env.local');
-}
-
-const minioClient = new Minio.Client({
-    endPoint: process.env.MINIO_ENDPOINT || '127.0.0.1',
-    port: parseInt(process.env.MINIO_PORT || '9000', 10),
-    useSSL: process.env.MINIO_USE_SSL === 'false',
-    accessKey: MINIO_ACCESS_KEY,
-    secretKey: MINIO_SECRET_KEY
-});
-
-const BUCKET_NAME = 'smart-care';
-export const PUBLIC_URL_BASE = `https://storage.smarttcare.com/${BUCKET_NAME}`;
+/** Prefix of the links new uploads get. Kept for the check scripts; the on-site services read the config directly. */
+export const PUBLIC_URL_BASE = getStorageConfig().publicBase;
 
 /**
  * Uploads a file to MinIO storage.
@@ -39,10 +21,11 @@ export async function uploadFile(file: File, type: string, firmId?: string | nul
     const objectName = firmId ? `${type}/${firmId}/${uniqueFilename}` : `${type}/${uniqueFilename}`;
 
     if (firmId) await assertStorageAvailable(firmId, buffer.length);
-    await minioClient.putObject(BUCKET_NAME, objectName, buffer, buffer.length, { 'Content-Type': file.type });
+    const { bucket, publicBase } = getStorageConfig();
+    await getMinioClient().putObject(bucket, objectName, buffer, buffer.length, { 'Content-Type': file.type });
     if (firmId) await recordStoredFile(firmId, objectName, buffer.length, type);
 
-    return `${PUBLIC_URL_BASE}/${objectName}`;
+    return `${publicBase}/${objectName}`;
 }
 
 /**
@@ -53,8 +36,9 @@ export async function deleteFile(fileUrl: string): Promise<void> {
     if (!fileUrl) return;
 
     try {
-        const objectName = fileUrl.replace(`${PUBLIC_URL_BASE}/`, "");
-        await minioClient.removeObject(BUCKET_NAME, objectName);
+        const objectName = objectNameFromUrl(fileUrl);
+        if (!objectName) return;
+        await getMinioClient().removeObject(getStorageConfig().bucket, objectName);
         console.log(`Successfully deleted ${objectName} from MinIO.`);
     } catch (error) {
         console.error(`Failed to delete file ${fileUrl} from MinIO:`, error);

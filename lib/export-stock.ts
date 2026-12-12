@@ -1,3 +1,4 @@
+import { exportBrandName } from "@/components/branding/brand-store";
 import {
   exportStyledWorkbook,
   formatDateRangeLabel,
@@ -82,7 +83,7 @@ export function exportStockToXlsx(params: {
   return exportStyledWorkbook(`stock_export_${today}.xlsx`, [
     {
       sheetName: "In Stock",
-      title: "Smart Care — In Stock",
+      title: `${exportBrandName()} — In Stock`,
       subtitle: `Date filter: ${dateLabel}  ·  Exported: ${new Date().toLocaleString()}  ·  Items: ${inStockRows.length}`,
       headers: SERVICE_HEADERS,
       rows: inStockRows,
@@ -90,7 +91,7 @@ export function exportStockToXlsx(params: {
     },
     {
       sheetName: "Sent for Service",
-      title: "Smart Care — Sent for Service",
+      title: `${exportBrandName()} — Sent for Service`,
       subtitle: `Date filter: ${dateLabel}  ·  Exported: ${new Date().toLocaleString()}  ·  Items: ${sentRows.length}`,
       headers: SERVICE_HEADERS,
       rows: sentRows,
@@ -98,7 +99,7 @@ export function exportStockToXlsx(params: {
     },
     {
       sheetName: "Replacement Stock",
-      title: "Smart Care — Replacement Stock",
+      title: `${exportBrandName()} — Replacement Stock`,
       subtitle: `Date filter: ${dateLabel}  ·  Exported: ${new Date().toLocaleString()}  ·  Items: ${replacementRows.length}`,
       headers: REPLACEMENT_HEADERS,
       rows: replacementRows,

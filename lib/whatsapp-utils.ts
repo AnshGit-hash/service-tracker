@@ -1,5 +1,6 @@
 import { GRAPH_API_VERSION, GRAPH_BASE_URL, normalizeWaId, recordOutgoingMessage } from "@/lib/services/whatsappInbox.service";
 import { getWhatsAppProvider } from "@/lib/services/settings.service";
+import { canSendWithConfig, getWhatsAppConfig, resolveTemplate } from "@/lib/integrations/whatsapp-config";
 
 export interface WhatsAppSendResult {
     ok: boolean;
@@ -99,12 +100,12 @@ export async function sendWhatsAppMessageDetailed(payload: any, options: WhatsAp
         return ok ? { ok: true, wamid: null, error: null } : fail("ChatMitra did not accept the message.");
     }
     try {
-        const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
-        const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
-        if (!accessToken || !phoneNumberId) {
-            console.error("WHATSAPP_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID is not set in environment variables. Cannot send WhatsApp message.");
+        const config = await getWhatsAppConfig();
+        if (!canSendWithConfig(config)) {
+            console.error("WhatsApp access token or phone number ID is not configured. Cannot send WhatsApp message.");
             return fail("WhatsApp is not configured on the server.");
         }
+        const { accessToken, phoneNumberId } = config;
 
         const rawPhone = String(payload.phoneNumber || payload.recipient_mobile_number || '').trim();
         const cleanPhone = normalizeWaId(rawPhone);
@@ -122,13 +123,18 @@ export async function sendWhatsAppMessageDetailed(payload: any, options: WhatsAp
         let apiBody: Record<string, any>;
 
         if (message.kind === "template") {
+            // The install's template map renames the logical templates the code sends (docs/ARCHITECTURE.md P2.11.3). Inbox
+            // sends already name a real template of the account, so they are never renamed.
+            const template = options.source === "inbox"
+                ? { name: message.template.name, language: message.template.language }
+                : await resolveTemplate(message.template.name, message.template.language);
             apiBody = {
                 messaging_product: "whatsapp",
                 to: cleanPhone,
                 type: "template",
                 template: {
-                    name: message.template.name,
-                    language: { code: message.template.language },
+                    name: template.name,
+                    language: { code: template.language },
                     ...(message.template.components?.length ? { components: message.template.components } : {}),
                 },
             };
@@ -166,7 +172,7 @@ export async function sendWhatsAppMessageDetailed(payload: any, options: WhatsAp
                 result = fail(err ? [err.message, err.error_data?.details].filter(Boolean).join(" — ") + (err.code ? ` (#${err.code})` : "") : `WhatsApp API returned ${response.status}`);
             } else {
                 const wamid = responseData.messages?.[0]?.id ?? null;
-                const messageType = message.kind === "template" ? message.template.name : "Text/Raw";
+                const messageType = message.kind === "template" ? apiBody.template.name : "Text/Raw";
                 console.log(`WhatsApp message sent successfully. Type: ${messageType}, wamid: ${wamid}`);
                 result = { ok: true, wamid, error: null };
             }

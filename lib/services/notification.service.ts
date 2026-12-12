@@ -5,6 +5,7 @@ import type { DecodedToken } from "@/lib/models/user.model";
 import { phoneMatchFilter } from "@/lib/utils/phone";
 import { NOTIFICATION_KIND_MODULE, hiddenNotificationKinds, moduleAllowsSideEffect } from "@/lib/entitlements/firm-checks";
 import { FIRM_BOUND_ROLES, type ModuleKey } from "@/lib/modules/registry";
+import { FIRM_ADMIN_ROLES, isFirmAdminRole } from "@/lib/auth/roles";
 
 /**
  * Per-recipient notifications.
@@ -64,7 +65,7 @@ export async function firmAdminIds(firmId: IdLike): Promise<ObjectId[]> {
     const { db } = await connectToDatabase();
     const admins = await db
         .collection("users")
-        .find({ role: "firmAdmin", firmId: firm, status: { $ne: "inactive" } }, { projection: { _id: 1 } })
+        .find({ role: { $in: FIRM_ADMIN_ROLES }, firmId: firm, status: { $ne: "inactive" } }, { projection: { _id: 1 } })
         .toArray();
     return admins.map((a) => a._id as ObjectId);
 }
@@ -213,7 +214,7 @@ type Viewer = Pick<DecodedToken, "id" | "role" | "firmId">;
 function visibleTo(viewer: Viewer): Filter<Notification> {
     const own: Filter<Notification> = { recipientUserId: new ObjectId(viewer.id) };
     const firm = toObjectId(viewer.firmId);
-    if (viewer.role === "firmAdmin" && firm) {
+    if (isFirmAdminRole(viewer.role) && firm) {
         return { $or: [own, { firmId: firm, recipientUserId: { $exists: false } }] };
     }
     return own;

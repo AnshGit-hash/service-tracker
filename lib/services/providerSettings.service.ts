@@ -45,7 +45,7 @@ export async function setProviderSetting(rawBody: unknown, context: AuditContext
     const provider: ProviderContact = { name: parsed.data.name, email: parsed.data.email ?? null, phone: parsed.data.phone ?? null };
     const { db } = await connectToDatabase();
     const updatedAt = new Date();
-    const updatedBy = "id" in context.actor && ObjectId.isValid(context.actor.id) ? new ObjectId(context.actor.id) : undefined;
+    const updatedBy = "id" in context.actor && typeof context.actor.id === "string" && ObjectId.isValid(context.actor.id) ? new ObjectId(context.actor.id) : undefined;
     await inTransaction(async (session) => {
         const previous = await db
             .collection<ProviderDocument>("systemSettings")

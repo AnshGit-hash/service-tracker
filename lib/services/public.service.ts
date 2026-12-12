@@ -1,4 +1,6 @@
 import { connectToDatabase } from "@/lib/mongodb";
+import { isSingleFirm } from "@/lib/edition";
+import { getInstallFirm } from "@/lib/services/singleFirm.service";
 import { looksLikeRmaCode } from "@/lib/utils/rma-code";
 import { allowedFirmIds, isFirmAllowed } from "@/lib/services/crossTenantAccess";
 
@@ -51,6 +53,13 @@ export async function getServiceRequestByRma(rma: string) {
  * so with every module on the list is the same as before.
  */
 export async function listPublicFirms() {
+    // Single-firm: the one firm of the install, whatever its stored subscription status (there is no subscription).
+    if (isSingleFirm()) {
+        const firm = await getInstallFirm();
+        if (!firm) return [];
+        const allowed = await allowedFirmIds([firm._id], { module: "customer-portal", route: "public/firms", role: "public" });
+        return allowed.has(String(firm._id)) ? [{ _id: firm._id, name: firm.name, address: firm.address }] : [];
+    }
     const { db } = await connectToDatabase();
     const firms = await db.collection("firms").find({ subscriptionStatus: 'active' }).project({ _id: 1, name: 1, address: 1 }).toArray();
     const allowed = await allowedFirmIds(firms.map((firm) => firm._id), { module: "customer-portal", route: "public/firms", role: "public" });

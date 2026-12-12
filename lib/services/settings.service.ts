@@ -1,3 +1,4 @@
+import { isSingleFirm } from "@/lib/edition";
 import { connectToDatabase } from "@/lib/mongodb";
 
 export type WhatsAppProvider = "meta" | "chatmitra";
@@ -13,6 +14,8 @@ const CACHE_TTL_MS = 30_000;
  *  outbound message doesn't need its own DB round trip; a change from the master admin
  *  dashboard takes effect within CACHE_TTL_MS. */
 export async function getWhatsAppProvider(): Promise<WhatsAppProvider> {
+    // A single-firm install has no provider switch: the firm's own Cloud API number is the only route.
+    if (isSingleFirm()) return "meta";
     if (cachedProvider && Date.now() < cacheExpiresAt) {
         return cachedProvider;
     }

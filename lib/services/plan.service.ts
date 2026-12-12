@@ -342,7 +342,7 @@ async function firmTemplate(db: Db, firm: FirmRow): Promise<PlanTemplate> {
     return template;
 }
 
-const actorObjectId = (context: AuditContext): ObjectId | undefined => ("id" in context.actor && ObjectId.isValid(context.actor.id) ? new ObjectId(context.actor.id) : undefined);
+const actorObjectId = (context: AuditContext): ObjectId | undefined => ("id" in context.actor && typeof context.actor.id === "string" && ObjectId.isValid(context.actor.id) ? new ObjectId(context.actor.id) : undefined);
 
 function assertModulesValid(modules: ModuleMap): void {
     const result = validateModuleSet(modules);

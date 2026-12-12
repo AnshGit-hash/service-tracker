@@ -8,7 +8,7 @@ export interface User {
     phone: string;
     password?: string; // Password is not always present in data sent to client
     // Added 'engineer' role
-    role: 'masterAdmin' | 'firmAdmin' | 'employee' | 'customer' | 'service-center' | 'engineer' | 'branchManager';
+    role: 'masterAdmin' | 'owner' | 'firmAdmin' | 'employee' | 'customer' | 'service-center' | 'engineer' | 'branchManager';
     /** 'pending': self-registered firm / service-center admin awaiting master-admin approval. 'rejected': that request was declined. */
     status: 'active' | 'inactive' | 'pending' | 'rejected';
     firmId: ObjectId | null;
@@ -24,6 +24,8 @@ export interface User {
     // (existing accounts keep working exactly as before this field existed). For
     // 'engineer' role, the only meaningful key today is 'on-site-create'.
     permissions?: string[];
+    /** Single-firm: the owner or firm admin must set a new password at the next sign-in (enforced at login, T-174). */
+    mustChangePassword?: boolean;
 }
 
 // Represents the payload decoded from a JWT
@@ -33,7 +35,7 @@ export interface DecodedToken {
     phone: string;
     name: string;
     // Added 'engineer' role
-    role: 'masterAdmin' | 'firmAdmin' | 'employee' | 'customer' | 'service-center' | 'engineer' | 'branchManager';
+    role: 'masterAdmin' | 'owner' | 'firmAdmin' | 'employee' | 'customer' | 'service-center' | 'engineer' | 'branchManager';
     firmId: string | null;
     firmName: string | null;
     /** On-site service center of an engineer / branch manager (re-read from the database on every API call). */

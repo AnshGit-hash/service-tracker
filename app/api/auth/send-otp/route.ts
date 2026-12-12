@@ -1,6 +1,7 @@
+import { guardPublic } from "@/lib/entitlements/guard-public";
 import { type NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/mongodb";
-import { sendWhatsAppMessage } from "@/lib/whatsapp-utils";
+import { sendAuthCode } from "@/lib/auth-channels";
 import { getClientIp } from "@/lib/security/client-ip";
 import { errorResponse } from "@/lib/security/http";
 import { generateOtp } from "@/lib/security/otp";
@@ -12,6 +13,8 @@ import { assertResendCooldown } from "@/lib/services/passwordReset.service";
 const REGISTRATION_OTP_TTL_SECONDS = 600;
 
 export async function POST(request: NextRequest) {
+    const gate = await guardPublic({ route: "auth/send-otp", method: "POST", gate: "setup-only" });
+    if (gate) return gate;
     try {
         const body = await readJsonObject(request);
         const phone = requireString(body.phone, "Phone number", 32).trim();
@@ -38,41 +41,9 @@ export async function POST(request: NextRequest) {
         // 2. Generate 6-digit OTP
         const otp = generateOtp();
 
-        // 3. Send WhatsApp Message
-        // Exact structure from ChatMitra support
-        const sent = await sendWhatsAppMessage({
-            recipient_mobile_number: phone,
-            customer_name: "User", // Added as per support example
-            messages: [
-                {
-                    kind: "template",
-                    template: {
-                        name: "service_closure_otp",
-                        language: "en",
-                        components: [
-                            {
-                                type: "body",
-                                parameters: [
-                                    { type: "text", text: otp }
-                                ]
-                            },
-                            {
-                                type: "button",
-                                sub_type: "url",
-                                index: "0",
-                                parameters: [
-                                    { type: "text", text: otp }
-                                ]
-                            }
-                        ]
-                    }
-                }
-            ]
-        });
-        // sendWhatsAppMessage reports a rejected or failed send by returning false, not by throwing.
-        if (!sent) {
-            throw new HttpError("Failed to send OTP via WhatsApp. Please try again.", 502);
-        }
+        // 3. Send the code. A sign-up has no account yet, so there is no email to fall back to: WhatsApp only, and a
+        // single-firm install without WhatsApp answers 503 NO_AUTH_CHANNEL.
+        await sendAuthCode({ whatsappPhone: phone }, otp, "registration");
 
         // 4. Store OTP with Expiry (10 minutes), only once it has actually gone out,
         // so a failed resend doesn't invalidate a code the user already received.

@@ -1,7 +1,7 @@
 name: CI
 
 # Runs on every pull request and on pushes to feature/** branches.
-# Blocking: vitest (tests/ws + tests/lic incl. the route-coverage test), next build, flutter analyze (errors) + flutter test.
+# Blocking: vitest (tests/ws + tests/lic incl. the route-coverage test), next build for both editions (saas, single-firm), flutter analyze (errors) + flutter test.
 # Reported but NOT blocking: eslint and tsc (pre-existing errors; see docs/PLAN.md T-160).
 
 on:
@@ -24,7 +24,7 @@ env:
 
 jobs:
   web:
-    name: Web (vitest, lint/tsc report, next build)
+    name: Web (vitest, lint/tsc report)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -92,10 +92,47 @@ jobs:
             echo "tests/lic/unit/route-coverage.test.ts not present yet; skipping"
           fi
 
+      - name: Stop MongoDB
+        if: always()
+        run: docker rm -f mongo-rs || true
+
+  # Builds both editions (docs/ARCHITECTURE.md P2.9.1). SMARTCARE_EDITION is inlined by next.config.mjs.
+  # After each build, scripts/check-edition-build.mjs proves the edition is inlined (no runtime read of
+  # process.env.SMARTCARE_EDITION survives, instrumentation and proxy included) and fails if the test license key
+  # material appears in .next: the marker SMARTCARE_TEST_LICENSE_KEY_FINGERPRINT, the key id sc-lic-test-1, or the body of
+  # any key in tests/lic/fixtures/test-keys (public, private, or derived public). The test key is only registered when NODE_ENV is test, so none of these may
+  # ever be in a build. The marker is a placeholder that the test key module may embed.
+  build:
+    name: Build (${{ matrix.edition }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [saas, single-firm]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install system packages for native modules
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential python3 pkg-config \
+            libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev
+
+      - name: Install dependencies
+        run: npm ci
+
       # Dummy, non-secret values so build-time module evaluation does not fail. Nothing connects to them.
       - name: Next build
         run: npx next build
         env:
+          SMARTCARE_EDITION: ${{ matrix.edition }}
           NODE_ENV: production
           NEXT_TELEMETRY_DISABLED: "1"
           JWT_SECRET_KEY: ci-build-only-not-a-secret-ci-build-only-not-a-secret
@@ -107,15 +144,26 @@ jobs:
           MONGODB_TALLY_DB: smartcare_ci_build_tally
           MINIO_ENDPOINT: 127.0.0.1
           MINIO_PORT: "9000"
-          MINIO_USE_SSL: "false"
+          STORAGE_USE_SSL: "false"
           MINIO_ACCESS_KEY: ci-build-only
           MINIO_SECRET_KEY: ci-build-only
           MINIO_PUBLIC_URL: http://127.0.0.1:9000
           WHATSAPP_API_VERSION: v21.0
 
-      - name: Stop MongoDB
-        if: always()
-        run: docker rm -f mongo-rs || true
+      - name: Check inlined edition and test-key fingerprint
+        run: node scripts/check-edition-build.mjs ${{ matrix.edition }}
+
+      - name: Self-test, the check detects test key material and a runtime edition read
+        run: |
+          key_line=$(grep -v -e '-----' tests/lic/fixtures/test-keys/test-public.pem | head -n 1)
+          other_line=$(grep -v -e '-----' tests/lic/fixtures/test-keys/other-public.pem | head -n 1)
+          for needle in SMARTCARE_TEST_LICENSE_KEY_FINGERPRINT sc-lic-test-1 "$key_line" "$other_line" "process.env.SMARTCARE_EDITION"; do
+            echo "$needle" > .next/server/ci-selftest.js
+            if node scripts/check-edition-build.mjs ${{ matrix.edition }}; then
+              echo "check did not fail on planted: $needle" >&2; exit 1
+            fi
+          done
+          rm .next/server/ci-selftest.js
 
   flutter:
     name: Flutter (analyze, test)

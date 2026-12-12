@@ -292,6 +292,8 @@ Tests: `WS_TEST_MONGODB_URI`, `WS_TEST_MONGODB_DB`, `WS_BASE`.
 Status: technical design for initiative LIC (T-106), 2026-12-10. Implements `docs/PRD.md` (Gate 1 approved) and every DECISIONS.md entry dated 2026-12-10. Part 1 above is the as-is baseline; line references (`file:N`) are at `11ac843`.
 Contract: `docs/API.md` "LIC API changes". Tasks: `docs/PLAN.md` (R1 → R2 → R3).
 
+**R2 as-built update (DOC-R2, 2026-12-11).** Sections P2.2.2-P2.2.3, P2.3.1, P2.3.3, P2.9-P2.11, P2.13.3, P2.15, P2.17-P2.19 now describe what `feature/lic-r2` actually does after the build and both fix rounds (`docs/REVIEW_LIC_R2.md` C1, C2, H1-H2, M1-M7, L1-L12) and the DECISIONS entries of 2026-12-11. Where the code and the original design differ, the code is described and the difference is called out. The honest statement of what the license protects is P2.13.3.
+
 ## P2.0 Principles
 
 1. **One codebase, two editions, chosen at build time.** `SMARTCARE_EDITION=saas|single-firm` is inlined into the bundle by `next build`. A single-firm package cannot be switched to SaaS by editing `.env` or the database (SaaS mode lets the database decide features, which would unlock everything).
@@ -475,7 +477,7 @@ TypeScript interfaces: `lib/models/plan.model.ts`, `lib/models/entitlement.model
 interface EffectiveEntitlements {
   edition: 'saas' | 'single-firm';
   firmId: string;
-  version: string;                 // "<firm entitlements version>.<registry version>" or "<lid>#<seq>.<registry version>"
+  version: string;                 // SaaS "<firm entitlements version>.<registry version>"; single-firm "<seq>.<registry version>" ("0.<registry version>" with no valid license)
   source: 'plan' | 'legacy-default' | 'license';
   plan?: { templateKey: string; name: string; overridden: boolean };   // SaaS, admin roles only
   modules: Record<ModuleKey, boolean>;                                  // after edition mask + dependency defence
@@ -491,13 +493,18 @@ interface EffectiveEntitlements {
 
 ```
 resolve(firmId):
-  if EDITION == 'single-firm':
+  if EDITION == 'single-firm':                  // as built: getSingleFirmEntitlements, never throws
+      if firmId != installState.setup.firmId (fallback: oldest non-SC firm):
+          audit 'tamper.detected (firm)'; return CLOSED      // review M2: the license is for the install's one firm
+      firm = db.firms.findOne(firmId); if missing: return CLOSED
       lic = licenseState()                      // in-memory, verified at boot / on install (P2.10)
-      if !lic.valid: return { access: blocked, license.problem }   // guard shows License problem
+      if lic.kind != 'active': return CLOSED                    // guard answers 503 LICENSE_INVALID
       modules = { k: lic.modules.includes(k) for k in registry }    // unknown keys in license ignored
-      limits  = { k: lic.limits[k] ?? null }
-      access  = { state: 'active' }                                  // no expiry in lifetime (US-008)
-      if db firm.entitlements exists and differs: audit 'tamper.detected' (once/day), ignore it
+      limits  = lic.limits                                           // all six, null = unlimited
+      access  = problemPhase(lic.problem) == 'locked' ? 'blocked' : 'active'   // no expiry in lifetime (US-008)
+      if db firm.entitlements differs or is malformed: audit 'tamper.detected' (once/day), ignore it
+      on ANY error: log '[entitlements] error where=resolver(single-firm)'; return CLOSED   // review C2
+  CLOSED = { modules: all false, limits: all 0, access: { state: 'blocked' } }
   else:
       firm = cache.get(firmId) ?? db.firms.findOne(_id, projection{entitlements, plan, type,
                     subscriptionTier, subscriptionExpiryDate, enableWhatsApp})
@@ -533,7 +540,7 @@ Why Legacy-basic keeps `employees: 2`: the API enforces 2 today (`employee.servi
 
 - What it is: the support contact firms are told to call for features or limits: name, email, phone. There are no prices. The Founder sets it once.
 - **SaaS:** stored in `systemSettings` as `{ _id: 'provider', name, email, phone, updatedAt, updatedBy }`. The master admin edits it with `GET/PUT /api/master-admin/settings/provider` (audited as `provider.set`). It is the same for every firm.
-- **Single-firm:** carried in the signed license as `provider: { name, email, phone }`. The issuer pre-fills it from the SaaS provider setting, and it can be edited per license (a reseller deal, for example). If it is absent, the contact embedded in the build is used. The owner cannot edit it. With `whiteLabel: true` the Founder may set the firm's own IT contact here.
+- **Single-firm:** carried in the signed license as `provider: { name, email, phone }`. The issuer pre-fills it from the SaaS provider setting, and it can be edited per license (a reseller deal, for example). The owner cannot edit it. With `whiteLabel: true` the Founder may set the firm's own IT contact here. **As built (R2):** the license's `provider` is returned by `GET /api/license` and, during a license problem, by `GET /api/instance`. `GET /api/me/entitlements` still reads `systemSettings.provider` in both editions, which on a lifetime install is normally absent, so `provider` is omitted there. No contact is embedded in the build.
 - **Returned in** `GET /api/me/entitlements` and the login `entitlements` as `provider` for every firm role. The web shows it. Mobile never shows it (PRD US-002 wording "contact your administrator").
 
 ## P2.3 Enforcement points
@@ -550,8 +557,13 @@ New order inside the wrapper (existing steps 1-4b unchanged):
       - 'owner' passes wherever 'firmAdmin' is allowed (role expansion), plus owner-only routes
 5a  req = options ?? routeTable.match(path, method)            // { module, readOnlySafe, editions }
     if !req.editions.includes(EDITION) -> 404 { code: EDITION_NOT_AVAILABLE }
-5b  if single-firm and install not set up -> 503 SETUP_REQUIRED   (only /api/setup/*, /api/instance, /api/health pass)
-    if single-firm and license invalid   -> 503 LICENSE_INVALID    (owner may still call /api/license*, /api/auth/*)
+5b  single-firm gate (lib/handlers/single-firm-gate.ts, shared with guardPublic; inert in SaaS; fails CLOSED):
+    if install not set up                -> 503 SETUP_REQUIRED   (only /api/setup/*, /api/instance, /api/health pass)
+    if no valid license (missing/invalid) -> 503 LICENSE_INVALID   (/api/instance, /api/health pass; the owner may still
+                                                                    call /api/license* and /api/auth/*)
+    if request host not licensed and past warnDays -> 503 LICENSE_INVALID reason WRONG_DOMAIN (P2.10.4)
+    any error inside the gate            -> 503 LICENSE_INVALID
+    a firm-bound role with no firmId     -> 503 LICENSE_INVALID
 6   if role in FIRM_BOUND = {owner, firmAdmin, employee, engineer, branchManager}:
       ent = await getEntitlements(firmId); token.entitlements = ent
       if ent.access.state == 'blocked' && !token.masterOverride      -> 403 ACCESS_BLOCKED
@@ -568,7 +580,9 @@ New order inside the wrapper (existing steps 1-4b unchanged):
 
 - **Enforcement mode** `ENTITLEMENTS_ENFORCEMENT=off|shadow|on` (default `shadow`; unset or unknown = shadow). This mirrors the existing `SERIAL_ANCHOR_MODE`. In `shadow`, every would-be denial is logged (`[entitlements] would-deny code=... firm=... route=...`) and the request proceeds. R1 ships to production in `shadow` first (P2.8). It governs only the new module and feature gating (FEATURE_DISABLED, MODULE_NOT_ENABLED, mobile-app, edition, side-effect skips).
 - **Limits and lifecycle mode** `LIMITS_ENFORCEMENT=on|shadow|off` (default `on`; unset or unknown = on). It governs the six limits and the lifecycle refusals (`ACCESS_READ_ONLY`, `ACCESS_BLOCKED`, in the guard and at login), which replace rules production enforces today (Basic employee cap 2, monthly 100/200, post-expiry lockout). They therefore stay on during the shadow week. `GET /api/me/entitlements` and the login block report both modes as `enforcement: { modules, limits }` and `masterOverride`; clients gate only when the matching value is `on` and the session is not an override.
-- **Fail open:** an entitlement check that cannot run (database error, bad data) never fails the request: it is logged as `[entitlements] error where=...` and the request goes on unchecked. An invalid `BUSINESS_TIMEZONE` falls back to Asia/Kolkata (logged), an invalid stored expiry date means no expiry (logged once a day), and a limit lock that cannot be had is a retryable `503 TEMPORARILY_BUSY` with limits `on` and goes ahead unlocked otherwise.
+- **Single-firm: both modes are always `on` (review C1).** `lib/entitlements/config.ts` returns `on` from `enforcementMode()` and `limitsEnforcementMode()`, and `false` from `checksDisabled()`, whenever the build is single-firm. The two env vars are ignored there (one `tamper.detected (env)` warning is logged if they say anything else). The edition is inlined at build time (P2.9.1), so this cannot be switched at runtime. Clients see `enforcement: { modules: 'on', limits: 'on' }`.
+- **Fail open (SaaS only):** in SaaS an entitlement check that cannot run (database error, bad data) never fails the request: it is logged as `[entitlements] error where=...` and the request goes on unchecked. An invalid `BUSINESS_TIMEZONE` falls back to Asia/Kolkata (logged), an invalid stored expiry date means no expiry (logged once a day), and a limit lock that cannot be had is a retryable `503 TEMPORARILY_BUSY` with limits `on` and goes ahead unlocked otherwise.
+- **Fail closed (single-firm, review C2):** on a lifetime install the database belongs to the firm, so an error must never unlock anything. The single-firm resolver never throws: malformed `firms.entitlements` data is reported as tamper and ignored, and any other error returns the closed result (nothing licensed, `access: blocked`). Because every consumer (`withAuth` step 6, `limitFor`, `firmModuleFlags`, `entitlementsOrNull`, `crossTenantAccess`, `guardPublic`) reads through that resolver, they all fail closed too. `withAuth` additionally answers `503 LICENSE_INVALID` when the firm document is missing, when a firm-bound user has no `firmId`, or when step 6 throws. The SETUP_REQUIRED check also fails closed (DECISIONS 2026-12-11). The only fail-open piece in single-firm is the page redirect in `proxy.ts` (P2.11.2), which guards pages, not data.
 - **Path matching:** the route table matches the percent-decoded path with double and trailing slashes removed.
 - `masterAdmin` (SaaS) is not firm-bound and is never gated by a firm's modules. A master-override session (`token.masterOverride`, minted at login, `login.service.ts:98`) is the impersonated user's session: modules still apply, so the Founder sees what the firm sees. Lifecycle blocks are skipped, as the current login code does (`:56`).
 - "Bearer" means the token came from the `Authorization` header. The web app only uses the cookie (verified: no `Authorization` header is set anywhere in `components/`, `hooks/` or `app/` pages); Flutter only uses Bearer (`core/api_client.dart:205,328`).
@@ -605,7 +619,9 @@ An ordered list of `{ pattern, methods?, module, readOnlySafe?, editions? }`. Th
 
 ### P2.3.3 Routes outside `withAuth` (14 files)
 
-`lib/entitlements/guard-public.ts` exports `guardPublic({ firmId, module?, edition?, write? })`. Each handler calls it once the firm is known:
+`lib/entitlements/guard-public.ts` exports `guardPublic({ firmId, module?, edition?, write?, headers?, gate? })`. Each handler calls it once the firm is known.
+
+**Single-firm gates on public routes (as built, review L11).** `guardPublic` runs the same single-firm gate as `withAuth` step 5b before any module check, treating the caller as a customer. Before setup completes every public route answers `503 SETUP_REQUIRED` (customer sign-up, inquiries, tracking included). With no valid license, or on an unlicensed host past the warning window, they answer `503 LICENSE_INVALID` with no reason. Sign-in, OTP sign-in, forgot-password and `license/recover` use `gate: 'setup-only'`, so they stay reachable while the license is broken (the owner must be able to sign in and fix it). `auth/login` lets the owner through an `ACCESS_BLOCKED` firm in single-firm for the same reason; everything else the owner then calls is still gated. Not behind any gate: `/api/instance`, `/api/health`, `auth/logout`, and `whatsapp/webhook` (authenticated by Meta's HMAC; it only stores incoming messages, and reading them needs M18).
 
 | Route | Check |
 |---|---|
@@ -615,7 +631,7 @@ An ordered list of `{ pattern, methods?, module, readOnlySafe?, editions? }`. Th
 | `public/service-requests/[rma]` | firm of the RMA needs M3 and `access.state != 'blocked'` (read-only still tracks, PRD US-008). Otherwise the same "not found" answer as an unknown code, so nothing leaks. |
 | `public/firms` | SaaS: firms with M2 on and not blocked. Single-firm: the one firm (picker hidden by clients). |
 | `public/inquiries` | SaaS: platform (Founder inbox). Single-firm: needs M3; delivered to the firm's owner/admins. |
-| `whatsapp/webhook` | SaaS: platform. Single-firm: needs M18 + configured WhatsApp. |
+| `whatsapp/webhook` | SaaS: platform. Single-firm: verified with the install's own app secret (`installSettings`, else env). As built it is not gated by M18 or by the setup/license gates: it stores incoming messages and statuses, and the firm inbox that reads them needs M18. |
 | `cron/reset-monthly-counts` | becomes a no-op that returns `{ success: true, message: "Monthly counts are computed per period; nothing to reset." }` (P2.5.3). Kept so that an existing scheduler does not start failing. |
 
 ### P2.3.4 Services, side effects, cron, notifications, WhatsApp
@@ -786,8 +802,18 @@ Today's data cannot tell users deactivated by expiry from users a firm admin dea
 
 ### P2.9.1 Edition selection
 
-- `lib/edition.ts` exports `EDITION`, read from `process.env.SMARTCARE_EDITION`. `next.config.mjs` inlines it at build time (`env: { SMARTCARE_EDITION: process.env.SMARTCARE_EDITION ?? 'saas' }`), and the same applies under `next dev`. Single-firm packages are built with `SMARTCARE_EDITION=single-firm`. In a production single-firm bundle the value is a constant: changing `.env` at runtime has no effect, and turning it into SaaS requires patching the compiled code (P2.13.3).
+- `lib/edition.ts` exports `EDITION` and `edition()`, both written as the literal `process.env.SMARTCARE_EDITION` so that `next.config.mjs` (`env: { SMARTCARE_EDITION: ... }`) inlines it at build time. Single-firm packages are built with `SMARTCARE_EDITION=single-firm` (`npm run build:single-firm`). In a production single-firm bundle the value is a constant: changing `.env` at runtime has no effect, and turning it into SaaS requires patching the compiled code (P2.13.3). Under `next dev` and in tests `edition()` follows the live environment on purpose, so a test can switch editions.
+- Every edition read goes through that literal: `lib/edition.ts`, `proxy.ts`, `instrumentation.ts`, the entitlement config, the storage config (review M4 fixed: it used to read the edition at runtime) and `app/api/licenses/status`.
+- **What CI proves about this (review M7, `scripts/check-edition-build.mjs`, run after `next build` for both editions in `.github/workflows/ci.yml`):**
+  1. `required-server-files.json` records the expected `SMARTCARE_EDITION`.
+  2. No compiled server or client file under `.next` (build cache and `.next/dev` excluded) still contains the text `process.env.SMARTCARE_EDITION`, i.e. no runtime read survived. The compiled `instrumentation` and `proxy`/`middleware` entries must exist and are part of that scan.
+  3. The string `single-firm` is present in the server chunks.
+  4. Neither the test-key marker `SMARTCARE_TEST_LICENSE_KEY_FINGERPRINT`, the test `kid` `sc-lic-test-1`, nor any base64 line of `tests/lic/fixtures/test-keys/test-public.pem` appears anywhere in `.next`.
+  5. A self-test step plants each of those needles in turn and fails the job if the check does not catch it.
+
+  Limits of that proof: it covers the build CI made, not automatically the image the Founder ships (the R3 release pipeline must run the same script on the exact artefact). It scans for `test-public.pem` only, not `other-public.pem` (the second committed test key pair). Unit tests assert that `PRODUCTION_PUBLIC_KEYS` is empty today and holds no `kid` containing "test"; once T-186 adds the real key, a check that compares key bodies against the committed test PEMs is the stronger guard.
 - The SaaS build needs no license. Only the Founder deploys it, and it keeps today's behaviour with DB-driven entitlements. This avoids an outage risk on smarttcare.com from a missing or expired license.
+- **Single-firm enforcement is always on (review C1).** `ENTITLEMENTS_ENFORCEMENT` and `LIMITS_ENFORCEMENT` are SaaS rollout switches only; a single-firm build ignores them (P2.3.1).
 
 ### P2.9.2 What changes in a single-firm build (implements PRD section 7)
 
@@ -812,18 +838,19 @@ Today's data cannot tell users deactivated by expiry from users a firm admin dea
 
 ### P2.9.3 Owner ("Master") role
 
-- New role `owner` (display name "Master"), single-firm only, exactly one per install (partial unique index). It is created by the setup wizard and has `firmId` = the install's firm.
+- New role `owner` (display name "Master"), single-firm only, exactly one per install: partial unique index `single_owner` on `users.role` (`partialFilterExpression: { role: 'owner' }`), created at boot and in the wizard's owner step (review L7). It is created by the setup wizard and has `firmId` = the install's firm. The wizard's owner step takes `mustChangePassword` (default false; true for a Founder-hosted hand-over).
+- **The license belongs to the install's one firm (review M2).** `installState.setup.firmId` (fallback: the oldest non-service-center firm) is the only firm that gets the licensed modules and limits. Any other `firms` document a firm inserts into its own DB gets nothing licensed and `access: blocked`, and a `tamper.detected (firm)` entry is written.
 - **Can:** everything `firmAdmin` can (role expansion in `withAuth`). In addition: create, disable and reset passwords of firm admins and all other users. Assign roles and employee permissions (within licensed modules). Edit firm profile and branding. Set integrations (WhatsApp, email, storage test). View the license page (read-only: modules, limits with usage, domain, updates-until, license id, app version). Paste a new license key. Run a full data export. Generate the mobile-connect QR.
 - **Cannot:** switch modules or change limits. No such API exists in a single-firm build: there is no `master-admin/*` route and no `PUT …/entitlements`. The resolver ignores the DB, so even a hand-crafted request or DB edit does nothing (US-014).
-- **Master password (DECISIONS 2026-12-10):** in single-firm, `findMasterAdminByPassword` (`login.service.ts:27-43`) looks only for the active `owner` and only unlocks users of the same firm (every user on the install). The owner account itself cannot be opened by override. It keeps today's global rate limit (`:25`), the `loginAuditLogs` record and the `masterOverride` restrictions on profile actions. `masterAdmin` users found in a single-firm DB cannot sign in and produce a `tamper.detected` entry. **There is no Founder account, key or backdoor on a lifetime install** (Q13). Support works by the owner creating a temporary support user.
-- Password policy for owner and firm admins (single-firm): at least 12 characters with letters and digits, using the existing per-identifier rate limits. The package ships no default password; the wizard forces one to be created.
-- Recovery when the owner loses access: the Founder's signed 48-hour recovery token (P2.10.7).
+- **Master password (DECISIONS 2026-12-10):** in single-firm, `findMasterAdminByPassword` (`login.service.ts:27-43`) looks only for the active `owner` and only unlocks users of the same firm (every user on the install). The owner account itself cannot be opened by override. It keeps today's global rate limit (`:25`), the `loginAuditLogs` record and the `masterOverride` restrictions on profile actions. `masterAdmin` users found in a single-firm DB cannot sign in and produce a `tamper.detected` entry. **There is no Founder account or key on a lifetime install** (Q13). The one exception is remote owner recovery, kept by Founder decision on 2026-12-11 (P2.10.7, P2.13.3 (b)). Support works by the owner creating a temporary support user.
+- **Password policy for owner and firm admins (single-firm, DECISIONS 2026-12-11): at least 12 characters with letters and digits** (`passwordPolicyError` in `owner.service.ts`). It is enforced on every path that sets such a password: the wizard's owner step, owner-created and owner-reset firm-admin passwords, `profile/update`, forgot-password by OTP (`resetPasswordWithOtp`, review M3), `updateAnyUserPassword` and recovery-token redemption. Other roles keep the existing 6-character minimum. The existing per-identifier rate limits apply. The package ships no default password; the wizard forces one to be created. An account created or reset by the owner gets `mustChangePassword: true` and can only call `profile/update`, `auth/*`, `instance` and `health` until it changes its password (`403 PASSWORD_CHANGE_REQUIRED`).
+- Recovery when the owner loses access: a signed 48-hour recovery token issued remotely by the SaaS master admin (P2.10.7). **This is a deliberate, Founder-accepted exception to "no Founder access"** (DECISIONS 2026-12-11): see P2.13.3 (b).
 
 ## P2.10 License
 
 ### P2.10.1 Format
 
-A license file (`smartcare-license.txt`) holds two compact JWS tokens signed with **Ed25519** (`alg: EdDSA`, verified with `jose`, already a dependency):
+A license file (`smartcare-license.txt`) holds two compact JWS tokens signed with **Ed25519** (`alg: EdDSA`). As built, signing and verification use Node's built-in `crypto` (no `jose`). Verification is strict: each base64url segment must re-encode to itself, the header must be exactly `{ alg, kid, typ }`, `alg` is pinned to EdDSA, the `kid` must be trusted, the payload is parsed only after the signature verifies, and the zod payload schemas are `.strict()`. The instance certificate must match the license field by field.
 
 ```
 -----BEGIN SMARTCARE LICENSE-----
@@ -866,53 +893,85 @@ The instance-cert payload is a public subset that is safe to serve to anyone: `{
 
 - The **private key** (Ed25519, PKCS#8 PEM) lives only on the Founder's SaaS server, in env `LICENSE_SIGNING_KEY` (or a file with mode 600 named by `LICENSE_SIGNING_KEY_FILE`). It is never stored in MongoDB and never in a package. A copy of the offline backup is kept by the Founder (password manager plus a printed or USB copy). `scripts/lic/sign-license.ts` signs from a JSON file on the Founder's laptop, for when the SaaS server is down or for an offline-only Founder workflow.
 - The **public keys** are embedded in the build at `lib/license/trusted-keys.ts` as a `kid → SPKI PEM` map. Two slots let the key be rotated: current and next. A key rotation ships a build that trusts both; licenses are re-issued over time.
-- **Test key:** trusted only in builds made with `SMARTCARE_TRUST_TEST_KEY=1` (CI/dev). The release pipeline fails if the test key fingerprint appears in a release bundle (P2.13).
+- **As built, `PRODUCTION_PUBLIC_KEYS` is empty** until the T-186 key ceremony. No real license can verify and the issuer refuses to sign (`SIGNING_KEY_MISSING`: the signing key must match a trusted public key for `LICENSE_SIGNING_KID`, or the only trusted `kid`). This is the safe default and a release blocker for the first real license.
+- **Test key (DECISIONS 2026-12-11, replaces `SMARTCARE_TRUST_TEST_KEY`):** test key material lives only in `tests/lic/fixtures/test-keys/` (two committed test key pairs: `test-*` and `other-*`). Tests register the public key with `registerTestPublicKey`, which throws unless `NODE_ENV === 'test'`. Next inlines `NODE_ENV=production` into builds, and nothing in `lib/**` or `app/**` imports the fixtures, so a firm that sets `NODE_ENV=test` or the old variable on its server still trusts no test key. The runtime variable no longer exists. CI checks are in P2.9.1.
 - `scripts/lic/gen-keypair.ts` is run once by the Founder with devops help (T-186). The procedure is documented in the runbook.
 
 ### P2.10.3 Verification (single-firm build)
 
-- **At boot** (`instrumentation.ts` `register()`, Node runtime) and **every 6 hours** (in-process timer). The license is loaded from `installState.licenseJws` (or `SMARTCARE_LICENSE_FILE` if set). Checks: the `kid` is trusted, the signature is valid, `typ` matches, `edition == 'single-firm'`, the payload validates against a zod schema, and `seq >= installState.highestSeq`. The domain check is P2.10.4. The result is kept in memory (`licenseState()`). The resolver reads only that memory object. The DB copy is just text that is re-verified every time it is loaded.
-- **On paste** (`POST /api/license`, owner) the same checks run, plus: `lid` equals the installed `lid` (a key for another firm is refused) and `seq` is at least the installed `seq` (add-ons only move forward, US-016). On success the license is stored, `highestSeq` is raised, the cache is invalidated (modules appear within seconds, no restart, no data change) and `license.install` is audited.
-- **Clock sanity:** `installState.lastSeenAt` only moves forward. If `now < lastSeenAt − 24 h`, or `now < issuedAt − 1 day`, the server logs `tamper.detected (clock)` and shows an admin banner. It does not lock the app: lifetime has no expiry, so the clock only matters for recovery tokens (single use) and the warning countdown.
+- **At boot** (`instrumentation.ts` `register()`, Node runtime) and **every 6 hours** (in-process timer, retried every minute while the DB cannot be read). The license is loaded from `installState.licenseJws` or, when `SMARTCARE_LICENSE_FILE` is set, **only** from that file. Checks, in order: file shape and strict schema (MALFORMED), trusted `kid` (UNKNOWN_KEY), signature of license and certificate and certificate-matches-license (BAD_SIGNATURE), `edition == 'single-firm'` (WRONG_EDITION), `lid` equals `installState.lid` (WRONG_FIRM), `seq >= installState.highestSeq` (OLDER_THAN_INSTALLED), host of `APP_PUBLIC_URL` licensed (WRONG_DOMAIN, P2.10.4). The result is kept in memory (`licenseState()`, held on `globalThis` so instrumentation and every route bundle share it). The resolver reads only that memory object. The DB copy is just text that is re-verified every time it is loaded. Until the first verification finishes the state is `pending`, which grants nothing.
+- **Rollback floor (review M1).** After every successful verification `installState.highestSeq` is raised with `$max` (never lowered), in file mode too, so a `SMARTCARE_LICENSE_FILE` install has a floor as well. A later load of a lower `seq` is OLDER_THAN_INSTALLED and the install becomes unlicensed. The floor lives in the firm's own DB, so it stops accidents and casual swaps, not a firm that edits it (P2.13.3 (a)).
+- **No fallback to an older key (DECISIONS 2026-12-11).** Only one license text is ever loaded (the stored one, or the file). If it is damaged, the install becomes unlicensed until the owner pastes a good key; it never falls back to an older stored key, because that would let a firm damage the newest key to get an older, more generous one back.
+- **On paste** (`POST /api/license`, owner) the same checks run. `lid` must equal the installed `lid` (a key for another firm is refused) and `seq` must be at least `highestSeq` (add-ons only move forward, US-016). The write is conditional on `highestSeq` not being above the new `seq`, so two concurrent pastes cannot lower it. On success the license is stored, `highestSeq` is raised, `problem` is cleared, the cache is invalidated and the in-memory state is refreshed at once (modules appear within seconds, no restart, no data change), and `license.install` is audited. In file mode paste is refused with `409 LICENSE_FILE_MANAGED`.
+- **Clock sanity:** `installState.lastSeenAt` only moves forward (`$max`) and is not advanced while the clock looks wrong. If `now < lastSeenAt − 24 h`, or `now < issuedAt − 1 day`, the state is flagged `clock.suspect`. As built this (1) logs `[license] tamper.detected (clock)` on every verification, (2) is returned as `clock: { suspect, reason }` in `GET /api/license`, and (3) fails the `clock` line of the wizard's health step. **It is not written to the audit log and the web shows no banner for it yet** (gap against the original design; see DOC-R2 report). It never locks the app: lifetime has no expiry, so the clock matters only for recovery-token expiry, the warning countdowns and the revocation answer's 24 h window (P2.13.3 (d)).
 
 ### P2.10.4 Domain binding
 
-- Boot: the host of `APP_PUBLIC_URL` must be in `license.domains`.
-- Per request: the host (`Host`, or the forwarded-host header named by `TRUSTED_HOST_HEADER` behind a proxy) must be in `license.domains` or be `localhost`/`127.0.0.1`/`::1` (allowed for health checks and SSH-tunnel administration). A mismatching request gets the License problem page or a `503 LICENSE_INVALID` reason `WRONG_DOMAIN`, subject to the states below.
-- Honest scope: someone who controls the server can fake its own host name. The binding does not stop that, but it does stop serving the copy publicly under a different domain. Browsers need a TLS certificate for the real domain, and the **mobile app connects only to a server whose instance certificate lists the host it is talking to** (P2.12). Together these make a copied install useless for a second firm on its own domain.
+- **Boot:** the host of `APP_PUBLIC_URL` must be in `license.domains` (loopback is not accepted here). A mismatch makes the license `active` with `problem = WRONG_DOMAIN`. The window start (`installState.problem.since`, with the license `seq`) is persisted and kept across restarts while the same problem persists. After `warnDays` the resolver returns `access: blocked` for every request.
+- **Per request** (`lib/handlers/host-binding.ts`, part of the single-firm gate): the host (`Host`, or the first value of the header named by `TRUSTED_HOST_HEADER` behind a proxy) must be in `license.domains` or be `localhost`/`127.0.0.1`/`::1` (health checks, SSH-tunnel administration). A mismatching request is served normally during a warning window of `warnDays` (default 7), then answered `503 LICENSE_INVALID` (reason `WRONG_DOMAIN` for owner/firm admin). Only requests that arrive on an unlicensed host are refused; the licensed host keeps working. Always open on any host: `/api/instance`, `/api/health`, `/api/setup/*`; for the owner also `/api/license*` and `/api/auth/*`.
+- **Where the per-request window starts (review L1).**
+  - If the boot check already found WRONG_DOMAIN, the boot `since` is used.
+  - Otherwise the persistent start (`installState.problem = { code: 'WRONG_DOMAIN', since, seq }`) is written by **the first authenticated owner or firm-admin request on a wrong host**, first writer wins (an atomic conditional update; a later request never moves `since`). There is no "seen twice" or minimum-interval rule. The in-memory state picks it up as `hostProblemSince`.
+  - A forged `Host` from a customer, employee or unauthenticated caller only runs an in-memory window for that host (up to 50 hosts tracked; it restarts with the process) and never persists. Public routes run the host check only when they pass their request headers to `guardPublic` (sign-up, inquiries, the public firm list and public tracking do).
+  - `hostProblemSince` and `warnDays` are returned by `GET /api/license`, and the owner sees a banner with the start date and lock date.
+  - **Clearing (DECISIONS 2026-12-11; in the working tree, not yet committed at the time of writing):** every later wrong-host request updates `problem.lastMismatchAt` (at most one write per 10 minutes). At the next verification (boot or the 6-hourly re-check), if the boot check passes and there has been no mismatching request for **72 hours**, the stored window is dropped and cleared. Installing a new key (any `seq`) also clears it. So one admin visit via the LAN IP no longer leaves a window running for ever; it disappears within about 72 + 6 hours.
+- **Honest scope.** Someone who controls the server and its proxy can make every request look like it came to the licensed host (rewrite `Host`, or set `TRUSTED_HOST_HEADER` to a header they control) and set `APP_PUBLIC_URL` to the licensed domain. The binding does not stop that, and with such a proxy the **web** app can be served publicly under another domain (links in messages would still point at the licensed domain). What does hold: the **mobile app connects only to a server whose instance certificate lists the host it is actually talking to** (P2.12), so the store app refuses a copy on another domain. The domain binding is therefore a deterrent and a clear signal of misuse, not a technical lock (P2.13.3).
 
 ### P2.10.5 License states and behaviour (US-015)
 
 | Case | Detected | Fresh install (wizard) | Installed copy |
 |---|---|---|---|
-| Missing key | boot | wizard step 1 asks for the key | License problem page now (no valid entitlements exist); owner can sign in and paste a key |
-| Malformed / bad signature / unknown `kid` / wrong `typ` / wrong edition (tampered) | boot, paste | refused with reason code | Paste refused. At boot: fall back to the last good license if one exists (signature re-verified) and show the problem banner; otherwise License problem page |
-| Key for a different firm (`lid` mismatch) | paste | n/a | refused, old key stays |
-| Lower `seq` than installed (rollback attempt) | paste, boot | refused | refused; boot uses highest valid seq |
-| Wrong domain (APP_PUBLIC_URL or request host) | boot, request | refused (step 2 shows the domain mismatch) | `problem = { code: WRONG_DOMAIN, since }`: banner for owner/admins for `warnDays` (default 7), then the License problem page for business screens and APIs. Owner can still reach `/license` and `/api/license` to paste a corrected key |
-| Revoked (only if `revocationCheck` and the Founder's server answered) | monthly check | n/a | same warning-then-lockout as wrong domain; unreachable server = nothing happens (Q6) |
+| Missing key | boot | wizard step 1 asks for the key | `unlicensed`: License problem page now (no valid entitlements exist); owner can sign in and paste a key |
+| Malformed / bad signature / unknown `kid` / wrong `typ` / wrong edition (tampered) | boot, paste | refused with reason code | Paste refused, old key stays. At boot: `unlicensed` with that reason (no fallback to an older key, DECISIONS 2026-12-11); owner re-pastes a good key |
+| Key for a different firm (`lid` mismatch) | paste, boot | n/a | refused (WRONG_FIRM), old key stays |
+| Lower `seq` than `highestSeq` (rollback attempt) | paste, boot | refused | refused (OLDER_THAN_INSTALLED). At boot (e.g. an older file in `SMARTCARE_LICENSE_FILE`): `unlicensed` |
+| Wrong domain at boot (`APP_PUBLIC_URL`) | boot | refused (steps 1-2 show the domain mismatch) | `problem = { code: WRONG_DOMAIN, since }`: banner for owner/admins for `warnDays` (default 7), then `access: blocked` for business screens and APIs |
+| Wrong request host | request | n/a | requests on that host only: served for `warnDays`, then `503 LICENSE_INVALID` (P2.10.4). The licensed host keeps working |
+| Revoked (only if the key has `revocationCheck` and the Founder's server answered about this exact `lid` and `seq`) | monthly check | n/a | `problem = REVOKED`: same warning-then-lockout as a boot wrong domain; unreachable server or bad answer = nothing happens (Q6) |
+| Superseded by a newer `seq` (same conditions) | monthly check | n/a | `problem = SUPERSEDED`: a notice for owner/admins ("a newer key exists; install it"), **never a lockout** (DECISIONS 2026-12-11; working tree, not yet committed) |
 | `updatesUntil` passed | license page | n/a | informational note only; software keeps running (US-018); the upgrade tool refuses feature releases (P2.13.4) |
-| Clock rolled far back | boot, hourly | n/a | audit `tamper.detected`, admin banner, no lockout |
+| Clock rolled far back | boot, every 6 h | n/a | log line `tamper.detected (clock)`, `clock` field in `GET /api/license`, wizard health check fails; no audit entry and no web banner yet; no lockout |
 | Unknown module names in key | verify | ignored | ignored (US-015) |
-| DB edited (firm entitlements, users.role masterAdmin, limits) | resolver, login | n/a | no effect; `tamper.detected` audited (PRD NFR) |
+| DB edited: `firms.entitlements` (including malformed values), expiry | resolver | n/a | no effect; `tamper.detected` audited once a day (PRD NFR) |
+| DB edited: a second `firms` document with its own admins | resolver | n/a | that firm gets nothing licensed and is blocked; `tamper.detected (firm)` (review M2) |
+| DB edited: a `masterAdmin` user | login, `withAuth` | n/a | cannot sign in (401) and `tamper_detected` is logged |
+| Env edited: `ENTITLEMENTS_ENFORCEMENT` / `LIMITS_ENFORCEMENT` | every call | n/a | ignored, enforcement stays on; one `tamper.detected (env)` log line (review C1) |
+| Infrastructure error or malformed data in the entitlement path | every call | n/a | fails closed: 503 `LICENSE_INVALID` / blocked (review C2) |
 
-The License problem page (`app/license-problem/page.tsx`) shows one plain-language reason, the reason code, the provider contact (`license.provider`, falling back to the contact embedded in the build) and, for the owner, a "Paste new key" form. No data is touched or deleted in any case. `problem.since` is stored in `installState` and can be edited, which would only extend the warning. That is accepted.
+**While the license is broken** (`unlicensed`, or a problem past its window): the owner can still sign in (`auth/login` lets the owner through `ACCESS_BLOCKED`) and can call `/api/license*` (view, paste a key) and `/api/auth/*`. `/api/instance` and `/api/health` stay open to everyone. Every other API answers 503 `LICENSE_INVALID` (with `reason` for owner and firm admins only) or 403 `ACCESS_BLOCKED`. As built that includes `/api/me/*` and the data export, so the owner cannot run an export during a lockout (see the DOC-R2 report: Founder/PM question). Recovery-token redemption also needs a license in `active` state (a wrong-domain or revoked license still counts as active; a missing or invalid one does not).
+
+The License problem page (`app/license-problem/page.tsx`) shows one plain-language reason, the reason code, the provider contact and, for the owner, a "Paste new key" form. Before sign-in the provider contact comes from `GET /api/instance` and is only present when a genuine license has a problem (WRONG_DOMAIN, REVOKED) (DECISIONS 2026-12-11). With no valid license there is no signed contact to show; as built there is no contact embedded in the build either, so the page says "Contact details were not included with this license. Please contact the company that sold you this software." No data is touched or deleted in any case. `installState.problem` lives in the firm's DB: editing or deleting it (and restarting) restarts or extends a warning window. That is accepted and listed in P2.13.3.
 
 ### P2.10.6 Issuer (SaaS master admin only, US-012/016)
 
 - The UI is a new master-admin "Licenses" tab (SaaS build only). The form collects: firm legal name, contact, email, address, domains, hosting (self / Founder), modules (with the same dependency validation as plans), limits, updates-until, white-label, revocation check on/off, warn days, directory code (auto, editable), notes. A summary screen lists exactly what the key unlocks. Confirm signs and stores it.
-- `licenses` collection: `{ _id: lid, firm, domains, hosting, directoryCode, status: 'active' | 'revoked', versions: [{ seq, payload, licenseJws, instanceCertJws, issuedAt, issuedBy, note, state: 'current' | 'superseded' }], createdAt }`. Re-issue creates `seq+1` and supersedes the previous version. Lowering modules or limits needs an explicit "reduce" confirmation (warned, audited). Revoke sets `status: 'revoked'` (it only reaches copies with `revocationCheck`).
+- `licenses` collection: `{ _id: lid, firm, domains, hosting, directoryCode, status: 'active' | 'revoked', currentSeq, versions: [{ seq, payload, licenseJws, instanceCertJws, issuedAt, issuedBy, note, state: 'current' | 'superseded' }], createdAt, revokedAt? }`. `lid` is `LIC-<year>-<nnnn>` from a counter. Re-issue creates `seq+1` and marks every earlier version `superseded`. `currentSeq` is updated optimistically, so two concurrent re-issues cannot both win (`409 VERSION_CONFLICT`). A revoked license cannot be re-issued.
+- **Reductions (US-016, review L3).** A re-issue that takes anything away needs `reduce: true`, else `409 REDUCTION_NOT_CONFIRMED { reduced }`. "Takes away" means: a module removed; a limit lowered (`null` = unlimited counts as the highest); an earlier `updatesUntil`; `whiteLabel` switched off; a domain removed; `revocationCheck` switched on; a lower `warnDays`. The confirmed reduction is written into the audit entry, in the same transaction as the change. The web dialog lists each reduction and needs a tick ("I understand this version takes these away and I have checked with the firm"). As built it does **not** yet say that the firm still holds its older key and that going back to it is detected only with `revocationCheck` (review M1 frontend item; P2.13.3 (a)).
+- Every issuer action is `withAuth(['masterAdmin'])` and is audited in the same transaction as the change. The signing key is read only from env or file, checked against the trusted public key for its `kid`, never logged or returned, and every signed key is re-verified with the install-side code before it is returned.
 - Download as a file or copy the text. Every issue, re-issue, revoke and recovery token is audited (P2.7).
 - The issuer code lives under `lib/license/issuer.ts` and is imported only by SaaS-only routes. It still ships in single-firm bundles (one codebase), but without the private key it cannot sign anything.
 
 ### P2.10.7 Recovery token (Q10: signed, 48 h, Founder-issued after verifying the owner)
 
-- Payload `{ typ: recovery, lid, domain, purpose: 'owner-recovery', iat, exp: iat + 48h, nonce }`. It is issued from the license page in the issuer and audited.
-- It is redeemed at `/recover` on the install: `POST /api/license/recover { token, newPassword, newEmail?, newPhone? }`. The server verifies the signature and `typ`, that `lid` equals the installed one, that `domain` is in the license and matches the request host, that `exp` has not passed and that the nonce has not been used. It then resets the owner's password, stores the nonce and audits `recovery.redeem`. The token cannot read data, cannot create a second owner and works only once.
+**Founder decision (DECISIONS 2026-12-11): recovery stays remote.** The review (H1) recommended binding redemption to a code only someone with access to the firm's server can read. The Founder chose to keep remote recovery, so the Founder can recover an owner without anyone on the firm's side touching the server, and accepted the residual risk in P2.13.3 (b). What was added instead is the hardening below.
+
+- **Issue (SaaS, `POST /api/master-admin/licenses/[lid]/recovery-token`).** Master admin only. The body names how the owner was verified (`verifiedHow`, 3-500 characters, kept in the audit entry) and **re-enters the master admin's own password**, checked against the DB (wrong passwords: 5 per hour per admin, then 429). Rate limits: **3 tokens per license and 10 per master admin per 24 hours**. A revoked license gets no token. The `domain` must be one of the current version's domains (default: the first). Audited as `recovery.issue` with the nonce and expiry, never the token or the password. There is no alert outside the audit log on SaaS.
+- **Token.** Payload `{ lid, domain, purpose: 'owner-recovery', iat, exp, nonce }`, `typ: smartcare-recovery+jws`, `exp - iat <= 48 h` enforced at verification.
+- **Redeem (install, `POST /api/license/recover { token, newPassword, newEmail?, newPhone? }`, public).** Reachable before sign-in and while the license has a problem (setup gate only), single-firm only, 10 per IP per hour. Checks: the new password meets the owner policy (12+ characters, letters and digits); signature and `typ`; the install has an `active` license (else `WRONG_LICENSE`); `lid` equals the installed one; `domain` is licensed and equals the request host; not expired; nonce not used. A `newEmail` already used by another account is refused with `409 EMAIL_IN_USE` (review L2). Input errors never consume the token. The nonce is claimed atomically inside a transaction (two redemptions at once cannot both succeed). It then sets the owner's password (and email/phone if given), clears `mustChangePassword`, sets **`passwordChangedAt`**, and audits `recovery.redeem`.
+- **Session revocation.** `withAuth` rejects any token issued before the user's `passwordChangedAt`, so every session the old owner had ends at once. As built only recovery sets `passwordChangedAt`.
+- **Owner notification (H1 fix 2; template change DECISIONS 2026-12-11, working tree, not yet committed).** After the commit the install tries **both** channels for the **old** owner contact, independently:
+  - WhatsApp: an approved template, logical name **`recovery_notice`** in `installSettings.templateMap` (default name `smartcare_recovery_notice`, language `en`, body variables `{{1}}` date and time in UTC, `{{2}}` license id). A free-form WhatsApp text is not delivered outside Meta's 24-hour window, so the firm must get this template approved on its own WABA (install guide). Until it is approved this channel fails.
+  - Email: the same facts as plain text, "if you did not ask for this, contact your provider", when SMTP is set up and the old owner had an email. It is the fallback in practice.
+  - Each channel's outcome (`accepted` = the provider took it, not "delivered"; `failed`; `not-configured`) is written to a `recovery.notify` audit entry. Best effort: a failed channel never undoes the recovery. The install also records `installState.recoveryNotice = { at, lid, channels }`.
+- **Banner.** `GET /api/license` returns `recoveryNotice: { at, lid }`. The web shows the owner a banner that can be dismissed for the current browser session (it uses `sessionStorage`, so it comes back in a new tab or after the browser is closed) (DECISIONS 2026-12-11). As built `recoveryNotice` is never cleared on the server, so the banner keeps coming back each new session until a later recovery replaces it.
+- The token cannot read data, cannot create a second owner (it targets the one `owner` account) and works only once. It does give whoever holds it control of the owner account, and the owner password is also the install's master password (P2.9.3). The owner is told after the fact but cannot block it.
 
 ### P2.10.8 Optional revocation check (Q6)
 
-The check runs only when `license.revocationCheck` is true. Monthly, the in-process timer calls `GET https://smarttcare.com/api/licenses/status?lid=…&seq=…&v=<appVersion>` with a 10 s timeout. The response is a JWS (`typ: revocation`) `{ lid, seq, status, checkedAt }`. It is accepted only if the signature is valid, the `lid` matches and `checkedAt` is within 24 h of local time. `status: revoked` starts the warning-then-lockout flow. Network errors, timeouts or a bad response change nothing. No business data is sent.
+The check runs only when `license.revocationCheck` is true (the issuer default is false). Every 30 days (checked on the 6-hourly timer), the install calls `GET <REVOCATION_URL>?lid=…&seq=…&v=<appVersion>` (default `https://smarttcare.com/api/licenses/status`) with a 10 s timeout. The response is a JWS (`typ: smartcare-revocation+jws`) `{ lid, seq, status: 'active'|'revoked'|'superseded'|'unknown', checkedAt }`. It is accepted only if the signature is valid, the `lid` matches, **the `seq` equals the installed `seq`** (review M1) and `checkedAt` is within 24 h of local time. The accepted answer is stored in `installState.revocation`.
+- The SaaS endpoint answers `revoked` for a revoked license, **`superseded` for any `seq` below `currentSeq`** (review M1), `active` for the current one and `unknown` for anything it does not know. It is SaaS-only, validates `lid` and `seq`, and allows 60 calls per IP per hour.
+- On the install, `revoked` starts the REVOKED warning-then-lockout flow. **`superseded` becomes `problem = SUPERSEDED`, a notice that never locks** (DECISIONS 2026-12-11; working tree, not yet committed): a firm that has simply not pasted its renewal yet must not be locked out. So a firm that went back to an older key is shown a warning, but only if that older key has `revocationCheck: true` and the install can reach the Founder's server, and it is never stopped. The status endpoint keeps no record of who asked, so the Founder does not learn about it either.
+- Network errors, timeouts, a blocked URL or a bad answer change nothing (Q6: the check never locks on its own failure). No business data is sent.
 
 ## P2.11 Making a second install possible
 
@@ -930,16 +989,22 @@ The check runs only when `license.revocationCheck` is true. Monthly, the in-proc
 
 ### P2.11.2 First-run setup wizard (single-firm, US-013)
 
-- While `installState.setupCompletedAt` is unset, `proxy.ts` (Next 16's renamed middleware, Node runtime) redirects every page to `/setup`. `withAuth` returns `503 SETUP_REQUIRED`, except for `/api/setup/*`, `/api/instance` and `/api/health`.
-- **Setup code:** on first boot the server generates a random 10-character code, stores its hash with a 24 h expiry and prints it to the container log and to `/data/setup-code.txt` (the install CLI shows it). Every `/api/setup/*` call needs it. This stops a stranger who finds the new server from claiming it before the owner does.
-- Steps (each one has its own API, see API.md): (1) license paste and offline verify; (2) confirm domain (`APP_PUBLIC_URL` versus the license domains); (3) create the owner (name, email, phone, strong password); (4) firm profile and logo, which creates the single `firms` document (`type: 'distributor'`); (5) integrations: WhatsApp, email (SMTP) and storage, each with "Test connection"; non-essential ones can be skipped, and the related module shows "Setup needed"; (6) health check (DB, replica set, storage, license, clock); (7) complete. Completion invalidates the setup code and sets `setupCompletedAt`. The wizard **cannot run again** (US-013). Owner recovery uses the recovery token.
-- **Founder-hosted:** the Founder runs the wizard, then hands over the owner login with `mustChangePassword: true` (new `users` field, enforced at login for owner/firm admin).
+- **APIs (the gate that matters).** While `installState.setupCompletedAt` is unset, every API except `/api/setup/*`, `/api/instance` and `/api/health` answers `503 SETUP_REQUIRED`: the `withAuth` routes and, through `guardPublic`, the public ones (sign-up, inquiries, tracking, sign-in). The check's default implementation is the real `isSetupComplete()` (imported lazily by the gate itself), so it **does not depend on `instrumentation.ts`** having run. "Complete" is cached for good once seen; "not complete" is re-read after a few seconds. Any error while checking counts as "not complete" (**fails closed**, DECISIONS 2026-12-11). Tests can replace the check through a `globalThis` hook; production code never does.
+- **Pages.** `proxy.ts` (Next 16's renamed middleware, Node runtime) redirects every page except `/setup` to `/setup` while setup is incomplete. It reads the edition literal (inlined) and **fails open** on a DB error, so a finished install's sign-in pages are not hidden by a DB blip. Pages can do nothing without the API, which fails closed.
+- **Setup code:** on first boot (`instrumentation.ts` → `ensureSetupCode`) the server generates a random 10-character code (about 50 bits, shown as `XXXXX-XXXXX`), stores a salted SHA-256 with a 24 h expiry, prints it to the container log and writes it to `SETUP_CODE_FILE` (default `/data/setup-code.txt`, mode 600). `scripts/lic/print-setup-code.ts [--new]` shows or replaces it. Every `/api/setup/*` call except `GET /api/setup/state` needs it (header `X-Setup-Code`, compared in constant time). Wrong codes: 10 per IP per 15 minutes and 50 per hour for the whole server; a correct code skips the counters, so flooding cannot lock the installer out. An expired code is replaced and the new one logged. This stops a stranger who finds the new server from claiming it before the owner does.
+- Steps (each one has its own API, see API.md): (1) license paste and offline verify (also refuses a key whose domains do not include the `APP_PUBLIC_URL` host); (2) confirm domain (`APP_PUBLIC_URL` versus the license domains); (3) create the owner (name, email, phone, password of 12+ characters with letters and digits, optional `mustChangePassword`); (4) firm profile and logo, which creates the single `firms` document (`type: 'distributor'`) and records it as `installState.setup.firmId`; (5) integrations: WhatsApp, email (SMTP) and storage, each with "Test connection"; non-essential ones can be skipped, and the related module shows "Setup needed"; (6) health check (DB, replica set, storage, license, clock; WhatsApp and email never block); (7) complete. The owner and firm slots are claimed atomically on `installState`, so two concurrent wizards cannot create two owners. Completion is a conditional update in a transaction: it deletes the setup code and sets `setupCompletedAt`; afterwards every `/api/setup/*` answers 404. The wizard **cannot run again** through the app (US-013). Owner recovery uses the recovery token. Every wizard change is audited as `system:setup`.
+- **Founder-hosted:** the Founder runs the wizard with `mustChangePassword: true` in step 3, then hands over the owner login. The flag is enforced at login and in `withAuth` (`403 PASSWORD_CHANGE_REQUIRED` for everything except changing the password, signing out, instance and health).
 
 ### P2.11.3 Per-install WhatsApp (DECISIONS: the firm's own number; the Founder's number is a paid option)
 
 - Credentials are resolved in this order: `installSettings.whatsapp` (single-firm; entered in the wizard or settings, secrets encrypted) → env (`WHATSAPP_*`, SaaS today). `lib/whatsapp-utils.ts` and `whatsappInbox.service.ts` read through `getWhatsAppConfig()`.
-- **Templates are configurable.** `installSettings.templateMap` maps each logical template (`rma_generation`, `service_request_item_update`, `delivery`, `service_request_info_update_rma`, `service_closure_otp`, `onsite_request_created`, `onsite_engineer_assigned`, `onsite_request_closed`, `uniq_replacement_stock_cycle`, `direct_stock_bill`, auth OTP templates) to `{ name, language }`. The defaults are today's names. The install guide lists each template's body and variables so the firm can get identical templates approved on its own WABA. "Test connection" sends a test template to the owner's phone.
+- **Templates are configurable.** `installSettings.templateMap` maps each logical template (`rma_generation`, `service_request_item_update`, `delivery`, `service_request_info_update_rma`, `service_closure_otp`, `onsite_request_created`, `onsite_engineer_assigned`, `onsite_request_closed`, `onsite_engineer_assignment_internal`, `uniq_replacement_stock_cycle`, `direct_stock_bill`, auth OTP templates, and `recovery_notice` (being added, P2.10.7)) to `{ name, language }`. The defaults are today's names. The install guide lists each template's body and variables so the firm can get identical templates approved on its own WABA. "Test connection" sends a test template to the owner's phone.
 - **Founder's number as a paid option:** MVP offers it **only for Founder-hosted** copies (the Founder's credentials stay on the Founder's infrastructure). Self-hosted copies using the Founder's number would need a relay on smarttcare.com (`POST /api/relay/whatsapp`, per-license key, template allowlist, quota), so the token is never handed out. That is listed as Later (P2.20, D6).
+- **Integration safety (as built, R2 review fixes):**
+  - **Secrets** (`installSettings`) are AES-256-GCM encrypted under `SETTINGS_ENCRYPTION_KEY` with a fresh IV per value. A missing or wrong key reads as "not configured", never a 500; saving without the key is `409 SETTINGS_KEY_MISSING`. APIs and audit entries show only "set / not set" and the access token's last 4 characters.
+  - **SMTP "Test connection"** returns one generic failure text, "Could not connect to the mail server", for every failure, so it cannot be used to tell an open port from a closed one or a bad login from a bad host (review L8). Logs carry only the error code. Tests are limited to 20 per hour per owner. Not done: refusing private/loopback addresses and non-mail ports on Founder-hosted copies, and response timing can still differ.
+  - **Logo upload** accepts PNG, JPG and WebP only, checked from the file's first bytes, 2 MB max. **SVG is refused** (it can carry script; review L4).
+  - **WhatsApp media** (`lib/whatsapp-media.ts`, used by the SaaS master-admin route and the single-firm firm inbox): the sender's content type is never trusted. Only `image/jpeg|png|webp|gif`, `video/mp4|3gpp`, `audio/*` and `application/pdf` are served inline; everything else is `application/octet-stream` with `Content-Disposition: attachment`. Every response has `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox; default-src 'none'`. The web inbox's "Open" link downloads document kinds (review H2; the SaaS part also shipped as a separate hotfix, DECISIONS 2026-12-11).
 
 ### P2.11.4 Storage options for a lifetime install
 
@@ -951,7 +1016,13 @@ Today OTP login, forgot-password and customer sign-up depend on WhatsApp only (`
 
 ### P2.11.6 Full data export (Q11, both editions)
 
-`POST /api/firm-admin/exports` (owner / firm admin, allowed in read-only) starts a background job. It writes a zip with one JSON-lines file per firm-scoped collection, a CSV for each main list, a `files.csv` of storage URLs (and the objects themselves when under 2 GB), and a `manifest.json` with counts. The zip is stored under `exports/<firmId>/` and expires after 7 days. The same code powers the Founder's SaaS→lifetime export (P2.14).
+`POST /api/firm-admin/exports` (owner / firm admin, allowed in read-only) starts a background job. It writes a zip with `firm.json`, one JSON-lines file per firm-scoped collection (22 collections, every query filtered by the `firmId` that `withAuth` re-read from the DB), a CSV for each main list, a `files.csv` of every stored file the data links to (and the files themselves while their total stays under 2 GB), and a `manifest.json` with counts. The same code powers the Founder's SaaS→lifetime export (P2.14). As built:
+
+- **Private bucket (review M5).** The zip is stored as `exports/<firmId>/<id>-<random>.zip` in a separate bucket, `STORAGE_PRIVATE_BUCKET` (default `<STORAGE_BUCKET>-private`), created with no policy, so no anonymous-read rule on the public bucket can expose it. It is never handed out as a storage URL: `GET /api/firm-admin/exports/[id]/download` streams it through the app after a firm check. Zips made before this change (no `bucket` recorded) are read from and deleted in the public bucket.
+- **Expiry.** Links expire after 7 days. An hourly sweep deletes expired zips for every firm and marks them `expired`. In single-firm it is started at boot by `instrumentation.ts`; in SaaS it starts lazily the first time anything touches exports (instrumentation does nothing in SaaS). Expired zips are also removed whenever a firm's exports are viewed or a new one starts. A new zip replaces the firm's previous ready zip, so a firm holds at most one.
+- **Limits (review M6).** One export runs per firm at a time (partial unique index; a job with no heartbeat for 30 minutes is marked failed; the heartbeat runs per collection and per file). At most **3 exports per firm per 24 hours** (`EXPORT_MAX_PER_DAY`), else `429 EXPORT_LIMIT`. A finished zip over **3 GB** (`EXPORT_ZIP_MAX_BYTES`) fails the export. Not done: a free-disk check before staging in `os.tmpdir()`.
+- **No secrets (review L5).** In every collection and `firm.json`, at any depth, keys matching password, passwordHash, apiKey, anything starting with `otp`, containing `Otp`, `secret` or `token` (case-insensitive) are removed, so password hashes, live closure OTPs (`pendingOtp`) and stored tokens never reach the zip. A stray `%` in a stored string no longer breaks the export.
+- **Whose files.** A file is included only when its object name is `<folder>/<firmId>/...` for the exporting firm (with `..` and empty segments refused). **Legacy attribution (SaaS only, review L10):** older SaaS objects without a firm id in the path (for example `slips/<rma>.pdf`) are included when one of the exporting firm's own records links to them, and are marked in `files.csv` as "older path, attributed by this firm's own record". Anything with another 24-hex id in its path, or under `exports/`, is refused. A firm admin who types another firm's legacy URL into one of their own records could pull that file into their export; those legacy PDFs are already publicly readable at guessable paths (REVIEW_BATCH1 B2, deferred), so this adds no new exposure.
 
 ## P2.12 Mobile: same store app, connect to your company (US-020)
 
@@ -984,8 +1055,36 @@ Today OTP login, forgot-password and customer sign-up depend on WhatsApp only (`
 
 ### P2.13.3 What the package does and does not protect (honest)
 
-- **Protects:** no source code, comments or tests are delivered; server code is minified. Features come only from a signed license that cannot be forged without the Founder's private key. The license is bound to domains. The store app connects only to servers with a valid certificate for their own host. Running a pirated copy for a second firm on its own domain therefore means patching the server code *and* living without the mobile app.
-- **Does not protect:** the compiled JavaScript can be read. Someone with root on the server and enough skill can patch out the checks (for example, replace the embedded public key). Obfuscation only raises the effort a little and is not planned for MVP. The sale contract (license terms) is the final protection, as the PRD's NFR says.
+**In one line:** the license is a contractual and deterrence control, not DRM. It stops a firm from getting more than it paid for by changing settings, its `.env` or its business data, and it makes misuse visible. It does not stop a firm that is willing to edit internal license records in its own database, or to change the program itself. The sale contract (license terms) is the final protection, as the PRD's NFR says.
+
+The threat model is a firm that owns its server, database, `.env`, proxy and clock (self-hosted). On a Founder-hosted copy the firm has none of these, and almost everything below falls away.
+
+**What it does protect** (checked in code and tests, R2 as built)
+- No source code, comments or tests are delivered; the server code is minified.
+- Modules and limits come only from a license signed with the Founder's Ed25519 private key. A key cannot be forged or altered without that key: changing any character breaks the signature.
+- The edition and the enforcement switches are fixed when the package is built. Editing `.env` (`SMARTCARE_EDITION`, `ENTITLEMENTS_ENFORCEMENT`, `LIMITS_ENFORCEMENT`, `NODE_ENV`, the old `SMARTCARE_TRUST_TEST_KEY`) changes nothing.
+- Editing business data in the database does not unlock anything: firm entitlement flags, limits, expiry dates, malformed values, a second firm document, a `masterAdmin` user. Each is ignored and logged as `tamper.detected`.
+- If anything in the license path breaks (bad data, DB error), the install locks rather than opens (fails closed).
+- The store mobile app connects only to a server whose signed instance certificate names the host the app is talking to, so the app does not work with a copy on another domain.
+- Every license action on the Founder's side (issue, re-issue, reduction, revoke, recovery token) is audited.
+
+**What it does NOT protect**
+
+(a) **Going back to an older key.** A firm that edits two things in its own database (it lowers `installState.highestSeq` and puts an older key's text back, or lowers `highestSeq` and points `SMARTCARE_LICENSE_FILE` at the older file) gets the older key's modules and limits back. This matters when the Founder has re-issued with a reduction (for example after a partial refund). The only signal is the optional revocation check: if that older key has `revocationCheck: true` and the server can reach smarttcare.com, the Founder's server answers "superseded". By design (DECISIONS 2026-12-11) that shows a warning on the install and **never locks it**, and the Founder's server does not record the call. Reductions are therefore protected by the contract, not by the software.
+
+(b) **Remote recovery is a takeover path (Founder-accepted risk, DECISIONS 2026-12-11).** Anyone who can act as a SaaS master admin on smarttcare.com can issue a recovery token for any lifetime install and use it to set a new owner password, email and phone. That includes someone who has broken into the master-admin account or the SaaS database, which is reachable from the internet today (DECISIONS 2026-10-09, 2026-12-11). The owner password is also the install's master password, so this gives access to every account and all data on that install. Password re-entry, rate limits (3 per license and 10 per admin per day) and the audit log slow it down and record it. The old owner is told afterwards (WhatsApp template and/or email, plus a banner), but cannot prevent it or undo it. This is the one exception to "the Founder has no access to a lifetime install" (PRD Q10, Q13, Q16).
+
+(c) **Some guarantees are proven only by CI.** That the edition is truly fixed at build time (no runtime read left in any compiled file, including the boot hook and the page redirect) and that no test key is in the build can only be proven on a real build. `scripts/check-edition-build.mjs` proves it on the builds CI makes. It proves nothing about a package built by hand or by a pipeline that skips the check. The release pipeline must run it on the exact image that ships. It scans for one of the two committed test public keys, not both.
+
+(d) **The clock is the firm's.** Lifetime licenses do not expire, so the clock matters only for warning windows (wrong domain, revoked), recovery-token expiry and the revocation answer. The install notices when the clock goes more than 24 hours behind the last time it saw, or before the key's issue date. It then only logs and reports it (no audit entry and no banner yet) and never locks. A firm that sets its clock back by less than 24 hours at a time is not noticed and can keep a warning window from ever ending. A clock more than 24 hours off makes the revocation answer unusable, which is the same as having no revocation check.
+
+(e) **A firm with full server access can change the program.** The compiled JavaScript can be read and patched: remove the checks, or swap the embedded public key for its own and sign its own licenses. Obfuscation would only raise the effort a little and is not planned for MVP.
+
+Also not protected (smaller, listed for completeness):
+- (f) **Limits are checked when records are created through the app.** Records inserted directly into the database (extra employees, engineers, products) or a lowered monthly counter are not refused afterwards; the license page then shows usage above the limit.
+- (g) **The domain binding can be bypassed for the web app** by a proxy that presents every request as coming to the licensed host (P2.10.4). The mobile app still refuses such a copy.
+- (h) **Warning windows live in the firm's database.** Deleting or editing `installState.problem` and restarting restarts the wrong-domain or revoked countdown.
+- (i) **The revocation check is optional and can be blocked.** It runs only for keys issued with `revocationCheck: true` (default off). Blocking smarttcare.com, or any failed or unreadable answer, means nothing happens (PRD Q6: it never locks on its own failure).
 
 ### P2.13.4 Updates-until and AMC (DECISIONS: 12 months included, then AMC; security fixes always; software keeps running)
 
@@ -1003,6 +1102,7 @@ Today OTP login, forgot-password and customer sign-up depend on WhatsApp only (`
    - storage objects referenced by the exported documents;
    - `manifest.json` with counts per collection.
    It skips: SC accounts (separate accounts per server; the firm re-invites them), notifications, audit, and other firms' data.
+   **R2 note:** the in-app export (P2.11.6) strips every password field, so it cannot carry password hashes. If `export-firm.ts` reuses that code as P2.11.6 says, migrated users must all reset their passwords; keeping hashes needs a Founder-only option in the script (not built).
 2. On the new install, after wizard steps 1-4, `smartcare import <dir>` runs `scripts/lic/import-firm.ts` inside the image. It keeps `_id`s (fresh DB, so there are no collisions), maps the exported firm onto the wizard-created firm id, rewrites storage URLs to the new `STORAGE_PUBLIC_URL`, uploads the objects and prints a count report. That report must equal the export manifest (acceptance).
 3. The Founder sets the SaaS firm to read-only by setting its expiry so that it enters the `readOnly` state, or blocks it after the hand-over. This step is audited.
 4. Live-period gap: the export is a snapshot. Plan a cut-over day (firm stops using SaaS → export → import → switch DNS/app).
@@ -1010,17 +1110,19 @@ Today OTP login, forgot-password and customer sign-up depend on WhatsApp only (`
 ## P2.15 Security review notes
 
 1. **Signing key compromise = unlimited licenses.** The SaaS server's posture is weak today: MongoDB port exposed, secret rotation deferred (DECISIONS 2026-10-09). **Fix both before the first license is issued** (P2.20, D4). The key is env/file only, never in the DB, and `kid` rotation is designed in.
-2. **Type confusion between signed objects** is prevented by distinct `typ` values that are always checked. License JWS and the existing HS256 session JWT use different keys and algorithms, and `jose` verification pins `algorithms: ['EdDSA']`.
-3. **Setup takeover** of a fresh server is prevented by the one-time setup code. The wizard cannot be run again.
-4. **Owner master password** is a high-value secret over every account on the install. It keeps the existing global fallback rate limit and audit, needs at least 12 characters and cannot open the owner account itself.
-5. **Founder backdoor: none.** There is no Founder role or key on lifetime installs. The recovery token is owner-initiated, single-use, 48 h, domain- and license-bound, and audited on both sides.
-6. **Entitlements in the DB are untrusted in single-firm.** They are ignored and mismatches are logged. In SaaS the DB *is* trusted (the Founder's own server).
+2. **Type confusion between signed objects** is prevented by distinct `typ` values that are always checked. License JWS and the existing HS256 session JWT use different keys and algorithms, and license verification (Node `crypto`) pins `alg` to EdDSA and refuses any extra header field.
+3. **Setup takeover** of a fresh server is prevented by the one-time setup code (P2.11.2). The wizard cannot be run again through the app. Before setup completes every API except setup, instance and health is refused, the public ones included, and that gate fails closed.
+4. **Owner master password** is a high-value secret over every account on the install. It keeps the existing global fallback rate limit (30 per 15 minutes) and audit, needs 12+ characters with letters and digits on every path that sets it (P2.9.3), and cannot open the owner account itself.
+5. **Founder access: none, except remote recovery (Founder decision 2026-12-11).** There is no Founder role, account or key on lifetime installs. The recovery token is issued remotely by a SaaS master admin (password re-entry, 3 per license and 10 per admin per day, audited), is single-use, valid 48 h, bound to the license and domain, ends the old owner's sessions and notifies the old owner contact. It is not owner-initiated in any enforced way, so a compromised SaaS master-admin account or SaaS DB can take over a lifetime install's owner account (P2.13.3 (b)).
+6. **Entitlements in the DB are untrusted in single-firm.** They are ignored and mismatches are logged; malformed values and errors fail closed; the license applies only to the install's own firm; enforcement cannot be switched off by env (P2.3.1). In SaaS the DB *is* trusted (the Founder's own server) and errors fail open.
 7. **Cross-firm leaks:** the guard uses the DB-re-read `firmId` and does not change the existing scoping. The customer, SC and public filters add firm-level checks but never widen access. The QA tenancy suite (`tests/ws/tenancy-concurrency.test.ts`, `tests/security/b_data.mjs`) is re-run.
 8. **Secrets in `installSettings`** are encrypted with AES-256-GCM under `SETTINGS_ENCRYPTION_KEY` (env, generated by the installer). The API never returns them (only "set / not set" and the last 4 characters).
-9. **Public endpoints** (`/api/instance`, `/api/directory/[code]`, `/api/licenses/status`, `/api/health`) are rate-limited with the existing `rateLimits` and reveal no business data. Directory codes are 6 characters from a 31-symbol alphabet with no look-alikes, and lookups are rate-limited per IP.
+9. **Public endpoints** reveal no business data and are rate-limited with the existing `rateLimits` (as built, review L6): `/api/instance` and `/api/health` share one limit of **60 per minute per IP** (when the client address is unknown, because `CLIENT_IP_HEADER` is not set, all callers share a limit of 600 per minute and one warning is logged); a limiter that cannot run lets the request through, so health can still report "db down". Health's DB and storage pings are cached for 5 seconds. `/api/licenses/status` allows 60 per IP per hour; `/api/license/recover` 10 per IP per hour. `/api/directory/[code]` is R3. Directory codes are 6 characters from a 31-symbol alphabet with no look-alikes, and lookups will be rate-limited per IP.
+9a. **WhatsApp media, SMTP test, logo upload** are hardened as described in P2.11.3 (review H2, L8, L4). **Data export** uses a private bucket, an hourly expiry sweep, 3 exports per day, a 3 GB cap and strips secrets and OTPs (P2.11.6, review M5, M6, L5).
 10. **Read-only and blocked** are enforced server-side per request, so a 24 h token cannot outlive the state (fixes MODULES A inconsistency 10).
 11. **Mobile connect** accepts only https and only servers with a valid instance certificate for their own host. Switching servers wipes local data. This blocks phishing servers.
-12. **Revocation check** sends only `lid`, `seq` and the app version. A failure never locks the app.
+12. **Revocation check** sends only `lid`, `seq` and the app version. A failure never locks the app. The answer must be about the installed `seq`.
+13. **Test key** material is trusted only under `NODE_ENV=test` and never via a runtime switch; CI proves it is absent from builds (P2.9.1, P2.10.2).
 
 ## P2.16 Running costs (plain terms; prices approximate, check before quoting)
 
@@ -1050,7 +1152,7 @@ No new paid service is required for any release.
 | `tests/lic/parity/**`, `tests/lic/e2e/**`, `tests/lic/contract/**` | qa-engineer |
 | `components/entitlements/**`, `components/master-admin/**` (new), `components/owner/**`, `app/setup/**`, `app/license-problem/**`, `app/recover/**`, `app/not-included/**`, `app/connect/**`, `app/license/**` | frontend-engineer |
 | `smart_care_flutter/lib/core/{entitlements,modules,instance_cert,server_connect}.dart`, `auth/connect_screen.dart` | mobile-engineer |
-| `Dockerfile`, `docker/**` (compose, Caddyfile, `smartcare` CLI), `.github/workflows/**`, `scripts/lic/gen-keypair.ts`, `docs/runbooks/**`, `docs/install/**`, `next.config.mjs` edition inlining | devops-engineer |
+| `Dockerfile`, `docker/**` (compose, Caddyfile, `smartcare` CLI), `.github/workflows/**`, `scripts/check-edition-build.mjs`, `scripts/lic/gen-keypair.ts`, `docs/runbooks/**`, `docs/install/**`, `next.config.mjs` edition inlining | devops-engineer |
 | `scripts/lic/{usage-report,migrate-r1-legacy,export-firm,import-firm,sign-license}.ts`, `scripts/create-master-admin.ts` | backend-engineer writes content; devops-engineer runs them in production |
 
 ## P2.18 New and changed env vars
@@ -1058,9 +1160,15 @@ No new paid service is required for any release.
 | Var | Edition | Purpose |
 |---|---|---|
 | `SMARTCARE_EDITION` | build time | `saas` (default) or `single-firm`; inlined |
-| `SMARTCARE_TRUST_TEST_KEY` | build time | `1` only for CI/dev builds |
-| `ENTITLEMENTS_ENFORCEMENT` | both | `off` / `shadow` / `on` (default `shadow`; unset or unknown = shadow). Modules and feature gating only |
-| `LIMITS_ENFORCEMENT` | both | `off` / `shadow` / `on` (default `on`; unset or unknown = on). The six limits and the lifecycle |
+| ~~`SMARTCARE_TRUST_TEST_KEY`~~ | removed | no longer read; test keys are trusted only under `NODE_ENV=test` (DECISIONS 2026-12-11) |
+| `ENTITLEMENTS_ENFORCEMENT` | SaaS (ignored in single-firm, always `on`) | `off` / `shadow` / `on` (default `shadow`; unset or unknown = shadow). Modules and feature gating only |
+| `LIMITS_ENFORCEMENT` | SaaS (ignored in single-firm, always `on`) | `off` / `shadow` / `on` (default `on`; unset or unknown = on). The six limits and the lifecycle |
+| `CLIENT_IP_HEADER` | both (existing) | header carrying the client IP (production: `cf-connecting-ip`); the setup-code, recovery and public-endpoint limits depend on it |
+| `SETUP_CODE_FILE` | single-firm | file the setup code is written to (default `/data/setup-code.txt`, mode 600) |
+| `LICENSE_SIGNING_KID` | SaaS (Founder only) | `kid` of the signing key; optional when exactly one public key is trusted |
+| `SMARTCARE_APP_VERSION` | both (package build) | version shown on the license page, health and sent with the revocation check |
+| `STORAGE_PRIVATE_BUCKET` | both | bucket for export zips (default `<STORAGE_BUCKET>-private`); must not be publicly readable |
+| `EXPORT_MAX_PER_DAY`, `EXPORT_ZIP_MAX_BYTES` | both | export limits (defaults 3 per firm per day, 3 GB) |
 | `BUSINESS_TIMEZONE` | both | default `Asia/Kolkata` |
 | `APP_PUBLIC_URL` | both (required single-firm) | public origin for links, QR, domain check |
 | `TRUSTED_HOST_HEADER` | single-firm | e.g. `x-forwarded-host` behind a proxy |
@@ -1068,7 +1176,7 @@ No new paid service is required for any release.
 | `SETTINGS_ENCRYPTION_KEY` | both (required single-firm) | AES key for `installSettings` secrets |
 | `LICENSE_SIGNING_KEY` / `LICENSE_SIGNING_KEY_FILE` | SaaS (Founder only) | Ed25519 private key for the issuer |
 | `SMARTCARE_INSTANCE_CERT` | SaaS | instance certificate of smarttcare.com |
-| `SMARTCARE_LICENSE_FILE` | single-firm (optional) | load the license from a file instead of the DB |
+| `SMARTCARE_LICENSE_FILE` | single-firm (optional) | load the license only from this file instead of the DB; paste is then refused (`409 LICENSE_FILE_MANAGED`) and `highestSeq` is still raised from the file |
 | `REVOCATION_URL` | single-firm | default `https://smarttcare.com/api/licenses/status` |
 | `SMTP_*` | optional | only if env-based email is preferred over wizard settings |
 
@@ -1077,7 +1185,9 @@ No new paid service is required for any release.
 1. **Regression in a 161-route codebase without CI.** Mitigations: CI (T-160) before R1 merges, the route-coverage test, shadow mode, the parity suites, and small PRs.
 2. **Missed side-effect paths in the big services** (`serviceRequest.service.ts` 2,561 lines, `onSiteRequest.service.ts` 1,767). They leak notifications for an off module but cannot leak data (the routes are gated). QA greps for every WhatsApp/notify call against P2.1.4.
 3. **Founder's signing key on an exposed server** (P2.15-1).
-4. **A determined lifetime buyer can patch the bundle** (P2.13.3). Commercial and contractual protection only.
+4. **A determined lifetime buyer can patch the bundle, or roll back to an older key by editing two DB fields** (P2.13.3 (a), (e)). Commercial and contractual protection only.
+4a. **Remote recovery can take over any lifetime install's owner** if the SaaS master-admin account or SaaS DB is compromised (P2.13.3 (b), Founder-accepted 2026-12-11). Closing the MongoDB port (D4) is the main mitigation and is still deferred.
+4b. **`PRODUCTION_PUBLIC_KEYS` is empty** until the T-186 key ceremony: no real license can be issued or verified until then (release blocker for the first sale).
 5. **Production storage SSL quirk:** the compatibility fallback must keep the inverted meaning when only `MINIO_USE_SSL` is set. QA tests both variables.
 6. **Stale `monthlyRequestCount`** in production (T-105). The migration seeds real counts; the Founder confirms the change (P2.8.4-2).
 7. **Tally sync is outside this repo.** M15 on a lifetime install only works if the Founder can deliver or install the Tally sync for that firm. Do not sell M15 for lifetime until this is confirmed.

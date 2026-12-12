@@ -1,16 +1,22 @@
 import { connectToDatabase } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
 import bcrypt from "bcryptjs";
-import { sendWhatsAppMessage } from "@/lib/whatsapp-utils";
+import { sendAuthCode, sentMessage } from "@/lib/auth-channels";
 import { checkStoredOtp, generateOtp, otpFailure } from "@/lib/security/otp";
 import { enforceRateLimits } from "@/lib/security/rate-limit";
 import { issueSelectionToken, readSelectionToken, type SelectionPurpose } from "@/lib/security/selection-token";
 import { identifierKey } from "@/lib/utils/phone";
+import { isFirmAdminRole } from "@/lib/auth/roles";
+import { isSingleFirm } from "@/lib/edition";
+import { assertStrongPassword } from "@/lib/services/owner.service";
 import { HttpError, maskEmail, maskName, maskPhone, requireString } from "@/lib/security/validation";
 
 const isEmail = (identifier: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identifier);
 const OTP_TTL_SECONDS = 600;
 const MIN_PASSWORD_LENGTH = 6;
+
+/** On a single-firm install the owner and firm admins need the stronger password (12+ characters, letters and digits). */
+const needsStrongPassword = (user: Record<string, unknown>) => isSingleFirm() && isFirmAdminRole(user.role as string);
 const MAX_PASSWORD_LENGTH = 200;
 /** A new code can't be requested sooner than this after the last one (also stops resends resetting the guess counter). */
 export const OTP_RESEND_COOLDOWN_SECONDS = 60;
@@ -163,35 +169,7 @@ export async function sendPasswordResetOtp(identifier: string, selectedUserId: s
     const otp = generateOtp();
     const phone = String(user.phone);
 
-    const sent = await sendWhatsAppMessage({
-        recipient_mobile_number: phone,
-        customer_name: user.name || "User",
-        messages: [
-            {
-                kind: "template",
-                template: {
-                    name: "service_closure_otp",
-                    language: "en",
-                    components: [
-                        {
-                            type: "body",
-                            parameters: [{ type: "text", text: otp }],
-                        },
-                        {
-                            type: "button",
-                            sub_type: "url",
-                            index: "0",
-                            parameters: [{ type: "text", text: otp }],
-                        },
-                    ],
-                },
-            },
-        ],
-    });
-
-    if (!sent) {
-        throw new HttpError("Failed to send OTP via WhatsApp. Please try again.", 502);
-    }
+    const channel = await sendAuthCode({ name: user.name, whatsappPhone: phone, email: user.email }, otp, "password-reset");
 
     // Saved only after the code actually went out, so a failed resend doesn't invalidate one the user already has.
     await db.collection("passwordResetOtps").updateOne(
@@ -211,10 +189,11 @@ export async function sendPasswordResetOtp(identifier: string, selectedUserId: s
 
     return {
         action: "otp_sent" as const,
-        message: "OTP sent successfully to your WhatsApp.",
+        message: sentMessage(channel),
         // Opaque token, not the database id: the client hands it back to the reset call.
         userId: issueSelectionToken(user._id.toString(), "password-reset"),
         maskedPhone: maskPhone(phone),
+        ...(channel === "email" ? { channel, maskedEmail: maskEmail(String(user.email)) } : {}),
     };
 }
 
@@ -246,6 +225,7 @@ export async function resetPasswordWithOtp(params: {
     if (!user) throw new HttpError("User not found.", 404);
     const inactive = inactiveAccountError(user);
     if (inactive) throw inactive;
+    if (needsStrongPassword(user)) assertStrongPassword(newPassword.trim());
 
     // The code is bound to the account (looked up by userId), so no phone number needs to come back from the client.
     const check = await checkStoredOtp(db.collection("passwordResetOtps"), { userId }, otp, {
@@ -260,7 +240,8 @@ export async function resetPasswordWithOtp(params: {
     const hashedPassword = await bcrypt.hash(newPassword.trim(), 10);
     await db.collection("users").updateOne(
         { _id: userId },
-        { $set: { password: hashedPassword, updatedAt: new Date() } }
+        // The person just chose this password themselves, so a temporary-password flag (T-174) no longer applies.
+        { $set: { password: hashedPassword, mustChangePassword: false, updatedAt: new Date() } }
     );
 
     return { message: "Password updated successfully. You can now sign in." };
@@ -318,6 +299,8 @@ export async function updateAnyUserPassword(userId: string, password: string) {
     }
 
     const { db } = await connectToDatabase();
+    const target = await db.collection("users").findOne({ _id: new ObjectId(userId) }, { projection: { role: 1 } });
+    if (target && needsStrongPassword(target)) assertStrongPassword(password.trim());
     const hashedPassword = await bcrypt.hash(password.trim(), 10);
     const result = await db.collection("users").updateOne(
         { _id: new ObjectId(userId) },

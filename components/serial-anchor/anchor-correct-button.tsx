@@ -6,6 +6,7 @@ import { useAuth } from "@/components/auth-provider"
 import { useEntitlements } from "@/components/entitlements/entitlements-provider"
 import { AnchorCorrectionDialog } from "@/components/serial-anchor/anchor-correction-dialog"
 import type { AnchorCorrectionResult, SerialAnchorView } from "@/hooks/use-serial-anchor"
+import { isFirmAdminRole } from "@/lib/auth/roles"
 
 interface Props {
     anchor: SerialAnchorView | null | undefined
@@ -23,7 +24,7 @@ export function AnchorCorrectButton({ anchor, onCorrected, className = "" }: Pro
     const [open, setOpen] = useState(false)
     const { isModuleOn } = useEntitlements()
     if (!isModuleOn("serial-anchors")) return null
-    if (user?.role !== "firmAdmin" || !anchor || anchor.mode !== "on") return null
+    if (!isFirmAdminRole(user?.role) || !anchor || anchor.mode !== "on") return null
     if (anchor.state !== "anchored" && anchor.state !== "undated") return null
     const target = anchor.correctOn || anchor.serial
     if (!anchor.canCorrect && !anchor.correctOn) return null

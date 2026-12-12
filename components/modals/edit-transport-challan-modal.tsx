@@ -13,6 +13,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
 import { useAuth } from "@/components/auth-provider";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { isFirmAdminRole } from "@/lib/auth/roles"
 
 interface EditTransportChallanModalProps {
     challan: any;
@@ -39,7 +40,7 @@ export function EditTransportChallanModal({ challan, onClose, onSuccess }: EditT
     const [isSearching, setIsSearching] = useState(false);
 
     // Firm admin can edit items even after send; employees stay locked once not open.
-    const isFirmAdmin = user?.role === "firmAdmin";
+    const isFirmAdmin = isFirmAdminRole(user?.role);
     const isLocked = challan.status !== "open" && !isFirmAdmin;
     const canEditItems = challan.status === "open" || isFirmAdmin;
 

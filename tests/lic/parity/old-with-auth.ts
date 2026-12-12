@@ -84,7 +84,7 @@ export function oldWithAuth(handler: AuthenticatedApiHandler, allowedRoles: Role
     decodedToken.branchId = dbUser.branchId ? dbUser.branchId.toString() : null;
 
     // 5. Check if the user's role is allowed
-    if (!allowedRoles.includes(decodedToken.role)) {
+    if (!(allowedRoles as string[]).includes(decodedToken.role)) {
         return NextResponse.json({ error: "Access denied. You do not have the required permissions." }, { status: 403 });
     }
 
