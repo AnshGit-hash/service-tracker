@@ -82,7 +82,9 @@ async function ensureTemplates(db: Db, execute: boolean): Promise<{ created: str
 
 /** The users of a firm when the old rule left all of them inactive after expiry + 5 days; otherwise null. Only reads. */
 async function deactivatedByOldRule(db: Db, firmId: ObjectId, expiry: Date | null | undefined, now: Date): Promise<ObjectId[] | null> {
-    if (!expiry || now <= new Date(new Date(expiry).getTime() + OLD_GRACE_DAYS * DAY_MS)) return null;
+    // No expiry, or one that is not a real date (the app and the old rule both treat it as none), is never "expired".
+    const expiresAt = expiry ? new Date(expiry).getTime() : NaN;
+    if (Number.isNaN(expiresAt) || now.getTime() <= expiresAt + OLD_GRACE_DAYS * DAY_MS) return null;
     const users = await db.collection("users").find({ firmId }, { projection: { status: 1 } }).toArray();
     const inactive = users.filter((user) => user.status === "inactive");
     if (inactive.length === 0 || users.some((user) => user.status === "active")) return null;

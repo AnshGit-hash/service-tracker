@@ -3,7 +3,7 @@
 // Master admin: manage one firm (or service center).
 // Firms: "Plan and features" (plan template, 20 feature switches, limits, renewal, history), "Payments" and "Tally".
 // WhatsApp is now the "WhatsApp Notifications" switch under Plan and features; Tally collections stay a firm setting.
-// Service centers have no plan: they keep the old settings form (tier, end date, WhatsApp, Tally) and Payments.
+// Service centers have no plan: they get a small settings form (end date, Tally) and Payments.
 
 import React, { useEffect, useState } from "react";
 import { Loader2, Receipt, Settings, CheckCircle, Download, ArrowLeft, Layers, Database } from "lucide-react";
@@ -12,7 +12,6 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -23,9 +22,7 @@ import { masterAdminApi } from "@/components/master-admin/api";
 interface FirmOrServiceCenter {
     id: string;
     name: string;
-    subscriptionTier: 'basic' | 'advanced';
     subscriptionExpiryDate?: string;
-    enableWhatsApp?: boolean;
     accessibleTallyCollections?: string[];
 }
 
@@ -90,12 +87,10 @@ export function ManageSubscriptionModal({ firm, kind = "firm", onClose, onSubmit
     // Tally (firm tab and service-center settings)
     const tally = useTallyCollections(firm.accessibleTallyCollections);
 
-    // Service-center legacy settings
-    const [tier, setTier] = useState<'basic' | 'advanced'>(firm.subscriptionTier);
+    // Service-center settings: only the end date and the Tally list. Service centers have no plan, so no tier or WhatsApp switch.
     const [expiryDateString, setExpiryDateString] = useState<string>(
         firm.subscriptionExpiryDate ? formatDateForInput(new Date(firm.subscriptionExpiryDate)) : ""
     );
-    const [enableWhatsApp, setEnableWhatsApp] = useState<boolean>(firm.enableWhatsApp || false);
 
     // Payment State
     const [paymentAmount, setPaymentAmount] = useState("");
@@ -118,7 +113,7 @@ export function ManageSubscriptionModal({ firm, kind = "firm", onClose, onSubmit
         } finally { setLoading(false); }
     };
 
-    /** Service-center settings: unchanged behaviour. */
+    /** Service-center settings: the end date and the Tally list, saved together or not at all. */
     const handleSettingsSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         setLoading(true);
@@ -131,7 +126,7 @@ export function ManageSubscriptionModal({ firm, kind = "firm", onClose, onSubmit
             const response = await fetch(`/api/master-admin/firms/${firm.id}/subscription`, {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ subscriptionTier: tier, subscriptionExpiryDate: expiryDateISO, enableWhatsApp, accessibleTallyCollections: tally.chosen }),
+                body: JSON.stringify({ subscriptionExpiryDate: expiryDateISO, accessibleTallyCollections: tally.chosen }),
             });
             if (response.ok) {
                 toast({ title: "Success", description: "Settings updated successfully." });
@@ -255,14 +250,7 @@ export function ManageSubscriptionModal({ firm, kind = "firm", onClose, onSubmit
                     {!isFirm && (
                         <TabsContent value="settings">
                             <form onSubmit={handleSettingsSubmit} className="space-y-4 mt-4">
-                                <div className="space-y-2"><Label htmlFor="sc-tier" className="text-white">Subscription Tier</Label>
-                                    <Select value={tier} onValueChange={(v) => setTier(v as "basic" | "advanced")}>
-                                        <SelectTrigger id="sc-tier" className={inputCls}><SelectValue /></SelectTrigger>
-                                        <SelectContent className="bg-gray-800 border-gray-600 text-white"><SelectItem value="basic">Basic</SelectItem><SelectItem value="advanced">Advanced</SelectItem></SelectContent>
-                                    </Select>
-                                </div>
-                                <div className="space-y-2"><Label htmlFor="sc-exp" className="text-white">Expiry Date</Label><Input id="sc-exp" type="date" value={expiryDateString} onChange={(e) => setExpiryDateString(e.target.value)} className={inputCls} /></div>
-                                <div className="flex items-center justify-between pt-2"><Label htmlFor="sc-wa" className="text-white">Enable WhatsApp</Label><Switch id="sc-wa" checked={enableWhatsApp} onCheckedChange={setEnableWhatsApp} className="data-[state=checked]:bg-red-600 data-[state=unchecked]:bg-gray-600" /></div>
+                                <div className="space-y-2"><Label htmlFor="sc-exp" className="text-white">Expiry Date</Label><Input id="sc-exp" type="date" value={expiryDateString} onChange={(e) => setExpiryDateString(e.target.value)} className={inputCls} /><p className="text-xs text-gray-400">Leave empty for no end date. A service center is never locked out by this date, and no staff are switched off.</p></div>
                                 <div className="space-y-2 pt-2 border-t border-gray-700"><Label className="text-white">Tally Access</Label><TallyPicker t={tally} /></div>
                                 <Button type="submit" disabled={loading} className="w-full bg-red-600 hover:bg-red-700 text-white mt-4">{loading ? <Loader2 className="animate-spin h-4 w-4" /> : "Save Settings"}</Button>
                             </form>

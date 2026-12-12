@@ -7,7 +7,7 @@
 import { MasterAdminApiError } from "./errors";
 import type {
   AuditEntry, AuditQuery, EntitlementsPatch, FirmAccess, FirmEntitlements, FirmSummary, LimitAlert, ModuleFlagMap,
-  LimitMap, PlanImpact, PlanInput, PlanTemplate, PlanUpdateInput, ProviderContact, ProviderSetting, RenewalInput, TallySettingsInput,
+  LimitMap, PlanImpact, PlanInput, PlanTemplate, PlanUpdateInput, ProviderContact, ProviderSetting, RenewalInput, ServiceCenterUser, TallySettingsInput,
 } from "./types";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -63,6 +63,8 @@ const real = {
     send<FirmEntitlements>("POST", `${base}/firms/${firmId}/entitlements/apply-template`, body),
   getAccess: (firmId: string) => request<FirmAccess>(`${base}/firms/${firmId}/access`),
   putAccess: (firmId: string, input: RenewalInput) => send<{ access: FirmAccess["access"]; reactivated: number }>("PUT", `${base}/firms/${firmId}/access`, input),
+  listServiceCenterUsers: async (id: string) => (await request<{ users: ServiceCenterUser[] }>(`${base}/service-centers/${id}/users`)).users,
+  reactivateServiceCenterUsers: (id: string, input: { reactivateUserIds: string[]; note?: string }) => send<{ reactivated: number }>("PUT", `${base}/service-centers/${id}/users`, input),
   audit: (q: AuditQuery) => request<{ items: AuditEntry[]; nextCursor: string | null }>(`${base}/audit${qs({ ...q, format: "json" })}`),
   limitAlerts: async (unreadOnly: boolean) => request<{ items: LimitAlert[] }>(`${base}/limit-alerts${qs({ unreadOnly: unreadOnly ? "true" : undefined })}`),
   markAlertsRead: () => send<{ updated: number }>("POST", `${base}/limit-alerts/read-all`),

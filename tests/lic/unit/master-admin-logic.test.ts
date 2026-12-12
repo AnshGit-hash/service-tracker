@@ -207,6 +207,12 @@ describe("audit helpers", () => {
         expect(describeAuditChange({ ...entry, action: "module.set", item: "tally-billing", before: false, after: true })).toBe("Tally Billing Off -> On");
         expect(describeAuditChange({ ...entry, item: "employees", before: 5, after: null })).toBe("Employees limit 5 -> Unlimited");
     });
+    it("describes switched-back-on staff as a count", () => {
+        const on = { ...entry, action: "users.reactivate", item: "users", before: { status: "inactive", userIds: ["a", "b", "c"] } };
+        expect(describeAuditChange({ ...on, after: { status: "active", reactivated: 3 } })).toBe("3 people switched back on");
+        expect(describeAuditChange({ ...on, after: { status: "active", reactivated: 1 } })).toBe("1 person switched back on");
+        expect(describeAuditChange({ ...on, after: null })).toBe("3 people switched back on");
+    });
     it("exports CSV with the API.md columns and escapes quotes and commas", () => {
         const csv = auditToCsv([entry]);
         const [head, row] = csv.split("\r\n");

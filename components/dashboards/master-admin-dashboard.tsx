@@ -30,6 +30,7 @@ import { LicTabTriggers } from "@/components/master-admin/tab-triggers"
 import { LicensesTabContent } from "@/components/master-admin/licenses"
 import { isSaas } from "@/lib/edition"
 import { StateChip } from "@/components/master-admin/shared"
+import { ServiceCenterUsersDialog } from "@/components/master-admin/service-center-users-dialog"
 import { formatDay } from "@/components/master-admin/logic"
 import type { FirmSummary } from "@/components/master-admin/types"
 
@@ -116,6 +117,7 @@ export function MasterAdminDashboard() {
   const [editingFirm, setEditingFirm] = useState<Firm | null>(null)
   const [managingSubscriptionFirm, setManagingSubscriptionFirm] = useState<Firm | ServiceCenter | null>(null)
   const [managingKind, setManagingKind] = useState<"firm" | "service-center">("firm")
+  const [staffServiceCenter, setStaffServiceCenter] = useState<ServiceCenter | null>(null)
   const [historyFirm, setHistoryFirm] = useState<Firm | ServiceCenter | null>(null)
   const [editingFirmAdmin, setEditingFirmAdmin] = useState<FirmAdmin | null>(null)
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null)
@@ -353,6 +355,7 @@ export function MasterAdminDashboard() {
                       </Button>
                       <Button variant="outline" className="flex-1 border-gray-600 text-gray-500 cursor-not-allowed bg-transparent" disabled><Edit className="h-4 w-4 mr-2" />Edit</Button>
                     </div>
+                    <Button onClick={() => setStaffServiceCenter(sc)} variant="outline" className="w-full border-gray-600 text-white hover:bg-gray-700 bg-transparent"><UserCog className="h-4 w-4 mr-2" />Switched-off staff</Button>
                      <div className="flex gap-2">
                          <Button onClick={() => setHistoryFirm(sc)} variant="ghost" className="flex-1 text-gray-400 hover:text-white hover:bg-gray-700"><History className="h-4 w-4 mr-2" />History</Button>
                          <Button onClick={() => sendPaymentReminder(sc.id, sc.name)} variant="ghost" className="flex-1 text-red-400 hover:text-red-300 hover:bg-red-900/20" title="Send Payment Reminder"><BellRing className="h-4 w-4 mr-2" />Remind</Button>
@@ -444,6 +447,14 @@ export function MasterAdminDashboard() {
           kind={managingKind}
           onClose={() => setManagingSubscriptionFirm(null)}
           onSubmit={() => { fetchAllData(); }}
+        />
+      )}
+
+      {staffServiceCenter && (
+        <ServiceCenterUsersDialog
+          serviceCenter={staffServiceCenter}
+          onClose={() => setStaffServiceCenter(null)}
+          onChanged={fetchServiceCenters}
         />
       )}
 

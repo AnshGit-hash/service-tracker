@@ -725,7 +725,7 @@ export const generateSubscriptionReceipt = async (transaction: Transaction, firm
         head: [['Description', 'Payment Mode', 'Bank Ref (if any)', 'Amount']],
         body: [[
             `Subscription Payment (${transaction.durationMonths} Months)`,
-            transaction.paymentMode.toUpperCase().replace('_', ' '),
+            transaction.paymentMode.toUpperCase().replace(/_/g, ' '),
             transaction.bankTransactionId || '-',
             `${transaction.currency} ${transaction.amount.toFixed(2)}`
         ]],
