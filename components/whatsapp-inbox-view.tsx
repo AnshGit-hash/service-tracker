@@ -685,7 +685,7 @@ export function WhatsAppInboxView() {
                 <div className={`hidden shrink-0 lg:flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] ${left ? "bg-emerald-500/10 text-emerald-300" : "bg-gray-700/60 text-gray-400"}`}>
                   {left ? <><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />Reply window · {left}</> : <><Lock className="h-3 w-3" />Reply window closed</>}
                 </div>
-                <Button size="sm" variant="outline" onClick={() => active && openTemplate({ waId: active.waId, name: activeName })} className="border-gray-600 bg-transparent text-white hover:bg-gray-700">
+                <Button size="sm" variant="outline" title="Send template" onClick={() => active && openTemplate({ waId: active.waId, name: activeName })} className="border-gray-600 bg-transparent text-white hover:bg-gray-700">
                   <FileText className="h-4 w-4 lg:mr-1.5" /><span className="sr-only lg:not-sr-only">Template</span>
                 </Button>
               </header>
@@ -721,6 +721,7 @@ export function WhatsAppInboxView() {
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendText() } }}
+                    aria-label="Type a message"
                     placeholder="Type a message…"
                     title="Enter to send, Shift+Enter for a new line"
                     rows={1}
