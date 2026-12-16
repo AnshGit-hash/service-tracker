@@ -1,6 +1,6 @@
-# Go-live runbook: smarttcare.com from 5b961a6 to a2406ee (Releases 1, 2 and 3 in one deploy)
+# Go-live runbook: smarttcare.com from 71e2670 to 92101a1 (Releases 1, 2 and 3 in one deploy)
 
-The commit to deploy is `a2406ee` (`a2406eef4e6057b5928a40a929ee7e9463564e54`), the merge of PR #79. It must be that or a later commit, and NEVER `4c86ff3` (the commit before #79). On `4c86ff3`, recording a payment for a service centre saves the payment and then shows an error, and saving a service centre's settings fails. PR #79 also adds "Switched-off staff" for service centres, and makes the usage report and the migration cope with a bad expiry date. The helper checks this (`sc_target_ok`, B1 and D2). The id is written once, in section 3 (`TARGET`); the helper refuses to run if it is empty or not a commit id.
+The commit to deploy is `92101a1` (`92101a1ac54804afbe803bdb4177662cac21e623`), the merge of PR #81. It must be that or a later commit. Do NOT use `a2406ee` (the merge of PR #79), which this page named before: the helper accepts it, but it does not contain the phone layout fix (#81) that is already live, so the WhatsApp "Send" button could go off screen again. And NEVER `4c86ff3` (the commit before #79). On `4c86ff3`, recording a payment for a service centre saves the payment and then shows an error, and saving a service centre's settings fails. PR #79 also adds "Switched-off staff" for service centres, and makes the usage report and the migration cope with a bad expiry date. The helper checks this (`sc_target_ok`, B1 and D2). The id is written once, in section 3 (`TARGET`); the helper refuses to run if it is empty or not a commit id.
 
 Who runs it: the Founder, on the VPS. Read this page once from top to bottom. Then follow the day checklist (section 4); each line points to the detailed step.
 
@@ -23,7 +23,9 @@ How to use this page:
 
 ## 1. What this deploy does, in short
 
-Production runs PR #74 (merge `5b961a6`). This deploy puts a2406ee live: Release 1 (#75 plans and limits), Release 2 (#76 licenses, single-firm mode), Release 3 (#77 install package, mobile connect), #78 (WhatsApp inbox polish), and the fix PR.
+Production runs `71e2670` since 2026-12-16: PR #74, plus #78 (WhatsApp inbox polish) and the phone layout fix of #81, put live without the releases. This deploy puts `92101a1` live: Release 1 (#75 plans and limits), Release 2 (#76 licenses, single-firm mode), Release 3 (#77 install package, mobile connect), and the fix PR (#79).
+
+Where this page says "at 5b961a6", it describes the old build and is still true for `71e2670`: between the two only the master-admin dashboard layout, the WhatsApp inbox, its file headers (`lib/whatsapp-media.ts`) and tests changed (`git diff --stat 5b961a6 71e2670`).
 
 Good news, all checked in the code and by starting the build here against unmigrated data: nothing happens to the database when the new build starts on the SaaS (migrations run only in a single-firm build, `instrumentation.ts:10`, `proxy.ts:14`); an unset `SMARTCARE_EDITION` builds the SaaS and a wrong value stops the BUILD; no new environment variable is required (Appendix 3); the database changes are additive, so the old build runs on the new data (Part J); the license issuer does nothing without a key (Appendix 2); the installed store apps keep working (Appendix 1).
 
@@ -49,13 +51,13 @@ Fill each name once. Every blank in this page has the same shape `<FOUNDER: NAME
 
 | Name | What I need | Example shape |
 |---|---|---|
-| `TARGET` | The commit to deploy: the merge of PR #79, `a2406ee` (full id `a2406eef4e6057b5928a40a929ee7e9463564e54`, already written in the block below). Never `4c86ff3`. Change it only if the Manager gives you a newer id. | `a2406ee` |
+| `TARGET` | The commit to deploy: the merge of PR #81, `92101a1` (full id `92101a1ac54804afbe803bdb4177662cac21e623`, already written in the block below). Not `a2406ee`, never `4c86ff3`. Change it only if the Manager gives you a newer id. | `92101a1` |
 | `<FOUNDER: ENV_LIVE>` | Full path of the environment file the LIVE site uses today. Used before the switch, for the database address, and for a rollback to the old build. After the switch the new build reads ENV_NEW | `/srv/smartcare/current/.env.local` |
 | `<FOUNDER: ENV_NEW>` | Full path where the NEW folder's own copy will be. It is the file the NEW build reads after the switch. Must differ from ENV_LIVE, except in the one-shared-file setup (D1), where you write the same path in both | `/srv/smartcare/releases/new/.env.local` |
 | `<FOUNDER: APP_PORT>` | The port the app listens on (for the check of what the running process was started with) | `3000` |
 | `<FOUNDER: PM_NAME>` | The name of the app in your process manager: the pm2 process, the systemd unit or the Docker container | `smartcare` |
-| `<FOUNDER: NEW_DIR>` | The new release folder (does not exist yet) | `/srv/smartcare/releases/a2406ee` |
-| `<FOUNDER: OLD_DIR>` | The folder that runs today (kept) | `/srv/smartcare/releases/5b961a6` |
+| `<FOUNDER: NEW_DIR>` | The new release folder (does not exist yet) | `/srv/smartcare/releases/92101a1` |
+| `<FOUNDER: OLD_DIR>` | The folder that runs today (kept) | `/srv/smartcare/releases/71e2670` |
 | `<FOUNDER: REPO_URL>` | The address you `git clone` from, and that the VPS has access to (deploy key or login) | `git@github.com:ORG/REPO.git` |
 | `<FOUNDER: DEPLOY_COMMAND>` | Puts the new build live | pm2: `ln -sfn "$NEW_DIR" /srv/smartcare/current && pm2 restart smartcare --update-env`; systemd: `sudo systemctl restart smartcare`; Docker: `docker compose up -d` |
 | `<FOUNDER: STOP_COMMAND>` | Stops the app | `pm2 stop smartcare` or `sudo systemctl stop smartcare` |
@@ -72,7 +74,7 @@ Create the helper file once, on the VPS, in bash (type `bash` first). Open it wi
 ```
 # smartcare-golive.sh - helper functions for the go-live runbook. Needs bash.
 # ---- STEP 1: fill in the quoted values (and the five command lines). Change nothing else. ----
-export TARGET="a2406eef4e6057b5928a40a929ee7e9463564e54"
+export TARGET="92101a1ac54804afbe803bdb4177662cac21e623"
 export ENV_LIVE="<FOUNDER: ENV_LIVE>"
 export ENV_NEW="<FOUNDER: ENV_NEW>"
 export NEW_DIR="<FOUNDER: NEW_DIR>"
@@ -302,7 +304,7 @@ For firms and their staff:
 7. A firm with the Tally module on but no Tally collections sees a "not connected" notice instead of an error tab.
 8. Firm admins get a "My plan" page. Master admin gets tabs Plans, Limit alerts, Audit log, Licenses. The firm button "Plan & access" opens the tabs "Plan and features", "Payments" and "Tally". A service-centre card has "Subscription" (end date, Tally, Payments) and "Switched-off staff".
 9. New uploads are stored in a folder per firm (`<type>/<firmId>/...`). Old files and links are unchanged.
-10. The WhatsApp inbox shows images and audio in the page. A customer's file shows a "Download" link and is only downloaded, never opened in a tab (#78 on top of #74).
+10. The WhatsApp inbox shows images and audio in the page. A customer's file shows a "Download" link and is only downloaded, never opened in a tab (#78 on top of #74). Already live, so nothing changes here.
 
 For the public and Cloudflare:
 11. New public addresses: `/api/health` (not rate limited; version, database, storage, edition), `/api/instance` (60 a minute per client), `/api/directory/<code>`, `/api/licenses/status` (60 an hour).
@@ -340,7 +342,7 @@ sc_q_replset
 ```
 
   Good: `replica set name: rs0` (or your own name). `undefined`: STOP and ask the developer. `[tested]`
-- [ ] `git rev-parse HEAD` in `$OLD_DIR`. Expect `5b961a6...`. If not, tell the developer before you go on. Write it: ____________
+- [ ] `git rev-parse HEAD` in `$OLD_DIR`. Expect `71e2670...`. If not, tell the developer before you go on. Write it: ____________
 - [ ] Git access from the VPS (read-only, changes nothing). `[tested]`
 
 ```
@@ -535,7 +537,7 @@ sc_forget
 
 ### C4. Notes
 
-- [ ] The commit running now: ____________ (expected `5b961a6`). The old folder `$OLD_DIR` is kept and will NOT be deleted.
+- [ ] The commit running now: ____________ (expected `71e2670`). The old folder `$OLD_DIR` is kept and will NOT be deleted.
 - [ ] Open `https://smarttcare.com/` and sign in once, so you know what normal looks like. (The old build has no `/api/health`.)
 
 ## Part D. Deploy in shadow mode **[WRITES TO PRODUCTION]**
@@ -592,7 +594,7 @@ If an override is found, remove it AT ITS SOURCE, then run `sc_pm_check` again:
 
 - [ ] No override, or removed. Founder: ____________
 
-### D2. Build in the new folder `[build tested locally; the VPS build is not tested]`
+### D2. Build in the new folder `[build tested locally, and on the VPS with dummy settings; not tested with the production environment file]`
 
 The environment copy is now in place (the build needs the database address and so on). `npm ci` was done in B1; run it again if the folder is new today.
 
@@ -870,7 +872,7 @@ Afterwards: remove that test employee through the app, then `sc_setenv LIMITS_EN
 Not run against the new server. From the code:
 - The old app sends no new header. A Bearer-token request counts as a mobile request (`lib/handlers/api-handler.ts`, `mobileClient`), and the mobile module is on for every Legacy firm.
 - The login answer only gains fields (`entitlements`, and `mustChangePassword` when set); older fields are unchanged (`app/api/auth/login/route.ts`).
-- No API route was removed or renamed between 5b961a6 and the target (`git diff --name-status`: only additions and edits under `app/api`).
+- No API route was removed or renamed between `71e2670` and the target `92101a1` (`git diff --name-status`: only additions and edits under `app/api`).
 - Read-only and blocked answers use plain neutral text; a firm in grace or read-only gets `isGracePeriod` at login, so the old app shows its grace banner.
 - Check it yourself in E10. A real difference an older app may show: a firm in the 30 read-only days gets "read-only" refusals when it tries to change things.
 
@@ -927,7 +929,7 @@ Without a signing key AND a matching public key in the code (`lib/license/truste
 | Migration never writes `users`; idempotent | `scripts/lic/migrate-r1-legacy.ts:1-22,115-151` |
 | Compare ignores only `migrated` | `scripts/lic/usage-report.ts` (`compareReports`) |
 | Signing keys: public list is empty | `lib/license/trusted-keys.ts:12` |
-| 75 new packages, 0 changed, no install scripts | `package-lock.json` diff 5b961a6..4c86ff3 |
+| 75 new packages, 0 changed, no install scripts | `package-lock.json` diff 5b961a6..4c86ff3 (`71e2670` has the same file as `5b961a6`, and `92101a1` the same as `4c86ff3`) |
 | `pnpm-lock.yaml` is a 92-byte stub | `git show 4c86ff3:pnpm-lock.yaml` |
 
 ## Appendix 5. What was tested here, and what was not
@@ -949,6 +951,7 @@ Tested on throwaway databases whose names end in `_test`, on the shared test mon
 - Log streams: a warning on stderr is missed by `cmd | grep` and found by `cmd 2>&1 | grep`.
 - `git ls-remote`, `git cat-file` for the target.
 - Build: the production build of `4c86ff3` from a clean export (`npm run build:saas`, 18 s), `check:edition-build -- saas` (5 `ok`), `next start` in production mode with `SMARTCARE_EDITION` unset against unmigrated data: `Ready in 93ms`, `/api/health` `edition: saas`, `license: n/a`, no migration output, no new collection at start. `npm ci --dry-run` and `npm ci --dry-run --include=dev` pass.
+- Added 2026-12-16 for the new target `92101a1`, run on `e757ea2` (the branch of PR #81, the same files), on the VPS in a scratch folder with dummy settings and throwaway databases: `npm ci --include=dev`; `npx vitest run` (99 files, 1795 tests pass); the production build for both editions and `check:edition-build` (5 `ok` each). In a browser, with the development server: every master-admin tab and the WhatsApp inbox at phone, tablet and desktop widths. `sc_target_ok` passes `92101a1` (full and short id) and refuses `4c86ff3`; it also passes `a2406ee`, so the helper does not catch that old target.
 - Edition check: unset and `saas` give `saas`; `SaaS` and `bogus` stop with an error.
 
-Not tested (no way to here): anything on the real VPS, Cloudflare, real MinIO, a store app build, the WhatsApp inbox page, the new renewal dialog and per-firm reset in a running app, the service-centre dialog in a running app (only the report and migration were run with the PR code), the 7-day log review, pm2, systemd and Docker forms, the `sc_deploy`, `sc_stop`, `sc_restart`, `sc_previous`, `sc_logs` commands (they are yours).
+Not tested (no way to here): anything on the real VPS except the 2026-12-16 line above, Cloudflare, real MinIO, a store app build, the WhatsApp inbox page with real customer messages, the new renewal dialog and per-firm reset in a running app, the service-centre dialog in a running app (only the report and migration were run with the PR code), the 7-day log review, pm2, systemd and Docker forms, the `sc_deploy`, `sc_stop`, `sc_restart`, `sc_previous`, `sc_logs` commands (they are yours).

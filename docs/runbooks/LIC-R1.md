@@ -1,6 +1,6 @@
 # Runbook: LIC Release 1 rollout (SUPERSEDED)
 
-**Superseded by [`GO-LIVE.md`](GO-LIVE.md).** Do not follow steps from this file. The Founder said "update the go-live steps to cover all three releases": Releases 1, 2 and 3 (PRs #75, #76, #77) are merged to master `4c86ff3` and go live in one deploy from production's `5b961a6`. `GO-LIVE.md` is the only place that holds the steps, commands, rollback and sign-offs. They are not repeated here, so they cannot drift apart.
+**Superseded by [`GO-LIVE.md`](GO-LIVE.md).** Do not follow steps from this file. The Founder said "update the go-live steps to cover all three releases": Releases 1, 2 and 3 (PRs #75, #76, #77) are merged to master `4c86ff3` and go live in one deploy. `GO-LIVE.md` is the only place that holds the steps, commands, rollback and sign-offs. They are not repeated here, so they cannot drift apart.
 
 Other documents (PLAN T-161, TASKS T-161 and GATE-R1-DEPLOY, STATUS) point at this file by name. Read them as pointing at `GO-LIVE.md`.
 
