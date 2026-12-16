@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3. License issuer - SmartCare master admin</title>
+<link rel="stylesheet" href="assets/style.css">
+</head><body data-step="form">
+<div class="proto-top"><a href="index.html">&larr; All prototypes</a><span>Screen <b>3. License issuer</b> (Founder only, on your own SmartCare)</span></div>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand"><span class="logo">S</span><div>SmartCare<small>Master admin</small></div></div>
+    <nav class="nav" aria-label="Main">
+      <a href="#"><i data-i="home"></i>Overview</a>
+      <a href="2-firm-plan.html"><i data-i="building"></i>Firms</a>
+      <a href="1-plans.html"><i data-i="sliders"></i>Plans</a>
+      <a href="#" aria-current="page"><i data-i="key"></i>Licenses</a>
+      <a href="#"><i data-i="list"></i>Audit log</a>
+      <a href="#"><i data-i="users"></i>Customers</a>
+      <a href="#"><i data-i="msg"></i>WhatsApp</a>
+    </nav>
+  </aside>
+  <div class="main"><div class="content">
+    <div class="page-head"><div><h1>Lifetime licenses</h1><p>A license is a signed key that unlocks features for one firm on its own domain. Only this screen can make keys.</p></div></div>
+
+    <div class="tabs" role="tablist" data-tabs="#panels">
+      <button role="tab" aria-selected="true" data-tab="issue">New license</button>
+      <button role="tab" aria-selected="false" data-tab="issued">Issued licenses <span class="badge">3</span></button>
+      <button role="tab" aria-selected="false" data-tab="addon">Add-on or upgrade key</button>
+      <button role="tab" aria-selected="false" data-tab="recover">Recovery token</button>
+    </div>
+
+    <div id="panels">
+
+    <!-- ISSUE -->
+    <div data-panel="issue">
+      <!-- form -->
+      <div data-when="step:form" class="stack">
+        <div class="card"><div class="card-h"><h3>1. Firm</h3></div><div class="card-b grid g2">
+          <div class="field"><label class="lbl" for="f-name">Firm legal name</label><input class="input" id="f-name" value="Acme Appliances Pvt Ltd"></div>
+          <div class="field"><label class="lbl" for="f-contact">Contact person</label><input class="input" id="f-contact" value="Sunil Verma"></div>
+          <div class="field"><label class="lbl" for="f-mail">Contact email</label><input class="input" id="f-mail" type="email" value="sunil@acmeappliances.in"></div>
+          <div class="field"><label class="lbl" for="f-addr">Address</label><input class="input" id="f-addr" value="Plot 14, Industrial Area, Indore 452001"></div>
+        </div></div>
+
+        <div class="card"><div class="card-h"><h3>2. Where it runs</h3></div><div class="card-b">
+          <div class="field"><span class="lbl">Hosting</span><div class="row gap-lg wrap">
+            <label class="check"><input type="radio" name="host" checked><span>On the firm's own server</span></label>
+            <label class="check"><input type="radio" name="host"><span>Hosted by us</span></label></div></div>
+          <div class="field"><label class="lbl" for="dom">Domain names</label>
+            <div class="input-group"><input class="input" id="dom" placeholder="service.acmefirm.com"><button class="btn outline" id="add-dom">Add domain</button></div>
+            <div class="row wrap mt-s" id="doms"><span class="chip">service.acmeappliances.in <button aria-label="Remove service.acmeappliances.in">&times;</button></span></div>
+            <div class="help">The key only works on these addresses. Add a test address now if they need one; changing it later means a new key.</div></div>
+          <div class="field" style="margin:0"><div id="dom-err" class="err-msg" hidden><i data-i="alert"></i>Add at least one domain.</div></div>
+        </div></div>
+
+        <div class="card"><div class="card-h"><h3>3. Features</h3><span class="right row"><label for="start" class="small muted">Start from</label>
+          <select class="input" id="start" style="width:auto;min-height:32px"><option value="pro">Pro</option><option value="basic">Basic</option><option value="enterprise">Enterprise</option><option value="none">Nothing</option></select></span>
+          <p>Multi-firm features (firms list, sign-ups, subscriptions) are always off in a lifetime copy. They are not listed here.</p></div>
+          <div class="card-b"><div id="mods"></div></div></div>
+
+        <div class="card"><div class="card-h"><h3>4. Limits</h3></div><div id="limits"></div></div>
+
+        <div class="card"><div class="card-h"><h3>5. Options</h3></div><div class="card-b grid g2">
+          <div class="field"><label class="lbl" for="upd">Updates included until</label><input class="input" id="upd" type="date" value="2027-12-10"><div class="help">Default is 12 months from today. After this date the software keeps working; new versions are not provided.</div></div>
+          <div class="field"><span class="lbl">White-label</span><label class="check"><input type="checkbox" id="wl"><span>Hide "Powered by SmartCare"<span class="help" style="display:block">Off by default. This is a paid option.</span></span></label></div>
+          <div class="field" style="grid-column:1/-1;margin:0"><label class="lbl" for="notes">Internal notes (not in the key)</label><input class="input" id="notes" placeholder="Deal reference, who sold it, anything to remember"></div>
+        </div></div>
+
+        <div class="savebar"><span class="muted">Next you will see exactly what the key unlocks.</span><button class="btn right" id="review-lic">Review license</button></div>
+      </div>
+
+      <!-- summary -->
+      <div data-when="step:summary" class="stack">
+        <div class="alert warning"><i data-i="alert"></i><div><span class="a-t">Check this before you make the key.</span>A key cannot be edited. To change anything later you issue a new version.</div></div>
+        <div class="card card-b"><dl class="kv" id="sum"></dl></div>
+        <div class="card"><div class="card-h"><h3>Modules it will unlock</h3><span class="badge" id="sum-n"></span></div><div class="card-b" id="sum-mods"></div></div>
+        <div class="card"><div class="card-h"><h3>Limits</h3></div><div class="card-b"><dl class="kv" id="sum-lim"></dl></div></div>
+        <div class="savebar"><button class="btn outline" id="edit-lic">Back and edit</button><button class="btn right" id="make-key"><i data-i="key"></i>Create license key</button></div>
+      </div>
+
+      <!-- result -->
+      <div data-when="step:result" class="stack">
+        <div class="alert success"><i data-i="check"></i><div><span class="a-t">License created: LIC-2026-0004 (version 1).</span>It was added to Issued licenses and the audit log.</div></div>
+        <div class="card"><div class="card-h"><h3>License key</h3><span class="muted small">Send this to the firm. They paste it when they first open the software.</span></div>
+          <div class="card-b"><div class="keybox" id="key" tabindex="0" aria-label="License key">SCL1.eyJpZCI6IkxJQy0yMDI2LTAwMDQiLCJ2IjoxLCJmaXJtIjoiQWNtZSBBcHBsaWFuY2VzIFB2dCBMdGQiLCJkb20iOlsic2VydmljZS5hY21lYXBwbGlhbmNlcy5pbiJdLCJtb2QiOlsiTTEiLCJNMiIsIk0zIiwiTTQiLCJNNSIsIk03IiwiTTgiLCJNOSIsIk0xMCJdLCJ1cGQiOiIyMDI3LTEyLTEwIiwid2wiOjB9.MEUCIQDk2v8c1n0Qp7rT4mXb9aLwYh3sJ0eZ5fVq1uCkR8oA2gIgb5Tn7yHdW3xKpE9Lz4sVjQ0aMf6uBc1NrGt2YoXkP8w</div>
+            <div class="row mt-s"><button class="btn" data-copy="#key"><i data-i="copy"></i>Copy key</button><button class="btn outline" data-toast="Downloaded acme-appliances-LIC-2026-0004.lic"><i data-i="download"></i>Download .lic file</button></div>
+            <p class="help mt-s">You can download it again any time from Issued licenses.</p></div></div>
+        <div class="card card-b"><h3>What to tell the firm</h3><ol class="muted" style="margin:8px 0 0;padding-left:18px"><li>Install the package on <span class="mono">service.acmeappliances.in</span>.</li><li>Open the address in a browser and paste the key.</li><li>Follow the setup steps. They need about 15 minutes.</li></ol></div>
+        <div class="row"><button class="btn outline" id="another">Issue another</button><button class="btn ghost" data-tab-go="issued">Go to issued licenses</button></div>
+      </div>
+    </div>
+
+    <!-- ISSUED -->
+    <div data-panel="issued" hidden>
+      <div class="card"><div class="table-wrap"><table>
+        <thead><tr><th>License</th><th>Firm</th><th>Domain</th><th>Modules</th><th>Updates until</th><th>Status</th><th></th></tr></thead>
+        <tbody>
+          <tr><td><b>LIC-2026-0003</b><span class="sub">v2, issued 02 Dec 2026</span></td><td>Verma Cooling Works</td><td class="mono small">care.vermacooling.in</td><td>14 of 21</td><td>02 Dec 2027</td><td><span class="badge success">Active</span></td><td><button class="btn sm outline" data-toast="Downloaded LIC-2026-0003-v2.lic">Download</button></td></tr>
+          <tr><td><b>LIC-2026-0003</b><span class="sub">v1, issued 14 Oct 2026</span></td><td>Verma Cooling Works</td><td class="mono small">care.vermacooling.in</td><td>10 of 21</td><td>14 Oct 2027</td><td><span class="badge">Replaced by v2</span></td><td><button class="btn sm outline" data-toast="Downloaded LIC-2026-0003-v1.lic">Download</button></td></tr>
+          <tr><td><b>LIC-2026-0002</b><span class="sub">v1, issued 30 Aug 2026</span></td><td>Patel Home Services</td><td class="mono small">tickets.patelhome.com</td><td>21 of 21</td><td>30 Aug 2027</td><td><span class="badge success">Active</span> <span class="badge outline">White-label</span></td><td><button class="btn sm outline" data-toast="Downloaded LIC-2026-0002-v1.lic">Download</button></td></tr>
+          <tr><td><b>LIC-2026-0001</b><span class="sub">v1, issued 03 Jun 2026</span></td><td>Test copy (internal)</td><td class="mono small">localhost</td><td>21 of 21</td><td>03 Jun 2027</td><td><span class="badge danger">Revoked</span></td><td><button class="btn sm outline" data-toast="Downloaded LIC-2026-0001-v1.lic">Download</button></td></tr>
+        </tbody></table></div></div>
+      <p class="help mt-s">Revoking only reaches copies that check in. A copy that never connects keeps working. <a href="#" data-open="revoke">How revoke works</a></p>
+    </div>
+
+    <!-- ADD-ON -->
+    <div data-panel="addon" hidden>
+      <div class="card card-b mb"><div class="field" style="margin:0;max-width:420px"><label class="lbl" for="addon-lic">License to upgrade</label><select class="input" id="addon-lic"><option>LIC-2026-0003 - Verma Cooling Works (v2)</option><option>LIC-2026-0002 - Patel Home Services (v1)</option></select></div></div>
+      <div class="alert info mb"><i data-i="info"></i><div>Currently 14 modules, 25 employees, 500 requests per month. Turn on more modules or raise limits to make version 3. The old key stays valid for that copy until the new one is pasted.</div></div>
+      <div class="grid g2 mb">
+        <div class="card"><div class="card-h"><h3>Add modules</h3></div><div class="card-b col">
+          <label class="check"><input type="checkbox" id="ad-m4" checked><span>On-Site Service <span class="badge success">New</span></span></label>
+          <label class="check"><input type="checkbox" id="ad-m5" checked><span>Engineers <span class="badge success">New</span></span></label>
+          <label class="check"><input type="checkbox" id="ad-m6"><span>Branches and Transfers <span class="help" style="display:inline">(needs On-Site Service)</span></span></label></div></div>
+        <div class="card"><div class="card-h"><h3>Change limits</h3></div><div class="card-b">
+          <div class="field"><label class="lbl" for="ad-emp">Employees</label><input class="input num" id="ad-emp" type="number" value="40"> <span class="badge success">Raised from 25</span></div>
+          <div class="field" style="margin:0"><label class="lbl" for="ad-eng">Engineers</label><input class="input num" id="ad-eng" type="number" value="10"> <span class="badge success">New</span></div></div></div>
+      </div>
+      <div class="alert warning mb" id="reduce" hidden><i data-i="alert"></i><div><span class="a-t">This lowers what the firm already has.</span>Reducing a license is unusual. Confirm with the firm first.</div></div>
+      <div class="savebar"><span class="muted">Version 3 will unlock 2 more modules and raise 2 limits.</span><button class="btn right" id="make-addon" data-toast="Add-on key created: LIC-2026-0003 v3. Download it from Issued licenses.">Create add-on key</button></div>
+    </div>
+
+    <!-- RECOVERY -->
+    <div data-panel="recover" hidden>
+      <div class="alert info mb"><i data-i="shield"></i><div><span class="a-t">For an owner who forgot their master login.</span>The token works once, only on that firm's domain, and stops working after 48 hours.</div></div>
+      <div class="grid g2">
+        <div class="card card-b">
+          <div class="field"><label class="lbl" for="rec-lic">License</label><select class="input" id="rec-lic"><option>LIC-2026-0003 - Verma Cooling Works</option><option>LIC-2026-0002 - Patel Home Services</option></select></div>
+          <div class="field"><label class="lbl" for="rec-how">How did you check it is really the owner?</label><input class="input" id="rec-how" placeholder="For example: called the number on the invoice"></div>
+          <label class="check mb"><input type="checkbox" id="rec-ok"><span>I have checked that I am speaking to the firm's owner.</span></label>
+          <button class="btn" id="make-rec" disabled>Create recovery token</button>
+        </div>
+        <div class="card card-b" id="rec-out"><div class="empty"><i data-i="key"></i><p>The token will appear here.</p></div></div>
+      </div>
+    </div>
+    </div>
+  </div><div class="footer-brand">SmartCare master admin</div></div>
+</div>
+
+<div class="overlay" id="revoke" role="dialog" aria-modal="true"><div class="modal"><div class="modal-h"><h2>How revoke works</h2></div><div class="modal-b"><p class="muted">A revoked key stops working on copies that connect for the optional monthly check. A copy that stays offline keeps running. The sale contract is the final protection.</p></div><div class="modal-f"><button class="btn" data-close>Got it</button></div></div></div>
+
+<script src="assets/app.js"></script><script src="assets/modules.js"></script>
+<script>
+(function(){
+  var on = new Set(MOD.PLANS.pro); on.delete('M12'); on.delete('M11'); on.delete('M13'); on.delete('M14'); on.delete('M18'); on.delete('M17');
+  var LIM = {pro:{employees:10,engineers:15,requests:500,products:500,storage:50,branches:3},basic:{employees:3,engineers:0,requests:100,products:50,storage:5,branches:0},enterprise:{employees:null,engineers:null,requests:null,products:null,storage:null,branches:null},none:{employees:0,engineers:0,requests:0,products:0,storage:1,branches:0}};
+  var lim = JSON.parse(JSON.stringify(LIM.pro)); lim.employees=25; lim.engineers=10;
+  function drawMods(){ MOD.render(document.getElementById('mods'),{on:on,mode:'edit',prefix:'l',onChange:function(){}}); }
+  function fmt(v,l){ return v===null?'Unlimited':v+(l.unit?' '+l.unit:''); }
+  function drawLimits(){
+    var h=''; MOD.LIMITS.forEach(function(l){ var v=lim[l.id],un=v===null;
+      h+='<div class="limit-row" style="grid-template-columns:1fr 120px 150px"><div><b>'+l.name+'</b></div><input class="input num" data-l="'+l.id+'" type="number" min="0" value="'+(un?'':v)+'" '+(un?'disabled':'')+' aria-label="'+l.name+' limit"><label class="check"><input type="checkbox" data-u="'+l.id+'" '+(un?'checked':'')+'><span>Unlimited</span></label></div>'; });
+    var el=document.getElementById('limits'); el.innerHTML=h;
+    el.querySelectorAll('[data-l]').forEach(function(i){ i.addEventListener('input',function(){ lim[i.dataset.l]=i.value===''?0:parseInt(i.value,10); }); });
+    el.querySelectorAll('[data-u]').forEach(function(c){ c.addEventListener('change',function(){ lim[c.dataset.u]=c.checked?null:100; drawLimits(); }); });
+  }
+  document.getElementById('start').addEventListener('change',function(e){ var v=e.target.value; on=new Set(v==='none'?[]:MOD.PLANS[v]); lim=JSON.parse(JSON.stringify(LIM[v])); drawMods(); drawLimits(); toast('Started from '+e.target.selectedOptions[0].text+'. Change anything you need.'); });
+  var doms=['service.acmeappliances.in'];
+  function drawDoms(){ var el=document.getElementById('doms'); el.innerHTML=''; doms.forEach(function(d,i){ var s=document.createElement('span'); s.className='chip'; s.innerHTML=d+' <button aria-label="Remove '+d+'">&times;</button>'; s.querySelector('button').onclick=function(){ doms.splice(i,1); drawDoms(); }; el.appendChild(s); }); }
+  drawDoms();
+  document.getElementById('add-dom').addEventListener('click',function(){ var i=document.getElementById('dom'); var v=i.value.trim().toLowerCase(); if(!v) return; if(!/^[a-z0-9.-]+\.[a-z]{2,}$|^localhost$/.test(v)){ i.classList.add('error'); toast('That does not look like a web address. Use the form service.firm.com',true); return;} i.classList.remove('error'); doms.push(v); i.value=''; drawDoms(); });
+  document.getElementById('review-lic').addEventListener('click',function(){
+    if(!doms.length){ document.getElementById('dom-err').hidden=false; document.getElementById('dom').focus(); return; }
+    document.getElementById('dom-err').hidden=true;
+    var wl=document.getElementById('wl').checked;
+    document.getElementById('sum').innerHTML='<dt>Firm</dt><dd>'+document.getElementById('f-name').value+'</dd><dt>Contact</dt><dd>'+document.getElementById('f-contact').value+', '+document.getElementById('f-mail').value+'</dd><dt>Hosting</dt><dd>On the firm\'s own server</dd><dt>Domains</dt><dd class="mono">'+doms.join(', ')+'</dd><dt>Updates until</dt><dd>'+document.getElementById('upd').value+'</dd><dt>White-label</dt><dd>'+(wl?'Yes, no "Powered by SmartCare"':'No, shows "Powered by SmartCare"')+'</dd>';
+    document.getElementById('sum-n').textContent=on.size+' of 21';
+    document.getElementById('sum-mods').innerHTML='<div class="row wrap">'+MOD.ALL.filter(function(i){return on.has(i);}).map(function(i){return '<span class="badge success">'+MOD.BY[i].name+'</span>';}).join('')+'</div>'+(on.size<21?'<p class="help mt-s">Not included: '+MOD.names(MOD.ALL.filter(function(i){return !on.has(i);}))+'.</p>':'');
+    document.getElementById('sum-lim').innerHTML=MOD.LIMITS.map(function(l){return '<dt>'+l.name+'</dt><dd>'+fmt(lim[l.id],l)+'</dd>';}).join('');
+    setState('step','summary'); window.scrollTo(0,0);
+  });
+  document.getElementById('edit-lic').addEventListener('click',function(){ setState('step','form'); });
+  document.getElementById('make-key').addEventListener('click',function(){ var b=this; b.classList.add('loading'); b.disabled=true; setTimeout(function(){ b.classList.remove('loading'); b.disabled=false; setState('step','result'); window.scrollTo(0,0); },700); });
+  document.getElementById('another').addEventListener('click',function(){ setState('step','form'); });
+  document.addEventListener('click',function(e){ var t=e.target.closest('[data-tab-go]'); if(t){ document.querySelector('[data-tab="'+t.dataset.tabGo+'"]').click(); } });
+  ['ad-m4','ad-m5','ad-m6','ad-emp','ad-eng'].forEach(function(id){ document.getElementById(id).addEventListener('input',function(){ document.getElementById('reduce').hidden=!(parseInt(document.getElementById('ad-emp').value,10)<25); }); });
+  document.getElementById('rec-ok').addEventListener('change',function(e){ document.getElementById('make-rec').disabled=!(e.target.checked); });
+  document.getElementById('make-rec').addEventListener('click',function(){
+    document.getElementById('rec-out').innerHTML='<h3>Recovery token</h3><p class="help">For care.vermacooling.in only. Valid until 12 Dec 2026, 4:30 pm (48 hours). Works once.</p><div class="keybox mt-s" id="rec-key" tabindex="0">RCV-7F3K-92QD-LM8X-4TNB</div><div class="row mt-s"><button class="btn" data-copy="#rec-key"><i data-i="copy"></i>Copy token</button></div><p class="help mt-s">Give it to the owner by phone. Logged in the audit log.</p>'; hydrateIcons();
+  });
+  drawMods(); drawLimits();
+})();
+</script>
+</body></html>

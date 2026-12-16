@@ -38,6 +38,10 @@ class ProfileScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(18, 2, 18, 24),
         children: [
+          if (session.serverLicenseProblem) ...[
+            const InfoBanner(icon: PhosphorIconsRegular.warningCircle, text: "This company's server has a license problem. Contact your administrator."),
+            const SizedBox(height: 12),
+          ],
           if (user.masterOverride) ...[
             InfoBanner(
               icon: PhosphorIconsRegular.shieldCheck,
@@ -75,6 +79,7 @@ class ProfileScreen extends StatelessWidget {
           FactCard(rows: [
             FactRow(k: 'Role', v: role, width: 96),
             if ((user.firmName ?? '').isNotEmpty) FactRow(k: 'Firm', v: user.firmName!, width: 96),
+            if (session.server != null) FactRow(k: 'Server', v: session.server!.host, width: 96),
             FactRow(k: 'Email', v: user.email ?? '—', width: 96),
             FactRow(k: 'Phone', v: user.phone ?? '—', width: 96),
           ]),
@@ -98,6 +103,17 @@ class ProfileScreen extends StatelessWidget {
           ),
           const SizedBox(height: 7),
           MenuRow(icon: PhosphorIconsRegular.signOut, label: 'Sign out', sub: 'End this session', filled: false, onTap: () => confirmSignOut(context, session)),
+          // Only when connected to a company server: SaaS users have no company to switch from.
+          if (session.server != null) ...[
+            const SizedBox(height: 7),
+            MenuRow(
+              icon: PhosphorIconsRegular.buildings,
+              label: 'Switch company',
+              sub: 'Connected to ${session.server!.firmName}. Signs out and clears this phone.',
+              filled: false,
+              onTap: () => confirmSwitchCompany(context, session),
+            ),
+          ],
           // masterAdmin is the platform owner: the backend refuses to delete it, so don't offer it there.
           if (user.role != 'masterAdmin') ...[
             const SizedBox(height: 7),

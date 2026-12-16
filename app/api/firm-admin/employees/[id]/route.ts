@@ -1,3 +1,4 @@
+import { isEntitlementError } from "@/lib/entitlements/errors";
 import { type NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
 import { updateEmployeeDetails } from "@/lib/services/employee.service";
@@ -18,6 +19,7 @@ const putHandler = async (request: NextRequest, token: DecodedToken, { params }:
         await updateEmployeeDetails(id, token.firmId, body);
         return NextResponse.json({ message: "Employee updated successfully." });
     } catch (err) {
+        if (isEntitlementError(err)) return NextResponse.json(err.toBody(), { status: err.status });
         const errorMessage = err instanceof Error ? err.message : "An unknown error occurred";
         return NextResponse.json({ error: errorMessage }, { status: 500 });
     }

@@ -4,6 +4,9 @@
   "private": true,
   "scripts": {
     "build": "next build",
+    "build:saas": "SMARTCARE_EDITION=saas next build",
+    "build:single-firm": "SMARTCARE_EDITION=single-firm next build",
+    "check:edition-build": "node scripts/check-edition-build.mjs",
     "dev": "next dev -p 3000",
     "lint": "eslint .",
     "start": "next start",
@@ -15,7 +18,9 @@
     "backfill-repair-cycles:execute": "node scripts/backfill-repair-cycles.js --execute",
     "test": "vitest run",
     "test:ws": "vitest run tests/ws",
-    "backfill-serial-anchors": "tsx scripts/backfill-serial-anchors.ts"
+    "backfill-serial-anchors": "tsx scripts/backfill-serial-anchors.ts",
+    "lic:usage-report": "tsx scripts/lic/usage-report.ts",
+    "lic:migrate-r1": "tsx scripts/lic/migrate-r1-legacy.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.9.1",
@@ -48,6 +53,7 @@
     "@radix-ui/react-tooltip": "latest",
     "@types/bcrypt": "^6.0.0",
     "@types/bcryptjs": "^2.4.6",
+    "archiver": "^8.0.0",
     "autoprefixer": "^10.4.20",
     "bcrypt": "^6.0.0",
     "bcryptjs": "^3.0.2",
@@ -71,6 +77,8 @@
     "mongoose": "^9.4.1",
     "next": "16.3.8",
     "next-themes": "latest",
+    "nodemailer": "^10.6.6",
+    "qrcode": "^1.5.4",
     "react": "^19",
     "react-day-picker": "latest",
     "react-dom": "^19",
@@ -85,8 +93,11 @@
     "zod": "^3.24.1"
   },
   "devDependencies": {
+    "@types/archiver": "^8.0.0",
     "@types/jwt-decode": "^2.2.1",
     "@types/node": "^22",
+    "@types/nodemailer": "^8.0.2",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "9.39.5",

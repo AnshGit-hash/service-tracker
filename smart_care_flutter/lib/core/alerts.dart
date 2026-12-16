@@ -1,8 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import 'api_client.dart';
 import 'session.dart';
-import 'store_policy.dart';
 
 /// What an alert is about (drives its icon and where tapping it goes).
 enum AlertKind { rma, onsite, challan, inquiry, system, directStockBill }
@@ -25,9 +26,9 @@ class AppAlert {
   static final _ticket = RegExp(r'OS-\d{4}-\d+', caseSensitive: false);
 
   /// Platform "payment reminder" notices about a firm's subscription — not shown
-  /// in the iOS app (App Store guideline 3.1.1); the web and Android still do.
+  /// in the app on either store (App Store guideline 3.1.1, PRD US-002); the web still does.
   static bool _isPaymentNotice(Object? row) => row is Map && '${row['title'] ?? ''}'.trim().toLowerCase() == 'payment reminder';
-  static bool visibleOnThisPlatform(Object? row) => !(hideBusinessSubscriptionUi && _isPaymentNotice(row));
+  static bool visibleOnThisPlatform(Object? row) => !_isPaymentNotice(row);
 
   factory AppAlert.fromServer(Map<String, dynamic> j) {
     final title = '${j['title'] ?? ''}'.trim();
@@ -70,7 +71,10 @@ class AlertsStore extends ChangeNotifier {
   /// before; screens listen to it to reload the records they show.
   int arrivals = 0;
 
-  List<AppAlert> get alerts => List.unmodifiable(_alerts);
+  /// Limit notices for firm admins, worked out from `GET /api/me/usage` (no plan or purchase wording).
+  List<AppAlert> _usage = const [];
+
+  List<AppAlert> get alerts => List.unmodifiable([..._usage, ..._alerts]);
   int get unread => _unread;
   bool get hasMore => _hasMore;
   bool get loadedOnce => _loadedOnce;
@@ -81,6 +85,7 @@ class AlertsStore extends ChangeNotifier {
   Future<void> load(String userId) async {
     reset(notify: false);
     _userId = userId;
+    unawaited(refreshUsage());
     await refresh(announce: false);
   }
 
@@ -91,7 +96,60 @@ class AlertsStore extends ChangeNotifier {
     _loadedOnce = false;
     _loading = false;
     _userId = null;
+    _usage = const [];
     if (notify) notifyListeners();
+  }
+
+  static const _usageLabels = {
+    'employees': 'employees',
+    'engineers': 'engineers',
+    'monthlyServiceRequests': 'service requests this month',
+    'products': 'products',
+    'storageGb': 'storage',
+    'branches': 'service centers',
+  };
+
+  /// Alerts for limits at 80% or more, from the usage list the server returns (API.md L1). Only firm
+  /// admins and owners get them. Never throws; an older server (404) just has none.
+  Future<void> refreshUsage() async {
+    final user = _session.user;
+    if (user == null || user.role != 'firmAdmin') return;
+    final userId = _userId;
+    try {
+      final res = await _session.api.request('GET', '/api/me/usage');
+      if (_userId != userId) return;
+      final data = res.data;
+      _usage = usageAlertsFrom(data is Map ? data['usage'] : null, now: DateTime.now());
+      notifyListeners();
+    } catch (_) {
+      // Keep what we have.
+    }
+  }
+
+  /// Pure: turns the `usage` array into alerts (80% = "used", 100% = "reached its limit").
+  static List<AppAlert> usageAlertsFrom(Object? usage, {required DateTime now}) {
+    if (usage is! List) return const [];
+    final out = <AppAlert>[];
+    for (final u in usage) {
+      if (u is! Map) continue;
+      final resource = '${u['resource']}';
+      final label = _usageLabels[resource];
+      final limit = u['limit'];
+      final percent = u['percent'];
+      if (label == null || limit is! num || percent is! num || percent < 80) continue;
+      final full = percent >= 100;
+      out.add(AppAlert(
+        id: 'usage-$resource-${full ? 100 : 80}',
+        kind: AlertKind.system,
+        title: full ? 'Limit reached' : 'Nearing a limit',
+        sub: full
+            ? 'Your organization has reached its limit of ${limit.toInt()} $label. Existing records can still be updated. Please ask your administrator.'
+            : 'Your organization has used ${percent.floor()}% of its $label.',
+        at: now,
+        read: true, // informational: never counted as unread
+      ));
+    }
+    return out;
   }
 
   /// Fetches the newest notifications. Failures are silent (the inbox just
@@ -117,7 +175,9 @@ class AlertsStore extends ChangeNotifier {
         ..clear()
         ..addAll(fresh)
         ..addAll(older);
-      _unread = !hideBusinessSubscriptionUi && data is Map ? (data['unread'] as num?)?.toInt() ?? fresh.where((a) => !a.read).length : fresh.where((a) => !a.read).length;
+      // The server's unread count includes payment notices this app hides; when any were hidden, count what is shown.
+      final serverUnread = data is Map ? (data['unread'] as num?)?.toInt() : null;
+      _unread = serverUnread != null && fresh.length == rows.length ? serverUnread : fresh.where((a) => !a.read).length;
       _hasMore = older.isNotEmpty ? _hasMore : data is Map && data['hasMore'] == true;
 
       final firstLoad = !_loadedOnce;
@@ -159,6 +219,7 @@ class AlertsStore extends ChangeNotifier {
   Future<void> markRead(AppAlert a) async {
     if (a.read) return;
     a.read = true;
+    if (a.id.startsWith('usage-')) return; // local notice, nothing on the server
     if (_unread > 0) _unread--;
     notifyListeners();
     try {

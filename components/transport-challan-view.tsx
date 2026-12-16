@@ -15,12 +15,16 @@ import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { useAuth } from "@/components/auth-provider";
+import { Gated, useWriteGate } from "@/components/entitlements";
 import { exportTransportChallansToXlsx } from "@/lib/export-transport-challans";
 import { isDateInRange } from "@/lib/export-workbook";
+import { isFirmAdminRole } from "@/lib/auth/roles"
 
 export function TransportChallanView() {
     const { toast } = useToast();
     const { user } = useAuth();
+    const gate = useWriteGate();
+    const readOnly = gate().disabled;
     const [challans, setChallans] = useState<any[]>([]);
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
     const [isReceiveModalOpen, setIsReceiveModalOpen] = useState(false);
@@ -379,12 +383,12 @@ export function TransportChallanView() {
                     >
                         <Download className="mr-2 h-4 w-4" /> Export
                     </Button>
-                    <Button onClick={() => setIsReceiveModalOpen(true)} variant="outline" className="border-blue-600 text-blue-400 hover:bg-blue-900/20" disabled={isProcessing}>
+                    <Gated gate={gate()}><Button onClick={() => setIsReceiveModalOpen(true)} variant="outline" className="border-blue-600 text-blue-400 hover:bg-blue-900/20" disabled={isProcessing || readOnly}>
                         <PackageCheck className="mr-2 h-4 w-4" /> Receive Items
-                    </Button>
-                    <Button onClick={() => setIsCreateModalOpen(true)} className="bg-blue-600 hover:bg-blue-700" disabled={isProcessing}>
+                    </Button></Gated>
+                    <Gated gate={gate()}><Button onClick={() => setIsCreateModalOpen(true)} className="bg-blue-600 hover:bg-blue-700" disabled={isProcessing || readOnly}>
                         <Plus className="mr-2 h-4 w-4" /> Create New Challan
-                    </Button>
+                    </Button></Gated>
                 </div>
             </div>
 
@@ -430,7 +434,7 @@ export function TransportChallanView() {
                                     filteredChallans.map((challan) => {
                                         const status = challan.status || 'open';
                                         const isLocked = status !== 'open';
-                                        const canEditChallan = user?.role === "firmAdmin" || !isLocked;
+                                        const canEditChallan = isFirmAdminRole(user?.role) || !isLocked;
 
                                         return (
                                             <TableRow key={challan._id} className="border-gray-700 hover:bg-gray-800/50">
@@ -592,7 +596,7 @@ export function TransportChallanView() {
                                                     {item.remarks || "No remarks"}
                                                 </TableCell>
                                                 <TableCell className="text-right">
-                                                    {user?.role === "firmAdmin" ? (
+                                                    {isFirmAdminRole(user?.role) ? (
                                                         <Button
                                                             size="sm"
                                                             variant="outline"

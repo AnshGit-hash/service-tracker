@@ -135,10 +135,12 @@ class _EditStatusUpdateFormState extends State<_EditStatusUpdateForm> {
       }
 
       if (status == 'gone_for_service' || status == 'in_house_repair') {
-        try {
-          final scRes = await widget.d.session.api.request('GET', '/api/firm-admin/service-contacts');
-          serviceCenters = normalizeItems(scRes.data);
-        } catch (_) {}
+        if (widget.d.session.moduleOn('service-centers')) {
+          try {
+            final scRes = await widget.d.session.api.request('GET', '/api/firm-admin/service-contacts');
+            serviceCenters = normalizeItems(scRes.data);
+          } catch (_) {}
+        }
         final source = existing['serviceCenterSource'];
         final id = existing['serviceCenterId'];
         if (source == 'registered' && id != null) {
@@ -242,8 +244,10 @@ class _EditStatusUpdateFormState extends State<_EditStatusUpdateForm> {
         return [
           SectionLabel(status == 'gone_for_service' ? 'Sent to service centre' : 'Repairing service centre', padding: const EdgeInsets.only(bottom: 8)),
           Row(children: [
-            _chip('Choose registered', serviceCenterMode == 'registered', serviceCenters.isEmpty ? null : () => setState(() => serviceCenterMode = 'registered')),
-            const SizedBox(width: 8),
+            if (widget.d.session.moduleOn('service-centers')) ...[
+              _chip('Choose registered', serviceCenterMode == 'registered', serviceCenters.isEmpty ? null : () => setState(() => serviceCenterMode = 'registered')),
+              const SizedBox(width: 8),
+            ],
             _chip('Manual entry', serviceCenterMode == 'manual', () => setState(() => serviceCenterMode = 'manual')),
           ]),
           const SizedBox(height: 12),

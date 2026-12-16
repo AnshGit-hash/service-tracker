@@ -1,0 +1,617 @@
+name: CI
+
+# Runs on every pull request and on pushes to feature/** branches and to master.
+# Blocking: vitest (tests/ws + tests/lic incl. the route-coverage test), next build for both editions (saas, single-firm), flutter analyze (errors) + flutter test.
+# Reported but NOT blocking: eslint and tsc (pre-existing errors; see docs/PLAN.md T-160).
+
+on:
+  pull_request:
+  push:
+    branches:
+      - "feature/**"
+      - "master"
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "22"
+  # Flutter must ship Dart >= 3.11.1 (smart_care_flutter/pubspec.yaml: sdk ^3.11.1). Matches the version used locally.
+  FLUTTER_VERSION: "3.47.5"
+
+jobs:
+  web:
+    name: Web (vitest, lint/tsc report)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Throwaway MongoDB started below. vitest.config.mts requires a local host and a DB name ending in _test.
+      WS_TEST_MONGODB_URI: mongodb://127.0.0.1:27019/?replicaSet=rs0
+      WS_TEST_MONGODB_DB: smartcare_ci_test
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      # canvas needs cairo/pango at build time when no prebuilt binary matches; bcrypt/sharp normally use prebuilts.
+      - name: Install system packages for native modules
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential python3 pkg-config \
+            libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Single-node replica set (transactions need one), same shape as scripts/dev/start-test-replset.sh:
+      # port 27019, replica set rs0, member host 127.0.0.1:27019.
+      - name: Start MongoDB replica set
+        run: |
+          docker run -d --name mongo-rs --network host mongo:7 \
+            mongod --replSet rs0 --port 27019 --bind_ip 127.0.0.1
+          for _ in $(seq 1 30); do
+            if docker exec mongo-rs mongosh --quiet --port 27019 --eval 'db.adminCommand({ping:1}).ok' >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          docker exec mongo-rs mongosh --quiet --port 27019 --eval \
+            "try{rs.status().ok}catch(e){rs.initiate({_id:'rs0',members:[{_id:0,host:'127.0.0.1:27019'}]}).ok}"
+          for _ in $(seq 1 30); do
+            if [ "$(docker exec mongo-rs mongosh --quiet --port 27019 --eval 'db.hello().isWritablePrimary')" = "true" ]; then echo "primary ready"; exit 0; fi
+            sleep 2
+          done
+          echo "MongoDB replica set did not become primary" >&2
+          docker logs mongo-rs | tail -50
+          exit 1
+
+      # Reported, not blocking (pre-existing errors).
+      - name: ESLint (report only)
+        continue-on-error: true
+        run: npm run lint
+
+      - name: TypeScript (report only)
+        continue-on-error: true
+        run: npx tsc --noEmit
+
+      # Blocking. Runs whatever vitest.config.mts includes (tests/ws, and tests/lic once added), which includes
+      # tests/lic/unit/route-coverage.test.ts when present.
+      - name: Vitest
+        run: npx vitest run
+
+      - name: Route-coverage test is present and passing (blocking once the file exists)
+        run: |
+          if [ -f tests/lic/unit/route-coverage.test.ts ]; then
+            npx vitest run tests/lic/unit/route-coverage.test.ts
+          else
+            echo "tests/lic/unit/route-coverage.test.ts not present yet; skipping"
+          fi
+
+      - name: Stop MongoDB
+        if: always()
+        run: docker rm -f mongo-rs || true
+
+  # Builds both editions (docs/ARCHITECTURE.md P2.9.1). SMARTCARE_EDITION is inlined by next.config.mjs.
+  # After each build, scripts/check-edition-build.mjs proves the edition is inlined (no runtime read of
+  # process.env.SMARTCARE_EDITION survives, instrumentation and proxy included) and fails if the test license key
+  # material appears in .next: the marker SMARTCARE_TEST_LICENSE_KEY_FINGERPRINT, the key id sc-lic-test-1, or the body of
+  # any key in tests/lic/fixtures/test-keys (public, private, or derived public). The test key is only registered when NODE_ENV is test, so none of these may
+  # ever be in a build. The marker is a placeholder that the test key module may embed.
+  build:
+    name: Build (${{ matrix.edition }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [saas, single-firm]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install system packages for native modules
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential python3 pkg-config \
+            libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Dummy, non-secret values so build-time module evaluation does not fail. Nothing connects to them.
+      - name: Next build
+        run: npx next build
+        env:
+          SMARTCARE_EDITION: ${{ matrix.edition }}
+          NODE_ENV: production
+          NEXT_TELEMETRY_DISABLED: "1"
+          JWT_SECRET_KEY: ci-build-only-not-a-secret-ci-build-only-not-a-secret
+          CRON_SECRET: ci-build-only
+          CLIENT_IP_HEADER: x-real-ip
+          MONGODB_URI: mongodb://127.0.0.1:27019/?replicaSet=rs0
+          MONGODB_DB: smartcare_ci_build
+          MONGODB_TALLY_URI: mongodb://127.0.0.1:27019/?replicaSet=rs0
+          MONGODB_TALLY_DB: smartcare_ci_build_tally
+          MINIO_ENDPOINT: 127.0.0.1
+          MINIO_PORT: "9000"
+          STORAGE_USE_SSL: "false"
+          MINIO_ACCESS_KEY: ci-build-only
+          MINIO_SECRET_KEY: ci-build-only
+          MINIO_PUBLIC_URL: http://127.0.0.1:9000
+          WHATSAPP_API_VERSION: v21.0
+
+      - name: Check inlined edition and test-key fingerprint
+        run: node scripts/check-edition-build.mjs ${{ matrix.edition }}
+
+      - name: Self-test, the check detects test key material and a runtime edition read
+        run: |
+          key_line=$(grep -v -e '-----' tests/lic/fixtures/test-keys/test-public.pem | head -n 1)
+          other_line=$(grep -v -e '-----' tests/lic/fixtures/test-keys/other-public.pem | head -n 1)
+          for needle in SMARTCARE_TEST_LICENSE_KEY_FINGERPRINT sc-lic-test-1 "$key_line" "$other_line" "process.env.SMARTCARE_EDITION"; do
+            echo "$needle" > .next/server/ci-selftest.js
+            if node scripts/check-edition-build.mjs ${{ matrix.edition }}; then
+              echo "check did not fail on planted: $needle" >&2; exit 1
+            fi
+          done
+          rm .next/server/ci-selftest.js
+
+  # Docker package (T-230). Runs only on pull requests that touch the image inputs. Builds locally on the runner, never pushes
+  # to a registry, uses no secrets and only the default read-only token. The build itself runs scripts/check-edition-build.mjs
+  # and the image-listing check, so it fails on a wrong edition, test key material, sources, tests or source maps.
+  docker-image:
+    name: Docker image (build, verify, compose config)
+    # Pull requests and pushes to master only (the release workflow requires this job to have passed on the released commit); it takes
+    # up to 50 minutes, so it does not run on every push to a feature branch.
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Did the image inputs change?
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "${{ github.event_name }}" != pull_request ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if git diff --name-only "$BASE_SHA...$HEAD_SHA" | grep -Eq '^(Dockerfile|\.dockerignore|docker/|next\.config\.mjs$|package(-lock)?\.json$|scripts/check-edition-build\.mjs$|scripts/lic/|lib/license/|lib/migrations/|lib/version\.ts$|instrumentation\.ts$|\.github/workflows/release\.yml$|lib/services/firmTransfer\.service\.ts$)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "No image inputs changed; skipping."
+          fi
+
+      - name: Shell and listing-rule checks
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          shellcheck docker/smartcare docker/*.sh docker/tests/*.sh
+          node docker/verify-image-listing.mjs --self-test
+          # The upgrade, rollback, interruption, refusal and install-check logic against a fake docker (no containers needed).
+          bash docker/tests/upgrade-stub.sh
+
+      - name: docker build (single-firm, local only)
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          docker build \
+            --build-arg VERSION=0.0.0-ci --build-arg FEATURE_LINE=ci --build-arg FEATURE_LINE_DATE=1970-01-01 \
+            --build-arg GIT_SHA="${GITHUB_SHA::7}" --build-arg BUILD_DATE="$(date -u +%FT%TZ)" \
+            -t smartcare/app:ci .
+
+      - name: Verify the image (no sources, tests or maps; canvas draws)
+        if: steps.changes.outputs.run == 'true'
+        run: docker/verify-image.sh smartcare/app:ci
+
+      - name: docker compose config with a dummy .env
+        if: steps.changes.outputs.run == 'true'
+        working-directory: docker
+        run: |
+          cat > .env <<'EOF'
+          SMARTCARE_IMAGE=smartcare/app:ci
+          SMARTCARE_DOMAIN=localhost
+          JWT_SECRET_KEY=ci-dummy
+          CRON_SECRET=ci-dummy
+          SETTINGS_ENCRYPTION_KEY=ci-dummy
+          MONGO_ROOT_PASSWORD=ci-dummy
+          MONGO_APP_PASSWORD=ci-dummy
+          MINIO_ROOT_USER=ci-dummy
+          MINIO_ROOT_PASSWORD=ci-dummy-password
+          MINIO_APP_USER=ci-dummy-app
+          MINIO_APP_PASSWORD=ci-dummy-app-password
+          EOF
+          docker compose config -q
+          docker compose --profile tools config -q
+          rm -f .env
+
+      # L12: start the real stack on the runner (no secrets: install generates throwaway ones), check it end to end, then clean up.
+      - name: Compose smoke-up (install, health through Caddy, private bucket, app user, backup, restore)
+        if: steps.changes.outputs.run == 'true'
+        working-directory: docker
+        timeout-minutes: 35
+        run: |
+          set -Eeuo pipefail
+          # Never pipe into `grep -q`/`head` under pipefail (the writer can get SIGPIPE and fail the step): capture first, then match.
+          # A bare `test` or `grep -q` that fails under `set -e` prints nothing by itself, so every failing command is reported here
+          # with the phase it was in (ERR is not raised for commands inside `if`, `&&`, `||`).
+          PHASE="start"
+          phase() { PHASE="$*"; echo; echo "=================== PHASE: $* ==================="; }
+          # (Only the main shell reports: a failing command inside $( ) makes the surrounding command fail, which is then reported once.)
+          trap 'rc=$?; if [ "${BASHPID:-$$}" = "$$" ]; then echo "::error::smoke-up FAILED in phase \"$PHASE\" (exit $rc), script line $LINENO: $BASH_COMMAND" >&2; fi' ERR
+          # The site is reachable only some seconds after a start: Docker's port proxy accepts the connection before Caddy listens, so the
+          # TLS handshake can break (curl error 35, which --retry does not retry). One retry loop for every connection and TLS error, with
+          # a total time limit. It still fails when the site keeps answering without "db":"ok" (the last answer is printed).
+          LAST_HEALTH=""
+          site_health() { # site_health [SECONDS]
+            local deadline=$((SECONDS + ${1:-180})) b="" rc=0
+            while [ "$SECONDS" -lt "$deadline" ]; do
+              rc=0; b="$(curl -ksS --max-time 10 https://localhost:8443/api/health 2>&1)" || rc=$?
+              if [ "$rc" -eq 0 ] && grep -q '"db":"ok"' <<<"$b"; then LAST_HEALTH="$b"; return 0; fi
+              sleep 3
+            done
+            echo "the site did not report db ok within the limit; curl exit $rc, last answer: $b" >&2
+            return 1
+          }
+          healthy() { site_health 180; }
+          # What holds 80/443 on the runner (a previous run failed with "address already in use")? Informational.
+          sudo ss -ltnp | grep -E ':(80|443)\b' || true
+          # Free high ports for Caddy (HTTP_PORT/HTTPS_PORT are advanced settings of the compose file).
+          phase "install"
+          HTTP_PORT=8080 HTTPS_PORT=8443 ./smartcare install --domain localhost --yes --image smartcare/app:ci
+          phase "health, private bucket, app user"
+          # Through Caddy (localhost uses Caddy's internal CA, hence -k). The license is not set up, so only db/storage must be ok.
+          site_health 240
+          health="$LAST_HEALTH"
+          echo "$health"
+          grep -q '"db":"ok"' <<<"$health"
+          grep -q '"storage":"ok"' <<<"$health"
+          phase "storage exposure (real objects)"
+          # Real objects, because a request for a file that does not exist proves nothing: before setup is finished the app redirects every
+          # page except /api, /setup and /connect to /setup, so /storage/<private bucket>/x answers 307 whatever the storage does. Caddy sends
+          # only /storage/<public bucket>/* to storage; everything else goes to the app.
+          pub=smart-care; priv=smart-care-private; obj=ci-exposure.txt
+          secret_pub="ci-public-$RANDOM$RANDOM-$SECONDS"; secret_priv="ci-private-$RANDOM$RANDOM-$SECONDS"
+          # put one file with a unique text in each bucket, with the storage ROOT account (the compose mc service has the alias "local")
+          docker compose run --rm -T mc -c "echo '$secret_pub' | mc pipe local/$pub/$obj && echo '$secret_priv' | mc pipe local/$priv/$obj" >/dev/null
+          # positive control: through Caddy the public file comes back with its text (without this, the checks below could pass because nothing works)
+          pub_body="$(curl -ksS --max-time 10 -w '\n%{http_code}' "https://localhost:8443/storage/$pub/$obj")"
+          echo "public file through Caddy: $(tail -n1 <<<"$pub_body")"
+          [ "$(tail -n1 <<<"$pub_body")" = 200 ]
+          grep -qF "$secret_pub" <<<"$pub_body"
+          # the private file through Caddy, and path tricks that try to climb from the public bucket into the private one. Redirects are NOT
+          # followed; a connection failure fails the step (no `|| true`); whatever the status, the private text must not be in the body.
+          for path in "/storage/$priv/$obj" "/storage/$pub/../$priv/$obj" "/storage/$pub/%2e%2e/$priv/$obj" "/storage/$pub/%2E%2E/$priv/$obj" "/storage/$pub/..%2f$priv/$obj" "/storage/$pub/%2e%2e%2f$priv/$obj"; do
+            rcode="$(curl -ksS --max-time 10 --path-as-is -o "$RUNNER_TEMP/exposure.body" -w '%{http_code}' "https://localhost:8443$path")"
+            echo "HTTP $rcode  $path"
+            if grep -qF "$secret_priv" "$RUNNER_TEMP/exposure.body"; then
+              echo "::error::SECURITY: the private bucket file came back through Caddy at $path (HTTP $rcode)" >&2; exit 1
+            fi
+          done
+          # from inside the compose network with NO credentials (Node's fetch in the app container): the private file is refused (403), the
+          # public bucket cannot be listed, and the public file is readable (control).
+          anon() { docker compose exec -T app node -e 'fetch(process.argv[1]).then(async (r) => { const t = await r.text(); console.log(r.status, t.includes(process.argv[2])); }, (e) => { console.error(e); process.exit(1); })' "$1" "$2"; }
+          [ "$(anon "http://minio:9000/$priv/$obj" "$secret_priv" | tail -n1)" = "403 false" ]
+          [ "$(anon "http://minio:9000/$pub/" "$obj" | tail -n1)" = "403 false" ]
+          [ "$(anon "http://minio:9000/$pub/?list-type=2" "$obj" | tail -n1)" = "403 false" ]
+          [ "$(anon "http://minio:9000/$pub/$obj" "$secret_pub" | tail -n1)" = "200 true" ]
+          # remove both files, so later bucket assertions are not affected
+          docker compose run --rm -T mc -c "mc rm local/$pub/$obj local/$priv/$obj" >/dev/null
+          phase "minio-init guard (private bucket)"
+          # The init script runs inside the mc image, which has no grep, awk or sed. A missing command used to make the guard silently
+          # false, so: no "not found" anywhere in its log, and the guard line must be there.
+          init_log="$(docker compose logs --no-log-prefix minio-init 2>&1)"
+          echo "$init_log" | tail -n 12
+          if grep -qi 'not found' <<<"$init_log"; then echo "::error::minio-init used a command that its image does not have" >&2; exit 1; fi
+          grep -q "$priv: access private" <<<"$init_log"
+          # The guard fires: give the private bucket an anonymous policy, run ONLY the guard (the whole script would reset it to private
+          # first), expect failure, put the bucket back to private BEFORE asserting, then expect success again.
+          docker compose run --rm -T minio-init --check-private-only
+          docker compose run --rm -T mc -c "mc anonymous set download local/$priv" >/dev/null
+          if docker compose run --rm -T minio-init --check-private-only; then guard_rc=0; else guard_rc=$?; fi
+          docker compose run --rm -T mc -c "mc anonymous set none local/$priv" >/dev/null
+          echo "guard exit code with a public private bucket: $guard_rc"
+          [ "$guard_rc" -ne 0 ]
+          docker compose run --rm -T minio-init --check-private-only
+          # The app uses the bucket-scoped user, not the Silo root account, and that user cannot change bucket policies.
+          app_key="$(docker compose exec -T app printenv MINIO_ACCESS_KEY)"
+          root_key="$(grep '^MINIO_ROOT_USER=' .env | cut -d= -f2-)"
+          test -n "$app_key" && test "$app_key" != "$root_key"
+          app_secret="$(grep '^MINIO_APP_PASSWORD=' .env | cut -d= -f2-)"
+          if docker compose run --rm -T -e "MC_HOST_app=http://$app_key:$app_secret@minio:9000" mc -c 'mc anonymous set download app/smart-care-private' ; then
+            echo "app user could change a bucket policy" >&2; exit 1
+          fi
+          phase "setup code"
+          # Setup code is available, backup works and verifies, restore works.
+          code_out="$(./smartcare setup-code)"; echo "$code_out"
+          grep -Eq '^[A-Z0-9]{5}-[A-Z0-9]{5}$' <<<"$code_out"
+          # The compiled tool itself (R3-CI-NOTE): `./smartcare setup-code` falls back to the code file or the log, which could hide a
+          # broken /app/bin/print-setup-code.mjs. This calls it directly, so it must print a code on its own.
+          direct="$(docker compose exec -T app node /app/bin/print-setup-code.mjs)"; echo "$direct"
+          grep -Eq '[A-Z0-9]{5}-[A-Z0-9]{5}' <<<"$direct"
+          phase "importer"
+          # Importer (N6): the packaged bundle runs through the CLI as the folder's owner. A fixture folder (0700, owned by the
+          # runner) has no usable export, so the importer must REFUSE for that reason, not fail on permissions or a missing module.
+          # The app stays up (dry run does not stop it).
+          fixture="$(mktemp -d)"; chmod 700 "$fixture"; echo '{}' > "$fixture/manifest.json"; chmod 600 "$fixture/manifest.json"
+          # --over-limits: an unlicensed install would otherwise refuse earlier ("No valid license ... limits cannot be checked") without
+          # ever reading the folder, which is the thing this step proves. Exit 3 = refused before any write (import-firm.ts EXIT_NOTHING_LEFT).
+          if out="$(./smartcare import --from "$fixture" --over-limits 2>&1)"; then rc=0; else rc=$?; fi
+          echo "$out"; echo "import exit code: $rc"
+          test "$rc" -eq 3
+          # A permission problem must FAIL the job: the folder is 0700 and read as its owner, so none of these may appear.
+          if grep -qiE 'EACCES|permission denied|cannot read|Cannot find module|ERR_MODULE_NOT_FOUND' <<<"$out"; then echo "importer could not start or read the folder" >&2; exit 1; fi
+          # And it must refuse for the RIGHT reason: the fixture manifest is {} (firmTransfer.service.ts: "Unsupported export version").
+          grep -q 'Unsupported export version' <<<"$out"
+          test "$(docker compose ps --status running --format '{{.Service}}' | grep -c '^app$')" = 1
+          rm -rf "$fixture"
+          phase "backup and restore"
+          ./smartcare backup
+          latest="$(ls -1d backups/*/ | sort | tail -n1)"
+          test -s "$latest/mongo-smartcare.archive.gz"
+          test -s "$latest/mongo-smartcare_tally.archive.gz"
+          ./smartcare restore "$latest" --yes
+          healthy
+
+          # ---- upgrade (T-231) ----
+          phase "upgrade setup"
+          export SMARTCARE_UPGRADE_WAIT=90 SMARTCARE_START_WAIT=120
+          cur="$(grep '^SMARTCARE_IMAGE=' .env | cut -d= -f2-)"
+          curid="$(docker image inspect -f '{{.Id}}' "$cur")"
+          proj="$(grep '^COMPOSE_PROJECT_NAME=' .env | cut -d= -f2-)"
+          vols_before="$(docker volume ls -q --filter "label=com.docker.compose.project=$proj" | sort | tr '\n' ' ')"
+          mq() { docker compose exec -T mongo sh -c 'mongosh --quiet -u root -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin --eval "$1"' _ "$1"; }
+          # Data written BEFORE the upgrade: a database record and an app-data file. A rollback must bring both back exactly.
+          mq 'db.getSiblingDB("smartcare").ci_marker.replaceOne({_id:"before-upgrade"},{_id:"before-upgrade"},{upsert:true})' >/dev/null
+          docker compose exec -T app sh -c 'echo before-upgrade > /data/ci-marker.txt'
+          # A file in the storage bucket as well: the rollback must bring it back (and remove files the broken image added).
+          mcx() { docker compose run --rm -T -e "MC_HOST_app=http://$(docker compose exec -T app printenv MINIO_ACCESS_KEY | tr -d '\r\n'):$(docker compose exec -T app printenv MINIO_SECRET_KEY | tr -d '\r\n')@minio:9000" mc -c "$1"; }
+          mcx 'echo before-upgrade | mc pipe app/smart-care/ci-bucket-marker.txt' >/dev/null
+          marker_ok() {
+            test "$(mq 'print(db.getSiblingDB("smartcare").ci_marker.countDocuments({_id:"before-upgrade",touched:{$exists:false}}))' | tail -n1)" = 1
+            test "$(mq 'print(db.getSiblingDB("smartcare").ci_marker.countDocuments({_id:"from-broken-image"}))' | tail -n1)" = 0
+            test "$(docker compose exec -T app cat /data/ci-marker.txt | tr -d '\r\n')" = before-upgrade
+            # bucket files: the original is back, the broken image's file is gone
+            test "$(mcx 'mc cat app/smart-care/ci-bucket-marker.txt' | tr -d '\r\n')" = before-upgrade
+            if mcx 'mc stat app/smart-care/from-broken-image.txt' >/dev/null 2>&1; then echo "a file from the broken image is still in the bucket" >&2; return 1; fi
+            # a collection the broken image created is gone
+            test "$(mq 'print(db.getSiblingDB("smartcare").getCollectionNames().includes("ci_new_collection"))' | tail -n1)" = false
+          }
+          sums() { sha256sum docker-compose.yml Caddyfile minio-init.sh mongo-entrypoint.sh mongo-health.js VERSION 2>/dev/null; }
+          # A release folder of its own (the install folder is never unpacked over). Its Caddyfile and VERSION differ, so a swap is visible.
+          pkg="$(mktemp -d)"
+          cp docker-compose.yml Caddyfile minio-init.sh mongo-entrypoint.sh mongo-init-app-user.sh mongo-health.js THIRD_PARTY.md smartcare "$pkg/"
+          echo '# ci-package' >> "$pkg/Caddyfile"; echo ci-package > "$pkg/VERSION"
+          touch VERSION; echo ci-installed > VERSION
+          sums_before="$(sums)"
+          phase "upgrade 1: refused by the coverage rule"
+          # 1. The coverage rule, refused: a different feature line, not a patch on an existing line, and this install has no license. Nothing may change.
+          printf 'FROM %s\n' "$cur" | docker build -q --label version=9.9.9-ci --label featureLine=ci-next -t smartcare/app:ci-next - >/dev/null
+          backups_before="$(ls -1 backups | wc -l)"
+          if out="$(./smartcare upgrade --package "$pkg" --image smartcare/app:ci-next --yes 2>&1)"; then rc=0; else rc=$?; fi
+          echo "$out"; test "$rc" -ne 0
+          grep -q 'no valid license' <<<"$out"
+          grep -q 'Nothing was changed' <<<"$out"
+          test "$(grep '^SMARTCARE_IMAGE=' .env | cut -d= -f2-)" = "$cur"
+          test "$(sums)" = "$sums_before"
+          test "$(ls -1 backups | wc -l)" = "$backups_before"
+          test ! -e .upgrade-state
+          healthy
+          phase "upgrade 2: covered, dry run"
+          # 2. The coverage rule, covered: a build with the SAME feature line and date as the installed one (a fix on the firm's own line)
+          #    is allowed even without a license, and a dry run changes nothing. (The "date within the updates period" rule needs an active
+          #    license, which cannot exist in this image; docker/tests/upgrade-stub.sh covers it.)
+          printf 'FROM %s\n' "$cur" | docker build -q --label version=0.0.1-ci -t smartcare/app:ci-patch - >/dev/null
+          out="$(./smartcare upgrade --package "$pkg" --image smartcare/app:ci-patch --dry-run 2>&1)"; echo "$out"
+          grep -q 'License check: OK' <<<"$out"
+          grep -q 'Nothing was changed' <<<"$out"
+          test "$(grep '^SMARTCARE_IMAGE=' .env | cut -d= -f2-)" = "$cur"
+          test "$(sums)" = "$sums_before"
+          phase "upgrade 3: forced failure, rollback"
+          # 3. Forced failure: the new image CHANGES THE DATABASE and exits. The upgrade must roll back: the old image runs, the marker data
+          #    is exactly as before, what the broken image wrote is gone, the old release files are back, the site answers again.
+          # The broken image changes the database AND the bucket (with the pinned mc binary: the app image has no S3 client), proves the
+          # bucket change with mc stat, prints a fixed line, and only then fails. The job requires that line, so a script that dies early
+          # can never make the bucket checks pass by accident.
+          mcref_b="$(docker compose config --images | awk '/\/mc:/ && !n++')"
+          test -n "$mcref_b"
+          mcpath="$(docker run --rm --entrypoint sh "$mcref_b" -c 'command -v mc' 2>/dev/null || true)"
+          mcpath="${mcpath:-/usr/bin/mc}"
+          docker run --rm --entrypoint sh "$mcref_b" -c "test -x $mcpath"   # the binary really is there
+          mkdir -p "$RUNNER_TEMP/broken"
+          cat > "$RUNNER_TEMP/broken/ci-broken.js" <<'EOF'
+          const { MongoClient } = require("mongodb");
+          const { execFileSync } = require("child_process");
+          (async () => {
+            const c = await MongoClient.connect(process.env.MONGODB_URI);
+            const k = c.db("smartcare").collection("ci_marker");
+            await k.updateOne({ _id: "before-upgrade" }, { $set: { touched: true } });
+            await k.updateOne({ _id: "from-broken-image" }, { $set: { x: 1 } }, { upsert: true });
+            await c.db("smartcare").collection("ci_new_collection").insertOne({ x: 1 });
+            const env = { ...process.env, MC_CONFIG_DIR: "/tmp/.mc", MC_HOST_app: "http://" + process.env.MINIO_ACCESS_KEY + ":" + process.env.MINIO_SECRET_KEY + "@minio:9000" };
+            const mc = (...a) => execFileSync("mc", a, { env, encoding: "utf8" });
+            const bucket = "app/" + process.env.STORAGE_BUCKET;
+            // Docker restarts a crashed app, so this script runs again and again: every step must be safe to repeat. On a repeat the
+            // marker is already gone (mc rm then fails with "Object does not exist"), which is fine; what must hold is that it IS gone.
+            try { mc("rm", bucket + "/ci-bucket-marker.txt"); } catch (e) { console.log("ci: marker already removed (restart)"); }
+            let gone = false;
+            try { mc("stat", bucket + "/ci-bucket-marker.txt"); } catch (e) { gone = true; }
+            if (!gone) throw new Error("the bucket marker is still there");
+            execFileSync("sh", ["-c", "echo x | mc pipe " + bucket + "/from-broken-image.txt"], { env });
+            mc("stat", bucket + "/from-broken-image.txt");
+            console.log("ci: bucket changed");
+            process.exit(1);
+          })();
+          EOF
+          cat > "$RUNNER_TEMP/broken/Dockerfile" <<EOF
+          FROM $cur
+          USER root
+          COPY --from=$mcref_b $mcpath /usr/local/bin/mc
+          COPY ci-broken.js /app/ci-broken.js
+          USER node
+          LABEL version=0.0.2-ci
+          CMD ["node","/app/ci-broken.js"]
+          EOF
+          docker build -q -t smartcare/app:ci-broken "$RUNNER_TEMP/broken" >/dev/null
+          if out="$(./smartcare upgrade --package "$pkg" --image smartcare/app:ci-broken --yes 2>&1)"; then rc=0; else rc=$?; fi
+          echo "$out"; test "$rc" -ne 0
+          grep -q 'was rolled back' <<<"$out"
+          grep -q 'ci: bucket changed' <<<"$out"   # the broken image really changed the bucket before failing
+          grep -q 'nothing was lost' <<<"$out"
+          if grep -q 'ALSO failed' <<<"$out"; then echo 'the rollback itself failed' >&2; exit 1; fi
+          test ! -e .restore-unfinished
+          test "$(grep '^SMARTCARE_IMAGE=' .env | cut -d= -f2-)" = "$cur"
+          test "$(docker inspect -f '{{.Image}}' "$(docker compose ps -q app)")" = "$curid"
+          test "$(sums)" = "$sums_before"
+          test ! -e .upgrade-state
+          healthy
+          marker_ok
+          phase "upgrade 3b: damaged backup"
+          # 3b. A damaged backup must make a restore FAIL and leave the data alone.
+          bad="$(mktemp -d)/bk"; cp -a "$latest" "$bad"; chmod -R u+w "$bad"; printf 'x' >> "$bad/mongo-smartcare.archive.gz"
+          if out="$(./smartcare restore "$bad" --yes 2>&1)"; then rc=0; else rc=$?; fi
+          echo "$out"; test "$rc" -ne 0
+          grep -q 'checksum mismatch' <<<"$out"
+          marker_ok
+          phase "upgrade 3c: SIGTERM during the upgrade"
+          # 3c. Interrupted (SIGTERM, like a lost SSH session) while the broken image is starting: the same rollback must happen.
+          ./smartcare upgrade --package "$pkg" --image smartcare/app:ci-broken --yes > "$RUNNER_TEMP/interrupted.log" 2>&1 &
+          upid=$!
+          for _ in $(seq 1 120); do if grep -q 'Starting the new version' "$RUNNER_TEMP/interrupted.log"; then break; fi; sleep 2; done
+          grep -q 'Starting the new version' "$RUNNER_TEMP/interrupted.log"
+          kill -TERM "$upid"; if wait "$upid"; then rc=0; else rc=$?; fi
+          cat "$RUNNER_TEMP/interrupted.log"; test "$rc" -ne 0
+          grep -q 'rolled back' "$RUNNER_TEMP/interrupted.log"
+          test "$(grep '^SMARTCARE_IMAGE=' .env | cut -d= -f2-)" = "$cur"
+          test "$(sums)" = "$sums_before"
+          test ! -e .upgrade-state
+          healthy
+          marker_ok
+          phase "upgrade 4: older install, good fix"
+          # 4. A good fix on an "older install" (the storage app user lines removed from .env): installs the release files, adds the user,
+          #    keeps the project name and every volume, keeps the data, and the app runs as the bucket-scoped user.
+          sed -i '/^MINIO_APP_USER=/d;/^MINIO_APP_PASSWORD=/d' .env
+          ./smartcare upgrade --package "$pkg" --image smartcare/app:ci-patch --yes
+          test "$(grep '^SMARTCARE_IMAGE=' .env | cut -d= -f2-)" = smartcare/app:ci-patch
+          grep -q '^MINIO_APP_USER=' .env && grep -q '^MINIO_APP_PASSWORD=' .env
+          test "$(stat -c %a .env)" = 600
+          test "$(grep '^COMPOSE_PROJECT_NAME=' .env | cut -d= -f2-)" = "$proj"
+          test "$(docker volume ls -q --filter "label=com.docker.compose.project=$proj" | sort | tr '\n' ' ')" = "$vols_before"
+          grep -q '# ci-package' Caddyfile
+          test "$(cat VERSION)" = ci-package
+          test -f "$(ls -1d backups/*/ | sort | tail -n1)support/docker-compose.yml"
+          test "$(docker compose exec -T app printenv MINIO_ACCESS_KEY)" = "$(grep '^MINIO_APP_USER=' .env | cut -d= -f2-)"
+          healthy
+          marker_ok
+          phase "upgrade 5: real package"
+          # 5. A real small package, built like the release package (release.yml): images/ from docker save, SHA256SUMS, bundle.env, and TWO
+          #    versions of one third-party image (the installed one and a newer one under versioned names). A same-version app image
+          #    (a rebuild that takes over the installed name) is in it too.
+          mcref="$(docker compose config --images | awk '/\/mc:/ && !n++')"
+          test -n "$mcref"
+          docker tag "$mcref" smartcare/bundle-mc:ci1-111111111111
+          printf 'FROM %s\nLABEL ci=2\n' "$mcref" | docker build -q -t smartcare/bundle-mc:ci2-222222222222 - >/dev/null
+          installed="$(grep '^SMARTCARE_IMAGE=' .env | cut -d= -f2-)"
+          patch_id="$(docker image inspect -f '{{.Id}}' "$installed")"
+          # With the containerd image store (the default on newer Docker, also on firms' servers) moving a name to another image DELETES
+          # the old image when it has no other name. So the installed image gets a second name BEFORE anything takes its name over.
+          docker tag "$installed" smartcare/app:ci-keep-patch
+          test "$(docker image inspect -f '{{.Id}}' smartcare/app:ci-keep-patch)" = "$patch_id"
+          printf 'FROM %s\nLABEL rebuilt=yes\n' "$installed" | docker build -q -t "$installed" - >/dev/null   # same name and version, new image
+          test "$(docker image inspect -f '{{.Id}}' "$installed")" != "$patch_id"
+          pk="$(mktemp -d)"; mkdir "$pk/images"
+          cp docker-compose.yml Caddyfile minio-init.sh mongo-entrypoint.sh mongo-init-app-user.sh mongo-health.js THIRD_PARTY.md smartcare "$pk/"
+          echo ci-package-2 > "$pk/VERSION"
+          docker save -o "$pk/images/app.tar" "$installed"
+          docker save -o "$pk/images/bundle-mc.tar" smartcare/bundle-mc:ci2-222222222222
+          echo 'MC_IMAGE=smartcare/bundle-mc:ci2-222222222222' > "$pk/images/bundle.env"
+          ( cd "$pk" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS )
+          # put the installed image back to what the stack runs (the rebuild above only exists to be saved)
+          docker tag smartcare/app:ci-keep-patch "$installed"
+          test "$(docker image inspect -f '{{.Id}}' "$installed")" = "$patch_id"
+          # Every installed NAME must keep pointing at the same image ID. (Not the list of tags: `upgrade` adds the name
+          # smartcare/app-rollback:<id> to the installed image, which is intended. And not the ID of a loaded image: under containerd it is
+          # a manifest digest and may differ after save and load, so the rebuilt image is told apart by its label.)
+          name_ids() { local n; for n in "$@"; do echo "$n=$(docker image inspect -f '{{.Id}}' "$n")"; done; }
+          ids_before="$(name_ids "$installed" "$mcref" "$cur" smartcare/app:ci-keep-patch)"
+          phase "upgrade 5a: package dry run"
+          # 5a. A dry run loads the package (the rebuilt app image takes the installed name for a moment) and must leave EVERY installed
+          #     image ID as it was.
+          out="$(./smartcare upgrade --package "$pk" --dry-run 2>&1)"; echo "$out"
+          grep -q 'Nothing was changed' <<<"$out"
+          ids_after="$(name_ids "$installed" "$mcref" "$cur" smartcare/app:ci-keep-patch)"
+          if [ "$ids_after" != "$ids_before" ]; then echo "an installed image name moved:" >&2; echo "before: $ids_before" >&2; echo "after:  $ids_after" >&2; exit 1; fi
+          test "$(docker image inspect -f '{{.Id}}' "$installed")" = "$patch_id"
+          phase "upgrade 5b: damaged image file"
+          # 5b. A damaged image file is refused before anything changes.
+          cp -a "$pk" "$pk-bad"; printf 'x' >> "$pk-bad/images/bundle-mc.tar"
+          if out="$(./smartcare upgrade --package "$pk-bad" --yes 2>&1)"; then rc=0; else rc=$?; fi
+          echo "$out"; test "$rc" -ne 0
+          grep -q 'does not match SHA256SUMS' <<<"$out"
+          test ! -e .upgrade-state
+          phase "upgrade 5c: the real package upgrade"
+          # 5c. The real upgrade: the rebuilt app image and the newer third-party image come in, .env names them (version and digest in the name).
+          ./smartcare upgrade --package "$pk" --yes
+          grep -q '^MC_IMAGE=smartcare/bundle-mc:ci2-222222222222$' .env
+          new_app="$(grep '^SMARTCARE_IMAGE=' .env | cut -d= -f2-)"
+          test "$(docker image inspect -f '{{index .Config.Labels "rebuilt"}}' "$new_app")" = yes   # the rebuilt image, not the old one
+          test "$(docker image inspect -f '{{.Id}}' "$new_app")" != "$patch_id"
+          test "$(docker inspect -f '{{.Image}}' "$(docker compose ps -q app)")" = "$(docker image inspect -f '{{.Id}}' "$new_app")"
+          test ! -e .upgrade-state
+          test "$(cat VERSION)" = ci-package-2
+          healthy
+          phase "upgrade 5d: lower version"
+          # 5d. A lower version is refused before anything is closed.
+          docker build -q --label version=0.0.0-ci -t smartcare/app:ci-lower - >/dev/null <<<"FROM $installed"
+          if out="$(./smartcare upgrade --package "$pk" --image smartcare/app:ci-lower --yes 2>&1)"; then rc=0; else rc=$?; fi
+          echo "$out"; test "$rc" -ne 0
+          grep -q 'LOWER' <<<"$out"
+          healthy
+
+      - name: Show logs on failure
+        if: failure() && steps.changes.outputs.run == 'true'
+        working-directory: docker
+        run: docker compose logs --tail=80 || true
+
+      - name: Tear down
+        if: always() && steps.changes.outputs.run == 'true'
+        working-directory: docker
+        run: docker compose --profile tools down -v --remove-orphans || true
+
+  flutter:
+    name: Flutter (analyze, test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: smart_care_flutter
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - run: flutter pub get
+
+      # Fails on analyzer errors only; existing warnings/infos are reported.
+      - name: flutter analyze
+        run: flutter analyze --no-fatal-warnings --no-fatal-infos
+
+      - name: flutter test
+        run: flutter test

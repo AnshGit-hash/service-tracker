@@ -9,6 +9,8 @@ import { Label } from "@/components/ui/label"
 import { useAuth } from "@/components/auth-provider"
 import { useToast } from "@/hooks/use-toast"
 import { Users, ArrowLeft } from "lucide-react"
+import { otpSentDescription, serverErrorText } from "@/components/auth/otp-message"
+import { BrandMark, PoweredBy, useBrand } from "@/components/branding/brand-provider"
 
 type UserChoice = {
   id: string;
@@ -28,6 +30,7 @@ export function LoginForm() {
   const [loading, setLoading] = useState(false)
   const [choices, setChoices] = useState<UserChoice[] | null>(null);
   const { login, applySession } = useAuth()
+  const brand = useBrand()
   const { toast } = useToast()
 
   // Forgot password state
@@ -85,7 +88,7 @@ export function LoginForm() {
         }),
       })
       const data = await res.json()
-      if (!res.ok) throw new Error(data.error || "Failed to send OTP")
+      if (!res.ok) throw new Error(serverErrorText(data, "Failed to send OTP"))
 
       if (data.action === "select_user") {
         setOtpLoginChoices(data.choices)
@@ -102,7 +105,7 @@ export function LoginForm() {
       })
       setOtpLoginMaskedPhone(data.maskedPhone || "****")
       setOtpLoginStep("otp")
-      toast({ title: "OTP sent", description: "Check WhatsApp for your login code." })
+      toast({ title: "OTP sent", description: otpSentDescription(data, "login") })
     } catch (error: any) {
       toast({ title: "Error", description: error.message, variant: "destructive" })
     } finally {
@@ -132,8 +135,8 @@ export function LoginForm() {
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || "Verification failed")
 
-      applySession(data.token, data.user)
-      toast({ title: "Login successful", description: "Welcome back to SmartCare Service Tracker." })
+      applySession(data.token, data.user, data.entitlements)
+      toast({ title: "Login successful", description: `Welcome back to ${brand.name} Service Tracker.` })
     } catch (error: any) {
       toast({ title: "Error", description: error.message, variant: "destructive" })
     } finally {
@@ -150,7 +153,7 @@ export function LoginForm() {
     if (result.success) {
       toast({
         title: "Login successful",
-        description: "Welcome back to SmartCare Service Tracker.",
+        description: `Welcome back to ${brand.name} Service Tracker.`,
       })
     } else if (result.action === 'select_user' && result.choices) {
       setChoices(result.choices);
@@ -173,7 +176,7 @@ export function LoginForm() {
     if (result.success) {
       toast({
         title: "Login successful",
-        description: "Welcome back to SmartCare Service Tracker.",
+        description: `Welcome back to ${brand.name} Service Tracker.`,
       });
     } else {
       toast({
@@ -195,7 +198,7 @@ export function LoginForm() {
         body: JSON.stringify({ identifier: forgotIdentifier.trim() }),
       })
       const data = await res.json()
-      if (!res.ok) throw new Error(data.error || "Lookup failed")
+      if (!res.ok) throw new Error(serverErrorText(data, "Lookup failed"))
 
       if (data.action === "select_user" && data.choices) {
         setForgotChoices(data.choices)
@@ -222,7 +225,7 @@ export function LoginForm() {
         }),
       })
       const data = await res.json()
-      if (!res.ok) throw new Error(data.error || "Failed to send OTP")
+      if (!res.ok) throw new Error(serverErrorText(data, "Failed to send OTP"))
 
       if (data.action === "select_user") {
         setForgotChoices(data.choices)
@@ -236,7 +239,7 @@ export function LoginForm() {
       })
       setMaskedPhone(data.maskedPhone || "****")
       setForgotStep("otp")
-      toast({ title: "OTP sent", description: "Check WhatsApp for your verification code." })
+      toast({ title: "OTP sent", description: otpSentDescription(data, "verification") })
     } catch (error: any) {
       toast({ title: "Error", description: error.message, variant: "destructive" })
     } finally {
@@ -641,10 +644,12 @@ export function LoginForm() {
               Back to Login
             </Button>
           </CardContent>
-          <CardFooter className="flex flex-col items-center justify-center text-center text-xs text-gray-400 pt-4 border-t border-gray-700">
+          {brand.singleFirm ? <FirmSupportFooter className="pt-4 border-t border-gray-700" /> : (
+            <CardFooter className="flex flex-col items-center justify-center text-center text-xs text-gray-400 pt-4 border-t border-gray-700">
               <p>Having trouble logging in?</p>
               <p>Contact support at <a href="tel:+919026154436" className="font-medium text-red-500 hover:underline">+91-9026154436</a></p>
           </CardFooter>
+          )}
         </Card>
       </div>
     );
@@ -654,7 +659,7 @@ export function LoginForm() {
     <div className="min-h-screen flex items-center justify-center bg-gray-900 py-12 px-4 sm:px-6 lg:px-8">
       <Card className="w-full max-w-md bg-gray-800 border-gray-700">
         <CardHeader className="space-y-1">
-          <CardTitle className="text-2xl font-bold text-center text-white">SmartCare</CardTitle>
+          <CardTitle className="text-2xl font-bold text-center text-white">{brand.singleFirm ? <BrandMark size={40} className="justify-center flex-col sm:flex-row" /> : "SmartCare"}</CardTitle>
           <CardDescription className="text-center text-gray-300">
             Service Status Tracker - Sign in to your account
           </CardDescription>
@@ -720,12 +725,28 @@ export function LoginForm() {
             </Button>
           </form>
         </CardContent>
-        <CardFooter className="flex flex-col items-center justify-center text-center text-xs text-gray-400 pt-4 mt-4 border-t border-gray-700">
+        {brand.singleFirm ? <FirmSupportFooter className="pt-4 mt-4 border-t border-gray-700" /> : (
+          <CardFooter className="flex flex-col items-center justify-center text-center text-xs text-gray-400 pt-4 mt-4 border-t border-gray-700">
             <p>Having trouble logging in or subscription expired?</p>
             <p>Contact support at: <a href="tel:+919026154436" className="font-medium text-red-500 hover:underline">+91-9026154436</a></p>
             <p>Email: <a href="mailto:smartcare471@gmail.com" className="font-medium text-red-500 hover:underline">smartcare471@gmail.com</a></p>
         </CardFooter>
+        )}
       </Card>
     </div>
+  )
+}
+
+
+/** Single-firm sign-in help: no SaaS support numbers or subscription wording. Shows the firm's own contact when the instance has one. */
+function FirmSupportFooter({ className }: { className: string }) {
+  const { contact } = useBrand()
+  return (
+    <CardFooter className={`flex flex-col items-center justify-center text-center text-xs text-gray-400 gap-1 ${className}`}>
+      <p>Having trouble signing in? Ask your administrator.</p>
+      {contact.phone && <p>Phone: <a href={`tel:${contact.phone}`} className="font-medium text-red-500 hover:underline">{contact.phone}</a></p>}
+      {contact.email && <p>Email: <a href={`mailto:${contact.email}`} className="font-medium text-red-500 hover:underline">{contact.email}</a></p>}
+      <PoweredBy className="text-xs text-gray-500 pt-2" />
+    </CardFooter>
   )
 }

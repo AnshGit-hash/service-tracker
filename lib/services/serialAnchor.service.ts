@@ -9,6 +9,7 @@
 //   shadow  anchors and links are written, the view is returned, jobs keep the typed date; differences are logged.
 //   on      enforced: the anchored date is the job's date, the field is locked, a missing date is a 400.
 
+import { moduleAllowsSideEffect } from "@/lib/entitlements/firm-checks";
 import { ObjectId, type ClientSession, type Collection, type Db, type Filter, type MongoClient } from "mongodb";
 import { connectToDatabase } from "@/lib/mongodb";
 import { HttpError } from "@/lib/security/validation";
@@ -27,6 +28,7 @@ import {
     type SerialPurchaseAnchor,
 } from "@/lib/models/serialPurchaseAnchor.model";
 import { dayString, isPlaceholderSerial, istDay, PLACEHOLDER_WORDS, sameDay, serialKeyOf, toUtcDay } from "@/lib/utils/serial-key";
+import { isFirmAdminRole } from "@/lib/auth/roles";
 
 export const MIN_ANCHOR_DATE = new Date(Date.UTC(2000, 0, 1));
 const MAX_CHAIN_WALK = 50;
@@ -183,6 +185,8 @@ export function parseMode(value: unknown): SerialAnchorMode | null {
 /** The mode for a firm: its own override when set (off|shadow|on), else SERIAL_ANCHOR_MODE, else off. */
 export async function getAnchorMode(firmId: string, ctx?: AnchorCtx): Promise<SerialAnchorMode> {
     if (ctx?.mode) return ctx.mode;
+    // Serial Purchase-Date Tracking switched off for the firm: the existing off path (P2.1.4). Shadow only logs it.
+    if (!(await moduleAllowsSideEffect(firmId, "serial-anchors", "serial-anchor"))) return "off";
     const { db } = await getStore(ctx);
     const firm = await db.collection("firms").findOne({ _id: new ObjectId(firmId) }, { projection: { serialAnchorMode: 1 } });
     return parseMode(firm?.serialAnchorMode) ?? parseMode(process.env.SERIAL_ANCHOR_MODE) ?? "off";
@@ -1400,7 +1404,7 @@ export async function getAnchorView(
         const dependents = await col.countDocuments({ firmId: fid, $or: [{ rootKey: doc.serialKey, serialKey: { $ne: doc.serialKey } }, { replacedFromKey: doc.serialKey }] }, { limit: 1 });
         canEditOnThisJob = dependents === 0 && !(await hasOtherJobs(db, fid, doc.serial, opts.job)) && !(await jobIsClosed(db, fid, opts.job, doc.serial));
     }
-    const isAdmin = opts.role === "firmAdmin";
+    const isAdmin = isFirmAdminRole(opts.role);
     const lockedReason: AnchorView["lockedReason"] = !locked || canEditOnThisJob ? null : doc.kind === "replacement" ? "inherited" : doc.grandfathered ? "grandfathered" : "anchored";
     return {
         serial: doc.serial,

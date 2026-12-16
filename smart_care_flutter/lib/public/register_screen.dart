@@ -161,12 +161,19 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   Widget _form() {
+    final session = context.watch<AppSession>();
+    // A lifetime firm's server: only customer sign-up, and only when its license has the customer portal.
+    // (Firms and service centres are never registered through a single-firm server.)
+    if (session.isSingleFirm && !session.customerSignupOpen) {
+      return InfoBanner(icon: PhosphorIconsRegular.lockSimple, text: 'Sign-up is not open for ${session.server!.firmName}. Ask the company for an account.');
+    }
+    final customerOnly = session.isSingleFirm;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         // iOS: customer sign-up only (App Store guideline 3.1.1) — firms and
         // service centres are onboarded outside the app and just sign in.
-        if (!hideBusinessSubscriptionUi) ...[
+        if (!hideBusinessSubscriptionUi && !customerOnly) ...[
           const SectionLabel('I am a'),
           Row(
             children: [
@@ -187,7 +194,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
           ),
           const SizedBox(height: 20),
         ],
-        if (_role == _RegRole.customer) _customerFields() else _orgFields(),
+        if (customerOnly || _role == _RegRole.customer) _customerFields() else _orgFields(),
         if (_error != null) ...[
           const SizedBox(height: 12),
           Row(

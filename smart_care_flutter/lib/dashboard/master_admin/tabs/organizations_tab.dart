@@ -70,7 +70,9 @@ class _OrganizationsTabState extends State<OrganizationsTab> with AutomaticKeepA
   }
 
   Widget _card(BuildContext context, MasterAdminData d, Map<String, dynamic> f) {
-    final status = '${(hideBusinessSubscriptionUi ? null : f['subscriptionStatus']) ?? f['status'] ?? 'active'}';
+    final accessState = f['access'] is Map ? '${(f['access'] as Map)['state']}' : null;
+    // Android only: the template and access state are the Founder's view of a firm, never shown on iOS.
+    final status = '${(hideBusinessSubscriptionUi ? null : (accessState != null && accessState != 'active' ? accessStateLabel(accessState) : f['subscriptionStatus'])) ?? f['status'] ?? 'active'}';
     final where = '${f['city'] ?? f['address'] ?? ''}'.trim();
     final who = '${f['adminName'] ?? ''}'.trim();
     final actions = <Widget>[
@@ -102,6 +104,14 @@ class _OrganizationsTabState extends State<OrganizationsTab> with AutomaticKeepA
             const SizedBox(width: 6),
             Expanded(child: Text('${f['employeeCount'] ?? 0} employees · ${f['monthlyRequestCount'] ?? 0} requests', style: TextStyle(fontSize: 11, color: AppColors.textMuted(0.45)))),
           ]),
+          if (!hideBusinessSubscriptionUi && f['plan'] is Map) ...[
+            const SizedBox(height: 5),
+            Row(children: [
+              Icon(PhosphorIconsRegular.stack, size: 13, color: AppColors.textMuted(0.45)),
+              const SizedBox(width: 6),
+              Expanded(child: Text([firmTemplateLabel(f), if (firmModulesLabel(f) != null) firmModulesLabel(f)!, accessStateLabel(accessState)].join(' · '), style: TextStyle(fontSize: 11, color: AppColors.textMuted(0.45)))),
+            ]),
+          ],
           const SizedBox(height: 12),
           for (var i = 0; i < actions.length; i += 2) ...[
             if (i > 0) const SizedBox(height: 8),

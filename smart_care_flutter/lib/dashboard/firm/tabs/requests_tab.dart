@@ -13,6 +13,7 @@ import '../firm_data.dart';
 import '../request_detail_screen.dart';
 import '../request_wizard_screen.dart';
 import '../report_sheets.dart';
+import '../../shared/access_notice.dart';
 
 const _kRequestFilters = ['all', 'in_for_service', 'gone_for_service', 'in_house_repair', 'back_from_service', 'same_day_replacement', 'rejected_for_service', 'closed'];
 
@@ -105,7 +106,7 @@ class _RequestsTabState extends State<RequestsTab> with AutomaticKeepAliveClient
         subtitle: '${d.serviceRequests.length} ${d.serviceRequests.length == 1 ? 'RMA' : 'RMAs'}',
         actions: [ScIconButton(icon: _exporting ? PhosphorIconsRegular.circleNotch : PhosphorIconsRegular.fileXls, onTap: _exporting ? null : () => _export(list))],
       ),
-      floatingActionButton: FloatingActionButton(
+      floatingActionButton: WriteFab(
         onPressed: () {
           final firmData = context.read<FirmData>();
           Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChangeNotifierProvider.value(value: firmData, child: const RequestWizardScreen())));

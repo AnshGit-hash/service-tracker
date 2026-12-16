@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart' show MediaType;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'entitlements.dart' show isEntitlementStateCode, neutralMessageForCode;
 import 'secure_store.dart';
 
 /// Persists the session across app restarts. The bearer token and the decoded
@@ -130,6 +131,17 @@ bool isCredentialPath(String path) {
   return p.startsWith('/api/auth/') || p.startsWith('/api/profile/delete-account');
 }
 
+/// Sent as `X-SC-Client: mobile/<version>` on every request so the server can
+/// tell this app from the website (for example to refuse early when mobile
+/// access is off). Must equal the version in pubspec.yaml; a test checks it.
+const String kAppVersion = '1.0.0';
+
+/// The `X-SC-Client` header value.
+const String kClientHeaderValue = 'mobile/$kAppVersion';
+
+/// Response header carrying the firm's entitlements version (LIC API L1).
+const String kEntitlementsVersionHeader = 'x-sc-entitlements-version';
+
 /// Encodes one user-supplied value for use as a URL path segment.
 String pathSeg(Object? value) => Uri.encodeComponent('$value');
 
@@ -138,6 +150,14 @@ String pathSeg(Object? value) => Uri.encodeComponent('$value');
 /// on is irrelevant here, we always send `Authorization: Bearer <token>`.
 class ApiClient {
   ApiClient({http.Client? client}) : _client = client;
+
+  /// A throwaway client aimed at [origin] for the connect flow's unauthenticated lookups
+  /// (`/api/instance`, the company-code directory). It is never the session's client, so it
+  /// may talk to a server that has not been verified yet.
+  ApiClient.forProbe(String origin, {http.Client? client})
+    : _client = client,
+      _baseUrl = origin,
+      allowUnverifiedServers = true;
 
   /// Injected in tests. Otherwise a client is created per call (like the
   /// top-level `http.get`), so it follows `http.runWithClient` zones and is
@@ -169,7 +189,31 @@ class ApiClient {
   static const defaultTimeout = Duration(seconds: 30);
   static const uploadTimeout = Duration(seconds: 120);
 
-  String baseUrl = defaultBaseUrl();
+  String _baseUrl = defaultBaseUrl();
+
+  /// Debug builds may point at any server (the existing "Server settings" override). Release
+  /// builds accept only the SaaS default or an origin passed to [useVerifiedServer] (T-220).
+  bool allowUnverifiedServers = kDebugMode;
+  final Set<String> _verifiedOrigins = <String>{};
+
+  String get baseUrl => _baseUrl;
+  set baseUrl(String value) {
+    final v = normalizeOrigin(value);
+    if (!allowUnverifiedServers && v != defaultBaseUrl() && !_verifiedOrigins.contains(v)) {
+      throw StateError('This build only connects to a verified SmartCare server.');
+    }
+    _baseUrl = value;
+  }
+
+  /// Points the client at [origin], which the caller has already verified (instance certificate).
+  void useVerifiedServer(String origin) {
+    _verifiedOrigins.add(normalizeOrigin(origin));
+    _baseUrl = origin;
+  }
+
+  /// `scheme://host[:port]` in lower case, no trailing slash.
+  static String normalizeOrigin(String url) => url.trim().replaceAll(RegExp(r'/+$'), '').toLowerCase();
+
   String? token;
 
   /// Fired when an authenticated request comes back 401 *because the token
@@ -188,6 +232,36 @@ class ApiClient {
   /// signed out and the cached data removed.
   void Function()? onAccountInactive;
 
+  /// Fired with the `X-SC-Entitlements-Version` of any authenticated response
+  /// (except the entitlements fetch itself), so the session can refetch when it changes.
+  void Function(String version)? onEntitlementsVersion;
+
+  /// Fired with the error `code` of a failed authenticated request, so the
+  /// session can refetch after `FEATURE_DISABLED` / read-only / blocked answers.
+  void Function(String code)? onEntitlementError;
+
+  /// The `entitlements` object of the last successful login response, kept
+  /// until [takeLoginEntitlements] so the login screens need no change.
+  Map<String, dynamic>? _loginEntitlements;
+
+  /// Returns (and forgets) the entitlements from the login response just received, if any.
+  Map<String, dynamic>? takeLoginEntitlements() {
+    final e = _loginEntitlements;
+    _loginEntitlements = null;
+    return e;
+  }
+
+  static bool _isLoginPath(String path) {
+    final p = path.toLowerCase().split('?').first;
+    return p == '/api/auth/login' || p == '/api/auth/login-otp/verify';
+  }
+
+  void _noteEntitlementsVersion(http.Response response, String path) {
+    if (token == null || path.split('?').first == '/api/me/entitlements') return;
+    final v = response.headers[kEntitlementsVersionHeader]?.trim();
+    if (v != null && v.isNotEmpty) onEntitlementsVersion?.call(v);
+  }
+
   bool _checkInactive(int statusCode, String message) {
     final inactive = statusCode == 403 && token != null && message.toLowerCase().contains('account is inactive');
     if (inactive) onAccountInactive?.call();
@@ -202,6 +276,7 @@ class ApiClient {
 
   Map<String, String> get headers => {
     'Content-Type': 'application/json',
+    'X-SC-Client': kClientHeaderValue,
     if (token != null) 'Authorization': 'Bearer $token',
   };
 
@@ -276,11 +351,16 @@ class ApiClient {
       }
     }
     final ok = status >= 200 && status < 300;
+    _noteEntitlementsVersion(response, path);
     if (ok) {
       if (!decoded) {
         // e.g. a captive-portal or proxy page answering 200: the write most
         // likely never reached the app, so treat it as a transient failure.
         throw ApiException('The server sent an unexpected reply. Please try again.', status, retryable: true);
+      }
+      if (_isLoginPath(path)) {
+        final e = data is Map ? data['entitlements'] : null;
+        _loginEntitlements = e is Map ? Map<String, dynamic>.from(e) : null;
       }
       return ApiResult(status, data);
     }
@@ -292,15 +372,22 @@ class ApiClient {
     } else {
       message = genericStatusMessage(status);
     }
+    final code = data is Map && data['code'] != null ? '${data['code']}' : null;
+    // Access and module errors use one neutral wording on both platforms, whatever
+    // an older or newer server says (and never "account is inactive", a forced sign-out).
+    message = neutralMessageForCode(code, serverMessage: message) ?? message;
     int? retryAfter;
     if (data is Map && data['retryAfterSeconds'] is num) retryAfter = (data['retryAfterSeconds'] as num).ceil();
     retryAfter ??= int.tryParse(response.headers['retry-after'] ?? '');
     final expired = _checkUnauthorized(status, path, message);
     final inactive = _checkInactive(status, message);
+    if (code != null && token != null && isEntitlementStateCode(code) && path.split('?').first != '/api/me/entitlements') {
+      onEntitlementError?.call(code);
+    }
     throw ApiException(message, status, retryAfterSeconds: retryAfter, sessionExpired: expired,
       accountInactive: inactive,
       nonJson: !decoded,
-      code: data is Map && data['code'] != null ? '${data['code']}' : null,
+      code: code,
       details: data is Map ? Map<String, dynamic>.from(data) : null,
     );
   }
@@ -325,6 +412,7 @@ class ApiClient {
     Duration? timeout,
   }) async {
     final request = http.MultipartRequest('POST', uri(path));
+    request.headers['X-SC-Client'] = kClientHeaderValue;
     if (token != null) request.headers['Authorization'] = 'Bearer $token';
     request.fields.addAll(fields);
     request.files.add(
@@ -378,6 +466,21 @@ class ApiException implements Exception {
 
   bool get isRateLimited => statusCode == 429;
 
+  /// The module an off-module answer is about (`FEATURE_DISABLED { module }`).
+  String? get module => details?['module']?.toString();
+
+  /// The firm does not have this feature (403 FEATURE_DISABLED).
+  bool get isFeatureDisabled => code == 'FEATURE_DISABLED';
+
+  /// A limit was reached (403 LIMIT_REACHED); [message] already names the resource.
+  bool get isLimitReached => code == 'LIMIT_REACHED';
+
+  /// The firm is in its view-only period (403 ACCESS_READ_ONLY).
+  bool get isReadOnly => code == 'ACCESS_READ_ONLY';
+
+  /// The firm's access has ended (403 ACCESS_BLOCKED).
+  bool get isBlocked => code == 'ACCESS_BLOCKED';
+
   /// Worth trying again later with the same request: rate limits, request
   /// timeouts, and server/proxy trouble. Everything else (4xx) is a real
   /// answer that retrying will not change.
@@ -407,6 +510,7 @@ class UserSession {
     this.isGracePeriod = false,
     this.gracePeriodEndDate,
     this.permissions,
+    this.isOwner = false,
   });
 
   final String id;
@@ -431,13 +535,24 @@ class UserSession {
   /// 'employee' — firmAdmin/engineer/etc. aren't gated by this list at all).
   final List<String>? permissions;
 
+  /// The single-firm edition's owner. The server role `owner` (accepted
+  /// wherever `firmAdmin` is) is mapped to [role] `firmAdmin`, so every
+  /// firm-admin screen and role check works unchanged, and this flag marks the owner.
+  final bool isOwner;
+
+  /// The role as the server knows it (`owner` for the owner).
+  String get serverRole => isOwner ? 'owner' : role;
+
   factory UserSession.fromJson(Map<String, dynamic> json) {
     final impersonatedBy = json['impersonatedBy'];
     final permissions = json['permissions'];
+    final rawRole = '${json['role'] ?? 'customer'}';
+    final owner = rawRole == 'owner' || json['isOwner'] == true;
     return UserSession(
       id: '${json['id'] ?? json['_id'] ?? ''}',
       name: '${json['name'] ?? 'SmartCare User'}',
-      role: '${json['role'] ?? 'customer'}',
+      role: rawRole == 'owner' ? 'firmAdmin' : rawRole,
+      isOwner: owner && (rawRole == 'owner' || rawRole == 'firmAdmin'),
       email: json['email']?.toString(),
       phone: json['phone']?.toString(),
       firmId: json['firmId']?.toString(),
@@ -469,6 +584,7 @@ class UserSession {
     'isGracePeriod': isGracePeriod,
     'gracePeriodEndDate': gracePeriodEndDate,
     if (permissions != null) 'permissions': permissions,
+    if (isOwner) 'isOwner': true,
   };
 
   /// A copy with a few profile fields changed and everything else (branch,
@@ -488,6 +604,7 @@ class UserSession {
     isGracePeriod: isGracePeriod,
     gracePeriodEndDate: gracePeriodEndDate,
     permissions: permissions,
+    isOwner: isOwner,
   );
 
   /// True when this user can see/use module [key] — mirrors the website's

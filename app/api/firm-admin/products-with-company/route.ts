@@ -1,3 +1,6 @@
+import { HttpError } from "@/lib/security/validation";
+import { errorResponse } from "@/lib/security/http";
+import { isEntitlementError } from "@/lib/entitlements/errors";
 import { type NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
 import { createProductWithCompany } from "@/lib/services/product.service";
@@ -16,6 +19,8 @@ const postHandler = async (request: NextRequest, token: DecodedToken) => {
         return NextResponse.json(createdProduct, { status: 201 });
 
     } catch (err) {
+        if (err instanceof HttpError) return errorResponse(err);
+        if (isEntitlementError(err)) return NextResponse.json(err.toBody(), { status: err.status });
         const errorMessage = err instanceof Error ? err.message : "An unknown error occurred";
         console.error("Failed to create product with company:", err);
         

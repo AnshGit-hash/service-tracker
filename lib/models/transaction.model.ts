@@ -1,6 +1,9 @@
 import { ObjectId } from "mongodb";
 
-export type PaymentMode = 'cash' | 'online' | 'bank_transfer';
+/** The modes the web screen and the mobile app offer today (a test ties this list to both screens). */
+export const KNOWN_PAYMENT_MODES = ['cash', 'online', 'bank_transfer', 'upi', 'cheque', 'card'] as const;
+/** Any short plain text is stored as sent, as before: apps already in the stores may send other words. */
+export type PaymentMode = (typeof KNOWN_PAYMENT_MODES)[number] | (string & {});
 
 export interface Transaction {
     _id?: ObjectId;

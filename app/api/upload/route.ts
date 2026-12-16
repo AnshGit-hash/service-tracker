@@ -1,6 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
 import { uploadFile } from "@/lib/services/upload.service";
+import { isEntitlementError } from "@/lib/entitlements/errors";
 import { DecodedToken } from "@/lib/models/user.model";
 import { ONSITE_UPLOAD_MAX_BYTES, ONSITE_UPLOAD_MIME_TYPES, ONSITE_UPLOAD_TYPE } from "@/lib/utils/on-site-visit";
 
@@ -37,12 +38,13 @@ const postHandler = async (request: NextRequest, token: DecodedToken) => {
             return NextResponse.json({ error: "That file is too large (12 MB maximum)." }, { status: 400 });
         }
 
-        const fileUrl = await uploadFile(file, type);
+        const fileUrl = await uploadFile(file, type, token.firmId);
 
         return NextResponse.json({ success: true, fileUrl: fileUrl });
 
     } catch (error) {
         console.error("File upload failed:", error);
+        if (isEntitlementError(error)) return NextResponse.json(error.toBody(), { status: error.status });
         const errorMessage = error instanceof Error ? error.message : "File upload failed.";
         return NextResponse.json({ error: errorMessage }, { status: 500 });
     }

@@ -1,3 +1,4 @@
+import { withLimitSlot } from "@/lib/entitlements/limits";
 import bcrypt from "bcryptjs";
 import { ObjectId, type Db } from "mongodb";
 import { connectToDatabase } from "@/lib/mongodb";
@@ -8,6 +9,7 @@ import { ensureBranchIndexes } from "@/lib/services/branchIndexes";
 import { actorBranchId, isFirmStaff } from "@/lib/utils/on-site-roles";
 import { isPincode, parsePincodes, suggestBranches } from "@/lib/utils/on-site-branch";
 import { phoneMatchFilter } from "@/lib/utils/phone";
+import { isFirmAdminRole } from "@/lib/auth/roles";
 
 /**
  * On-site service centers ("branches"): the firm creates them, each gets a manager login,
@@ -25,7 +27,7 @@ function firmOf(actor: BranchActor): ObjectId {
 }
 
 function requireFirmAdmin(actor: BranchActor) {
-    if (actor.role !== "firmAdmin") throw new OnSiteFlowError("Only the firm admin can manage on-site service centers.");
+    if (!isFirmAdminRole(actor.role)) throw new OnSiteFlowError("Only the firm admin can manage on-site service centers.");
 }
 
 /**
@@ -162,26 +164,29 @@ export async function createBranch(actor: BranchActor, input: BranchInput) {
         updatedAt: now,
         createdByUserId: new ObjectId(actor.id),
     };
-    await db.collection("onSiteBranches").insertOne(branch as any);
-    try {
-        await db.collection("users").insertOne({
-            _id: managerUserId,
-            name: managerName,
-            phone: managerPhone,
-            email: managerEmail,
-            password: await bcrypt.hash(password, 10),
-            role: "branchManager",
-            firmId,
-            branchId,
-            status: "active",
-            permissions: [],
-            createdAt: now,
-            updatedAt: now,
-        } as any);
-    } catch (error) {
-        await db.collection("onSiteBranches").deleteOne({ _id: branchId });
-        throw error;
-    }
+    const passwordHash = await bcrypt.hash(password, 10);
+    await withLimitSlot(firmId.toString(), "branches", 1, async () => {
+        await db.collection("onSiteBranches").insertOne(branch as any);
+        try {
+            await db.collection("users").insertOne({
+                _id: managerUserId,
+                name: managerName,
+                phone: managerPhone,
+                email: managerEmail,
+                password: passwordHash,
+                role: "branchManager",
+                firmId,
+                branchId,
+                status: "active",
+                permissions: [],
+                createdAt: now,
+                updatedAt: now,
+            } as any);
+        } catch (error) {
+            await db.collection("onSiteBranches").deleteOne({ _id: branchId });
+            throw error;
+        }
+    });
     return { id: branchId.toString(), managerId: managerUserId.toString() };
 }
 

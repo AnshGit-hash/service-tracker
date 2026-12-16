@@ -43,20 +43,26 @@ Future<StatusUpdateResult?> showStatusUpdateSheet(
   required ApiClient api,
   String initialStatus = 'in_house_repair',
   String? subtitle,
+  // With Stock off for the firm there is no replacement-stock picker, only manual entry.
+  bool stockEnabled = true,
+  // With Service Centers off there is no registered-centre list to pick from.
+  bool serviceCentersEnabled = true,
 }) {
   return showScSheet<StatusUpdateResult>(
     context,
     title: 'Update status',
     subtitle: subtitle ?? '${serialNumbers.length} item${serialNumbers.length == 1 ? '' : 's'} selected',
-    child: _StatusUpdateForm(serialNumbers: serialNumbers, api: api, initialStatus: initialStatus),
+    child: _StatusUpdateForm(serialNumbers: serialNumbers, api: api, initialStatus: initialStatus, stockEnabled: stockEnabled, serviceCentersEnabled: serviceCentersEnabled),
   );
 }
 
 class _StatusUpdateForm extends StatefulWidget {
-  const _StatusUpdateForm({required this.serialNumbers, required this.api, required this.initialStatus});
+  const _StatusUpdateForm({required this.serialNumbers, required this.api, required this.initialStatus, this.stockEnabled = true, this.serviceCentersEnabled = true});
   final List<String> serialNumbers;
   final ApiClient api;
   final String initialStatus;
+  final bool stockEnabled;
+  final bool serviceCentersEnabled;
 
   @override
   State<_StatusUpdateForm> createState() => _StatusUpdateFormState();
@@ -97,7 +103,7 @@ class _StatusUpdateFormState extends State<_StatusUpdateForm> {
   bool get isReplacement => status == 'same_day_replacement' || (status == 'closed' && resolution == 'replaced');
 
   Future<void> _loadStock() async {
-    if (_stock.isNotEmpty || _loadingStock || !isSingle) return;
+    if (!widget.stockEnabled || _stock.isNotEmpty || _loadingStock || !isSingle) return;
     setState(() => _loadingStock = true);
     try {
       final res = await widget.api.request('GET', '/api/firm-admin/replacement-stock?status=available');
@@ -110,7 +116,7 @@ class _StatusUpdateFormState extends State<_StatusUpdateForm> {
   }
 
   Future<void> _loadServiceCenters() async {
-    if (_serviceCenters.isNotEmpty || _loadingServiceCenters) return;
+    if (!widget.serviceCentersEnabled || _serviceCenters.isNotEmpty || _loadingServiceCenters) return;
     setState(() => _loadingServiceCenters = true);
     try {
       final res = await widget.api.request('GET', '/api/firm-admin/service-contacts');
@@ -160,8 +166,10 @@ class _StatusUpdateFormState extends State<_StatusUpdateForm> {
         ],
         if (status == 'gone_for_service' || status == 'in_house_repair') ...[
           Row(children: [
-            _chip('Choose registered', serviceCenterMode == 'registered', _serviceCenters.isEmpty ? null : () => setState(() => serviceCenterMode = 'registered')),
-            const SizedBox(width: 8),
+            if (widget.serviceCentersEnabled) ...[
+              _chip('Choose registered', serviceCenterMode == 'registered', _serviceCenters.isEmpty ? null : () => setState(() => serviceCenterMode = 'registered')),
+              const SizedBox(width: 8),
+            ],
             _chip('Manual entry', serviceCenterMode == 'manual', () => setState(() => serviceCenterMode = 'manual')),
           ]),
           const SizedBox(height: 10),
@@ -242,13 +250,14 @@ class _StatusUpdateFormState extends State<_StatusUpdateForm> {
             )
           else ...[
             const SectionLabel('Replacement unit', padding: EdgeInsets.only(bottom: 6)),
-            Row(children: [
-              _chip('From stock', replacementSource == 'stock', () => setState(() => replacementSource = 'stock')),
-              const SizedBox(width: 8),
-              _chip('Manual entry', replacementSource == 'manual', () => setState(() => replacementSource = 'manual')),
-            ]),
+            if (widget.stockEnabled)
+              Row(children: [
+                _chip('From stock', replacementSource == 'stock', () => setState(() => replacementSource = 'stock')),
+                const SizedBox(width: 8),
+                _chip('Manual entry', replacementSource == 'manual', () => setState(() => replacementSource = 'manual')),
+              ]),
             const SizedBox(height: 10),
-            if (replacementSource == 'stock')
+            if (widget.stockEnabled && replacementSource == 'stock')
               _loadingStock
                   ? const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: LinearProgressIndicator())
                   : _stock.isEmpty
@@ -396,7 +405,7 @@ class _StatusUpdateFormState extends State<_StatusUpdateForm> {
         'chargeNotes': notes.text.trim(),
       });
       if (isSingle) {
-        if (replacementSource == 'stock' && _selectedStockId != null) {
+        if (widget.stockEnabled && replacementSource == 'stock' && _selectedStockId != null) {
           details['replacementStockId'] = _selectedStockId;
         } else if (newSerial.text.trim().isNotEmpty) {
           details['replacements'] = [

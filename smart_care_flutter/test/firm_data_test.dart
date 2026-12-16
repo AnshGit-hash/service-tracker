@@ -54,7 +54,7 @@ void main() {
     expect(data.contacts, hasLength(1));
     expect(data.engineers, hasLength(1));
     expect(data.employees, hasLength(1));
-    expect(data.transactions, hasLength(1));
+    expect(hits.containsKey('/api/firm-admin/transactions'), isFalse, reason: 'billing history is not shown to firm users');
   });
 
   test('retryFailed re-runs only the failed sections and clears the error', () async {

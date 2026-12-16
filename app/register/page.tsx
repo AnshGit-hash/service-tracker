@@ -1,7 +1,7 @@
 "use client"
 
 import type React from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -11,10 +11,23 @@ import { useToast } from "@/hooks/use-toast";
 import Link from "next/link";
 import { Loader2, CheckCircle, Send } from "lucide-react"; // Added Icons
 import { useRouter } from "next/navigation";
+import { isSingleFirm } from "@/lib/edition";
 
 export default function RegisterPage() {
     const { toast } = useToast();
     const router = useRouter();
+    // Single-firm: no firm or service-center sign-up (only customers can register, and only when the license has the customer
+    // portal). The firm is implicit, so there is nothing to partner with (docs/ARCHITECTURE.md P2.9.2).
+    const singleFirm = isSingleFirm();
+
+    useEffect(() => {
+        if (!singleFirm) return;
+        // The instance says when customer sign-up is not licensed (`customerSignup: false`); older servers say nothing and the form stays.
+        fetch("/api/instance")
+            .then((res) => (res.ok ? res.json() : null))
+            .then((info) => { if (info && info.customerSignup === false) router.replace("/"); })
+            .catch(() => {});
+    }, [singleFirm, router]);
     
     // Form State
     const [formData, setFormData] = useState({
@@ -195,7 +208,7 @@ export default function RegisterPage() {
                 </CardHeader>
                 <CardContent>
                     <form onSubmit={handleSubmit} className="space-y-4">
-                        <div className="space-y-3">
+                        {!singleFirm && <div className="space-y-3">
                             <Label className="text-white">I am a... *</Label>
                             <RadioGroup
                                 value={formData.role}
@@ -220,10 +233,10 @@ export default function RegisterPage() {
                                     <Label htmlFor="service-center" className="text-gray-300">Service Center</Label>
                                 </div>
                             </RadioGroup>
-                        </div>
+                        </div>}
 
                         {/* PARTNER DETAILS (Firm/Service Center) */}
-                        {(formData.role === 'firmAdmin' || formData.role === 'service-center') && (
+                        {!singleFirm && (formData.role === 'firmAdmin' || formData.role === 'service-center') && (
                             <>
                                 <div className="space-y-2 pt-2 border-t border-gray-700">
                                     <Label htmlFor="firmName" className="text-gray-300">

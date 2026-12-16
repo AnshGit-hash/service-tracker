@@ -1,4 +1,6 @@
 import { ObjectId } from "mongodb";
+import { FIRM_ADMIN_ROLES } from "@/lib/auth/roles";
+import { isSingleFirm } from "@/lib/edition";
 import { connectToDatabase } from "@/lib/mongodb";
 import {
     activeFirmUserIds,
@@ -557,6 +559,7 @@ export async function notifyBranchTransferSent(t: BranchTransferRef, actorId: st
             title: t.direction === "to_branch" ? "Stock is on its way to your service center" : `${branchName} sent stock back`,
             message: join(t.transferNo, `${n} ${n === 1 ? "item" : "items"}`),
             dedupeKey: `branch-transfer:${t._id}:sent`,
+            module: "branches",
         });
     } catch (err) {
         console.error("notifyBranchTransferSent failed:", err);
@@ -573,6 +576,7 @@ export async function notifyBranchTransferReceived(t: BranchTransferRef, actorId
             title: t.direction === "to_branch" ? `${branchName} received the stock` : "Your returned stock was received",
             message: t.transferNo,
             dedupeKey: `branch-transfer:${t._id}:received`,
+            module: "branches",
         });
     } catch (err) {
         console.error("notifyBranchTransferReceived failed:", err);
@@ -589,6 +593,7 @@ export async function notifyBranchTransferCancelled(t: BranchTransferRef, actorI
             title: t.direction === "to_branch" ? "A stock transfer to you was cancelled" : `${branchName} cancelled a return shipment`,
             message: join(t.transferNo, reason),
             dedupeKey: `branch-transfer:${t._id}:cancelled`,
+            module: "branches",
         });
     } catch (err) {
         console.error("notifyBranchTransferCancelled failed:", err);
@@ -599,12 +604,23 @@ export async function notifyBranchTransferCancelled(t: BranchTransferRef, actorI
 /* Platform                                                            */
 /* ------------------------------------------------------------------ */
 
-/** A new inquiry or registration request: master admins only. */
+/**
+ * Who hears about a new inquiry: the master admins (SaaS), or the owner and the firm admins (single-firm, where there is no
+ * master admin and the inquiry belongs to the firm itself).
+ */
+async function inquiryRecipients(): Promise<ObjectId[]> {
+    if (!isSingleFirm()) return masterAdminIds();
+    const { db } = await connectToDatabase();
+    const admins = await db.collection("users").find({ role: { $in: FIRM_ADMIN_ROLES }, status: { $ne: "inactive" } }, { projection: { _id: 1 } }).toArray();
+    return admins.map((admin) => admin._id as ObjectId);
+}
+
+/** A new inquiry or registration request or account-deletion request. */
 export async function notifyInquiryReceived(inquiry: { _id: ObjectId; name?: string; firmName?: string; type?: string }) {
     try {
         const registration = inquiry.type === "registration_request";
         await notifyUsers({
-            recipients: await masterAdminIds(),
+            recipients: await inquiryRecipients(),
             kind: "inquiry",
             title: registration ? "New registration inquiry" : "New inquiry",
             message: join(inquiry.name, inquiry.firmName),

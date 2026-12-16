@@ -46,7 +46,7 @@ class _OnsiteWarrantyScreenState extends State<OnsiteWarrantyScreen> {
     final product = widget.job['productDetails'];
     final serial = product is Map ? '${product['serialNumber'] ?? ''}'.trim() : '';
     if (serial.isEmpty) return;
-    final anchor = await fetchSerialAnchor(context.read<AppSession>().api, serial: serial, jobKind: 'on_site', jobId: recordId(widget.job));
+    final anchor = await fetchSerialAnchor(context.read<AppSession>().api, serial: serial, jobKind: 'on_site', jobId: recordId(widget.job), enabled: context.read<AppSession>().moduleOn('serial-anchors'));
     if (!mounted || anchor == null) return;
     setState(() {
       _anchor = anchor;

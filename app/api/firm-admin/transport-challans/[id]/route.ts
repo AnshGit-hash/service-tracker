@@ -7,6 +7,7 @@ import { ObjectId } from "mongodb";
 import { generateTransportChallan } from "@/lib/pdf-utils";
 import { HttpError } from "@/lib/security/validation";
 import { errorResponse } from "@/lib/security/http";
+import { isFirmAdminRole } from "@/lib/auth/roles";
 
 const putHandler = async (request: NextRequest, token: DecodedToken, context: { params: Promise<{ id: string }> }) => {
     try {
@@ -23,7 +24,7 @@ const putHandler = async (request: NextRequest, token: DecodedToken, context: { 
 
         // Employees can only change items while challan is still open.
         // Firm admin can edit item list even after send.
-        if (Array.isArray(body.items) && existing.status !== "open" && token.role !== "firmAdmin") {
+        if (Array.isArray(body.items) && existing.status !== "open" && !isFirmAdminRole(token.role)) {
             return NextResponse.json(
                 { error: "Only firm admin can edit challan items after it has been sent." },
                 { status: 403 }

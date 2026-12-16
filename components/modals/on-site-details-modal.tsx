@@ -19,10 +19,12 @@ import { AlertTriangle, Building2, ChevronDown, Edit, FileText, Loader2, MapPin,
 import { VISIT_PHOTO_LABELS } from "@/lib/utils/on-site-visit"
 import { OnSitePartsPanel } from "@/components/modals/on-site-parts-panel"
 import { OnSiteDoaPanel } from "@/components/modals/on-site-doa-panel"
+import { useEntitlements } from "@/components/entitlements/entitlements-provider"
 import { activeDoa } from "@/lib/utils/on-site-doa"
 import { summarizeCorrectionChanges, formatDetailValue } from "@/lib/utils/history-display"
 import { getOnSiteEditableStatuses } from "@/lib/utils/on-site"
 import { ISSUE_CATEGORIES, PRIORITIES, SERVICE_TYPES, TIME_SLOTS } from "@/lib/utils/on-site-ticket"
+import { isFirmAdminRole } from "@/lib/auth/roles"
 
 interface OnSiteDetailsModalProps {
     request: any
@@ -134,9 +136,13 @@ function MetadataList({ metadata }: { metadata: Record<string, any> }) {
 export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onAssignBranch, onClosure, onStatusChange, onChanged }: OnSiteDetailsModalProps) {
     const { toast } = useToast()
     const { user } = useAuth()
+    // P2.1.4: the parts and DOA panels need Stock or Branches (their only sources); "send to a center" needs Branches.
+    const { isModuleOn } = useEntitlements()
+    const branchesOn = isModuleOn("branches")
+    const showPartsAndDoa = isModuleOn("on-site") && (isModuleOn("stock") || branchesOn)
     const [isResending, setIsResending] = useState(false)
     const [showCorrection, setShowCorrection] = useState(false)
-    const canCorrectClosed = user?.role === "firmAdmin" && request.status === "closed"
+    const canCorrectClosed = isFirmAdminRole(user?.role) && request.status === "closed"
     const isActive = request.status !== "closed" && request.status !== "cancelled"
     const statusOptions = onStatusChange ? getOnSiteEditableStatuses(request.status).filter((s) => s !== "closed") : []
     const doa = activeDoa<any>(request)
@@ -234,7 +240,7 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onAssig
                                     <Edit className="h-4 w-4 mr-1" /> Edit
                                 </Button>
                             )}
-                            {onAssignBranch && (
+                            {onAssignBranch && branchesOn && (
                                 <Button size="sm" variant="outline" className="border-indigo-500 text-indigo-300 bg-transparent hover:bg-indigo-950/30" onClick={() => onAssignBranch(request)}>
                                     <Building2 className="h-4 w-4 mr-1" /> {request.branchName ? "Change center" : "Send to center"}
                                 </Button>
@@ -554,8 +560,8 @@ export function OnSiteDetailsModal({ request, onClose, onEdit, onAssign, onAssig
                     </Card>
                 )}
 
-                <OnSitePartsPanel request={request} onChanged={() => onChanged?.()} />
-                <OnSiteDoaPanel request={request} onChanged={() => onChanged?.()} />
+                {showPartsAndDoa && <OnSitePartsPanel request={request} onChanged={() => onChanged?.()} />}
+                {showPartsAndDoa && <OnSiteDoaPanel request={request} onChanged={() => onChanged?.()} />}
 
                 <Card className="bg-gray-800 border-gray-700 mt-4">
                     <CardHeader>

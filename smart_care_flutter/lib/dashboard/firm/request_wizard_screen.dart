@@ -249,7 +249,8 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
     final d = context.read<FirmData>();
     final replacementQuery = {'serialNumber': serial, if (_contactId != null) 'contactId': _contactId}.cast<String, String>();
     final replacement = await _fetchLineage(d, '/api/firm-admin/service-requests/replacement-lineage', replacementQuery);
-    final installation = await _fetchLineage(d, '/api/firm-admin/service-requests/installation-lineage', {'serialNumber': serial});
+    // Installation history only exists when the firm has Installation; asking without it just returns nothing.
+    final installation = d.session.moduleOn('installation') ? await _fetchLineage(d, '/api/firm-admin/service-requests/installation-lineage', {'serialNumber': serial}) : null;
     if (!mounted) return;
     setState(() {
       it.replacementLineage = replacement;
@@ -267,7 +268,7 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
     if (serial.isEmpty || !mounted) return;
     final d = context.read<FirmData>();
     final jobId = widget.isEdit ? recordId(widget.initial!) : null;
-    final fetched = await fetchSerialAnchor(d.session.api, serial: serial, companyId: it.companyId, jobKind: 'rma', jobId: jobId);
+    final fetched = await fetchSerialAnchor(d.session.api, serial: serial, companyId: it.companyId, jobKind: 'rma', jobId: jobId, enabled: d.session.moduleOn('serial-anchors'));
     if (!mounted || it.snCtl.text.trim() != serial) return;
     setState(() {
       it.anchor = fetched;
@@ -601,7 +602,8 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
         children: [
-          if (!widget.isEdit) ...[
+          // Pre-RMA codes come from the customer portal: no portal, no lookup field.
+          if (!widget.isEdit && d.session.moduleOn('customer-portal')) ...[
             const SectionLabel('Import from a pre-RMA code'),
             Row(children: [
               Expanded(child: ScField(label: 'Pre-RMA code', controller: _preRmaCodeField, hint: 'PRE-8841')),

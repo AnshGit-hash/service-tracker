@@ -14,6 +14,7 @@ import '../shared/onsite_detail_screen.dart';
 import '../shared/onsite_ticket_form_screen.dart';
 import 'branch_stock_screen.dart';
 import 'branch_transfers_screen.dart';
+import '../shared/access_notice.dart';
 
 /// A service center manager's landing tab: what is open, what is waiting on them, and a nudge
 /// when stock is running low or a parcel from the firm is on its way.
@@ -80,7 +81,7 @@ class _BranchHomeTabState extends State<BranchHomeTab> {
         showBack: false,
         actions: [Builder(builder: (context) => AlertsBell(onOpen: (ctx, alert) => openFirmAlert(ctx, d, alert)))],
       ),
-      floatingActionButton: FloatingActionButton(
+      floatingActionButton: WriteFab(
         onPressed: () => _newTicket(d),
         child: const Icon(PhosphorIconsRegular.plus),
       ),

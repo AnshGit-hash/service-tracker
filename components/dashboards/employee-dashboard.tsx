@@ -53,7 +53,8 @@ import { ServiceCentersPanel } from "@/components/on-site/service-centers-panel"
 import { TransfersPanel } from "@/components/on-site/transfers-panel"
 import { TicketViewControls, centerOptionsFromRequests, matchesCenterFilter, ALL_CENTERS, type TicketView } from "@/components/on-site/ticket-view-controls"
 import { useBranchOptions } from "@/components/on-site/use-branch-options"
-import { hasModuleAccess } from "@/lib/permissions"
+import { AccessBanner, Gated, useMonthlyRequestsUsed, useDashboardTab, useEntitlements, useWriteGate, visibleSubTabs } from "@/components/entitlements"
+import type { ModuleKey } from "@/components/entitlements"
 import { CreateInstallationModal } from "@/components/modals/create-installation-modal"
 import { AssignInstallationEngineersModal } from "@/components/modals/assign-installation-engineers-modal"
 import { InstallationBillUploadModal } from "@/components/modals/installation-bill-upload-modal"
@@ -127,23 +128,17 @@ function PrintSelectionModal({ service, onClose }: { service: ServiceRequest; on
   );
 }
 
-const TAB_TO_PERMISSION_KEY: Record<string, string> = {
-  requests: "service-requests",
-  "on-site": "on-site",
-  installation: "installation",
-  contacts: "contacts",
-  products: "products",
-  companies: "companies",
-  stock: "stock",
-  "tally-billing": "tally-billing",
-  "transport-challans": "transport-challans",
-};
 
 export function EmployeeDashboard() {
   const { user, logout } = useAuth();
   const { toast } = useToast();
-  const canSee = (key: string) => hasModuleAccess(user?.permissions, key);
-  const defaultTab = Object.entries(TAB_TO_PERMISSION_KEY).find(([, key]) => canSee(key))?.[0] || "requests";
+  const { entitlements, ready, isLegacyFallback, canUse, isModuleOn: moduleOn } = useEntitlements();
+  // Firm module on AND this employee's permission (employee permission keys equal the module keys here).
+  const canSee = (key: string) => canUse(key as ModuleKey);
+  const gate = useWriteGate();
+  const { tab: activeTab, setTab: setActiveTab, has } = useDashboardTab("requests");
+  const onSiteSubTabs = useMemo(() => visibleSubTabs("employee", "on-site", user?.permissions, entitlements), [user?.permissions, entitlements]);
+  const subHas = (v: string) => onSiteSubTabs.includes(v);
 
   // --- REFRESH STATE ---
   const [refreshKey, setRefreshKey] = useState(0);
@@ -206,7 +201,8 @@ export function EmployeeDashboard() {
   };
 
   useEffect(() => {
-    if (user?.firmId) {
+    // Hold module-gated fetches until entitlements are loaded (no 403s before they arrive).
+    if (user?.firmId && ready) {
       // Products/companies/contacts are also needed as dropdown data by the Service
       // Requests tab, so fetch them whenever either the owning tab or Service Requests
       // is permitted — otherwise a billing-only employee gets spurious 403s on load.
@@ -218,7 +214,8 @@ export function EmployeeDashboard() {
       if (canSee('installation')) fetchInstallations();
       fetchFirmDetails();
     }
-  }, [user, refreshKey]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, refreshKey, entitlements.version, ready]);
 
   const handleExportXlsx = () => {
       const exportedCount = exportServiceRequestsToXlsx({
@@ -340,7 +337,7 @@ export function EmployeeDashboard() {
   }, [onSiteRequests, onSiteSearchTerm, onSiteStatusFilter, onSiteCenterFilter]);
 
   const onSiteCenterOptions = useMemo(() => centerOptionsFromRequests(onSiteRequests), [onSiteRequests]);
-  const { branches: centerChoices } = useBranchOptions(canSee('on-site'));
+  const { branches: centerChoices } = useBranchOptions(canSee('on-site') && moduleOn('branches'));
 
   const filteredInstallations = useMemo(() => {
     if (!installationSearchTerm.trim()) return installations;
@@ -459,10 +456,10 @@ export function EmployeeDashboard() {
     }
   }
 
-  const requestLimit = firmDetails?.subscriptionTier === 'basic' ? 100 : 200;
-  const isRequestLimitReached = useMemo(() => {
-    return (firmDetails?.monthlyRequestCount ?? 0) >= requestLimit;
-  }, [firmDetails, requestLimit]);
+  // The limit comes from the firm's entitlements (no hard-coded caps). The count is the current-period usage,
+  // never the per-firm counter mirror (it is not reset each month).
+  const requestsUsed = useMonthlyRequestsUsed(); // current period; null = unknown => not blocked (server enforces)
+  const requestsGate = gate("monthlyServiceRequests", requestsUsed ?? undefined);
 
   return (
     <div className="min-h-screen bg-gray-900">
@@ -499,6 +496,10 @@ export function EmployeeDashboard() {
         </div>
       </header>
 
+      {!isLegacyFallback && (
+        <div className="px-4 sm:px-6 lg:px-8 pt-4 empty:hidden"><AccessBanner role={user?.role} /></div>
+      )}
+
       <main className="px-4 sm:px-6 lg:px-8 py-8">
         <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4 mb-8">
           {Object.entries(statusLabels).map(([status, label]) => {
@@ -523,17 +524,20 @@ export function EmployeeDashboard() {
           })}
         </div>
 
-        <Tabs defaultValue={defaultTab} className="space-y-6">
+        {!ready ? (
+          <div className="h-10 rounded-md bg-gray-800 animate-pulse" role="status" aria-label="Loading your modules" />
+        ) : (
+        <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
           <TabsList className="bg-gray-800 border-gray-700">
-            {canSee('service-requests') && <TabsTrigger value="requests" className="data-[state=active]:bg-red-600">Service Requests</TabsTrigger>}
-            {canSee('on-site') && <TabsTrigger value="on-site" className="data-[state=active]:bg-red-600">On-Site Service</TabsTrigger>}
-            {canSee('installation') && <TabsTrigger value="installation" className="data-[state=active]:bg-red-600">Installation</TabsTrigger>}
-            {canSee('contacts') && <TabsTrigger value="contacts" className="data-[state=active]:bg-red-600">Contacts</TabsTrigger>}
-            {canSee('products') && <TabsTrigger value="products" className="data-[state=active]:bg-red-600">Products</TabsTrigger>}
-            {canSee('companies') && <TabsTrigger value="companies" className="data-[state=active]:bg-red-600">Companies</TabsTrigger>}
-            {canSee('stock') && <TabsTrigger value="stock" className="data-[state=active]:bg-red-600">Stock</TabsTrigger>}
-            {canSee('tally-billing') && <TabsTrigger value="tally-billing" className="data-[state=active]:bg-red-600">Tally Billing</TabsTrigger>}
-            {canSee('transport-challans') && <TabsTrigger value="transport-challans" className="data-[state=active]:bg-red-600">Transport Challans</TabsTrigger>}
+            {has("requests") && <TabsTrigger value="requests" className="data-[state=active]:bg-red-600">Service Requests</TabsTrigger>}
+            {has("on-site") && <TabsTrigger value="on-site" className="data-[state=active]:bg-red-600">On-Site Service</TabsTrigger>}
+            {has("installation") && <TabsTrigger value="installation" className="data-[state=active]:bg-red-600">Installation</TabsTrigger>}
+            {has("contacts") && <TabsTrigger value="contacts" className="data-[state=active]:bg-red-600">Contacts</TabsTrigger>}
+            {has("products") && <TabsTrigger value="products" className="data-[state=active]:bg-red-600">Products</TabsTrigger>}
+            {has("companies") && <TabsTrigger value="companies" className="data-[state=active]:bg-red-600">Companies</TabsTrigger>}
+            {has("stock") && <TabsTrigger value="stock" className="data-[state=active]:bg-red-600">Stock</TabsTrigger>}
+            {has("tally-billing") && <TabsTrigger value="tally-billing" className="data-[state=active]:bg-red-600">Tally Billing</TabsTrigger>}
+            {has("transport-challans") && <TabsTrigger value="transport-challans" className="data-[state=active]:bg-red-600">Transport Challans</TabsTrigger>}
           </TabsList>
 
           <TabsContent value="requests" className="space-y-6">
@@ -567,7 +571,7 @@ export function EmployeeDashboard() {
                   title="To date"
                 />
                 <Button onClick={handleExportXlsx} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent" disabled={filteredRequests.length === 0}><Download className="h-4 w-4 mr-2" />Export</Button>
-                <Button onClick={() => setShowCreateRequest(true)} className="bg-red-600 hover:bg-red-700" disabled={isRequestLimitReached}><Plus className="h-4 w-4 mr-2" />New Request</Button>
+                <Gated gate={requestsGate}><Button onClick={() => setShowCreateRequest(true)} className="bg-red-600 hover:bg-red-700" disabled={requestsGate.disabled}><Plus className="h-4 w-4 mr-2" />New Request</Button></Gated>
               </div>
             </div>
             <Card className="bg-gray-800 border-gray-700">
@@ -598,7 +602,7 @@ export function EmployeeDashboard() {
                           <TableCell className="px-2 py-2 text-right space-x-1">
                             <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => handlePrintClick(req)} disabled={!req.rmaSlipUrl && !req.finalChallanUrl}><Printer className="h-4 w-4" /></Button>
                             <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setViewingService(req)}><Eye className="h-4 w-4" /></Button>
-                            <Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setEditingService(req)} disabled={isLocked} title={isLocked ? "Digitally approved, cannot be edited" : "Edit Request"}><Edit className="h-4 w-4" /></Button>
+                            <Gated gate={gate()}><Button size="sm" variant="outline" className="border-gray-600 text-white hover:bg-gray-600" onClick={() => setEditingService(req)} disabled={isLocked || gate().disabled} title={isLocked ? "Digitally approved, cannot be edited" : "Edit Request"}><Edit className="h-4 w-4" /></Button></Gated>
                             <Button size="sm" variant="destructive" onClick={() => setRequestToDelete(req)}><Trash2 className="h-4 w-4" /></Button>
                           </TableCell>
                         </TableRow>
@@ -613,10 +617,10 @@ export function EmployeeDashboard() {
           <TabsContent value="on-site" className="space-y-4">
               <Tabs defaultValue="active-tasks" className="w-full">
                   <TabsList className="bg-gray-700">
-                      <TabsTrigger value="active-tasks">Active Tasks</TabsTrigger>
-                      <TabsTrigger value="schedule">Today&apos;s Schedule</TabsTrigger>
-                      <TabsTrigger value="centers">Service Centers</TabsTrigger>
-                      <TabsTrigger value="transfers">Transfers</TabsTrigger>
+                      {subHas("active-tasks") && <TabsTrigger value="active-tasks">Active Tasks</TabsTrigger>}
+                      {subHas("schedule") && <TabsTrigger value="schedule">Today&apos;s Schedule</TabsTrigger>}
+                      {subHas("centers") && <TabsTrigger value="centers">Service Centers</TabsTrigger>}
+                      {subHas("transfers") && <TabsTrigger value="transfers">Transfers</TabsTrigger>}
                   </TabsList>
 
                   <TabsContent value="active-tasks" className="space-y-4 pt-4">
@@ -643,7 +647,7 @@ export function EmployeeDashboard() {
                                       ))}
                                   </SelectContent>
                               </Select>
-                              <Button onClick={() => setShowCreateOnSiteRequest(true)} className="bg-blue-600 hover:bg-blue-700"><Plus className="h-4 w-4 mr-2"/> New On-Site Request</Button>
+                              <Gated gate={gate()}><Button onClick={() => setShowCreateOnSiteRequest(true)} className="bg-blue-600 hover:bg-blue-700" disabled={gate().disabled}><Plus className="h-4 w-4 mr-2"/> New On-Site Request</Button></Gated>
                           </div>
                       </div>
 
@@ -826,7 +830,7 @@ export function EmployeeDashboard() {
                               className="pl-10 bg-gray-800 border-gray-600 text-white"
                           />
                       </div>
-                      <Button onClick={() => setShowCreateInstallation(true)} className="bg-blue-600 hover:bg-blue-700"><Plus className="h-4 w-4 mr-2"/> New Installation</Button>
+                      <Gated gate={gate()}><Button onClick={() => setShowCreateInstallation(true)} className="bg-blue-600 hover:bg-blue-700" disabled={gate().disabled}><Plus className="h-4 w-4 mr-2"/> New Installation</Button></Gated>
                   </div>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -872,7 +876,7 @@ export function EmployeeDashboard() {
                   <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
                   <Input placeholder="Search by name, phone, or email..." value={contactSearchTerm} onChange={(e) => setContactSearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" />
                 </div>
-                <Button onClick={() => setShowCreateContact(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Contact</Button>
+                <Gated gate={gate()}><Button onClick={() => setShowCreateContact(true)} className="bg-red-600 hover:bg-red-700" disabled={gate().disabled}><Plus className="h-4 w-4 mr-2" />Add Contact</Button></Gated>
               </div>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -883,7 +887,7 @@ export function EmployeeDashboard() {
                       <CardTitle className="text-base font-bold">{contact.name}</CardTitle>
                       <CardDescription className="text-xs text-gray-400 pt-1 capitalize">{contact.type}</CardDescription>
                     </div>
-                    <Button variant="ghost" size="icon" className="text-gray-400 hover:text-white hover:bg-gray-700 -mt-2 -mr-2" onClick={() => setEditingContact(contact)}><Edit className="h-4 w-4" /></Button>
+                    <Gated gate={gate()}><Button variant="ghost" size="icon" className="text-gray-400 hover:text-white hover:bg-gray-700 -mt-2 -mr-2" onClick={() => setEditingContact(contact)} disabled={gate().disabled}><Edit className="h-4 w-4" /></Button></Gated>
                   </CardHeader>
                   <CardContent className="text-sm space-y-3">
                     <div className="flex justify-between items-center border-t border-gray-700 pt-3">
@@ -916,7 +920,7 @@ export function EmployeeDashboard() {
                   <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
                   <Input placeholder="Search by name or model..." value={productSearchTerm} onChange={(e) => setProductSearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" />
                 </div>
-                <Button onClick={() => setShowCreateProduct(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Product</Button>
+                <Gated gate={gate()}><Button onClick={() => setShowCreateProduct(true)} className="bg-red-600 hover:bg-red-700" disabled={gate().disabled}><Plus className="h-4 w-4 mr-2" />Add Product</Button></Gated>
               </div>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -927,7 +931,7 @@ export function EmployeeDashboard() {
                       <CardTitle className="text-base font-bold">{product.name}</CardTitle>
                       <CardDescription className="text-xs text-gray-400 pt-1">{product.modelNo}</CardDescription>
                     </div>
-                    <Button variant="ghost" size="icon" className="text-gray-400 hover:text-white hover:bg-gray-700 -mt-2 -mr-2" onClick={() => setEditingProduct(product)}><Edit className="h-4 w-4" /></Button>
+                    <Gated gate={gate()}><Button variant="ghost" size="icon" className="text-gray-400 hover:text-white hover:bg-gray-700 -mt-2 -mr-2" onClick={() => setEditingProduct(product)} disabled={gate().disabled}><Edit className="h-4 w-4" /></Button></Gated>
                   </CardHeader>
                   <CardContent className="text-sm space-y-3">
                     <div className="flex justify-between items-center border-t border-gray-700 pt-3"><span className="text-gray-400">Company</span><span className="font-medium">{product.companyName}</span></div>
@@ -947,7 +951,7 @@ export function EmployeeDashboard() {
                   <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
                   <Input placeholder="Search by name..." value={companySearchTerm} onChange={(e) => setCompanySearchTerm(e.target.value)} className="pl-10 bg-gray-800 border-gray-600 text-white" />
                 </div>
-                <Button onClick={() => setShowCreateCompany(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Company</Button>
+                <Gated gate={gate()}><Button onClick={() => setShowCreateCompany(true)} className="bg-red-600 hover:bg-red-700" disabled={gate().disabled}><Plus className="h-4 w-4 mr-2" />Add Company</Button></Gated>
               </div>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -958,7 +962,7 @@ export function EmployeeDashboard() {
                       <CardTitle className="text-base font-bold">{company.name}</CardTitle>
                       <CardDescription className="text-xs text-gray-400 pt-1">{company.email}</CardDescription>
                     </div>
-                    <Button variant="ghost" size="icon" className="text-gray-400 hover:text-white hover:bg-gray-700 -mt-2 -mr-2" onClick={() => setEditingCompany(company)}><Edit className="h-4 w-4" /></Button>
+                    <Gated gate={gate()}><Button variant="ghost" size="icon" className="text-gray-400 hover:text-white hover:bg-gray-700 -mt-2 -mr-2" onClick={() => setEditingCompany(company)} disabled={gate().disabled}><Edit className="h-4 w-4" /></Button></Gated>
                   </CardHeader>
                   <CardContent className="text-sm space-y-3">
                     <div className="border-t border-gray-700 pt-3 space-y-1"><span className="text-gray-400 text-xs">Address</span><p className="font-medium leading-snug">{company.address}</p></div>
@@ -974,7 +978,7 @@ export function EmployeeDashboard() {
           </TabsContent>
 
           <TabsContent value="tally-billing" className="space-y-6">
-            <TallyBillingView />
+            <TallyBillingView collectionsCount={(firmDetails as (typeof firmDetails & { accessibleTallyCollections?: string[] }) | null)?.accessibleTallyCollections?.length} />
           </TabsContent>
 
           {/* TRANSPORT CHALLAN TAB CONTENT */}
@@ -983,6 +987,7 @@ export function EmployeeDashboard() {
           </TabsContent>
 
         </Tabs>
+        )}
       </main>
 
       {/* Modals */}

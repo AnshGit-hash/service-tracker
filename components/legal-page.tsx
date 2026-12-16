@@ -1,5 +1,7 @@
 import type React from "react"
 import Link from "next/link"
+import { BrandLink } from "@/components/branding/legal-brand"
+import { PoweredBy } from "@/components/branding/brand-provider"
 
 export const SUPPORT_EMAIL = "support@smarttcare.com"
 
@@ -15,7 +17,7 @@ export function LegalPage({ title, updated, children }: { title: string; updated
         <div className="min-h-screen bg-gray-900 text-gray-300">
             <header className="border-b border-gray-800 bg-gray-800">
                 <div className="mx-auto max-w-3xl px-4 py-4 flex items-center justify-between">
-                    <Link href="/" className="text-lg font-bold text-white">SmartCare</Link>
+                    <BrandLink />
                     <nav className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
                         {NAV.map((n) => (
                             <Link key={n.href} href={n.href} className="text-gray-400 hover:text-white">{n.label}</Link>
@@ -28,6 +30,7 @@ export function LegalPage({ title, updated, children }: { title: string; updated
                 {updated && <p className="mt-1 text-sm text-gray-500">Last updated: {updated}</p>}
                 <div className="mt-8 space-y-6 text-[15px] leading-relaxed">{children}</div>
             </main>
+            <footer className="mx-auto max-w-3xl px-4 pb-10"><PoweredBy className="text-xs text-gray-500" /></footer>
         </div>
     )
 }

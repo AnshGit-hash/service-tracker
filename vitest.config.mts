@@ -7,7 +7,9 @@ import { defineConfig } from "vitest/config";
  *   npm test
  * The database is wiped between tests, so it must be a throwaway local one: its name has to end in _test.
  */
-const uri = process.env.WS_TEST_MONGODB_URI ?? "mongodb://127.0.0.1:27018/?replicaSet=rs0";
+// QA safety: no default pointing at a shared port. 27018 is another project's test server on some machines.
+// Default is 27019 (this project's replica set per docs/TASKS.md); override with WS_TEST_MONGODB_URI.
+const uri = process.env.WS_TEST_MONGODB_URI ?? "mongodb://127.0.0.1:27019/?replicaSet=rs0";
 const dbName = process.env.WS_TEST_MONGODB_DB ?? "smartcare_ws_test";
 
 if (!dbName.endsWith("_test")) {
@@ -20,7 +22,7 @@ if (!/^mongodb:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/?]/.test(uri)) {
 export default defineConfig({
     resolve: { alias: { "@": fileURLToPath(new URL(".", import.meta.url)) } },
     test: {
-        include: ["tests/ws/**/*.test.ts"],
+        include: ["tests/ws/**/*.test.ts", "tests/lic/**/*.test.ts"],
         setupFiles: ["tests/ws/setup.ts"],
         env: {
             MONGODB_URI: uri,

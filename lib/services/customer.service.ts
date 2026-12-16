@@ -2,6 +2,7 @@ import { connectToDatabase } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
 import bcrypt from "bcrypt";
 import { phoneMatchFilter } from "@/lib/utils/phone";
+import { allowedFirmIds } from "@/lib/services/crossTenantAccess";
 
 export async function getAllCustomers() {
     const { db } = await connectToDatabase();
@@ -59,8 +60,13 @@ export async function getMyServiceRequests(userId: string) {
     if (contacts.length === 0) return [];
     const contactIds = contacts.map((c) => c._id);
 
+    // Only firms whose customer portal is on and that are not blocked (P2.3.5). Logins are never refused for this.
+    const firmIds = await db.collection("serviceRequests").distinct("firmId", { contactId: { $in: contactIds } });
+    const allowed = await allowedFirmIds(firmIds, { module: "customer-portal", route: "customer/service-requests", role: "customer" });
+    const visibleFirmIds = firmIds.filter((id) => allowed.has(String(id)));
+
     return db.collection("serviceRequests").aggregate([
-        { $match: { contactId: { $in: contactIds } } },
+        { $match: { contactId: { $in: contactIds }, firmId: { $in: visibleFirmIds } } },
         { $sort: { createdAt: -1 } },
         { $lookup: { from: "contacts", localField: "contactId", foreignField: "_id", as: "requesterInfo" } },
         { $unwind: { path: "$requesterInfo", preserveNullAndEmptyArrays: true } },

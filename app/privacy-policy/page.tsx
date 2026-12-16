@@ -1,6 +1,8 @@
 import { Header } from "@/components/homepage/header"
 import { Footer } from "@/components/homepage/footer"
 import type { Metadata } from "next"
+import { isSingleFirm } from "@/lib/edition"
+import { SingleFirmPrivacy } from "@/components/branding/single-firm-legal"
 
 export const metadata: Metadata = {
     title: "Privacy Policy | SmartCare",
@@ -10,6 +12,8 @@ export const metadata: Metadata = {
 const lastUpdated = "September 9, 2026"
 
 export default function PrivacyPolicyPage() {
+    // Single-firm: the firm is the operator (components/branding/single-firm-legal.tsx).
+    if (isSingleFirm()) return <SingleFirmPrivacy />
     return (
         <main className="min-h-screen bg-white">
             <Header />

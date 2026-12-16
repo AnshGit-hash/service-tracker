@@ -13,6 +13,7 @@ import { Combobox } from "@/components/ui/combobox";
 import { Separator } from "@/components/ui/separator";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { normalizeSerial } from "@/lib/utils";
+import { useEntitlements } from "@/components/entitlements/entitlements-provider";
 
 // --- ServiceStatus Type ---
 type ServiceStatus =
@@ -148,6 +149,11 @@ const PAYMENT_MODES = [
 
 export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, productId, newStatus, statusUpdates, onClose, onSubmit }: StatusUpdateDetailsModalProps) {
     const { toast } = useToast();
+    // Cross-module sub-actions (ARCHITECTURE P2.1.4): the stock picker needs Stock, the registered
+    // service-center picker needs Service Centers. Off => hidden, manual entry only.
+    const { isModuleOn } = useEntitlements();
+    const stockOn = isModuleOn("stock");
+    const centersOn = isModuleOn("service-centers");
     const [details, setDetails] = useState<Record<string, any>>({});
     const [loading, setLoading] = useState(false);
     const [customFields, setCustomFields] = useState<{ key: string, value: string }[]>([]);
@@ -220,7 +226,7 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
             }
 
             const isReplacementStatus = newStatus === 'same_day_replacement' || newStatus === 'closed';
-            if (isReplacementStatus) {
+            if (isReplacementStatus && stockOn) {
                 setIsLoadingStock(true);
                 try {
                     // CHANGED: Removed &productId=${productId} to fetch ALL available stock
@@ -246,7 +252,9 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
                 }
             }
 
-            if (newStatus === 'gone_for_service' || newStatus === 'in_house_repair') {
+            if ((newStatus === 'gone_for_service' || newStatus === 'in_house_repair') && !centersOn) {
+                setServiceCenterMode('manual');
+            } else if (newStatus === 'gone_for_service' || newStatus === 'in_house_repair') {
                 try {
                     const res = await fetch('/api/firm-admin/service-contacts');
                     if (res.ok) {
@@ -313,7 +321,7 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
         };
         document.addEventListener('keydown', handleKeyDown);
         return () => document.removeEventListener('keydown', handleKeyDown);
-    }, [companyId, newStatus, onClose, serviceId, toast]);
+    }, [companyId, newStatus, onClose, serviceId, toast, stockOn, centersOn]);
 
     const totalAmount = useMemo(() => {
         const partsTotal = parts.reduce((sum, part) => sum + (Number(part.cost) || 0), 0);
@@ -490,7 +498,7 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
             <div className="space-y-4">
                 <Label className="text-white font-semibold">Replacement Method</Label>
                 <RadioGroup value={replacementChoice} onValueChange={(v) => setReplacementChoice(v as 'manual' | 'stock')} className="flex gap-4">
-                    <div className="flex items-center space-x-2"><RadioGroupItem value="stock" id="rep-stock" disabled={availableStock.length === 0} /><Label htmlFor="rep-stock" className="text-white">Select from Stock</Label></div>
+                    {stockOn && <div className="flex items-center space-x-2"><RadioGroupItem value="stock" id="rep-stock" disabled={availableStock.length === 0} /><Label htmlFor="rep-stock" className="text-white">Select from Stock</Label></div>}
                     <div className="flex items-center space-x-2"><RadioGroupItem value="manual" id="rep-manual" /><Label htmlFor="rep-manual" className="text-white">Manual Entry</Label></div>
                 </RadioGroup>
 
@@ -602,10 +610,10 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
                     {newStatus === 'gone_for_service' ? 'Send To Service Center' : 'Repairing Service Center'}
                 </Label>
                 <RadioGroup value={serviceCenterMode} onValueChange={(v) => setServiceCenterMode(v as 'registered' | 'manual')} className="flex flex-col sm:flex-row gap-3">
-                    <div className="flex items-center space-x-2">
+                    {centersOn && <div className="flex items-center space-x-2">
                         <RadioGroupItem value="registered" id="sc-registered" disabled={serviceCenters.length === 0} />
                         <Label htmlFor="sc-registered" className="text-white">Choose Registered</Label>
-                    </div>
+                    </div>}
                     <div className="flex items-center space-x-2">
                         <RadioGroupItem value="manual" id="sc-manual" />
                         <Label htmlFor="sc-manual" className="text-white">Manual Entry</Label>

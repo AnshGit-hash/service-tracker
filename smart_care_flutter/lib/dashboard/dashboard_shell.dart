@@ -8,6 +8,7 @@ import 'customer/customer_home.dart';
 import 'engineer/engineer_home.dart';
 import 'firm/firm_shell.dart';
 import 'master_admin/master_admin_shell.dart';
+import 'shared/access_notice.dart';
 import 'service_center/service_center_home.dart';
 
 /// Role dispatch — exact role strings from the backend (see
@@ -21,6 +22,10 @@ class DashboardShell extends StatelessWidget {
   Widget build(BuildContext context) {
     final session = context.watch<AppSession>();
     final role = session.user?.role ?? 'customer';
+    // The firm's access ended while signed in: back to the neutral blocked screen.
+    if (session.isBlocked && role != 'masterAdmin') return const BlockedAccessScreen();
+    // Single-firm owner: the firm-admin shell (the server role `owner` is mapped to firmAdmin; isOwner marks it).
+    if (session.user?.isOwner ?? false) return const FirmShell(employeeMode: false);
     switch (role) {
       case 'customer':
         return const CustomerHome();

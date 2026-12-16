@@ -1,5 +1,6 @@
 // lib/models/firm.model.ts
 import { ObjectId } from "mongodb";
+import type { FirmEntitlements, FirmPlanRef } from "./entitlement.model";
 
 // Represents a firm document in the 'firms' collection
 export interface Firm {
@@ -22,4 +23,9 @@ export interface Firm {
     // --- NEW FIELD ---
     enableWhatsApp?: boolean; // True if WhatsApp notifications are enabled
     accessibleTallyCollections?: string[]; // <-- NEW FIELD
+
+    // --- LIC: modules, plans and limits (all optional; a firm without them resolves to its Legacy plan) ---
+    plan?: FirmPlanRef;
+    entitlements?: FirmEntitlements;
+    legacyExpiryDeactivation?: { detectedAt: Date; userIds: ObjectId[] };
 }

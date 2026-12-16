@@ -99,7 +99,7 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
               onTap: () => showWhatsAppSheet(
                 context,
                 title: 'WhatsApp update',
-                message: rmaStatusMessage(r, firmName: d.session.user?.firmName),
+                message: rmaStatusMessage(r, firmName: d.session.user?.firmName, trackUrl: d.session.trackUrl),
                 phone: '${requester['phone'] ?? ''}',
                 sendViaServer: () => _resendNotification(d),
               ),
@@ -314,7 +314,7 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
     final selected = _selected.toList();
     if (selected.isEmpty) return;
     if (selected.length == 1) {
-      final result = await showStatusUpdateSheet(context, serialNumbers: selected, api: d.session.api);
+      final result = await showStatusUpdateSheet(context, serialNumbers: selected, api: d.session.api, stockEnabled: d.session.moduleOn('stock'), serviceCentersEnabled: d.session.moduleOn('service-centers'));
       if (result == null) return;
       await d.send(
         'PATCH',
@@ -345,6 +345,8 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
         context,
         serialNumbers: [sn],
         api: d.session.api,
+        stockEnabled: d.session.moduleOn('stock'),
+        serviceCentersEnabled: d.session.moduleOn('service-centers'),
         subtitle: 'Item ${i + 1} of ${selected.length} · $sn',
       );
       if (result == null) {

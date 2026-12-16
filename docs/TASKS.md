@@ -30,3 +30,24 @@ T-093 | WS: API changes (mandatory purchase date, first-registration fix on same
 T-094 | WS: web UI (purchase date input, correction dialog for firm admin) | frontend-engineer | todo |
 T-095 | WS: Flutter app parity | mobile-engineer | todo |
 T-096 | WS: QA + dry run against a mongodump of smart-care (Founder provides) + shadow-mode rollout checklist | qa-engineer, devops-engineer | todo |
+
+## Milestone LIC: modular features, subscriptions and lifetime (single-firm) edition — intake 2026-12-10
+T-100 | Founder answers intake questions | Founder | done 2026-12-10 | see DECISIONS.md
+T-101 | Map every feature module (web, API, Flutter) + document system as-is (docs/ARCHITECTURE.md, docs/API.md) | architect | done | ARCHITECTURE.md, API.md, MODULES.md (36 modules)
+T-102 | PRD for feature flags, plans, limits, licensing, single-firm mode (docs/PRD.md) | product-manager | done, awaiting Founder review (Gate 1) | 14 open questions
+T-103 | Gate 1: Founder approves LIC scope, release order and open questions (PRD sec 12 + architect questions) | Founder | done 2026-12-10 | approved, see DECISIONS.md
+T-104 | Fix deploy blockers for a 2nd install: hard-coded storage host (upload.service.ts:23), inverted MINIO_USE_SSL (upload.service.ts:17, pdf-utils.ts:27), no first-masterAdmin script | backend-engineer | backlog (R2) |
+T-105 | Fact check: who calls /api/cron/reset-monthly-counts in production? (nothing in repo schedules it) | Founder | open |
+T-106 | LIC technical design: module registry, entitlements, plans/limits, expiry states, single-firm mode, license format/signing/verification, mobile connect, packaging; PLAN.md milestones | architect | done | ARCHITECTURE Part 2, API.md L1-L5, PLAN.md (T-110..T-236)
+T-107 | LIC UX: master-admin plan/feature screens, firm feature view, expiry banners/read-only, license issuer, setup wizard, master login, mobile connect screen; DESIGN.md + prototypes | ui-ux-designer | done; Manager opened all 8 prototypes over local server, no console errors | reconcile DESIGN.md sec 8 data needs + installation→engineers dependency with architect
+T-108 | Update PRD with Gate 1 decisions | product-manager | done | Q10 recovery token kept (owner-requested, one-time; consistent with Q16 no standing access). NOTE: PRD US-008 "rollout repair" of staff deactivated by past expiries touches prod data and cannot tell deliberate vs expiry deactivations — needs Founder approval before any run
+T-109 | Gate 2: Founder approves design + plan (R1 4-6 wks, R2 4-5 wks, R3 3-4 wks) and decisions D1-D8 + design D1-D5 | Founder | done 2026-12-11 | approved
+T-110+ | R1 build tasks per docs/PLAN.md | team | backlog, starts after Gate 2 |
+
+## R1 build (branch feature/lic-r1 from origin/master 11ac843; no upstream set — never push to master)
+T-110 | Module registry, route table, access functions | backend-engineer | in progress (wave R1-A) |
+T-130 | Web entitlements provider, error mapping, Not-included page | frontend-engineer | in progress (wave R1-A) |
+T-140 | Flutter entitlements core | mobile-engineer | in progress (wave R1-A) |
+T-160 | CI pipeline + commit planning docs on branch | devops-engineer | in progress (wave R1-A) |
+T-111..T-120, T-131..T-135, T-141..T-142 | Waves R1-B..D per PLAN.md | team | backlog |
+T-150, T-151, T-161 | R1 QA, mobile QA, rollout runbook | qa, devops | backlog |

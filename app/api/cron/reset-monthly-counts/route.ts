@@ -1,34 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { connectToDatabase } from '@/lib/mongodb';
+import { edition } from '@/lib/edition';
 
+/**
+ * Kept so an existing scheduler does not start failing. The monthly service-request count is now keyed by calendar month
+ * (lib/entitlements/limits.ts), so it starts at 0 on the 1st with nothing to reset.
+ */
 export async function GET(req: NextRequest) {
-  // 1. Security Check: Validate the Authorization header
-  // This ensures that only Vercel Cron (or you manually) can trigger this endpoint
+  // SaaS-only route (lib/modules/routes.ts): it does not exist in a single-firm install.
+  if (edition() !== 'saas') return NextResponse.json({ error: 'Not found.', code: 'EDITION_NOT_AVAILABLE' }, { status: 404 });
   const authHeader = req.headers.get('authorization');
   if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
     return new NextResponse('Unauthorized', { status: 401 });
   }
-
-  try {
-    const { db } = await connectToDatabase();
-
-    // 2. Perform the Reset
-    // Update ALL documents in the 'firms' collection
-    // Set 'monthlyRequestCount' to 0
-    const result = await db.collection('firms').updateMany(
-      {}, // Empty filter matches all firms
-      { $set: { monthlyRequestCount: 0 } }
-    );
-
-    console.log(`Cron Job Success: Reset monthly counts for ${result.modifiedCount} firms.`);
-
-    return NextResponse.json({ 
-      success: true, 
-      message: `Monthly counts reset for ${result.modifiedCount} firms.` 
-    });
-
-  } catch (error: any) {
-    console.error('Cron Job Failed:', error);
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
-  }
+  return NextResponse.json({ success: true, message: "Monthly counts are computed per period; nothing to reset." });
 }

@@ -1,3 +1,4 @@
+import { moduleAllowsSideEffect, requireModuleForAction } from "@/lib/entitlements/firm-checks";
 import { ObjectId, type Db } from "mongodb";
 import { connectToDatabase } from "@/lib/mongodb";
 import type { DecodedToken } from "@/lib/models/user.model";
@@ -8,7 +9,7 @@ import { carryOverFromAnchor, resolveWarrantyCarryOver } from "@/lib/services/se
 import { getAnchorMode, isAnchorable, parseTypedDate, resolveEffectiveDate, resolveForRegistration } from "@/lib/services/serialAnchor.service";
 import { dayString } from "@/lib/utils/serial-key";
 import { OnSiteFlowError } from "@/lib/services/on-site-flow-error";
-import { PUBLIC_URL_BASE } from "@/lib/services/upload.service";
+import { storageUrlBases } from "@/lib/storage/config";
 import {
     notifyPartCancelled,
     notifyPartQuoted,
@@ -79,7 +80,7 @@ function urlList(value: unknown, what: string, max: number): string[] {
     if (!Array.isArray(value)) throw new OnSiteFlowError(`Invalid ${what}.`);
     if (value.length > max) throw new OnSiteFlowError(`At most ${max} ${what} can be added.`);
     try {
-        return value.map((u) => assertOnsiteUploadUrl(u, PUBLIC_URL_BASE, what.replace(/s$/, "")));
+        return value.map((u) => assertOnsiteUploadUrl(u, storageUrlBases(), what.replace(/s$/, "")));
     } catch (e: any) {
         throw new OnSiteFlowError(e.message);
     }
@@ -421,6 +422,7 @@ export async function dispatchPartRequest(
     const wanted = Array.isArray(data.issueFromStock) ? data.issueFromStock : [];
     let issued: PartIssuedFromStock | null = null;
     if (wanted.length > 0) {
+        await requireModuleForAction(request.firmId, "branches", "parts-from-branch-stock");
         if (!request.branchId) throw new OnSiteFlowError("Only a ticket that belongs to a service center can use that center's stock.");
         issued = await issuePartsFromBranchStock(db, {
             firmId: request.firmId,
@@ -544,7 +546,7 @@ export async function getPartStockOptions(requestId: string, partId: string, act
     requireRole(actor, FIRM_ROLES, "Only the office can issue parts from stock.");
     const request = await load(requestId, actor);
     const part = findPart(request, partId);
-    if (!request.branchId) return { branchId: null, branchName: null, parts: [], suggestions: [] };
+    if (!request.branchId || !(await moduleAllowsSideEffect(request.firmId, "branches", "part-stock-options"))) return { branchId: null, branchName: null, parts: [], suggestions: [] };
     const { db } = await connectToDatabase();
     const branch = await db.collection("onSiteBranches").findOne({ _id: request.branchId }, { projection: { name: 1 } });
     const options = await stockOptionsForRequest(request.branchId, part.items.map((i) => ({ name: i.name, quantity: i.quantity })));

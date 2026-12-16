@@ -3,6 +3,9 @@ import { connectToDatabase } from "@/lib/mongodb";
 import type { Notification, NotificationKind } from "@/lib/models/notification.model";
 import type { DecodedToken } from "@/lib/models/user.model";
 import { phoneMatchFilter } from "@/lib/utils/phone";
+import { NOTIFICATION_KIND_MODULE, hiddenNotificationKinds, moduleAllowsSideEffect } from "@/lib/entitlements/firm-checks";
+import { FIRM_BOUND_ROLES, type ModuleKey } from "@/lib/modules/registry";
+import { FIRM_ADMIN_ROLES, isFirmAdminRole } from "@/lib/auth/roles";
 
 /**
  * Per-recipient notifications.
@@ -62,7 +65,7 @@ export async function firmAdminIds(firmId: IdLike): Promise<ObjectId[]> {
     const { db } = await connectToDatabase();
     const admins = await db
         .collection("users")
-        .find({ role: "firmAdmin", firmId: firm, status: { $ne: "inactive" } }, { projection: { _id: 1 } })
+        .find({ role: { $in: FIRM_ADMIN_ROLES }, firmId: firm, status: { $ne: "inactive" } }, { projection: { _id: 1 } })
         .toArray();
     return admins.map((a) => a._id as ObjectId);
 }
@@ -136,6 +139,8 @@ export type NotifyInput = {
     refLabel?: string;
     /** If set, the same key never notifies the same recipient twice. */
     dedupeKey?: string;
+    /** The module the event belongs to when its `kind` does not say (branch transfers are kind `system`). */
+    module?: ModuleKey;
 };
 
 /**
@@ -144,6 +149,9 @@ export type NotifyInput = {
  */
 export async function notifyUsers(input: NotifyInput): Promise<number> {
     try {
+        // Events of a module the firm does not have are not produced (P2.1.4 rule 2).
+        const eventModule = input.module ?? (input.kind ? NOTIFICATION_KIND_MODULE[input.kind] : undefined);
+        if (input.firmId && eventModule && !(await moduleAllowsSideEffect(input.firmId, eventModule, `notify:${input.kind}`))) return 0;
         const actor = toObjectId(input.actorId)?.toString();
         const unique = new Map<string, ObjectId>();
         for (const r of input.recipients) {
@@ -206,10 +214,17 @@ type Viewer = Pick<DecodedToken, "id" | "role" | "firmId">;
 function visibleTo(viewer: Viewer): Filter<Notification> {
     const own: Filter<Notification> = { recipientUserId: new ObjectId(viewer.id) };
     const firm = toObjectId(viewer.firmId);
-    if (viewer.role === "firmAdmin" && firm) {
+    if (isFirmAdminRole(viewer.role) && firm) {
         return { $or: [own, { firmId: firm, recipientUserId: { $exists: false } }] };
     }
     return own;
+}
+
+/** Alerts of a module the viewer's firm has switched off are hidden (data kept). Only firm users: customers and service centers see many firms. */
+async function offModuleClause(viewer: Viewer): Promise<Filter<Notification>[]> {
+    if (!viewer.firmId || !FIRM_BOUND_ROLES.includes(viewer.role)) return [];
+    const hidden = await hiddenNotificationKinds(viewer.firmId);
+    return hidden.length ? [{ kind: { $nin: hidden as NotificationKind[] } }] : [];
 }
 
 export async function listNotifications(
@@ -218,7 +233,7 @@ export async function listNotifications(
 ) {
     const { db } = await connectToDatabase();
     const limit = Math.min(Math.max(Math.trunc(opts.limit || DEFAULT_LIMIT), 1), MAX_LIMIT);
-    const clauses: Filter<Notification>[] = [visibleTo(viewer)];
+    const clauses: Filter<Notification>[] = [visibleTo(viewer), ...(await offModuleClause(viewer))];
     if (opts.unreadOnly) clauses.push({ isRead: false });
     if (opts.before) {
         const before = new Date(opts.before);
@@ -236,7 +251,7 @@ export async function listNotifications(
 
 export async function countUnread(viewer: Viewer): Promise<number> {
     const { db } = await connectToDatabase();
-    return db.collection<Notification>(COLLECTION).countDocuments({ $and: [visibleTo(viewer), { isRead: false }] });
+    return db.collection<Notification>(COLLECTION).countDocuments({ $and: [visibleTo(viewer), ...(await offModuleClause(viewer)), { isRead: false }] });
 }
 
 /** Returns false if the notification isn't one of this user's. */

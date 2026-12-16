@@ -1,0 +1,9 @@
+# Developer override: build the app image from the repository instead of using a shipped one. Not part of the package.
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml build app
+services:
+  app:
+    pull_policy: build
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args: { VERSION: "${SMARTCARE_VERSION:-0.0.0-dev}" }

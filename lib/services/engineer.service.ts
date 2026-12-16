@@ -1,3 +1,4 @@
+import { withLimitSlot } from "@/lib/entitlements/limits";
 import { connectToDatabase } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
 import bcrypt from "bcrypt";
@@ -29,8 +30,6 @@ export async function getEngineersByFirm(firmId: string): Promise<Omit<User, 'pa
 export async function createEngineer(engineerData: Partial<User>, firmId: string): Promise<Omit<User, 'password'>> {
     const { db } = await connectToDatabase();
 
-    // --- (Future) Subscription Check could go here ---
-    
     if (!engineerData.name || !engineerData.email || !engineerData.password || !engineerData.address) {
         throw new Error("Engineer name, email, password, and address are required.");
     }
@@ -54,7 +53,7 @@ export async function createEngineer(engineerData: Partial<User>, firmId: string
       createdAt: new Date(),
     };
 
-    const result = await db.collection('users').insertOne(newEngineer as any);
+    const result = await withLimitSlot(firmId, 'engineers', 1, () => db.collection('users').insertOne(newEngineer as any));
 
     const { password, ...createdEngineer } = {
         _id: result.insertedId,

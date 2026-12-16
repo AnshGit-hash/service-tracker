@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
 import { onSiteErrorResponse } from "@/lib/handlers/on-site-flow";
 import { closeOnSiteRequest } from "@/lib/services/onSiteRequest.service";
+import { isFirmAdminRole } from "@/lib/auth/roles";
 
 /**
  * Closes a job. Body: { otp, resolutionSummary?, damagedItems?: [{ name, note? }], faultyParts?, replacedParts?,
@@ -12,7 +13,7 @@ export const POST = withAuth(async (request, token, { params }) => {
     try {
         const body = await request.json();
 
-        if (!body.otp && token.role !== "firmAdmin") {
+        if (!body.otp && !isFirmAdminRole(token.role)) {
             return NextResponse.json({ error: "OTP is required to close the request." }, { status: 400 });
         }
 

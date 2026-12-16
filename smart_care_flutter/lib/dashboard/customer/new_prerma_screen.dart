@@ -47,10 +47,16 @@ class _NewPreRmaScreenState extends State<NewPreRmaScreen> {
   }
 
   Future<void> _loadFirms() async {
-    final api = context.read<AppSession>().api;
+    final session = context.read<AppSession>();
+    final api = session.api;
     try {
       final res = await api.request('GET', '/api/public/firms');
-      setState(() => _firms = normalizeItems(res.data));
+      final firms = normalizeItems(res.data);
+      setState(() => _firms = firms);
+      // A lifetime server has exactly one firm: no picker, it is chosen for the customer.
+      if (session.isSingleFirm && firms.isNotEmpty) {
+        _selectedFirmId = '${firms.first['_id'] ?? firms.first['id']}';
+      }
     } catch (_) {
       // Degrade to manual firm-id entry — matches the original's silent
       // catch-and-fall-back-to-manual-entry pattern for lookup calls.
@@ -61,7 +67,12 @@ class _NewPreRmaScreenState extends State<NewPreRmaScreen> {
 
   Future<void> _submit() async {
     if (_selectedFirmId == null) {
-      context.read<AppSession>().showToast('Pick which firm this is for.', error: true);
+      final single = context.read<AppSession>().isSingleFirm;
+      context.read<AppSession>().showToast(single ? "Couldn't reach the company. Check your connection and try again." : 'Pick which firm this is for.', error: true);
+      if (single && !_loadingFirms) {
+        setState(() => _loadingFirms = true);
+        _loadFirms();
+      }
       return;
     }
     final servicedProducts = <Map<String, dynamic>>[];
@@ -108,6 +119,7 @@ class _NewPreRmaScreenState extends State<NewPreRmaScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final singleFirm = context.watch<AppSession>().isSingleFirm;
     return Scaffold(
       appBar: const AppHeader(title: 'New pre-RMA', subtitle: "We'll give you a code for the counter"),
       body: ListView(
@@ -117,20 +129,23 @@ class _NewPreRmaScreenState extends State<NewPreRmaScreen> {
             icon: PhosphorIconsRegular.qrCode,
             text: "Raise the details now and get a code. Show it at the counter and staff can pull this up without re-typing anything.",
           ),
-          const SizedBox(height: 18),
-          const SectionLabel('Service centre'),
-          if (_loadingFirms)
-            const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: LinearProgressIndicator())
-          else if (_firms.isEmpty)
-            EmptyState(icon: PhosphorIconsRegular.buildings, text: "Couldn't load the firm list — check your connection.", padding: const EdgeInsets.symmetric(vertical: 12))
-          else
-            ..._firms.map((f) {
-              final id = '${f['_id'] ?? f['id']}';
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 7),
-                child: RadioRow(label: '${f['name']}${f['address'] != null ? ' — ${f['address']}' : ''}', selected: _selectedFirmId == id, onTap: () => setState(() => _selectedFirmId = id)),
-              );
-            }),
+          // Single-firm: the one firm is chosen automatically, so there is nothing to pick.
+          if (!singleFirm) ...[
+            const SizedBox(height: 18),
+            const SectionLabel('Service centre'),
+            if (_loadingFirms)
+              const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: LinearProgressIndicator())
+            else if (_firms.isEmpty)
+              EmptyState(icon: PhosphorIconsRegular.buildings, text: "Couldn't load the firm list — check your connection.", padding: const EdgeInsets.symmetric(vertical: 12))
+            else
+              ..._firms.map((f) {
+                final id = '${f['_id'] ?? f['id']}';
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 7),
+                  child: RadioRow(label: '${f['name']}${f['address'] != null ? ' — ${f['address']}' : ''}', selected: _selectedFirmId == id, onTap: () => setState(() => _selectedFirmId = id)),
+                );
+              }),
+          ],
           const SizedBox(height: 18),
           const SectionLabel('Products'),
           ...List.generate(_products.length, (i) => _productBlock(_products[i], i)),

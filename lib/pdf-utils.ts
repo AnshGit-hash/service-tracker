@@ -3,34 +3,21 @@ import jsPDF from "jspdf";
 import autoTable from 'jspdf-autotable';
 import JsBarcode from 'jsbarcode';
 import { createCanvas } from 'canvas';
-import * as Minio from "minio";
+import { pdfFooterText } from "@/lib/branding";
+import { getMinioClient } from "@/lib/storage/client";
+import { getStorageConfig, objectNameFromUrl } from "@/lib/storage/config";
 import crypto from "crypto";
+import { recordStoredFile } from "@/lib/entitlements/limits";
 import { ObjectId } from "mongodb";
 import { ServiceRequest } from "@/lib/models/serviceRequest.model";
 import { Transaction } from "@/lib/models/transaction.model";
 import { DirectStockBill } from "@/lib/models/directStockBill.model";
 
-const MINIO_ACCESS_KEY = process.env.MINIO_ACCESS_KEY;
-const MINIO_SECRET_KEY = process.env.MINIO_SECRET_KEY;
-
-if (!MINIO_ACCESS_KEY) {
-    throw new Error('Please define the MINIO_ACCESS_KEY environment variable inside .env.local');
+/** The "Powered by" footer, omitted when the license has `whiteLabel` (single-firm). SaaS always prints it. */
+function drawPoweredBy(doc: jsPDF, pageWidth: number, pageHeight: number) {
+    const footer = pdfFooterText();
+    if (footer) doc.text(footer, pageWidth / 2, pageHeight - 10, { align: 'center' });
 }
-
-if (!MINIO_SECRET_KEY) {
-    throw new Error('Please define the MINIO_SECRET_KEY environment variable inside .env.local');
-}
-
-const minioClient = new Minio.Client({
-    endPoint: process.env.MINIO_ENDPOINT || '127.0.0.1',
-    port: parseInt(process.env.MINIO_PORT || '9000', 10),
-    useSSL: process.env.MINIO_USE_SSL === 'false',
-    accessKey: MINIO_ACCESS_KEY,
-    secretKey: MINIO_SECRET_KEY
-});
-
-const BUCKET_NAME = 'smart-care';
-const MINIO_PUBLIC_URL = process.env.MINIO_PUBLIC_URL || `https://storage.smarttcare.com`;
 
 type PdfFolder = 'slips' | 'delivery-challans' | 'transport-challans' | 'receipts' | 'fsr' | 'direct-stock-bills';
 
@@ -46,22 +33,25 @@ function safeObjectPart(value: string): string {
  *  - 128 random bits make the link unguessable, so documents can't be enumerated from sequential RMA codes,
  *    ticket numbers or bill numbers the way the old `<folder>/<reference>.pdf` names could.
  * Every upload gets a fresh name, so regenerating a document yields a new link and never replaces an old one in place.
+ * The bytes count against the firm's storage, but a generated document is never refused at the limit: a firm must always
+ * be able to produce its paperwork. Only user uploads (`/api/upload`) are refused.
  */
 async function uploadPdfToMinio(buffer: Buffer, type: PdfFolder, fileName: string, firmId: unknown): Promise<string> {
     const scope = firmId ? safeObjectPart(String(firmId)) : 'unscoped';
     const token = crypto.randomBytes(16).toString('hex');
     const objectName = `${type}/${scope}/${safeObjectPart(fileName)}-${token}.pdf`;
-    await minioClient.putObject(BUCKET_NAME, objectName, buffer, buffer.length, { 'Content-Type': 'application/pdf' });
-    return `${MINIO_PUBLIC_URL}/${BUCKET_NAME}/${objectName}`;
+    const { bucket, publicBase } = getStorageConfig();
+    await getMinioClient().putObject(bucket, objectName, buffer, buffer.length, { 'Content-Type': 'application/pdf' });
+    if (firmId) await recordStoredFile(String(firmId), objectName, buffer.length, type);
+    return `${publicBase}/${objectName}`;
 }
 
 /** Removes a PDF this app stored, given the link saved on the record. Links that aren't ours are ignored. */
 export async function deletePdfByUrl(url: string | null | undefined): Promise<void> {
-    const prefix = `${MINIO_PUBLIC_URL}/${BUCKET_NAME}/`;
-    if (!url || !url.startsWith(prefix)) return;
-    const objectName = url.slice(prefix.length);
+    const objectName = url ? objectNameFromUrl(url) : null;
+    if (!objectName) return;
     try {
-        await minioClient.removeObject(BUCKET_NAME, objectName);
+        await getMinioClient().removeObject(getStorageConfig().bucket, objectName);
     } catch (error) {
         console.error(`Failed to delete file ${objectName} from MinIO:`, error);
     }
@@ -209,7 +199,7 @@ export const generateTransportChallan = async (firmDetails: any, serviceCenterDe
     doc.setTextColor(150);
     for (let page = 1; page <= challanPageCount; page++) {
         doc.setPage(page);
-        doc.text("Powered by Smart Care", pageWidth / 2, pageHeight - 10, { align: 'center' });
+        drawPoweredBy(doc, pageWidth, pageHeight);
     }
     doc.setPage(challanPageCount);
 
@@ -422,7 +412,7 @@ export const generateRmaSlip = async (db: any, firmDetails: any, contactDetails:
 
     doc.setFontSize(8);
     doc.setTextColor(150);
-    doc.text("Powered by Smart Care", pageWidth / 2, pageHeight - 10, { align: 'center' });
+    drawPoweredBy(doc, pageWidth, pageHeight);
 
     const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
     return await uploadPdfToMinio(pdfBuffer, 'slips', serviceRequest.rmaCode, firmDetails._id);
@@ -688,7 +678,7 @@ export const generateDeliveryChallan = async (db: any, firmDetails: any, contact
 
     doc.setFontSize(8);
     doc.setTextColor(150);
-    doc.text("Powered by Smart Care", pageWidth / 2, pageHeight - 10, { align: 'center' });
+    drawPoweredBy(doc, pageWidth, pageHeight);
 
     const pdfBuffer = Buffer.from(doc.output('arraybuffer'));
     return await uploadPdfToMinio(pdfBuffer, 'delivery-challans', serviceRequest.rmaCode, firmDetails._id);
@@ -735,7 +725,7 @@ export const generateSubscriptionReceipt = async (transaction: Transaction, firm
         head: [['Description', 'Payment Mode', 'Bank Ref (if any)', 'Amount']],
         body: [[
             `Subscription Payment (${transaction.durationMonths} Months)`,
-            transaction.paymentMode.toUpperCase().replace('_', ' '),
+            transaction.paymentMode.toUpperCase().replace(/_/g, ' '),
             transaction.bankTransactionId || '-',
             `${transaction.currency} ${transaction.amount.toFixed(2)}`
         ]],
@@ -968,7 +958,7 @@ export const buildFieldServiceReport = (firmDetails: any, onSiteRequest: any, en
 
     doc.setFontSize(8);
     doc.setTextColor(150);
-    doc.text("Powered by Smart Care", pageWidth / 2, pageHeight - 10, { align: 'center' });
+    drawPoweredBy(doc, pageWidth, pageHeight);
     return doc;
 };
 

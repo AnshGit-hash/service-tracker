@@ -2,6 +2,8 @@ import { connectToDatabase } from "@/lib/mongodb";
 import bcrypt from "bcrypt";
 import type { Db, ObjectId } from "mongodb";
 import { phoneMatchFilter } from "@/lib/utils/phone";
+import { isSingleFirm } from "@/lib/edition";
+import { editionNotAvailable } from "@/lib/services/singleFirm.service";
 import { HttpError, isPlausiblePhone, optionalString, requireString } from "@/lib/security/validation";
 
 const MIN_PASSWORD_LENGTH = 6;
@@ -81,6 +83,9 @@ export async function handleRegistration(registrationData: Record<string, unknow
     }
 
     const { db } = await connectToDatabase();
+
+    // Single-firm: the firm is created by the setup wizard and service centers by the owner (P2.9.2); only customers sign up.
+    if (isSingleFirm() && role !== 'customer') throw editionNotAvailable();
 
     if (role === 'firmAdmin' || role === 'service-center') {
         const firmType = role === 'firmAdmin' ? 'distributor' : 'service-center';

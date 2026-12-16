@@ -22,26 +22,24 @@ import { ProfileSettingsModal } from "@/components/modals/profile-settings-modal
 import { ResetUserPasswordModal } from "@/components/modals/reset-user-password-modal"
 import { WhatsAppInboxView } from "@/components/whatsapp-inbox-view"
 import { PendingSignupsView } from "@/components/pending-signups-view"
+import { masterAdminApi } from "@/components/master-admin/api"
+import { PlansView } from "@/components/master-admin/plans-view"
+import { AuditView } from "@/components/master-admin/audit-view"
+import { LimitAlertsView } from "@/components/master-admin/limit-alerts-view"
+import { LicTabTriggers } from "@/components/master-admin/tab-triggers"
+import { LicensesTabContent } from "@/components/master-admin/licenses"
+import { isSaas } from "@/lib/edition"
+import { StateChip } from "@/components/master-admin/shared"
+import { ServiceCenterUsersDialog } from "@/components/master-admin/service-center-users-dialog"
+import { formatDay } from "@/components/master-admin/logic"
+import type { FirmSummary } from "@/components/master-admin/types"
 
 const statusBadgeClass = (status?: string) =>
   status === "active" ? "bg-green-600" : status === "pending" ? "bg-yellow-600" : status === "rejected" ? "bg-red-600" : "bg-gray-600"
 
 // --- Interfaces ---
-interface Firm {
-  id: string;
-  name: string;
-  address: string;
-  phone: string;
-  email: string;
-  website?: string;
-  type: string;
-  registrationDate: string;
-  employeeCount: number;
-  adminName: string;
-  subscriptionTier: 'basic' | 'advanced';
-  subscriptionStatus: 'active' | 'inactive' | 'trialing' | 'past_due' | 'pending';
-  subscriptionExpiryDate?: string;
-}
+// Firm rows carry the plan fields from GET /api/master-admin/firms (API.md L2); see components/master-admin/api.ts.
+type Firm = FirmSummary & { id: string; name: string; address: string; phone: string; email: string; type: string; registrationDate: string; employeeCount: number; adminName: string }
 
 interface ServiceCenter {
   id: string;
@@ -107,6 +105,7 @@ export function MasterAdminDashboard() {
   const [customers, setCustomers] = useState<Customer[]>([])
   const [inquiries, setInquiries] = useState<Inquiry[]>([])
   const [pendingCount, setPendingCount] = useState(0)
+  const alertCount = firms.reduce((n, f) => n + (f.limitAlerts || 0), 0)
 
   // Modal States
   const [showCreateFirmAdmin, setShowCreateFirmAdmin] = useState(false)
@@ -117,6 +116,8 @@ export function MasterAdminDashboard() {
   
   const [editingFirm, setEditingFirm] = useState<Firm | null>(null)
   const [managingSubscriptionFirm, setManagingSubscriptionFirm] = useState<Firm | ServiceCenter | null>(null)
+  const [managingKind, setManagingKind] = useState<"firm" | "service-center">("firm")
+  const [staffServiceCenter, setStaffServiceCenter] = useState<ServiceCenter | null>(null)
   const [historyFirm, setHistoryFirm] = useState<Firm | ServiceCenter | null>(null)
   const [editingFirmAdmin, setEditingFirmAdmin] = useState<FirmAdmin | null>(null)
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null)
@@ -139,7 +140,7 @@ export function MasterAdminDashboard() {
     ]).finally(() => setLoading(false));
   }
 
-  const fetchFirms = async () => { try { const res = await fetch("/api/master-admin/firms"); if (res.ok) setFirms(await res.json()); } catch (e) { console.error(e) } }
+  const fetchFirms = async () => { try { setFirms((await masterAdminApi.listFirms()) as Firm[]) } catch (e) { console.error(e) } }
   const fetchServiceCenters = async () => { try { const res = await fetch("/api/master-admin/service-centers"); if (res.ok) setServiceCenters(await res.json()); } catch (e) { console.error(e) } }
   const fetchFirmAdmins = async () => { try { const res = await fetch("/api/master-admin/admins"); if (res.ok) setFirmAdmins(await res.json()); } catch (e) { console.error(e) } }
   const fetchCustomers = async () => { try { const res = await fetch("/api/master-admin/customers"); if (res.ok) setCustomers(await res.json()); } catch (e) { console.error(e) } }
@@ -232,6 +233,8 @@ export function MasterAdminDashboard() {
             <TabsTrigger value="pending-signups" className="data-[state=active]:bg-red-600">Pending Sign-ups{pendingCount > 0 && <Badge className="ml-2 bg-yellow-600 text-white">{pendingCount}</Badge>}</TabsTrigger>
             <TabsTrigger value="inquiries" className="data-[state=active]:bg-red-600">Inquiries</TabsTrigger>
             <TabsTrigger value="firms" className="data-[state=active]:bg-red-600">Firms</TabsTrigger>
+            <LicTabTriggers alertCount={alertCount} />
+            {isSaas() && <TabsTrigger value="licenses" className="data-[state=active]:bg-red-600">Licenses</TabsTrigger>}
             <TabsTrigger value="service-centers" className="data-[state=active]:bg-red-600">Service Centers</TabsTrigger>
             <TabsTrigger value="firmAdmins" className="data-[state=active]:bg-red-600">Firm Admins</TabsTrigger>
             <TabsTrigger value="customers" className="data-[state=active]:bg-red-600">Customers</TabsTrigger>
@@ -292,17 +295,20 @@ export function MasterAdminDashboard() {
                   <CardHeader>
                     <div className="flex justify-between items-start gap-2">
                       <div className="min-w-0 break-words"><CardTitle className="text-white">{firm.name}</CardTitle><CardDescription className="text-gray-400">{firm.email}</CardDescription></div>
-                      <Badge variant={firm.subscriptionStatus === 'active' ? 'default' : 'secondary'} className={firm.subscriptionStatus === 'active' ? 'bg-green-600' : firm.subscriptionStatus === 'inactive' ? 'bg-red-600' : 'bg-yellow-600'}>{firm.subscriptionStatus}</Badge>
+                      <StateChip state={firm.access.state} />
                     </div>
                   </CardHeader>
                   <CardContent className="flex-grow space-y-2">
                     <p className="text-sm text-gray-300"><strong>Owner:</strong> {firm.adminName}</p>
                     <p className="text-sm text-gray-300"><strong>Contact:</strong> {firm.phone}</p>
-                    <p className="text-sm text-gray-300"><strong>Expiry:</strong> {firm.subscriptionExpiryDate ? new Date(firm.subscriptionExpiryDate).toLocaleDateString() : 'N/A'}</p>
+                    <p className="text-sm text-gray-300"><strong>Plan:</strong> {firm.plan.name}{firm.overridden && <Badge className="ml-2 bg-yellow-700 text-white" title="This firm differs from its plan template">Overridden</Badge>}</p>
+                    <p className="text-sm text-gray-300"><strong>Features:</strong> {firm.modulesOn} of {firm.modulesTotal} modules on</p>
+                    <p className="text-sm text-gray-300"><strong>Expiry:</strong> {firm.access.expiresOn ? formatDay(firm.access.expiresOn) : firm.subscriptionExpiryDate ? new Date(firm.subscriptionExpiryDate).toLocaleDateString() : 'N/A'}</p>
+                    {firm.limitAlerts > 0 && <p className="text-sm text-yellow-300">{firm.limitAlerts} limit {firm.limitAlerts === 1 ? "alert" : "alerts"}</p>}
                   </CardContent>
                   <div className="p-4 pt-0 flex flex-col gap-2">
                     <div className="flex gap-2">
-                     <Button onClick={() => setManagingSubscriptionFirm(firm)} variant="outline" className="flex-1 border-yellow-600 text-yellow-400 hover:bg-yellow-600/20 bg-transparent"><CalendarIcon className="h-4 w-4 mr-2" />Subscription</Button>
+                     <Button onClick={() => { setManagingKind("firm"); setManagingSubscriptionFirm(firm) }} variant="outline" className="flex-1 border-yellow-600 text-yellow-400 hover:bg-yellow-600/20 bg-transparent"><CalendarIcon className="h-4 w-4 mr-2" />Plan &amp; access</Button>
                      <Button onClick={() => setEditingFirm(firm)} variant="outline" className="flex-1 border-gray-600 text-white hover:bg-gray-700 bg-transparent"><Edit className="h-4 w-4 mr-2" />Edit</Button> 
                     </div>
                     <div className="flex gap-2">
@@ -314,6 +320,11 @@ export function MasterAdminDashboard() {
               ))}
             </div>
           </TabsContent>
+
+          <TabsContent value="plans"><PlansView /></TabsContent>
+          <TabsContent value="limit-alerts"><LimitAlertsView onChanged={fetchFirms} /></TabsContent>
+          <TabsContent value="audit"><AuditView firms={firms} /></TabsContent>
+          <LicensesTabContent />
 
           <TabsContent value="service-centers" className="space-y-6">
             <div className="flex flex-wrap justify-between items-center gap-2">
@@ -339,11 +350,12 @@ export function MasterAdminDashboard() {
                   </CardContent>
                   <div className="p-4 pt-0 flex flex-col gap-2">
                     <div className="flex gap-2">
-                      <Button onClick={() => setManagingSubscriptionFirm(sc)} variant="outline" className="flex-1 border-yellow-600 text-yellow-400 hover:bg-yellow-600/20 bg-transparent">
+                      <Button onClick={() => { setManagingKind("service-center"); setManagingSubscriptionFirm(sc) }} variant="outline" className="flex-1 border-yellow-600 text-yellow-400 hover:bg-yellow-600/20 bg-transparent">
                           <CalendarIcon className="h-4 w-4 mr-2" />Subscription
                       </Button>
                       <Button variant="outline" className="flex-1 border-gray-600 text-gray-500 cursor-not-allowed bg-transparent" disabled><Edit className="h-4 w-4 mr-2" />Edit</Button>
                     </div>
+                    <Button onClick={() => setStaffServiceCenter(sc)} variant="outline" className="w-full border-gray-600 text-white hover:bg-gray-700 bg-transparent"><UserCog className="h-4 w-4 mr-2" />Switched-off staff</Button>
                      <div className="flex gap-2">
                          <Button onClick={() => setHistoryFirm(sc)} variant="ghost" className="flex-1 text-gray-400 hover:text-white hover:bg-gray-700"><History className="h-4 w-4 mr-2" />History</Button>
                          <Button onClick={() => sendPaymentReminder(sc.id, sc.name)} variant="ghost" className="flex-1 text-red-400 hover:text-red-300 hover:bg-red-900/20" title="Send Payment Reminder"><BellRing className="h-4 w-4 mr-2" />Remind</Button>
@@ -432,8 +444,17 @@ export function MasterAdminDashboard() {
       {managingSubscriptionFirm && (
         <ManageSubscriptionModal
           firm={managingSubscriptionFirm}
+          kind={managingKind}
           onClose={() => setManagingSubscriptionFirm(null)}
           onSubmit={() => { fetchAllData(); }}
+        />
+      )}
+
+      {staffServiceCenter && (
+        <ServiceCenterUsersDialog
+          serviceCenter={staffServiceCenter}
+          onClose={() => setStaffServiceCenter(null)}
+          onChanged={fetchServiceCenters}
         />
       )}
 

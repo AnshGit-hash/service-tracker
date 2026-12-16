@@ -12,6 +12,7 @@ import '../../shared/error_retry.dart';
 import '../../shared/onsite_detail_screen.dart';
 import '../../shared/onsite_ticket_form_screen.dart';
 import '../firm_data.dart';
+import '../../shared/access_notice.dart';
 
 const _kOnSiteFilters = ['all', 'open', 'assigned', 'engineer_en_route', 'work_in_progress', 'on_hold', 'awaiting_part', 'doa', 'closed', 'cancelled'];
 
@@ -53,7 +54,7 @@ class _OnsiteTabState extends State<OnsiteTab> with AutomaticKeepAliveClientMixi
 
     return Scaffold(
       appBar: AppHeader(title: 'On-site service', subtitle: '${d.onSiteRequests.length} ${d.onSiteRequests.length == 1 ? 'ticket' : 'tickets'} · $open open'),
-      floatingActionButton: FloatingActionButton(
+      floatingActionButton: WriteFab(
         onPressed: () => _createRequest(d),
         child: const Icon(PhosphorIconsRegular.plus),
       ),

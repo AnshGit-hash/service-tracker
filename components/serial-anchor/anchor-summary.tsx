@@ -4,6 +4,7 @@ import { ArrowRight, CalendarCheck } from "lucide-react"
 import { AnchorCorrectButton } from "@/components/serial-anchor/anchor-correct-button"
 import { GrandfatheredNote, GrandfatherReviewButton } from "@/components/serial-anchor/grandfathered-note"
 import type { AnchorCorrectionResult, SerialAnchorView } from "@/hooks/use-serial-anchor"
+import { useEntitlements } from "@/components/entitlements/entitlements-provider"
 import { formatDateDisplay } from "@/lib/utils"
 
 interface Props {
@@ -17,6 +18,8 @@ interface Props {
 
 /** Purchase-date origin, root and replacement chain of a serial, for the history and lineage views. */
 export function AnchorSummary({ anchor, onCorrected, onReviewed, className = "" }: Props) {
+    const { isModuleOn } = useEntitlements()
+    if (!isModuleOn("serial-anchors")) return null
     if (!anchor || anchor.mode === "off") return null
     if (anchor.state === "placeholder") return null
     const chain = anchor.chain && anchor.chain.length > 0 ? anchor.chain : []

@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>1. Plans - SmartCare master admin</title>
+<link rel="stylesheet" href="assets/style.css">
+</head><body data-view="list">
+<div class="proto-top"><a href="index.html">&larr; All prototypes</a><span>Screen <b>1. Plans</b> (master admin, SaaS)</span></div>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand"><span class="logo">S</span><div>SmartCare<small>Master admin</small></div></div>
+    <nav class="nav" aria-label="Main">
+      <a href="#"><i data-i="home"></i>Overview</a>
+      <a href="2-firm-plan.html"><i data-i="building"></i>Firms</a>
+      <a href="#" aria-current="page"><i data-i="sliders"></i>Plans</a>
+      <a href="3-license-issuer.html"><i data-i="key"></i>Licenses</a>
+      <a href="#"><i data-i="list"></i>Audit log</a>
+      <a href="#"><i data-i="users"></i>Customers</a>
+      <a href="#"><i data-i="msg"></i>WhatsApp</a>
+    </nav>
+  </aside>
+  <div class="main"><div class="content">
+
+  <!-- LIST VIEW -->
+  <section data-when="view:list">
+    <div class="page-head">
+      <div><h1>Plans</h1><p>Plan templates are starting points. After you give a plan to a firm, you can still change any single feature or limit for that firm.</p></div>
+      <button class="btn right" id="new-plan"><i data-i="plus"></i>New plan</button>
+    </div>
+    <div class="proto-bar">Prototype: <div class="seg"><button aria-pressed="true" data-set="lstate=ok">Loaded</button><button aria-pressed="false" data-set="lstate=loading">Loading</button><button aria-pressed="false" data-set="lstate=error">Error</button></div></div>
+    <div data-when="lstate:loading"><div class="card card-b col"><div class="skel" style="width:30%"></div><div class="skel"></div><div class="skel"></div><div class="skel" style="width:70%"></div></div></div>
+    <div data-when="lstate:error"><div class="alert danger"><i data-i="alert"></i><div><span class="a-t">Could not load plans.</span>Check your connection and try again.</div><div class="alert-act"><button class="btn sm outline" data-set="lstate=ok">Try again</button></div></div></div>
+    <div class="card" data-when="lstate:ok"><div class="table-wrap"><table>
+      <thead><tr><th>Plan</th><th>Firms on it</th><th>Modules</th><th>Employees</th><th>Requests / month</th><th>Storage</th><th>Grace + read-only</th><th></th></tr></thead>
+      <tbody>
+        <tr><td><b>Basic</b><span class="sub">Small repair shops</span></td><td>7</td><td>8 of 21</td><td>3</td><td>100</td><td>5 GB</td><td>5 + 30 days</td><td><button class="btn sm outline" data-edit="basic">Edit</button></td></tr>
+        <tr><td><b>Pro</b><span class="sub">Growing service businesses</span></td><td>4</td><td>18 of 21</td><td>10</td><td>500</td><td>50 GB</td><td>5 + 30 days</td><td><button class="btn sm outline" data-edit="pro">Edit</button></td></tr>
+        <tr><td><b>Enterprise</b><span class="sub">Everything, no caps</span></td><td>1</td><td>21 of 21</td><td>Unlimited</td><td>Unlimited</td><td>Unlimited</td><td>5 + 30 days</td><td><button class="btn sm outline" data-edit="enterprise">Edit</button></td></tr>
+        <tr class="locked-row"><td><b>Legacy</b> <span class="badge outline"><i data-i="lock"></i>System</span><span class="sub">Every firm that existed before plans. Cannot be deleted.</span></td><td>31</td><td>21 of 21</td><td>Unlimited</td><td>100 or 200, as today</td><td>Unlimited</td><td>5 days, then blocked, as today</td><td><button class="btn sm outline" data-edit="legacy">View</button></td></tr>
+      </tbody></table></div></div>
+    <p class="help mt">Archived plans (1) stay attached to the firms already using them. <a href="#" data-toast="Archived: Trial 2025 (2 firms).">Show archived</a></p>
+  </section>
+
+  <!-- EDIT VIEW -->
+  <section data-when="view:edit">
+    <div class="crumbs"><a href="#" id="back">Plans</a> / <span id="crumb">Pro</span></div>
+    <div class="page-head">
+      <div><h1 id="plan-title">Edit plan: Pro</h1><p id="plan-sub">Used by 4 firms.</p></div>
+      <div class="right row"><button class="btn outline" data-toast="Plan duplicated as 'Pro (copy)'.">Duplicate</button><button class="btn danger" id="archive" data-toast="Plan archived. Firms on it keep working.">Archive</button></div>
+    </div>
+    <div class="alert lock mb" id="legacy-note" hidden><i data-i="lock"></i><div><span class="a-t">Legacy is locked.</span>It keeps every existing firm exactly as it was before plans. You can look, but not change it. To change one firm, open the firm and change it there.</div></div>
+
+    <div class="grid g2 mb">
+      <div class="card card-b"><div class="field"><label class="lbl" for="pname">Plan name</label><input class="input" id="pname" value="Pro"></div>
+        <div class="field" style="margin:0"><label class="lbl" for="pdesc">Short description</label><input class="input" id="pdesc" value="Growing service businesses"></div></div>
+      <div class="card card-b"><h3>When a plan ends</h3><p class="help">Applies to firms on this plan. Users are never switched off by an expiry.</p>
+        <div class="grid g2 mt-s"><div><label class="lbl" for="grace">Grace days</label><input class="input" id="grace" type="number" value="5" min="0"><div class="help">Everything works, admins see a banner.</div></div>
+        <div><label class="lbl" for="ro">Read-only days</label><input class="input" id="ro" type="number" value="30" min="0"><div class="help">View and export only. Then blocked.</div></div></div></div>
+    </div>
+
+    <h2 class="mb">Features</h2>
+    <p class="muted mb" style="margin-top:-8px">Turn modules on or off. Some need others to work; you will be asked before anything else changes.</p>
+    <div id="mods"></div>
+    <details class="card card-b mb"><summary style="cursor:pointer;font-weight:500">Which module needs which? (dependency table)</summary>
+      <div class="table-wrap mt-s"><table id="deptable"><thead><tr><th>Module</th><th>Needs</th></tr></thead><tbody></tbody></table></div></details>
+
+    <h2 class="mb">Limits</h2>
+    <div class="card mb" id="limits"></div>
+
+    <div class="card card-b" id="apply">
+      <h3>When you save</h3>
+      <div class="col mt-s">
+        <label class="check"><input type="radio" name="apply" checked><span><b>Only apply to new firms</b> <span class="badge">Default</span><span class="help" style="display:block">The 4 firms already on Pro stay as they are.</span></span></label>
+        <label class="check"><input type="radio" name="apply"><span><b>Also update firms with no overrides</b><span class="help" style="display:block">3 of 4 firms have no overrides and will change. 1 firm (Sharma Electronics) has overrides; only its non-overridden items change.</span></span></label>
+      </div>
+    </div>
+    <div class="savebar" id="savebar"><span id="dirty" class="muted">No changes yet.</span><button class="btn outline right" id="cancel">Cancel</button><button class="btn" id="save" disabled>Save plan</button></div>
+  </section>
+
+  </div>
+  <div class="footer-brand">SmartCare master admin</div></div>
+</div>
+
+<!-- Confirm save -->
+<div class="overlay" id="confirm" role="dialog" aria-modal="true" aria-labelledby="c-t"><div class="modal">
+  <div class="modal-h"><h2 id="c-t">Save changes to this plan?</h2></div>
+  <div class="modal-b"><p class="muted mb" id="c-sub"></p><ul class="diff-list" id="c-list"></ul></div>
+  <div class="modal-f"><button class="btn outline" data-close>Keep editing</button><button class="btn" id="c-ok">Save plan</button></div></div></div>
+
+<script src="assets/app.js"></script><script src="assets/modules.js"></script>
+<script>
+(function(){
+  var cur = 'pro', on, orig, origLim, lim;
+  var NAMES = {basic:'Basic',pro:'Pro',enterprise:'Enterprise',legacy:'Legacy'};
+  var USED = {basic:7,pro:4,enterprise:1,legacy:31};
+  var LIM = {
+    basic:{employees:3,engineers:0,requests:100,products:50,storage:5,branches:0},
+    pro:{employees:10,engineers:15,requests:500,products:500,storage:50,branches:3},
+    enterprise:{employees:null,engineers:null,requests:null,products:null,storage:null,branches:null},
+    legacy:{employees:null,engineers:null,requests:null,products:null,storage:null,branches:null}};
+  var readonly = false;
+
+  function dirty(){
+    var ch = changes();
+    var btn = document.getElementById('save');
+    document.getElementById('dirty').textContent = ch.length ? ch.length + ' unsaved change' + (ch.length>1?'s':'') : 'No changes yet.';
+    btn.disabled = !ch.length || readonly;
+  }
+  function changes(){
+    var out=[];
+    MOD.ALL.forEach(function(id){ if(on.has(id)!==orig.has(id)) out.push([MOD.BY[id].name, orig.has(id)?'On':'Off', on.has(id)?'On':'Off']); });
+    MOD.LIMITS.forEach(function(l){ if(lim[l.id]!==origLim[l.id]) out.push([l.name+' limit', fmt(origLim[l.id],l), fmt(lim[l.id],l)]); });
+    var n=document.getElementById('pname').value; if(n!==NAMES[cur]) out.push(['Plan name',NAMES[cur],n]);
+    return out;
+  }
+  function fmt(v,l){ return v===null?'Unlimited':v+(l.unit?' '+l.unit:''); }
+
+  function drawMods(){ MOD.render(document.getElementById('mods'),{on:on,mode:readonly?'view':'edit',offLabel:'Off in this plan.',prefix:'p',onChange:dirty}); }
+  function drawLimits(){
+    var h='';
+    MOD.LIMITS.forEach(function(l){
+      var v=lim[l.id], un=v===null;
+      h+='<div class="limit-row"><div><b>'+l.name+'</b></div><div><input class="input num" data-l="'+l.id+'" type="number" min="0" value="'+(un?'':v)+'" '+(un||readonly?'disabled':'')+' aria-label="'+l.name+' limit"></div>'+
+         '<label class="check"><input type="checkbox" data-u="'+l.id+'" '+(un?'checked':'')+' '+(readonly?'disabled':'')+'><span>Unlimited</span></label><span class="help">'+(l.id==='requests'?'Resets on the 1st of each month':'0 means none allowed')+'</span></div>';
+    });
+    var el=document.getElementById('limits'); el.innerHTML=h;
+    el.querySelectorAll('[data-l]').forEach(function(i){ i.addEventListener('input',function(){ lim[i.dataset.l]=i.value===''?0:parseInt(i.value,10); dirty(); }); });
+    el.querySelectorAll('[data-u]').forEach(function(c){ c.addEventListener('change',function(){ lim[c.dataset.u]=c.checked?null:(origLim[c.dataset.u]===null?100:origLim[c.dataset.u]); drawLimits(); dirty(); }); });
+  }
+  function open(id){
+    cur=id; readonly = id==='legacy';
+    on=new Set(MOD.PLANS[id]); orig=new Set(on); lim=JSON.parse(JSON.stringify(LIM[id])); origLim=JSON.parse(JSON.stringify(lim));
+    document.getElementById('pname').value=NAMES[id]; document.getElementById('pname').readOnly=readonly;
+    document.getElementById('pdesc').readOnly=readonly;
+    document.getElementById('crumb').textContent=NAMES[id];
+    document.getElementById('plan-title').textContent=(readonly?'Plan: ':'Edit plan: ')+NAMES[id];
+    document.getElementById('plan-sub').textContent='Used by '+USED[id]+' firm'+(USED[id]===1?'':'s')+'.';
+    document.getElementById('legacy-note').hidden=!readonly;
+    ['archive','apply','savebar'].forEach(function(x){ document.getElementById(x).hidden=readonly; });
+    ['grace','ro'].forEach(function(x){ document.getElementById(x).disabled=readonly; });
+    drawMods(); drawLimits(); dirty(); setState('view','edit'); window.scrollTo(0,0);
+  }
+  document.querySelectorAll('[data-edit]').forEach(function(b){ b.addEventListener('click',function(){ open(b.dataset.edit); }); });
+  document.getElementById('new-plan').addEventListener('click',function(){ open('basic'); document.getElementById('pname').value='New plan'; document.getElementById('plan-title').textContent='New plan'; document.getElementById('plan-sub').textContent='Not used by any firm yet.'; document.getElementById('crumb').textContent='New plan'; });
+  function back(e){ if(e) e.preventDefault(); setState('view','list'); }
+  document.getElementById('back').addEventListener('click',back); document.getElementById('cancel').addEventListener('click',back);
+  document.getElementById('pname').addEventListener('input',dirty);
+  document.getElementById('save').addEventListener('click',function(){
+    var ch=changes(), ul=document.getElementById('c-list'); ul.innerHTML='';
+    ch.forEach(function(c){ var li=document.createElement('li'); li.innerHTML='<b>'+c[0]+'</b> <span class="from">'+c[1]+'</span> <span aria-hidden="true">&rarr;</span> <span class="to">'+c[2]+'</span>'; ul.appendChild(li); });
+    var all=document.querySelectorAll('[name=apply]')[1].checked;
+    document.getElementById('c-sub').textContent = all ? 'This plan changes now. 3 firms with no overrides will change too (within 60 seconds).' : 'This plan changes now. The '+USED[cur]+' firms already on it are not affected.';
+    openModal('confirm');
+  });
+  document.getElementById('c-ok').addEventListener('click',function(){ closeModal(document.getElementById('confirm')); toast('Plan saved. It was written to the audit log.'); NAMES[cur]=document.getElementById('pname').value; open(cur); back(); });
+  var tb=document.querySelector('#deptable tbody');
+  MOD.MODULES.filter(function(m){return m.req.length;}).forEach(function(m){ var tr=document.createElement('tr'); tr.innerHTML='<td>'+m.name+'</td><td>'+MOD.names(m.req)+'</td>'; tb.appendChild(tr); });
+  setState('lstate','ok');
+})();
+</script>
+</body></html>

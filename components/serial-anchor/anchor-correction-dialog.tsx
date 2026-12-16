@@ -9,6 +9,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { AlertTriangle, CheckCircle2, Loader2 } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import { anchorErrorMessage, todayIst as todayIso, type AnchorCorrectionResult, type SerialAnchorView } from "@/hooks/use-serial-anchor"
+import { useEntitlements } from "@/components/entitlements/entitlements-provider"
 import { formatDateDisplay } from "@/lib/utils"
 
 const dialogClass = "sm:max-w-[480px] max-h-[90vh] overflow-y-auto bg-gray-900 text-white border-gray-800 shadow-2xl z-[100]"
@@ -28,6 +29,8 @@ interface Props {
 
 /** Firm-admin only: change the purchase date of a serial's chain, with a mandatory reason. */
 export function AnchorCorrectionDialog({ serial, open, onOpenChange, onCorrected }: Props) {
+    const { isModuleOn } = useEntitlements()
+    if (!isModuleOn("serial-anchors")) return null // module off: no dialog, and so no GET /api/serial-anchors
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent className={dialogClass} onEscapeKeyDown={(e) => e.stopPropagation()}>

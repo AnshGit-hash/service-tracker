@@ -96,7 +96,7 @@ export function TransactionHistoryModal({ firm, onClose }: TransactionHistoryMod
                       </TableCell>
                       <TableCell>
                         <Badge variant="outline" className="border-gray-600 text-gray-300 capitalize">
-                          {txn.paymentMode.replace('_', ' ')}
+                          {(txn.paymentMode ?? '').replace(/_/g, ' ')}
                         </Badge>
                       </TableCell>
                       <TableCell className="text-gray-300">

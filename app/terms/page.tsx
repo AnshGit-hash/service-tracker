@@ -1,9 +1,13 @@
 import type { Metadata } from "next"
+import { isSingleFirm } from "@/lib/edition"
+import { SingleFirmTerms } from "@/components/branding/single-firm-legal"
 import { LegalPage, Section, List, SUPPORT_EMAIL } from "@/components/legal-page"
 
 export const metadata: Metadata = { title: "Terms of Use | SmartCare" }
 
 export default function TermsPage() {
+    // Single-firm: the firm is the operator (components/branding/single-firm-legal.tsx).
+    if (isSingleFirm()) return <SingleFirmTerms />
     return (
         <LegalPage title="Terms of Use" updated="30 September 2026">
             <p>

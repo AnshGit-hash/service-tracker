@@ -164,7 +164,7 @@ class _CustomerHomeTab extends StatelessWidget {
                             icon: PhosphorIconsRegular.chatCircleDots,
                             label: 'WhatsApp update',
                             filled: true,
-                            onTap: () => showWhatsAppSheet(context, title: 'Share this repair', message: rmaStatusMessage(lead, forwarding: true)),
+                            onTap: () => showWhatsAppSheet(context, title: 'Share this repair', message: rmaStatusMessage(lead, forwarding: true, trackUrl: context.read<AppSession>().trackUrl)),
                           ),
                         ],
                       ]),
@@ -487,7 +487,7 @@ class _CustomerRequestDetailScreen extends StatelessWidget {
         actions: [
           ScIconButton(
             icon: PhosphorIconsRegular.chatCircleDots,
-            onTap: () => showWhatsAppSheet(context, title: 'Share this repair', message: rmaStatusMessage(rma, forwarding: true)),
+            onTap: () => showWhatsAppSheet(context, title: 'Share this repair', message: rmaStatusMessage(rma, forwarding: true, trackUrl: context.read<AppSession>().trackUrl)),
           ),
         ],
         title: '${rma['rmaCode'] ?? ''}',

@@ -10,6 +10,7 @@ import '../../widgets/common.dart';
 import '../../widgets/dynamic_form_sheet.dart';
 import '../../widgets/sheet_scaffold.dart';
 import '../shared/error_retry.dart';
+import '../shared/access_notice.dart';
 
 const _kStatusFilters = ['all', 'in_transit', 'received', 'cancelled'];
 
@@ -68,7 +69,7 @@ class _BranchTransfersScreenState extends State<BranchTransfersScreen> {
         subtitle: widget.branchName ?? (branchSide ? 'Stock to and from the firm' : 'Stock to and from your service centers'),
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: _compose,
+        onPressed: guardWrite(context, _compose),
         icon: const Icon(PhosphorIconsRegular.plus),
         label: Text(branchSide ? 'Send to firm' : 'Send to center'),
       ),

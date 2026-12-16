@@ -1,9 +1,13 @@
 import type { Metadata } from "next"
+import { isSingleFirm } from "@/lib/edition"
+import { SingleFirmSupport } from "@/components/branding/single-firm-legal"
 import { LegalPage, Section, SUPPORT_EMAIL } from "@/components/legal-page"
 
 export const metadata: Metadata = { title: "Support | SmartCare" }
 
 export default function SupportPage() {
+    // Single-firm: the firm is the operator (components/branding/single-firm-legal.tsx).
+    if (isSingleFirm()) return <SingleFirmSupport />
     return (
         <LegalPage title="SmartCare Support">
             <p>Need help with the SmartCare app or website? We&apos;re here.</p>

@@ -1,3 +1,4 @@
+import { exportBrandName } from "@/components/branding/brand-store";
 import {
   exportStyledWorkbook,
   formatDateRangeLabel,
@@ -99,7 +100,7 @@ export function exportTransportChallansToXlsx(params: {
   return exportStyledWorkbook(`transport_challans_${today}.xlsx`, [
     {
       sheetName: "Transport Challans",
-      title: "Smart Care — Transport Challans",
+      title: `${exportBrandName()} — Transport Challans`,
       subtitle: `Date filter: ${dateLabel}  ·  Exported: ${new Date().toLocaleString()}  ·  Item rows: ${challanRows.length}`,
       headers: challanHeaders,
       rows: challanRows,
@@ -108,7 +109,7 @@ export function exportTransportChallansToXlsx(params: {
     },
     {
       sheetName: "Received History",
-      title: "Smart Care — Transport Challan Received History",
+      title: `${exportBrandName()} — Transport Challan Received History`,
       subtitle: `Date filter: ${dateLabel}  ·  Exported: ${new Date().toLocaleString()}  ·  Rows: ${historyRows.length}`,
       headers: historyHeaders,
       rows: historyRows,

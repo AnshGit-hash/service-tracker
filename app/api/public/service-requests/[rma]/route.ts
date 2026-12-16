@@ -1,3 +1,4 @@
+import { guardPublic } from "@/lib/entitlements/guard-public";
 import { type NextRequest, NextResponse } from "next/server";
 import { getServiceRequestByRma } from "@/lib/services/public.service";
 import { getClientIp } from "@/lib/security/client-ip";
@@ -6,6 +7,8 @@ import { enforceRateLimits } from "@/lib/security/rate-limit";
 import { asString } from "@/lib/security/validation";
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ rma: string }> }) {
+    const gate = await guardPublic({ route: "public/service-requests", method: "GET", gate: "full", headers: request.headers });
+    if (gate) return gate;
     try {
         const { rma } = await params;
         const code = asString(rma, 40);

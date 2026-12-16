@@ -27,6 +27,7 @@ class QueuedAction {
     this.error,
     this.attempts = 0,
     this.nextAttemptAt,
+    this.heldForAccess = false,
   });
 
   /// Also sent as the `Idempotency-Key` header on every attempt, so a server
@@ -52,6 +53,10 @@ class QueuedAction {
   /// Do not retry before this moment (exponential backoff / Retry-After).
   DateTime? nextAttemptAt;
 
+  /// Kept back because the firm's access was view-only (or ended), not because of a network problem.
+  /// Once such a write is older than [OfflineQueue.heldWriteMaxAge] it is not replayed on its own.
+  bool heldForAccess;
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'label': label,
@@ -64,6 +69,7 @@ class QueuedAction {
         'error': error,
         'attempts': attempts,
         'nextAttemptAt': nextAttemptAt?.toIso8601String(),
+        'heldForAccess': heldForAccess,
       };
 
   factory QueuedAction.fromJson(Map<String, dynamic> j) => QueuedAction(
@@ -78,6 +84,7 @@ class QueuedAction {
         error: j['error'] as String?,
         attempts: (j['attempts'] as num?)?.toInt() ?? 0,
         nextAttemptAt: DateTime.tryParse('${j['nextAttemptAt']}'),
+        heldForAccess: j['heldForAccess'] == true,
       );
 }
 
@@ -130,6 +137,15 @@ class OfflineQueue extends ChangeNotifier {
   /// retrying on its own and waits in the failed list (retry/discard by hand).
   static const maxServerAttempts = 8;
 
+  /// A write held for view-only access that is older than this waits for the user ("Send" / "Discard")
+  /// instead of replaying by itself when access returns: the data may be out of date by then.
+  static const heldWriteMaxAge = Duration(hours: 72);
+
+  /// True for a write held for access that is too old to replay on its own.
+  bool isStaleHeld(QueuedAction a) => a.heldForAccess && a.state == QueuedState.pending && clock().difference(a.createdAt) > heldWriteMaxAge;
+
+  int get staleHeldCount => _items.where(isStaleHeld).length;
+
   /// Injectable for tests.
   @visibleForTesting
   DateTime Function() clock = DateTime.now;
@@ -180,6 +196,19 @@ class OfflineQueue extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// How many unsent actions are stored on the device, for every user.
+  static Future<int> storedCount() async {
+    final prefs = await SharedPreferences.getInstance();
+    var n = 0;
+    for (final k in prefs.getKeys().where((k) => k.startsWith(_prefsPrefix))) {
+      try {
+        final v = jsonDecode(prefs.getString(k) ?? '[]');
+        if (v is List) n += v.length;
+      } catch (_) {}
+    }
+    return n;
+  }
+
   /// Deletes every stored queue (this user's and any other user's left over
   /// from a previous sign-in) from the device.
   static Future<void> wipeStored({String? exceptUserId}) async {
@@ -215,12 +244,21 @@ class OfflineQueue extends ChangeNotifier {
     final id = '${DateTime.now().microsecondsSinceEpoch}';
     int attempts = 0;
     DateTime? nextAttemptAt;
-    if (!blocked) {
+    // While access is view-only (or ended) nothing is sent; the step waits in the queue.
+    if (!blocked && !_session.writesHeld) {
       try {
         await _session.api.request(method, path, body: body, timeout: _timeout, idempotencyKey: id, guard: false);
         return const QueueResult(QueueOutcome.sent);
       } on ApiException catch (e) {
         if (isAlreadyInRequestedState(e.message)) return const QueueResult(QueueOutcome.sent);
+        // The firm just went view-only: keep the step, it is not a failure.
+        if (e.isReadOnly || e.isBlocked) {
+          _items.add(QueuedAction(id: id, label: label, method: method, path: path, body: body, key: key, createdAt: DateTime.now(), heldForAccess: true));
+          await _save();
+          _schedule();
+          notifyListeners();
+          return const QueueResult(QueueOutcome.queued);
+        }
         // Server trouble (bad gateway, 503, 429 ...) is not a real answer about
         // this step: keep it and try again later instead of making the user redo it.
         if (e.accountInactive || (!e.isRetryable && !e.sessionExpired)) return QueueResult(QueueOutcome.rejected, friendlyError(e));
@@ -234,7 +272,7 @@ class OfflineQueue extends ChangeNotifier {
         if (!isNetworkError(e)) return QueueResult(QueueOutcome.rejected, e.toString());
       }
     }
-    _items.add(QueuedAction(id: id, label: label, method: method, path: path, body: body, key: key, createdAt: DateTime.now(), attempts: attempts, nextAttemptAt: nextAttemptAt));
+    _items.add(QueuedAction(id: id, label: label, method: method, path: path, body: body, key: key, createdAt: DateTime.now(), attempts: attempts, nextAttemptAt: nextAttemptAt, heldForAccess: _session.writesHeld));
     await _save();
     _schedule();
     notifyListeners();
@@ -275,6 +313,7 @@ class OfflineQueue extends ChangeNotifier {
       return;
     }
     if (pendingCount == 0) return;
+    if (_session.writesHeld) return; // view-only: hold everything until access is active again
     syncing = true;
     _syncDone = Completer<void>();
     notifyListeners();
@@ -284,6 +323,11 @@ class OfflineQueue extends ChangeNotifier {
       for (final a in List<QueuedAction>.from(_items)) {
         if (a.state != QueuedState.pending) continue;
         if (a.key != null && heldKeys.contains(a.key)) continue;
+        // Too old to replay by itself: wait for the user, and keep later steps on the same record behind it.
+        if (isStaleHeld(a)) {
+          if (a.key != null) heldKeys.add(a.key!);
+          continue;
+        }
         if (!force && a.nextAttemptAt != null && clock().isBefore(a.nextAttemptAt!)) {
           if (a.key != null) heldKeys.add(a.key!);
           continue;
@@ -294,6 +338,11 @@ class OfflineQueue extends ChangeNotifier {
           changed = true;
         } on ApiException catch (e) {
           if (e.sessionExpired || e.accountInactive) break; // the client is signing out; keep the work
+          if (e.isReadOnly || e.isBlocked) {
+            a.heldForAccess = true;
+            await _save();
+            break;
+          } // view-only: keep every step, not a failure, nothing else would land either
           if (isAlreadyInRequestedState(e.message)) {
             _items.remove(a); // it did land the first time
             changed = true;
@@ -359,6 +408,26 @@ class OfflineQueue extends ChangeNotifier {
     a.nextAttemptAt = null;
     await _save();
     _schedule();
+    notifyListeners();
+    await sync(force: true);
+  }
+
+  /// The user chose to send a write that was held too long: allow it to replay, then sync.
+  Future<void> sendHeld(String id) async {
+    final a = _items.where((x) => x.id == id).firstOrNull;
+    if (a == null) return;
+    a.heldForAccess = false;
+    await _save();
+    notifyListeners();
+    await sync(force: true);
+  }
+
+  /// "Send all": every held write, however old.
+  Future<void> sendAllHeld() async {
+    for (final a in _items) {
+      a.heldForAccess = false;
+    }
+    await _save();
     notifyListeners();
     await sync(force: true);
   }

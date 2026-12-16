@@ -1,3 +1,4 @@
+import { isEntitlementError } from "@/lib/entitlements/errors";
 import { type NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
 import { createServiceRequest, getServiceRequestsByFirm, intakeItems } from "@/lib/services/serviceRequest.service";
@@ -41,6 +42,7 @@ const postHandler = async (request: NextRequest, token: DecodedToken) => {
     } catch (err) {
         // A purchase-date problem (PURCHASE_DATE_REQUIRED / PURCHASE_DATE_INVALID) is the caller's to fix: a 400 with its code.
         if (err instanceof HttpError) return errorResponse(err);
+        if (isEntitlementError(err)) return NextResponse.json(err.toBody(), { status: err.status });
         const errorMessage = err instanceof Error ? err.message : "An unknown error occurred";
         return NextResponse.json({ error: "Failed to create service request.", details: errorMessage }, { status: 500 });
     }
