@@ -146,7 +146,7 @@ function Avatar({ name, kind, size = "md" }: { name: string; kind: Kind; size?: 
 
 function KindBadge({ kind }: { kind: Kind }) {
   const s = KIND_STYLE[kind] ?? KIND_STYLE.unknown
-  return <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${s.badge}`}><s.Icon className="h-3 w-3" />{s.label}</span>
+  return <span title={s.label} className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-medium ${s.badge}`}><s.Icon className="h-3 w-3 shrink-0" /><span className="sr-only sm:not-sr-only">{s.label}</span></span>
 }
 
 function StatusTick({ m }: { m: Message }) {
@@ -206,8 +206,8 @@ export function Attachment({ att, href, out }: { att: NonNullable<Message["attac
   return (
     <div className={box}>
       <div className="flex items-center gap-2">
-        {att.kind === "document" ? <FileText className="h-4 w-4 text-gray-300" /> : <Paperclip className="h-4 w-4 text-gray-300" />}
-        <span className="truncate text-gray-200">{label}</span>
+        {att.kind === "document" ? <FileText className="h-4 w-4 shrink-0 text-gray-300" /> : <Paperclip className="h-4 w-4 shrink-0 text-gray-300" />}
+        <span title={label} className="line-clamp-3 min-w-0 break-words text-gray-200">{label}</span>
         {link}
       </div>
       {failed && <p className="mt-1 text-gray-400">This can&apos;t be shown here.{out ? "" : " Try downloading it. If that fails too, WhatsApp no longer has the file."}</p>}
@@ -231,7 +231,7 @@ function MessageBubble({ m }: { m: Message }) {
       }`}>
         {out && (isTemplate || m.source === "system" || m.sentBy) && (
           <div className="mb-1 flex flex-wrap items-center gap-1.5 text-[10px] uppercase tracking-wide text-red-300/80">
-            {isTemplate && <span className="inline-flex items-center gap-1"><FileText className="h-3 w-3" />{m.templateName}</span>}
+            {isTemplate && <span className="inline-flex min-w-0 items-center gap-1"><FileText className="h-3 w-3 shrink-0" /><span className="min-w-0 break-words">{m.templateName}</span></span>}
             {m.source === "system" && <span className="inline-flex items-center gap-1 text-gray-400"><Zap className="h-3 w-3" />Automatic</span>}
             {m.sentBy && <span className="normal-case tracking-normal text-gray-400">by {m.sentBy.name}</span>}
           </div>
@@ -239,7 +239,7 @@ function MessageBubble({ m }: { m: Message }) {
 
         {att && <Attachment att={att} href={attachmentHref} out={out} />}
 
-        {m.templateHeader && <div className="mb-1 text-sm font-semibold text-white">{m.templateHeader}</div>}
+        {m.templateHeader && <div className="mb-1 break-words text-sm font-semibold text-white">{m.templateHeader}</div>}
         <div className={`whitespace-pre-wrap break-words text-sm ${external ? "italic text-gray-400" : "text-gray-100"}`}>{m.body}</div>
         {m.templateFooter && <div className="mt-1 text-xs text-gray-400">{m.templateFooter}</div>}
         {m.redacted && <div className="mt-1 inline-flex items-center gap-1 text-[10px] text-gray-500"><Lock className="h-3 w-3" />Code hidden for security</div>}
@@ -254,7 +254,7 @@ function MessageBubble({ m }: { m: Message }) {
           <span>{time}</span>
           <StatusTick m={m} />
         </div>
-        {m.status === "failed" && m.error && <div className="mt-1 text-[11px] text-red-300">{m.error}</div>}
+        {m.status === "failed" && m.error && <div className="mt-1 break-words text-[11px] text-red-300">{m.error}</div>}
         {m.reaction && <span className={`absolute -bottom-3 ${out ? "left-2" : "right-2"} rounded-full border border-gray-700 bg-gray-900 px-1.5 text-sm`}>{m.reaction}</span>}
       </div>
     </div>
@@ -346,7 +346,7 @@ function TemplateDialog({
           <DialogDescription className="text-gray-400">Templates can be sent any time. Only Meta-approved templates are listed.</DialogDescription>
         </DialogHeader>
 
-        <div className="grid md:grid-cols-[1fr_320px] gap-0 border-t border-gray-800 max-h-[70vh]">
+        <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_320px] gap-0 border-t border-gray-800 max-h-[70vh]">
           <div className="p-6 space-y-5 overflow-y-auto">
             {/* Recipient */}
             <div className="space-y-2">
@@ -401,8 +401,8 @@ function TemplateDialog({
                     const body = t.components.find((c: any) => String(c.type).toUpperCase() === "BODY")?.text ?? ""
                     return (
                       <button key={`${t.name}-${t.language}`} onClick={() => { setSelected(t); setValues({}) }} className="block w-full px-3 py-2.5 text-left hover:bg-gray-800">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-medium">{t.name}</span>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span className="min-w-0 break-words text-sm font-medium">{t.name}</span>
                           <span className="rounded bg-gray-800 px-1.5 py-0.5 text-[10px] text-gray-400">{t.language}</span>
                           <span className="rounded bg-gray-800 px-1.5 py-0.5 text-[10px] text-gray-400">{t.category?.toLowerCase()}</span>
                         </div>
@@ -415,8 +415,8 @@ function TemplateDialog({
             ) : (
               <div className="space-y-3">
                 <div className="flex items-center gap-2">
-                  <button onClick={() => setSelected(null)} className="text-gray-400 hover:text-white"><ArrowLeft className="h-4 w-4" /></button>
-                  <span className="text-sm font-medium">{selected.name}</span>
+                  <button onClick={() => setSelected(null)} className="shrink-0 text-gray-400 hover:text-white"><ArrowLeft className="h-4 w-4" /></button>
+                  <span className="min-w-0 break-words text-sm font-medium">{selected.name}</span>
                   <span className="rounded bg-gray-800 px-1.5 py-0.5 text-[10px] text-gray-400">{selected.language}</span>
                 </div>
                 {!fields.length && <p className="text-sm text-gray-400">This template has no variables.</p>}
@@ -571,7 +571,8 @@ export function WhatsAppInboxView() {
 
   return (
     <div className="overflow-hidden rounded-xl border border-gray-700 bg-gray-800">
-      <div className="grid h-[calc(100vh-220px)] min-h-[560px] md:grid-cols-[360px_1fr]">
+      {/* minmax(0,1fr), not 1fr: a long file name, link or contact name must not widen the chat and push Send off screen. */}
+      <div className="grid h-[calc(100vh-220px)] min-h-[560px] grid-cols-1 md:grid-cols-[360px_minmax(0,1fr)]">
         {/* Conversation list */}
         <aside className={`flex min-h-0 flex-col border-gray-700 md:border-r ${activeId ? "hidden md:flex" : "flex"}`}>
           <div className="space-y-3 border-b border-gray-700 p-4">
@@ -656,7 +657,7 @@ export function WhatsAppInboxView() {
         </aside>
 
         {/* Chat pane */}
-        <section className={`min-h-0 flex-col bg-[#0b141a] ${activeId ? "flex" : "hidden md:flex"}`}>
+        <section className={`min-h-0 min-w-0 flex-col bg-[#0b141a] ${activeId ? "flex" : "hidden md:flex"}`}>
           {!activeId ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
               <div className="flex h-16 w-16 items-center justify-center rounded-full bg-gray-800"><MessageSquarePlus className="h-7 w-7 text-red-500" /></div>
@@ -680,11 +681,12 @@ export function WhatsAppInboxView() {
                     {active?.profileName && active.match?.name && active.profileName !== active.match.name && ` · WhatsApp name: ${active.profileName}`}
                   </div>
                 </div>
-                <div className={`hidden sm:flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] ${left ? "bg-emerald-500/10 text-emerald-300" : "bg-gray-700/60 text-gray-400"}`}>
+                {/* Long form only from lg: on a tablet the list sits beside the chat, so this header is as narrow as on a phone. */}
+                <div className={`hidden shrink-0 lg:flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] ${left ? "bg-emerald-500/10 text-emerald-300" : "bg-gray-700/60 text-gray-400"}`}>
                   {left ? <><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />Reply window · {left}</> : <><Lock className="h-3 w-3" />Reply window closed</>}
                 </div>
-                <Button size="sm" variant="outline" onClick={() => active && openTemplate({ waId: active.waId, name: activeName })} className="border-gray-600 bg-transparent text-white hover:bg-gray-700">
-                  <FileText className="h-4 w-4 sm:mr-1.5" /><span className="hidden sm:inline">Template</span>
+                <Button size="sm" variant="outline" title="Send template" onClick={() => active && openTemplate({ waId: active.waId, name: activeName })} className="border-gray-600 bg-transparent text-white hover:bg-gray-700">
+                  <FileText className="h-4 w-4 lg:mr-1.5" /><span className="sr-only lg:not-sr-only">Template</span>
                 </Button>
               </header>
 
@@ -719,7 +721,9 @@ export function WhatsAppInboxView() {
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendText() } }}
-                    placeholder="Type a message… (Enter to send, Shift+Enter for a new line)"
+                    aria-label="Type a message"
+                    placeholder="Type a message…"
+                    title="Enter to send, Shift+Enter for a new line"
                     rows={1}
                     className="min-h-[42px] max-h-40 resize-none bg-gray-900 border-gray-700 text-white"
                   />
