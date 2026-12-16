@@ -46,6 +46,13 @@ describe("what we sent", () => {
         expect(html).not.toContain("download");
     });
 
+    it("wraps a long file name, keeps the full name on hover and never lets it squeeze the link", () => {
+        const name = `Invoice_${"x".repeat(150)}_FINAL.pdf`;
+        const html = outbound("document", name);
+        expect(html).toMatch(new RegExp(`<span title="${name}" class="line-clamp-3 min-w-0 break-words[^"]*">${name}</span>`));
+        expect(html).toMatch(/<a [^>]*class="[^"]*shrink-0[^"]*">Open<\/a>/);
+    });
+
     it("shows just the name when there is no file to link to", () => {
         const html = renderToStaticMarkup(createElement(Attachment, { att: { kind: "document", filename: "slip.pdf" }, href: null, out: true }));
         expect(html).toContain("slip.pdf");

@@ -188,29 +188,29 @@ export function MasterAdminDashboard() {
     <div className="min-h-screen bg-gray-900">
       <header className="bg-gray-800 shadow-sm border-b border-gray-700">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between items-center py-4">
+          <div className="flex flex-wrap justify-between items-center gap-3 py-4">
             <div>
               <h1 className="text-2xl font-bold text-white">Master Admin Dashboard</h1>
               <p className="text-sm text-gray-300">System Overview - Welcome, {user?.name}</p>
             </div>
-            <div className="flex gap-2">
-                <Button onClick={fetchAllData} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent" title="Refresh Data">
+            <div className="flex flex-wrap gap-2">
+                <Button onClick={fetchAllData} variant="outline" className="px-3 sm:px-4 border-gray-600 text-white hover:bg-gray-700 bg-transparent" title="Refresh Data">
                     <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
                 </Button>
-                <Button onClick={() => setShowResetPassword(true)} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">
-                    <KeyRound className="h-4 w-4 mr-2" />
+                <Button onClick={() => setShowResetPassword(true)} variant="outline" className="px-3 sm:px-4 border-gray-600 text-white hover:bg-gray-700 bg-transparent">
+                    <KeyRound className="h-4 w-4 sm:mr-2" />
                     Reset Password
                 </Button>
-                <Button onClick={() => setShowWhatsAppSettings(true)} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">
-                    <MessageCircle className="h-4 w-4 mr-2" />
+                <Button onClick={() => setShowWhatsAppSettings(true)} variant="outline" className="px-3 sm:px-4 border-gray-600 text-white hover:bg-gray-700 bg-transparent">
+                    <MessageCircle className="h-4 w-4 sm:mr-2" />
                     WhatsApp
                 </Button>
-                <Button onClick={() => setIsProfileModalOpen(true)} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">
-                    <Settings className="h-4 w-4 mr-2" />
+                <Button onClick={() => setIsProfileModalOpen(true)} variant="outline" className="px-3 sm:px-4 border-gray-600 text-white hover:bg-gray-700 bg-transparent">
+                    <Settings className="h-4 w-4 sm:mr-2" />
                     Settings
                 </Button>
-                <Button onClick={logout} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">
-                    <LogOut className="h-4 w-4 mr-2" />
+                <Button onClick={logout} variant="outline" className="px-3 sm:px-4 border-gray-600 text-white hover:bg-gray-700 bg-transparent">
+                    <LogOut className="h-4 w-4 sm:mr-2" />
                     Logout
                 </Button>
             </div>
@@ -228,7 +228,7 @@ export function MasterAdminDashboard() {
         </div>
 
         <Tabs defaultValue="pending-signups" className="space-y-6">
-          <TabsList className="bg-gray-800 border-gray-700">
+          <TabsList className="bg-gray-800 border-gray-700 flex-wrap h-auto">
             <TabsTrigger value="pending-signups" className="data-[state=active]:bg-red-600">Pending Sign-ups{pendingCount > 0 && <Badge className="ml-2 bg-yellow-600 text-white">{pendingCount}</Badge>}</TabsTrigger>
             <TabsTrigger value="inquiries" className="data-[state=active]:bg-red-600">Inquiries</TabsTrigger>
             <TabsTrigger value="firms" className="data-[state=active]:bg-red-600">Firms</TabsTrigger>
@@ -285,13 +285,13 @@ export function MasterAdminDashboard() {
 
           {/* ... (Other Tabs Content Unchanged) ... */}
            <TabsContent value="firms" className="space-y-6">
-            <div className="flex justify-between items-center"><h2 className="text-xl font-semibold text-white">Registered Firms</h2><Button onClick={() => setShowCreateFirmAdmin(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Firm</Button></div>
+            <div className="flex flex-wrap justify-between items-center gap-2"><h2 className="text-xl font-semibold text-white">Registered Firms</h2><Button onClick={() => setShowCreateFirmAdmin(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Firm</Button></div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {firms.map((firm) => (
                 <Card key={firm.id} className="bg-gray-800 border-gray-700 flex flex-col">
                   <CardHeader>
-                    <div className="flex justify-between items-start">
-                      <div><CardTitle className="text-white">{firm.name}</CardTitle><CardDescription className="text-gray-400">{firm.email}</CardDescription></div>
+                    <div className="flex justify-between items-start gap-2">
+                      <div className="min-w-0 break-words"><CardTitle className="text-white">{firm.name}</CardTitle><CardDescription className="text-gray-400">{firm.email}</CardDescription></div>
                       <Badge variant={firm.subscriptionStatus === 'active' ? 'default' : 'secondary'} className={firm.subscriptionStatus === 'active' ? 'bg-green-600' : firm.subscriptionStatus === 'inactive' ? 'bg-red-600' : 'bg-yellow-600'}>{firm.subscriptionStatus}</Badge>
                     </div>
                   </CardHeader>
@@ -316,7 +316,7 @@ export function MasterAdminDashboard() {
           </TabsContent>
 
           <TabsContent value="service-centers" className="space-y-6">
-            <div className="flex justify-between items-center">
+            <div className="flex flex-wrap justify-between items-center gap-2">
               <h2 className="text-xl font-semibold text-white">Registered Service Centers</h2>
               <Button onClick={() => setShowCreateServiceCenter(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Service Center</Button>
             </div>
@@ -324,8 +324,8 @@ export function MasterAdminDashboard() {
               {serviceCenters.map((sc) => (
                 <Card key={sc.id} className="bg-gray-800 border-gray-700 flex flex-col">
                   <CardHeader>
-                    <div className="flex justify-between items-start">
-                      <div>
+                    <div className="flex justify-between items-start gap-2">
+                      <div className="min-w-0 break-words">
                         <CardTitle className="text-white">{sc.name}</CardTitle>
                         <CardDescription className="text-gray-400">{sc.email}</CardDescription>
                       </div>
@@ -355,7 +355,7 @@ export function MasterAdminDashboard() {
           </TabsContent>
 
           <TabsContent value="firmAdmins" className="space-y-6">
-            <div className="flex justify-between items-center">
+            <div className="flex flex-wrap justify-between items-center gap-2">
               <h2 className="text-xl font-semibold text-white">Firm Administrators</h2>
                <Button onClick={() => setShowCreateFirmAdmin(true)} className="bg-red-600 hover:bg-red-700"><Plus className="h-4 w-4 mr-2" />Add Firm Admin</Button>
             </div>
@@ -363,8 +363,8 @@ export function MasterAdminDashboard() {
               {firmAdmins.map((admin) => (
                 <Card key={admin.id} className="bg-gray-800 border-gray-700 flex flex-col">
                   <CardHeader>
-                    <div className="flex justify-between items-start">
-                      <div>
+                    <div className="flex justify-between items-start gap-2">
+                      <div className="min-w-0 break-words">
                         <CardTitle className="text-white">{admin.name}</CardTitle>
                         <CardDescription className="text-gray-400">{admin.email}</CardDescription>
                       </div>
@@ -385,15 +385,15 @@ export function MasterAdminDashboard() {
           </TabsContent>
 
           <TabsContent value="customers" className="space-y-6">
-            <div className="flex justify-between items-center">
+            <div className="flex flex-wrap justify-between items-center gap-2">
               <h2 className="text-xl font-semibold text-white">Registered Customers</h2>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {customers.map((customer) => (
                 <Card key={customer.id} className="bg-gray-800 border-gray-700 flex flex-col">
                   <CardHeader>
-                    <div className="flex justify-between items-start">
-                      <div>
+                    <div className="flex justify-between items-start gap-2">
+                      <div className="min-w-0 break-words">
                         <CardTitle className="text-white">{customer.name}</CardTitle>
                         <CardDescription className="text-gray-400">{customer.email}</CardDescription>
                       </div>
