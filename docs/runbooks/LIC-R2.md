@@ -4,7 +4,7 @@ Status: STUB. The SaaS deploy notes now live in `GO-LIVE.md`. What is left here 
 
 ## SaaS deploy: moved to GO-LIVE.md
 
-Releases 1, 2 and 3 go to smarttcare.com in one deploy. The SaaS notes that were here now live only in [`GO-LIVE.md`](GO-LIVE.md), so they cannot drift apart:
+Releases 1, 2 and 3 went to smarttcare.com in one deploy on 17 December 2026. The SaaS notes that were here now live only in [`GO-LIVE.md`](GO-LIVE.md), so they cannot drift apart:
 
 - Storage links (`STORAGE_PUBLIC_URL` / `MINIO_PUBLIC_URL`, review L12), the deprecated `MINIO_USE_SSL`: `GO-LIVE.md` section 2 item 2 and step A3, and Appendix 3.
 - The private export bucket: the facts stay in the section "Private export bucket (SaaS)" below. `GO-LIVE.md` smoke test E9 tests it.
