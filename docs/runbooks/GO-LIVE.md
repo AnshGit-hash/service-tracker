@@ -20,7 +20,7 @@ Whoever puts a newer version live updates this table the same day.
 ## What is left to do
 
 - [ ] **Now:** create the helper file on the server (section 3, with both blocks). Good: `sc_load` says `READY`. The daily review and every way back need it.
-- [ ] **Now:** save the support contact (Part F). Until then a blocked firm sees "Contact your provider" with no name or number.
+- [ ] **Now:** save the support contact (Part F). Until then firms see "Contact your provider" with no name or number.
 - [ ] **Now:** the short smoke test on the version that is live now, `6694f98`: E1, E2, E4, E5, E7, E12 (Part E). The test on 17 December was on `92101a1`, an hour earlier.
 - [ ] **17 to 24 December:** the 7-day log review (Part H).
 - [ ] **24 December at the earliest, after a clean review:** turn on full feature blocking (Part I).
@@ -781,7 +781,7 @@ If E1 to E8 fails and you cannot see why within 10 minutes: roll back (Part J) a
 **Status: still to do.**
 
 - [ ] Founder sign-off: ____________  date: ________
-- [ ] Master admin, tab Plans, card "Support contact shown to firms". Enter company name, email, phone. Save. Good: it shows saved. Blocked or read-only firms now see it. (Audited: see the Audit log tab.)
+- [ ] Master admin, tab Plans, card "Support contact shown to firms". Enter company name, email, phone. Save. Good: it shows saved. Within a few minutes firm admins see it on their "My plan" page, and users see it on the "not in your plan" page. **A blocked firm does not see it:** it cannot sign in and reads only "Please contact support", without your number. Give those firms your number yourself. (Audited: see the Audit log tab.)
 
 ## Part G. Usage report, migration, compare
 
@@ -809,7 +809,7 @@ Open `usage-before.csv`; each row is a firm.
 - `monthlyRequestsDifference` not 0: the old counter was wrong for that firm; positive means it may have been blocked by a stale counter and can work now.
 - `storageAccountedBytes` 0 is normal: the storage register starts empty.
 
-How to re-enable a firm's users after the deploy: master admin, Firms, the firm, "Plan & access", tab "Plan and features", button "Renew or change end date". The dialog needs an end date too: enter the firm's new end date. Tick only the people who should work again, then save. For a service centre use "Switched-off staff" (J, case 1).
+How to re-enable a firm's users after the deploy: master admin, Firms, the firm, "Plan & access", tab "Plan and features", button "Renew or change end date". The dialog needs an end date too: enter the firm's new end date. Tick only the people who should work again, then save. **Tick them all in one go, the firm's own admin included: after a save with anyone ticked, the list is gone.** Forgot an employee? The firm's admin can switch them on (tab Employees, the pencil on the card, Status: Active, "Save Changes"). Do not use tab "Firm Admins", "Edit Admin" for this: saving there with Status Active switches on EVERY employee of the firm, also those switched off on purpose. For a service centre use "Switched-off staff" (J, case 1b).
 
 - [ ] Report read; each surprise understood. Founder: ____________  date: ________
 
@@ -981,7 +981,7 @@ To go back to a version that is already built instead: `sc_start_from /var/www/s
 
 **Unlocking firms, after you are on a new build again:**
 1. `sc_lic lic:migrate-r1 --db "$PROD_DB" --execute` (with the usual type-the-name step). It records, for each firm that has no record yet, the users who are off (`deactivationsRecorded`). It never changes users. A firm that already had a record keeps its OLD list; users that were added since, or only locked now, may be missing from it. The renewal dialog refuses people who are not on the list ("400"): the developer must add them. This can happen when a firm that was already recorded is locked again.
-2. Master admin, Firms, the firm, "Plan & access", tab "Plan and features", button "Renew or change end date": the dialog also needs an end date, so enter the firm's real new end date (or its current one if it is still in the future); tick only the people who should work again, save. Use the A4b "switched off on purpose?" list so you do not tick them.
+2. Master admin, Firms, the firm, "Plan & access", tab "Plan and features", button "Renew or change end date": the dialog also needs an end date, so enter the firm's real new end date (or its current one if it is still in the future); tick only the people who should work again, save. Tick them all in one go: the list is gone after that save (G2). Use the A4b "switched off on purpose?" list so you do not tick them.
 3. **Service centres:** the migration skips them and the renewal dialog says "Firm not found" for them, so they have their own way (PR #79). Master admin, tab "Service Centers", button "Switched-off staff" on the card; tick only the people who should work again; "Switch on N people". It lists ALL switched-off staff of the centre, including those switched off on purpose (use the A4b list). It changes no plan or end date and needs no G4 run first.
 
 **WARNING: the OLD settings save.** Do not use the old master-admin "Manage, Settings" save on the old build to "fix" a lock. It sets ALL users of the firm to the new status (`updateFirmSubscriptionDetails`, `firm.service.ts:204` at 5b961a6): all on if the new end date is in the future, so staff you switched off on purpose come back, and all off if it is in the past. The old Payments screen is harmless for users (`transactions/route.ts` at 5b961a6 only inserts the payment and updates the firm), but it also does not unlock anyone. Wait for the new build, and use the new dialog, where you tick people yourself.
@@ -1031,7 +1031,7 @@ Each save is written to the Audit log (`components/master-admin/firm-plan-panel.
 
 `sc_setenv ENTITLEMENTS_ENFORCEMENT off`, `sc_setenv LIMITS_ENFORCEMENT off`, `sc_restart`, `sc_effective`. Good: `modules off, limits and expiry off`, no line starting `WARNING:`, and a new `Ready in` line. If `sc_effective` stops or warns, nothing is in effect: follow D1b (a value set outside the file beats the file). This also removes today's limits (Basic employee cap, request cap) and the expiry lockout; use it only in an emergency.
 
-**Then check the running app, because the file is not proof.** Signed in as master admin, `https://smarttcare.com/api/me/entitlements` must contain `"enforcement":{"modules":"off","limits":"off"}`. You can also see it on screen. Use a TEST firm on "Legacy (Basic)" that already has 2 employees. With limits ON you see a red banner "Limit reached. You have reached your limit of 2 employees" and a greyed "Add Employee" button. With limits OFF, after `sc_restart` and a page reload: no banner, the button is active, and a third test employee gives "Employee Created". If the banner is still there, stop and ask the developer: the emergency switch is not working.
+**Then check the running app, because the file is not proof.** Signed in as master admin, `https://smarttcare.com/api/me/entitlements` must contain `"enforcement":{"modules":"off","limits":"off"}`. You can also see it on screen. Use a TEST firm on "Legacy (Basic)" that already has 2 employees. Sign in as that firm's admin with the test account's OWN password, not with your master-admin password: a session opened with the master password never shows the banner or the greyed button. With limits ON you see a red banner "Limit reached. You have reached your limit of 2 employees" and a greyed "Add Employee" button. With limits OFF, after `sc_restart` and a page reload: no banner, the button is active, and a third test employee gives "Employee Created". If the banner is still there, stop and ask the developer: the emergency switch is not working.
 
 Afterwards: switch that test employee off (tab Employees, the pencil on the card, Status: Inactive, "Save Changes"). Employees cannot be deleted. This one still counts, so the test firm now shows 3 of 2; that is fine. Then set BOTH switches back: `sc_setenv LIMITS_ENFORCEMENT on` and `sc_setenv ENTITLEMENTS_ENFORCEMENT shadow` (use `on` instead of `shadow` if Part I was already done). Then `sc_restart` and `sc_effective`. Good: `modules shadow, limits and expiry on` (or `modules on`). Reload the page (the banner must be back), then `sc_forget_env` (`lib/entitlements/config.ts:44-47`). If the 7-day review (Part H) was running, it starts again: while the switch is off, nothing is logged.
 
@@ -1142,7 +1142,7 @@ Tested on throwaway databases whose names end in `_test`, on the shared test mon
 Added 17 December 2026, the day of the go-live:
 - On the real server, changing data or the site: both switches, the backups, the restore test, the rehearsal, the live migration with its second run and compare. These were run with scripts that do the same steps as the helper file, with extra checks.
 - On the real server, only looking, with the helper file exactly as printed in section 3 and A4: `sc_load`, `sc_livedir`, `sc_healthy`, `sc_has_build`, `sc_target_ok`, `sc_pm_check` (real pm2 and `/proc`: no override), `sc_effective` (`modules shadow, limits and expiry on`), `sc_logs`, `sc_newlogs`, `sc_q_firms`, `sc_q_replset`, `sc_q_baddate`, `sc_q_notier`, `sc_q_exposure`.
-- On a development PC, in bash, with stand-in programs for pm2, the builds and the database tools (97 checks, all passed):
+- On a development PC, in bash, with stand-in programs for pm2, the builds and the database tools (107 checks, all passed):
   - `sc_deploy`: a good switch. A new build that crashes, is the wrong edition or has no storage in the private check leaves the live site alone and shows the reason. A build that is unhealthy, crashes or hangs only after the switch brings the old version back. If pm2 itself fails, it does not claim success. A missing build, a wrong `PREVIOUS` and a left-over private check are refused.
   - `sc_previous`, `sc_start_from` (also with a build that has no `/api/health`), `sc_stop`, `sc_restart`, `sc_newlogs`, `sc_load` after the old folder was deleted, `sc_setenv` and `sc_effective` refusing when another version runs, and the way forward from case 1b.
   - `sc_rollback_data`: a good run, only Enter at the question, a failed safety copy, a failed restore, and an app that is not healthy afterwards.
