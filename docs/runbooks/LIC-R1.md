@@ -1,6 +1,6 @@
 # Runbook: LIC Release 1 rollout (SUPERSEDED)
 
-**Superseded by [`GO-LIVE.md`](GO-LIVE.md).** Do not follow steps from this file. The Founder said "update the go-live steps to cover all three releases": Releases 1, 2 and 3 (PRs #75, #76, #77) are merged to master `4c86ff3` and go live in one deploy. `GO-LIVE.md` is the only place that holds the steps, commands, rollback and sign-offs. They are not repeated here, so they cannot drift apart.
+**Superseded by [`GO-LIVE.md`](GO-LIVE.md).** Do not follow steps from this file. The Founder said "update the go-live steps to cover all three releases": Releases 1, 2 and 3 (PRs #75, #76, #77) went live together on 17 December 2026 (the top of `GO-LIVE.md` says which version runs). `GO-LIVE.md` is the only place that holds the steps, commands, rollback and sign-offs. They are not repeated here, so they cannot drift apart.
 
 Other documents (PLAN T-161, TASKS T-161 and GATE-R1-DEPLOY, STATUS) point at this file by name. Read them as pointing at `GO-LIVE.md`.
 
@@ -20,7 +20,7 @@ Other documents (PLAN T-161, TASKS T-161 and GATE-R1-DEPLOY, STATUS) point at th
 | The seven expected exceptions (P2.8.4) | `GO-LIVE.md` section 5, and `ARCHITECTURE.md` P2.8.4. Item 6 (Android hides the Transactions tab) is a store-app change and is not part of the server deploy |
 | Step 7, turn enforcement on | `GO-LIVE.md` Part I |
 | Rollback options | `GO-LIVE.md` Part J |
-| Open items (deploy and restart commands, log location, T-105 cron question, Cloudflare) | `GO-LIVE.md` section 3 (the blanks) and A7. The cron question no longer matters: the route is now a no-op (`app/api/cron/reset-monthly-counts/route.ts`) |
+| Open items (deploy and restart commands, log location, T-105 cron question, Cloudflare) | `GO-LIVE.md` section 3 (the values and the helper file) and A7. The cron question no longer matters: the route is now a no-op (`app/api/cron/reset-monthly-counts/route.ts`) |
 
 ## Developer notes kept from this file (not for the Founder)
 
