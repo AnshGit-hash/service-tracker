@@ -5,7 +5,7 @@
 // links. A link to a switched-off module goes to /not-included.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 import { useEntitlements } from "./entitlements-provider";
 import { notIncludedHrefForTab, visibleTabs } from "./surfaces";
@@ -17,14 +17,13 @@ export function useDashboardTab(fallbackTab: string, extraTabs: string[] = []) {
   const { user } = useAuth();
   const { entitlements, ready } = useEntitlements();
   const router = useRouter();
+  const params = useSearchParams();
   const role = user?.role ?? "";
   const permissions = user?.permissions;
 
   const tabs = useMemo(() => visibleTabs(role, permissions, entitlements), [role, permissions, entitlements]);
-  const [requested, setRequested] = useState<string | null>(() => {
-    if (typeof window === "undefined") return null;
-    return new URLSearchParams(window.location.search).get("tab");
-  });
+  // From the router, not window.location: on a <Link> click the address bar changes only after this first render.
+  const [requested, setRequested] = useState<string | null>(() => params.get("tab"));
 
   // Deep link to an off module -> friendly page. Waits for real entitlements.
   useEffect(() => {
