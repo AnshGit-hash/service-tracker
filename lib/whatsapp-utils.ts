@@ -1,6 +1,7 @@
 import { GRAPH_API_VERSION, GRAPH_BASE_URL, normalizeWaId, recordOutgoingMessage } from "@/lib/services/whatsappInbox.service";
 import { getWhatsAppProvider } from "@/lib/services/settings.service";
 import { canSendWithConfig, getWhatsAppConfig, resolveTemplate } from "@/lib/integrations/whatsapp-config";
+import { withUploadedMedia } from "@/lib/whatsapp-outgoing-media";
 
 export interface WhatsAppSendResult {
     ok: boolean;
@@ -153,6 +154,9 @@ export async function sendWhatsAppMessageDetailed(payload: any, options: WhatsAp
             return fail(`Unsupported message kind: ${message.kind}`);
         }
 
+        // Files in our own storage go to WhatsApp as an upload, not as a link it has to come and fetch (#131053).
+        const { sendBody, recordBody } = await withUploadedMedia(apiBody, { accessToken, phoneNumberId });
+
         let result: WhatsAppSendResult;
         try {
             const response = await fetch(`${GRAPH_BASE_URL}/${GRAPH_API_VERSION}/${phoneNumberId}/messages`, {
@@ -161,7 +165,7 @@ export async function sendWhatsAppMessageDetailed(payload: any, options: WhatsAp
                     "Content-Type": "application/json",
                     "Authorization": `Bearer ${accessToken}`
                 },
-                body: JSON.stringify(apiBody)
+                body: JSON.stringify(sendBody)
             });
 
             const responseData = await response.json().catch(() => ({}));
@@ -183,7 +187,7 @@ export async function sendWhatsAppMessageDetailed(payload: any, options: WhatsAp
 
         await recordOutgoingMessage({
             to: cleanPhone,
-            apiBody,
+            apiBody: recordBody,
             wamid: result.wamid,
             ok: result.ok,
             error: result.error,
