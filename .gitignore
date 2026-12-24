@@ -44,3 +44,6 @@ tests/security/results-*.json
 # local-only files: keep on disk, never commit
 /SmartCare_Customer_Presentation.pptx
 /smartcare_mobile_design/
+
+# The public tutorial's generated files when TUTORIAL_DIR is not set (lib/tutorial.ts). Never part of the repository.
+/tutorial-files/

@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useAuth } from "@/components/auth-provider"
 import { useToast } from "@/hooks/use-toast"
-import { Users, ArrowLeft } from "lucide-react"
+import { Users, ArrowLeft, PlayCircle } from "lucide-react"
 import { otpSentDescription, serverErrorText } from "@/components/auth/otp-message"
 import { BrandMark, PoweredBy, useBrand } from "@/components/branding/brand-provider"
 
@@ -656,7 +656,18 @@ export function LoginForm() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-900 py-12 px-4 sm:px-6 lg:px-8">
+    <div className="relative min-h-screen flex items-center justify-center bg-gray-900 py-12 px-4 sm:px-6 lg:px-8">
+      {/* The public product tutorial (app/tutorial/route.ts). SaaS only: a single-firm install has none. */}
+      {!brand.singleFirm && (
+        // eslint-disable-next-line @next/next/no-html-link-for-pages -- /tutorial is a whole page served by a route handler, not a Next page
+        <a
+          href="/tutorial"
+          className="absolute top-2 right-4 inline-flex items-center gap-2 rounded-md border border-red-600 px-3 py-1.5 text-sm font-medium text-red-400 hover:bg-red-600 hover:text-white transition-colors"
+        >
+          <PlayCircle className="h-4 w-4" />
+          Tutorial
+        </a>
+      )}
       <Card className="w-full max-w-md bg-gray-800 border-gray-700">
         <CardHeader className="space-y-1">
           <CardTitle className="text-2xl font-bold text-center text-white">{brand.singleFirm ? <BrandMark size={40} className="justify-center flex-col sm:flex-row" /> : "SmartCare"}</CardTitle>
