@@ -6,27 +6,28 @@
 
 | What | Today |
 |---|---|
-| Live now | `6694f98` (`6694f9804043d4c5f47908582c503758ad430a79`), since 17 December 2026, 13:57 India time. It is `92101a1` plus the "See your plan" link fix (PR #83) |
-| Runs from | `/var/www/smart-care-6694f98`, pm2 app `smartcare`, port 3005, behind Apache and Cloudflare. It starts again by itself after a server restart |
-| Way back | `92101a1` in `/var/www/smart-care-92101a1`, built and ready. Going back loses only the link fix (Part J, case 1a) |
+| Live now | `d69ad5a` (`d69ad5ac19b02b9e515c9ddc889625aa56fc45d8`), since 24 December 2026, 13:03 India time. It is `8d7bca6` plus the public tutorial (PR #86): the page `/tutorial`, and a Tutorial button on the public header and on the sign-in screen |
+| Runs from | `/var/www/smart-care-d69ad5a`, pm2 app `smartcare`, port 3005, behind Apache and Cloudflare. It starts again by itself after a server restart |
+| Tutorial files | `/var/www/smartcare-tutorial-4daa84d869e2` (79 MB, 168 chapters, build `4daa84d869e2`). They are not in the code folder: the line `TUTORIAL_DIR=` in the running version's settings file names this folder. Do not delete it while a version points at it. Replacing it: [`TUTORIAL.md`](TUTORIAL.md) |
+| Way back | `8d7bca6` in `/var/www/smart-care-8d7bca6`, built and ready. Going back loses only the tutorial page and its two buttons (Part J, case 1a). `6694f98` in `/var/www/smart-care-6694f98` and `92101a1` in `/var/www/smart-care-92101a1` are still there too |
 | Last resort only | `71e2670` in `/var/www/smart-care`, the version from before Releases 1 to 3. On 17 December it would have locked 5 firms at their next sign-in (Part J, case 1b) |
 | Customer data | Migrated: all 12 firms have a plan. Compare before and after: no differences |
 | Switches | `LIMITS_ENFORCEMENT=on`, `ENTITLEMENTS_ENFORCEMENT=shadow` |
-| Backups | `/root/smartcare-pre-golive-20261217-071651.gz` (restore tested) and `/root/smartcare-pre-migration-20261217-072800.gz`. Both are also in the Google Drive folder `MongoDB_Backups` |
+| Backups | `/root/smartcare-pre-golive-20261217-071651.gz` (restore tested) and `/root/smartcare-pre-migration-20261217-072800.gz`, and from before the 21 and 24 December switches `/root/smartcare-pre-deploy-8d7bca6-20261221-061244.gz` and `/root/smartcare-pre-deploy-d69ad5a-20261224-072821.gz` (not restore tested; those versions change no stored data). All four are also in the Google Drive folder `MongoDB_Backups` |
 | Reports | `/root/smartcare-reports` on the server. They hold firm data: do not share them |
 
 Whoever puts a newer version live updates this table the same day.
 
 ## What is left to do
 
-- [ ] **Now:** create the helper file on the server (section 3, with both blocks). Good: `sc_load` says `READY`. The daily review and every way back need it.
+- [x] The helper file is on the server since 21 December 2026 (`~/smartcare-golive.sh`, both blocks). `sc_load` says `READY`. On 24 December it was compared with the two blocks printed on this page: the same, line for line, apart from the two version lines, which this page now shows as they are on the server.
 - [ ] **Now:** save the support contact (Part F). Until then firms see "Contact your provider" with no name or number.
-- [ ] **Now:** the short smoke test on the version that is live now, `6694f98`: E1, E2, E4, E5, E7, E12 (Part E). The test on 17 December was on `92101a1`, an hour earlier.
-- [ ] **17 to 24 December:** the 7-day log review (Part H).
-- [ ] **24 December at the earliest, after a clean review:** turn on full feature blocking (Part I).
+- [ ] **Now:** the short smoke test on the version that is live now, `d69ad5a`: E1, E2, E4, E5, E7, E12 (Part E). The last signed-in test was on 17 December, on `92101a1`. After the 21 December switch only `/api/health`, the home page, `/track`, `/register` and the log were checked; after the 24 December switch the same, plus the sign-in screen (not signed in) and the tutorial.
+- [ ] **17 to 24 December:** the 7-day log review (Part H). **Decide:** new versions went live inside the window, on 21 and on 24 December. Does the review start again? (Part H, at the top.)
+- [ ] **24 December at the earliest, after a clean review:** turn on full feature blocking (Part I). If the review starts again, that date moves with it.
 - [ ] **Before 1 January 2027:** one firm's subscription ends that day. Master admin, Firms, the firm, "Plan & access". If the firm paid: tab "Payments", record the payment. That also moves the end date by the months you choose, so do NOT change the date yourself as well. If there is no payment to record: tab "Plan and features", button "Renew or change end date". Check the new end date afterwards.
 - [ ] **Any time:** delete the old monthly job on the server. Run `crontab -e` and remove the line with `reset-monthly-counts`. It does nothing now, and the line holds a password, so do not copy it anywhere.
-- [ ] **Keep all three `smart-care` folders until 24 December.** After that, do not simply delete `/var/www/smart-care`: other work is stored inside it, in `.claude/worktrees`. Ask the developer first.
+- [ ] **Keep all five `smart-care` folders until 31 December** (7 days after the 24 December switch). After that, do not simply delete `/var/www/smart-care`: other work is stored inside it, in `.claude/worktrees`. Ask the developer first. `/var/www/smartcare-tutorial-4daa84d869e2` is not an old folder: the live site reads the tutorial from it.
 
 Who runs this page: the Founder, on the VPS, signed in as `root`.
 
@@ -50,18 +51,18 @@ How to use this page:
 
 ## 1. What went live, in short
 
-Until 17 December production ran `71e2670`: PR #74, plus #78 (WhatsApp inbox polish) and the phone layout fix of #81, without the releases. `92101a1` added Release 1 (#75 plans and limits), Release 2 (#76 licenses, single-firm mode), Release 3 (#77 install package, mobile connect), and the fix PR (#79). `6694f98` added PR #83: "See your plan" on the "not in your plan" page now opens the plan page instead of the first tab.
+Until 17 December production ran `71e2670`: PR #74, plus #78 (WhatsApp inbox polish) and the phone layout fix of #81, without the releases. `92101a1` added Release 1 (#75 plans and limits), Release 2 (#76 licenses, single-firm mode), Release 3 (#77 install package, mobile connect), and the fix PR (#79). `6694f98` added PR #83: "See your plan" on the "not in your plan" page now opens the plan page instead of the first tab. `8d7bca6` (21 December) added PR #85: our PDFs are uploaded to WhatsApp at send time. `d69ad5a` (24 December) added PR #86: the public tutorial at `/tutorial`.
 
 On this page "the old build" means `71e2670`, unless a step says otherwise. Where the page says "at 5b961a6", it describes that old build too: between the two only the master-admin dashboard layout, the WhatsApp inbox, its file headers (`lib/whatsapp-media.ts`) and tests changed (`git diff --stat 5b961a6 71e2670`).
 
-Checked in the code and by starting the build against unmigrated data: nothing happens to the database when a build starts on the SaaS (migrations run only in a single-firm build, `instrumentation.ts:10`, `proxy.ts:14`); an unset `SMARTCARE_EDITION` builds the SaaS and a wrong value stops the BUILD; no new environment variable is required (Appendix 3); the database changes are additive, so the old build runs on the new data (Part J); the license issuer does nothing without a key (Appendix 2); the installed store apps keep working (Appendix 1).
+Checked in the code and by starting the build against unmigrated data: nothing happens to the database when a build starts on the SaaS (migrations run only in a single-firm build, `instrumentation.ts:10`, `proxy.ts:14`); an unset `SMARTCARE_EDITION` builds the SaaS and a wrong value stops the BUILD; no new environment variable is required (Appendix 3; since `d69ad5a` the tutorial page needs `TUTORIAL_DIR`, the rest of the site does not); the database changes are additive, so the old build runs on the new data (Part J); the license issuer does nothing without a key (Appendix 2); the installed store apps keep working (Appendix 1).
 
 ## 2. Things that will surprise you
 
 1. **Do not build in the live folder.** `next build` rebuilds `.next`; the live site can show errors for the whole build. Build in a NEW folder, then switch (Part D).
 2. **Upload links follow `MINIO_PUBLIC_URL`.** The order is `STORAGE_PUBLIC_URL`, else `MINIO_PUBLIC_URL`, else `https://storage.smarttcare.com` (`lib/storage/config.ts:86-103`). Production sets neither, so new links use `https://storage.smarttcare.com`. Keep it that way (A3).
 3. **Do not copy `.env.example` over the production environment file.** It holds `STORAGE_USE_SSL=false` and `STORAGE_PUBLIC_URL=http://localhost:9000`, which would break storage. A new folder gets a copy of the live file (D1).
-4. **Each folder has its own settings file.** Going back to an older folder also brings back that folder's switches. Example: `/var/www/smart-care-92101a1` still says `ENTITLEMENTS_ENFORCEMENT=shadow`, whatever you set later for `6694f98`.
+4. **Each folder has its own settings file.** Going back to an older folder also brings back that folder's switches. Example: `/var/www/smart-care-8d7bca6` still says `ENTITLEMENTS_ENFORCEMENT=shadow`, whatever you set later for `d69ad5a`, and it has no `TUTORIAL_DIR` line (only the `d69ad5a` file has one).
 5. **Going back to `71e2670` has a real trap (Part J, case 1b).** It locks a firm, and a service centre, that is more than 5 days past its expiry at the next sign-in, and the lock stays after you go forward again. `92101a1` does not do this.
 6. **Switched-off features already disappear from the web screens, even in shadow mode.** Tabs hide as soon as a feature is off for a firm. Shadow mode only means the server does not refuse yet. So a missing tab does not prove that blocking is on (Part I, step 3 has the real check).
 7. Users who are switched off in the database stay off. No build switches anyone back on by itself.
@@ -69,6 +70,7 @@ Checked in the code and by starting the build against unmigrated data: nothing h
 9. A local `master` may be old. Deploy by commit id only: `git checkout --detach "$TARGET"`.
 10. This server also runs mail and three other sites. Touch only the pm2 app `smartcare`. Never run `pm2 restart all`, `pm2 delete all` or `pm2 kill`.
 11. Port 27017 of production MongoDB is public. You accepted this risk for now; it is "later" work (Part K).
+12. **The tutorial's files are not in the code folder.** `/tutorial` reads them from the folder that `TUTORIAL_DIR` names in the settings file. A new version normally gets that line with its copy of the settings file; D1 checks it. If the line or the folder is missing, `/tutorial` says "The tutorial is not available right now" and the Tutorial buttons still show; the rest of the site works. [`TUTORIAL.md`](TUTORIAL.md) has the steps.
 
 ## 3. The values, and the helper file
 
@@ -76,10 +78,10 @@ The values below are already in the helper file. For a newer version you change 
 
 | Name | Meaning | Value today |
 |---|---|---|
-| `TARGET` | The version that runs, or that you are about to put live. Full commit id | `6694f9804043d4c5f47908582c503758ad430a79` |
-| `PREVIOUS` | The version that was live before it. First 7 characters | `92101a1` |
-| `NEW_DIR`, `ENV_NEW` | The folder of `TARGET` and its settings file | `/var/www/smart-care-6694f98`, with `.env.local` in it |
-| `OLD_DIR`, `ENV_LIVE` | The folder of `PREVIOUS` and its settings file. Until the switch this is the live one; after it, the way back | `/var/www/smart-care-92101a1`, with `.env.local` in it |
+| `TARGET` | The version that runs, or that you are about to put live. Full commit id | `d69ad5ac19b02b9e515c9ddc889625aa56fc45d8` |
+| `PREVIOUS` | The version that was live before it. First 7 characters | `8d7bca6` |
+| `NEW_DIR`, `ENV_NEW` | The folder of `TARGET` and its settings file | `/var/www/smart-care-d69ad5a`, with `.env.local` in it |
+| `OLD_DIR`, `ENV_LIVE` | The folder of `PREVIOUS` and its settings file. Until the switch this is the live one; after it, the way back | `/var/www/smart-care-8d7bca6`, with `.env.local` in it |
 | `REPO_URL` | Where the code comes from. The server can already read it | `https://github.com/AnshGit-hash/service-tracker.git` |
 | `APP_PORT`, `CHECK_PORT` | The live port, and a spare port for the private check | `3005`, `3016` |
 | `PM_NAME` | The name in pm2 | `smartcare` |
@@ -87,15 +89,16 @@ The values below are already in the helper file. For a newer version you change 
 | Backups off the server | Google Drive, through `rclone` (C2) | `gdrive:MongoDB_Backups` |
 | `MINIO_PUBLIC_URL` | Must stay unset (A3) | not set |
 | `CLIENT_IP_HEADER` | The header with the visitor's address (A5) | `cf-connecting-ip` |
+| `TUTORIAL_DIR` | The folder with the tutorial's files. A line in the settings file, not in the helper file ([`TUTORIAL.md`](TUTORIAL.md)) | `/var/www/smartcare-tutorial-4daa84d869e2` |
 | Node | `node -v` on the server | 20.19.4 |
 
-The helper file is not on the server yet. Create it once, in bash (type `bash` first): open it with `nano ~/smartcare-golive.sh`, paste the block below, paste the second block (step A4) under it, save. Do this even though Part A is done: Parts H and J use the second block. Nothing needs to be filled in. After loading the file, `type -t sc_q_exposure` must print `function`.
+The helper file is on the server since 21 December 2026, with both blocks, and since 24 December with the two values above. The file as it was before that day is kept beside it as `~/smartcare-golive.sh.before-d69ad5a`. If it is ever missing, create it again, in bash (type `bash` first): open it with `nano ~/smartcare-golive.sh`, paste the block below, paste the second block (step A4) under it, save. Parts H and J use the second block. After loading the file, `type -t sc_q_exposure` must print `function`.
 
 ```
 # smartcare-golive.sh - helper functions for the go-live runbook. Needs bash.
 # ---- STEP 1: for a newer version, change these two lines. Nothing else. ----
-export TARGET="6694f9804043d4c5f47908582c503758ad430a79"
-export PREVIOUS="92101a1"
+export TARGET="d69ad5ac19b02b9e515c9ddc889625aa56fc45d8"
+export PREVIOUS="8d7bca6"
 
 # ---- STEP 2: do not edit below this line ----
 [ -n "$BASH_VERSION" ] || echo "STOP: open bash first (type: bash)"
@@ -358,6 +361,8 @@ sc_load
 
 Good: `READY. The checks passed.` and a database name in the brackets, an address length above 0 (the address itself is never printed), and your target commit. Anything else says `STOP. Not ready: ...` and names what is missing. Fix that, do not go on.
 
+Type `sc_load` on a line of its own. Do not send its output through another command (`sc_load | tail -1`): the values it reads are then lost, and the next step says `STOP. Not ready: PROD_DB MONGODB_URI`. That happened on 24 December; nothing was changed by it.
+
 What the helpers do: `sc_deploy` checks the new build privately, switches the site to it, and puts the old version back if the new one is not healthy. `sc_previous` goes back to the version before. `sc_restart` and `sc_stop` act on the running version. `sc_logs` prints the whole app log, `sc_newlogs` only what came since the last switch or restart made with these helpers (before the first one it prints the whole log). All of these touch only the pm2 app `smartcare`. `sc_setenv` and `sc_effective` refuse to work when the live app does not run from `NEW_DIR`.
 
 The helpers that touch the database start with the same check (`sc_need`) and refuse to run with an empty or wrong name; `sc_lic` runs the license tools in the new folder; `sc_dump` backs up one database (file mode 600); `sc_restore_copy` restores into a scratch database whose name ends `_rehearsal` or `_restoretest` and only that database's collections; `sc_restore_live` is the last resort and makes you type the live name; `sc_forget` deletes the temporary file with the address. `sc_envfile` prints the file the NEW build reads, `sc_setenv` changes one enforcement switch in that file, and `sc_effective` shows what the app code makes of the file (and refuses if a value is set in your terminal), `sc_pm_check` looks for settings made outside the file, `sc_dump` never overwrites an existing file. `sc_load` keeps the database address in plain shell variables that are NOT exported, so your deploy and restart commands (and `pm2 restart --update-env`) never see it and cannot store it. `sc_forget_env` deletes the copies of the environment file that `sc_setenv` makes. `sc_rollback_data` is the data restore of Part J, case 3 (chained: no restore without a good safety copy).
@@ -372,7 +377,7 @@ The go-live itself is done. Use this list for every later version, for example a
 - [ ] 2. In `~/smartcare-golive.sh` set `PREVIOUS` to the version that is live now (first 7 characters) and `TARGET` to the full id of the new one. Then `. ~/smartcare-golive.sh` and `sc_load`. Good: `READY`.
 - [ ] 3. Ask the developer whether the new version changes stored data. If yes, they give you the steps for it; Part G was only for 17 December.
 - [ ] 4. Backup, and copy it to Google Drive (C2). If the version changes stored data, also do the restore test (C3).
-- [ ] 5. New folder and code (B1), settings file (D1), settings made outside the file (D1b), build (D2). The live site is not touched by any of these.
+- [ ] 5. New folder and code (B1), settings file (D1), settings made outside the file (D1b), build (D2). The live site is not touched by any of these. The tutorial: D1 checks that the copy names the tutorial folder. A new tutorial needs no new version of the app ([`TUTORIAL.md`](TUTORIAL.md)).
 - [ ] 6. Founder says "go" (D3). `sc_deploy` (D4). It puts the old version back by itself if the new one is not healthy.
 - [ ] 7. First minute (D5), then the short smoke test: E1, E2, E4, E5, E7, E12. If one fails: `sc_previous` (J, case 1a).
 - [ ] 8. Update "Where things stand" at the top. Keep the old folder for 7 days. If the 7-day review (Part H) is running, it starts again, unless you decide that the change cannot affect it.
@@ -385,6 +390,25 @@ What happened on 17 December 2026 (India time):
 | before 12:58 | Founder's sign-in test: master admin, firm admin, employee, an older request, a new photo, WhatsApp document, phone app | All worked |
 | about 13:00 | Live data migration and compare (Part G) | 12 of 12 firms, no differences |
 | 13:57 | Switch from `92101a1` to `6694f98` (PR #83) | Healthy. The site did not answer for about 1.4 seconds |
+
+What happened on 21 December 2026 (India time):
+
+| Time | Step | Result |
+|---|---|---|
+| 11:42 | Backup, copied to Google Drive | 38 collections, `smartcare-pre-deploy-8d7bca6-20261221-061244.gz` |
+| 11:46 | Switch from `6694f98` to `8d7bca6` (PR #85, WhatsApp file upload) | Healthy. The break was not measured. GitHub's checks could not run (billing); both editions were built and the tests run on the developer's PC instead |
+
+What happened on 24 December 2026 (India time):
+
+| Time | Step | Result |
+|---|---|---|
+| 12:56 | PR #86 merged into `master` as `d69ad5a` | GitHub's checks ran again: 6 of 6 passed |
+| 12:57 | Tutorial folder copied to the server, outside the code folders | `/var/www/smartcare-tutorial-4daa84d869e2`; the check in `TUTORIAL.md` said `OK: 319 files, build 4daa84d869e2` |
+| 12:58 | Helper file set to the new version. Backup, copied to Google Drive | 38 collections, `smartcare-pre-deploy-d69ad5a-20261224-072821.gz`, 1,588,665 bytes on the server and in Google Drive |
+| 12:59 to 13:02 | New folder, `npm ci`, settings copy with the `TUTORIAL_DIR` line added, `sc_pm_check`, build (B1, D1, D1b, D2) | All good: the build listed `/tutorial`, five `ok:` lines, no override found |
+| 13:02 | Extra look before the switch: the new build started by hand on port 3016, then stopped | `/tutorial` answered 200, its files were served, a file that is not on the list answered 404 |
+| 13:03 | `sc_deploy`: switch from `8d7bca6` to `d69ad5a` (PR #86, the tutorial) | `THE NEW VERSION IS LIVE.` The whole command, with its private check, took 7 seconds; the break itself was not measured. The automatic return was not needed |
+| after 13:03 | First minute (D5), and a look from outside | `/api/health` good, no line in the log filter. The home page, `/track`, `/register` and the sign-in screen open; `/tutorial` plays in a browser with its pictures, and a chapter link opens its chapter. Nobody signed in: the short smoke test is still to do |
 
 ## 5. What users and you will see right away
 
@@ -517,7 +541,7 @@ for (const f of firms) {
 Service centres are included here on purpose: the usage report skips them, and the migration does not record them.
 
 - [ ] List read. Firms at risk: ____  service centres at risk: ____  firms already locked: ____  service centres already locked: ____
-- [ ] Decision on record: there is no safe change to make before the deploy. Giving a service centre a future date would need the OLD settings save, which switches on every user, including staff you switched off. So the plan is: keep any return to `71e2670` short (Part J, case 1b) and, if you can, avoid it while any `AT RISK` line exists. Going back to `92101a1` (case 1a) locks nobody. Founder: ____________
+- [ ] Decision on record: there is no safe change to make before the deploy. Giving a service centre a future date would need the OLD settings save, which switches on every user, including staff you switched off. So the plan is: keep any return to `71e2670` short (Part J, case 1b) and, if you can, avoid it while any `AT RISK` line exists. Going back to the version before (case 1a; on 17 December `92101a1`, today `8d7bca6`) locks nobody. Founder: ____________
 
 ### A5. Client address **[READ ONLY]**
 
@@ -554,7 +578,7 @@ test ! -e "$NEW_DIR" && git clone "$REPO_URL" "$NEW_DIR"
 cd "$NEW_DIR" && git fetch origin && git checkout --detach "$TARGET" && git rev-parse HEAD && sc_target_ok && npm ci --include=dev
 ```
 
-Good: the first line makes the folder. (If it already exists, that line does nothing and the second line still runs; `sc_target_ok` then stops it if it is the folder of the live site.) `git rev-parse HEAD` starts with your target id, `OK: ... contains Releases 1 to 3 and their fixes.` is printed (a `STOP.` there means the wrong commit), and `npm ci` ends without errors (it needs the same system libraries as today for `canvas`; nothing new is native). If any line fails: stop, nothing live has changed.
+Good: the first line makes the folder. (If it already exists, that line does nothing and the second line still runs; `sc_target_ok` then stops it if it is the folder of the live site.) `git rev-parse HEAD` starts with your target id, `OK: ... contains Releases 1 to 3 and their fixes.` is printed (a `STOP.` there means the wrong commit), and `npm ci` ends without errors (it needs the same system libraries as today for `canvas`; nothing new is native). On 24 December `npm ci` also printed lines starting `npm warn install-scripts` that name `esbuild` and `unrs-resolver`: they are warnings, not errors. The build and the checks after it were good, and `canvas` and `sharp` loaded in the new folder. If any line fails: stop, nothing live has changed.
 
 ### B2. Make the copy **[READ ONLY on production]** `[tested]`
 
@@ -663,7 +687,7 @@ The new folder gets its OWN copy of the live file. You edit the copy, never the 
 if [ "$ENV_NEW" = "$ENV_LIVE" ]; then echo "STOP. TARGET and PREVIOUS are the same version."; else ( umask 077; cp -n "$ENV_LIVE" "$ENV_NEW" ) && ls -l "$ENV_NEW"; fi
 ```
 
-Good: one line starting `-rw-------`. The live file has held the four switch lines since 17 December, so they come along with the copy. The next command prints them. Leave their values as they are: they are what the live site uses now. (Only if none is there, it adds them with the values of 17 December.)
+Good: one line starting `-rw-------`. (On 24 December `cp` also printed `warning: behavior of -n is non-portable`. That is harmless: the copy was made.) The live file has held the four switch lines since 17 December, so they come along with the copy. The next command prints them. Leave their values as they are: they are what the live site uses now. (Only if none is there, it adds them with the values of 17 December.)
 
 ```
 [ -f "$ENV_NEW" ] && { grep -nE '^(SMARTCARE_EDITION|LIMITS_ENFORCEMENT|ENTITLEMENTS_ENFORCEMENT|BUSINESS_TIMEZONE)=' "$ENV_NEW" || printf '\nSMARTCARE_EDITION=saas\nLIMITS_ENFORCEMENT=on\nENTITLEMENTS_ENFORCEMENT=shadow\nBUSINESS_TIMEZONE=Asia/Kolkata\n' >> "$ENV_NEW"; }
@@ -678,11 +702,24 @@ grep -oE '^(STORAGE_USE_SSL|STORAGE_PUBLIC_URL|LICENSE_SIGNING_KEY|LICENSE_SIGNI
 
 `[tested]` on the VPS. If the second command prints a name, remove that line from the COPY unless the developer told you to keep it. The live file is not touched.
 
+The tutorial line. The settings file of `d69ad5a` holds one `TUTORIAL_DIR=` line, so while that version (or a later one) is the live one, the line comes along with the copy. A file from before 24 December has no such line: after a way back to `8d7bca6` or older (Part J), the copy for the next version will not have it either. This prints the line and checks the folder it names (it only reads):
+
+```
+grep -n '^TUTORIAL_DIR=' "$ENV_NEW"; T="$(grep '^TUTORIAL_DIR=' "$ENV_NEW" | tail -n 1 | cut -d= -f2- | tr -d '"\r')"; [ -n "$T" ] && [ -f "$T/build.json" ] && echo "tutorial folder found: $T" || echo "NO TUTORIAL FOLDER"
+```
+
+Good: exactly one `TUTORIAL_DIR=` line, then `tutorial folder found: ...`, and the folder is the one in "Where things stand" (row "Tutorial files"). If it names an older tutorial folder, change the line in the COPY by hand.
+- `NO TUTORIAL FOLDER` and no line printed: the copy has no tutorial line. The site will still work, but `/tutorial` will say "not available". Add the line before the switch: [`TUTORIAL.md`](TUTORIAL.md), "First time", steps 2 and 3 (the folder is already on the server: step 1 is not needed).
+- `NO TUTORIAL FOLDER` under a printed line: the folder is missing or not complete, or the line is not plain. Write it as `TUTORIAL_DIR=/the/folder`, with no quotes, no space and no comment after it. Then use the folder check in `TUTORIAL.md`, step 2.
+- Two lines: the app uses the LAST one, and so does this check. Remove the other line from the COPY by hand.
+
+`[tested]` on the VPS on 24 December, after the switch: with the live file (one line, folder found) and with the older folder's file, which has no such line (`NO TUTORIAL FOLDER`). Two lines, quotes and other forms were tried only on a development PC, with stand-in files.
+
 After the switch, every later change of a switch (Parts I and J) goes to `ENV_NEW` through `sc_setenv`: the running build reads the copy in its own folder, not the old file.
 
 `/api/health` may show the version `0.1.0` or `unknown` (it comes from the package version when started through npm, and from `SMARTCARE_APP_VERSION` otherwise). It is not a commit id. To know what runs, use `git rev-parse HEAD` in the folder.
 
-- [ ] Good: four lines present in the copy; the second command printed nothing. Founder: ____________
+- [ ] Good: four lines present in the copy; the second command printed nothing; one tutorial line and its folder found. Founder: ____________
 
 ### D1b. Settings made outside the file (look BEFORE the switch)
 
@@ -737,7 +774,7 @@ What it does, in this order:
 3. Replaces the pm2 app `smartcare` with one that runs from the new folder, waits until it is healthy, and saves it for a server restart.
 4. If the new version is not healthy within 30 seconds, it starts the old one again by itself. Wait for the last line; that can take up to two minutes.
 
-Good: `THE NEW VERSION IS LIVE.` The same steps were used for both switches on 17 December. The automatic return was not needed on the live site; it was tested only with stand-in programs (Appendix 5).
+Good: `THE NEW VERSION IS LIVE.` The same steps were used for both switches on 17 December, and `sc_deploy` itself, as printed in section 3, made the switch on 24 December. The automatic return was not needed on the live site; it was tested only with stand-in programs (Appendix 5).
 
 ### D5. First minute `[tested]` on the live site
 
@@ -747,6 +784,7 @@ Good: `THE NEW VERSION IS LIVE.` The same steps were used for both switches on 1
   - `"edition":"single-firm"` or `"license":"problem"`: WRONG BUILD. Go back now: `sc_previous` (Part J, case 1a).
   - `"storage":"down"`: the file storage does not answer, or its settings are wrong. Run the A3 command with `$ENV_NEW` in place of `$ENV_LIVE`, and read `sc_newlogs`. If the settings are the same as in the old folder, going back will not help: call the developer. Otherwise, not fixed in 10 minutes: roll back.
   - `"db":"down"`: check the address in `$ENV_NEW` (the file the new build reads), then roll back.
+- [ ] `curl -s -o /dev/null -w '%{http_code}\n' https://smarttcare.com/tutorial` Good: `200`. `404`: only the tutorial is not being served; the rest of the site is fine, so do NOT roll back for this. Use [`TUTORIAL.md`](TUTORIAL.md), "If /tutorial says not available". `[tested]` on the live site on 24 December (`200`).
 - [ ] Founder: new build is live: ____________  time: ________
 
 ## Part E. Smoke test **[READ ONLY unless marked]**
@@ -767,7 +805,7 @@ In order. Use a test firm for anything that creates data. About 20 minutes. The 
 - [ ] E8. Master admin, Firms tab. Good: the list opens and each firm shows a plan name. Open one ("Plan & access"): the tab "Plan and features" shows Legacy. Change nothing. (First time the Plans tab opens, the five built-in plans are stored: a small harmless write.)
 - [ ] E9. Optional **[WRITES, test firm only]**: as the test firm's admin create a data export. Good: it completes and the log shows `[export] the export bucket "smart-care-private" is private`. A storage error: ask whoever runs MinIO to create `smart-care-private` as private (how to check: `LIC-R2.md`, "Private export bucket (SaaS)"). Does not block go-live.
 - [ ] E10. Phone with the store app already installed: sign in with a test account and open the job list. Good: as before. (Android and iPhone if you can.)
-- [ ] E11. `/register` and `/track` open as before.
+- [ ] E11. `/register` and `/track` open as before. `/tutorial` opens and plays: pictures show behind the steps. The Tutorial button is on the public header (`/home`) and at the top right of the sign-in screen.
 - [ ] E12. Log check. First the positive control: `sc_newlogs | tail -3` shows normal lines. Then `sc_newlogs | grep -nE '\[entitlements\] error|\[entitlements\] unmapped' | grep -v 'invalid subscriptionExpiryDate'`. Good: no output (the known bad-date line of A4a is left out). `[storage] MINIO_USE_SSL is deprecated...` once is expected if production sets `MINIO_USE_SSL`. `[entitlements] would-deny` lines are what the 7-day review (Part H) is for.
 - [ ] E13. Service centre: sign in as a service-centre test account, open its request list and one request. Good: works as before. If it does not: roll back (case 1).
 - [ ] E14. **[WRITES, test service centre only]** Skip this step if there is no TEST service centre; never use a real customer. Master admin, tab Service Centers, the test centre, button "Subscription", then Payments: record a small payment (for example 1 month, mode cash). Good: the success screen appears (no error), and the centre's payment History shows it ONCE. A payment cannot be removed in the app; leave it as a test payment, and write down its date and the centre's name so it is not mistaken for a real one: ____________ . An error, or two entries: roll back (case 1) and send the log lines.
@@ -872,6 +910,8 @@ The known bad-date line of A4a may appear here too. Stop and consider Part J, ca
 
 **Status: running.** It started on 17 December 2026, 13:57 India time, and ends on 24 December 2026, 13:57. At the start the log held no `[entitlements]` lines at all.
 
+**To decide, Founder.** Two newer versions went live inside this window: `8d7bca6` on 21 December (WhatsApp file upload) and `d69ad5a` on 24 December at 13:03, 54 minutes before the end (the tutorial). By section 4, step 8, the 7 days start again after a new version, unless you decide that the change cannot affect these rules. What `d69ad5a` changed: only `/tutorial`, a public page, and two buttons. It changed no plan, limit or feature rule (the files: `lib/tutorial.ts`, `app/tutorial`, the public header and the sign-in form). Decision: ____________  date: ________
+
 - [ ] Founder sign-off for the window: ____________  date: ________
 
 In shadow mode the server only writes log lines for the new module rules and refuses nothing. (The web screens already hide switched-off features, so most lines will come from the phone app or an open old page.) Once a day, after loading the helper file:
@@ -942,7 +982,7 @@ Which case do I need?
 | Problem | Use |
 |---|---|
 | Something broke right after putting a newer version live | Case 1a |
-| Both `6694f98` and `92101a1` are broken, and the developer agrees | Case 1b |
+| `d69ad5a`, `8d7bca6`, `6694f98` and `92101a1` are all broken, and the developer agrees | Case 1b |
 | A firm is refused a feature it should have | Case 4 for one firm, case 2 for all |
 | Everything new must stop at once | Case 5 |
 
@@ -950,15 +990,16 @@ Which case do I need?
 
 #### Case 1a. Back to the version before (normal case)
 
-- [ ] `sc_previous`. Good: `RUNNING from ...` with the older folder. Today that is `92101a1`. It takes a few seconds, and nothing in the database needs undoing. `92101a1` has the same plans and limits and does NOT lock firms; only the "See your plan" link is wrong again.
+- [ ] `sc_previous`. Good: `RUNNING from ...` with the older folder. Today that is `8d7bca6`. It takes a few seconds, and nothing in the database needs undoing. `8d7bca6` has the same plans and limits and does NOT lock firms; only the tutorial is gone: the Tutorial buttons disappear and `/tutorial` answers "not found" (404), because that version has no such page. The tutorial folder stays where it is.
 - [ ] Check `https://smarttcare.com/api/health` (`"ok":true`) and sign in once.
-- [ ] In `~/smartcare-golive.sh` swap the two versions: `TARGET` gets the full id of the version that runs now (for `92101a1`: `92101a1ac54804afbe803bdb4177662cac21e623`), `PREVIOUS` the first 7 characters of the one you left. Load the file again. Until you do, `sc_setenv` and `sc_effective` refuse to work, so you cannot change the wrong file by mistake.
+- [ ] In `~/smartcare-golive.sh` swap the two versions: `TARGET` gets the full id of the version that runs now (for `8d7bca6`: `8d7bca64d1a502a90f5e04ccefb508684b29b84b`), `PREVIOUS` the first 7 characters of the one you left. Load the file again. Until you do, `sc_setenv` and `sc_effective` refuse to work, so you cannot change the wrong file by mistake.
 - [ ] **After this swap, do not use `sc_previous` until the next new version is live: it would start the version you just left.** If something is still wrong, call the developer.
 - [ ] Run `sc_effective`. The older folder has its own settings file, so a switch you changed later (for example Part I) is back at its old value there. Set it again if you need it.
+- [ ] The tutorial: the settings file of `8d7bca6` (and of every older folder) has no `TUTORIAL_DIR` line. Nothing to do now, because these versions have no tutorial page. But the next new version gets its settings from this file: at D1 the tutorial check will say `NO TUTORIAL FOLDER`, and you add the line then (`TUTORIAL.md`, "First time", steps 2 and 3). If the older file does have a line, D1 also asks you to compare its folder with "Where things stand".
 
 #### Case 1b. Back to `71e2670` (last resort)
 
-Only if `92101a1` does not work either, and together with the developer.
+Only if none of the newer versions that are still built (`8d7bca6`, `6694f98`, `92101a1`) works either, and together with the developer.
 
 - [ ] `sc_q_exposure` first, to see who would be locked. On 17 December: 5 firms at risk, 0 service centres.
 - [ ] `sc_start_from /var/www/smart-care`. Good: `RUNNING from /var/www/smart-care`. The folder's settings file is unchanged and is used as it is.
@@ -975,7 +1016,7 @@ The rest of case 1 is about `71e2670` only ("the old build").
 2. Do section 4, steps 3 to 5.
 3. In the same terminal type `OLD_DIR=/var/www/smart-care` and then `sc_deploy`. If the fixed version is not healthy, `71e2670` comes back by itself.
 4. When it says `THE NEW VERSION IS LIVE.`, do section 4, steps 7 and 8, with one difference: if a check fails, do NOT use `sc_previous`. In this terminal it would start `71e2670` (which locks firms), in a new terminal `92101a1` (which did not work). Call the developer instead.
-5. Run `sc_effective`. The settings were copied from the `92101a1` folder, so if Part I was already done and it says `modules shadow`, turn blocking on again (Part I, steps 1 and 2).
+5. Run `sc_effective`. The settings were copied from the `92101a1` folder, so if Part I was already done and it says `modules shadow`, turn blocking on again (Part I, steps 1 and 2). That file has no `TUTORIAL_DIR` line either: in step 2 (D1) the tutorial check says `NO TUTORIAL FOLDER`, and you add the line before `sc_deploy` (`TUTORIAL.md`, "First time", steps 2 and 3).
 
 To go back to a version that is already built instead: `sc_start_from /var/www/smart-care-<first 7 characters>`.
 
@@ -1039,8 +1080,8 @@ Afterwards: switch that test employee off (tab Employees, the pencil on the card
 
 - Security updates for Next.js and the MongoDB packages: a deploy of their own (section 4).
 - The web server can be reached without Cloudflare. Limiting it to Cloudflare's addresses closes that. It also serves your other sites, so plan it with the developer.
-- `/var/www/smart-care/.env.local` can be read by every account on the server. `chmod 600` fixes it. The two newer folders are already closed.
-- GitHub's automatic checks did not run for PR #83 because of a billing problem. Until that is solved in GitHub, "Billing & plans", no change is checked there.
+- `/var/www/smart-care/.env.local` can be read by every account on the server. `chmod 600` fixes it. The settings files of the four newer folders are already closed (mode `-rw-------`, looked at on 24 December); D1 makes every new one that way.
+- GitHub's automatic checks did not run for PR #83 and PR #85 because of a billing problem. They ran again for PR #86 on 24 December (6 of 6 passed). If they stop again: GitHub, "Billing & plans"; until that is solved no change is checked there.
 - License key ceremony (T-186). Do NOT set `LICENSE_SIGNING_KEY*` now. The trusted public-key list in the code is empty (`lib/license/trusted-keys.ts:12`), so the issuer answers `SIGNING_KEY_MISSING` even with a key. It needs a code change and a new build (Appendix 2).
 - First lifetime sale needs the ceremony first. Closing MongoDB's public port and rotating the leaked secrets must be re-raised before then (DECISIONS 2026-12-11).
 - Moving storage from MinIO to Silo: `SAAS-STORAGE-MIGRATION.md`. Not approved.
@@ -1081,6 +1122,7 @@ Without a signing key AND a matching public key in the code (`lib/license/truste
 | `MINIO_ENDPOINT`, `MINIO_PORT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY` | unchanged; a missing key no longer stops the app at start, it fails the upload (`lib/storage/client.ts`) | as before | Keep. | run |
 | `CLIENT_IP_HEADER` | code unchanged, but two new public routes depend on it | none | Yes in practice: behind Cloudflare `cf-connecting-ip`. Without it the app falls back to `x-real-ip` or the last `x-forwarded-for`, safe only if your proxy overwrites them. With no address at all every visitor shares one rate-limit bucket and the log says `[instance] the client address is unknown`. | run |
 | `CRON_SECRET` | unchanged | none | Keep. | run |
+| `TUTORIAL_DIR` | new on 24 December (PR #86) | a folder `tutorial-files` in the folder the app runs from | Yes, for the tutorial only: the folder with the tutorial's files, outside the code folders. Without it `/tutorial` says "not available"; nothing else depends on it (`lib/tutorial.ts`, [`TUTORIAL.md`](TUTORIAL.md)). | run. The files in the folder are read again on every request, so new files need no restart |
 | `JWT_SECRET_KEY`, `MONGODB_URI`, `MONGODB_DB`, `MONGODB_TALLY_*`, `WHATSAPP_*`, `CHATMITRA_*`, `SERIAL_ANCHOR_MODE`, `TALLY_*` | unchanged | as before | Keep. Missing Tally settings no longer stop the app; only Tally screens say "setup needed". | run |
 | `LICENSE_SIGNING_KEY`, `LICENSE_SIGNING_KEY_FILE`, `LICENSE_SIGNING_KID`, `SMARTCARE_INSTANCE_CERT` | new, license issuer | none | **No. Do NOT set them now** (Appendix 2). | run |
 | `SMTP_*`, `SETTINGS_ENCRYPTION_KEY`, `APP_PUBLIC_URL`, `TRUSTED_HOST_HEADER`, `SMARTCARE_LICENSE_FILE`, `SETUP_CODE_FILE`, `REVOCATION_URL`, `FOUNDER_HOSTED`, `EXPORT_*`, `SMARTCARE_APP_VERSION`, `SMARTCARE_FEATURE_LINE*` | new | none | No. Single-firm settings. The SaaS sends sign-in codes by WhatsApp only (`lib/auth-channels.ts:78-80`). `EXPORT_MAX_PER_DAY` (3) and `EXPORT_ZIP_MAX_BYTES` (3 GB) have defaults. | run |
@@ -1150,4 +1192,11 @@ Added 17 December 2026, the day of the go-live:
 - `sc_target_ok` asks for `92101a1` or later: it passes `92101a1` and `6694f98` and refuses `a2406ee`, `4c86ff3` and `71e2670`. On the real server it refuses the folder that the live site runs from.
 - PR #83: the full test suite on a Windows PC (1,791 of 1,798 pass; the same 7 fail there without the change), both edition builds, and the link in a browser on a development server. GitHub's own checks did not run (billing problem).
 
-Not tested: `sc_deploy`, `sc_previous`, `sc_start_from`, `sc_stop`, `sc_restart` and `sc_setenv` exactly as printed here on the real server; going back on the real server; turning on full blocking (Part I) on the live site; the new renewal dialog and per-firm reset on the live site; the service-centre dialog on the live site; the "See your plan" link on the live site; the 7-day log review; the systemd and Docker forms.
+Added 24 December 2026, the day `d69ad5a` (PR #86, the tutorial) went live:
+- The helper file on the server was compared with the two blocks printed on this page (section 3 and A4): the same, line for line, apart from the two version lines.
+- On the real server, exactly as printed here: `sc_load`, `sc_dump`, `sc_forget`, `sc_target_ok`, `sc_pm_check` (no override), `sc_deploy` (a good switch; its automatic return was not needed), `sc_newlogs`, `sc_livedir`; `sc_start_from` only inside `sc_deploy` (its good path, with the new folder); the commands of B1, C2 (with another file name, and with the copy to Google Drive), D1 (with its new tutorial check, also on a settings file without the line: `NO TUTORIAL FOLDER`), D1b, D2 (the build's output went to a file) and D5. The D1 tutorial check was changed once after its first run (it now reads the last `TUTORIAL_DIR` line, as the app does) and run again in both cases. Run by the developer's assistant over SSH from scripts, not typed line by line.
+- The tutorial on the live site: the folder check of `TUTORIAL.md`; `/tutorial` and its files through Cloudflare (a picture file arrived with the same checksum as on the list; a file that is not on the list, and `build.json` itself, answered 404); the page in a browser.
+- PR #86 before the merge: GitHub's checks (6 of 6), both edition builds and `check:edition-build` on a development PC, 24 tests for the tutorial page.
+- Not done that day: a sign-in on the live site, and any way back.
+
+Not tested: `sc_previous`, `sc_stop`, `sc_restart` and `sc_setenv` exactly as printed here on the real server; `sc_start_from` typed on its own, with an older folder, or after a failure; the automatic return of `sc_deploy` on the real server; replacing the tutorial folder on the real server; going back on the real server; turning on full blocking (Part I) on the live site; the new renewal dialog and per-firm reset on the live site; the service-centre dialog on the live site; the "See your plan" link on the live site; the 7-day log review; the systemd and Docker forms.
