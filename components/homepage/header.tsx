@@ -1,9 +1,12 @@
 import { Button } from "@/components/ui/button"
-import { Phone, Mail, Clock } from "lucide-react"
+import { Phone, Mail, Clock, PlayCircle } from "lucide-react"
+import { isSingleFirm } from "@/lib/edition"
 import Link from "next/link"
 import Image from "next/image"
 
 export function Header() {
+    // The tutorial is a SaaS page (app/tutorial/route.ts); a single-firm install answers 404 there, so it gets no button.
+    const showTutorial = !isSingleFirm()
     return (
         <header className="bg-gray-900/95 sticky top-0 z-50 backdrop-blur-sm border-b border-gray-800">
             <div className="container mx-auto px-4">
@@ -30,7 +33,7 @@ export function Header() {
                 <div className="flex justify-between items-center py-4">
                     <Link href="/" className="flex items-center space-x-3">
                         {/* UPDATED LOGO CONTAINER: Wider width (w-48) and Left Alignment */}
-                        <div className="relative h-12 w-48"> 
+                        <div className="relative h-12 w-32 md:w-48 lg:w-32 xl:w-48">
                             <Image 
                                 src="/logo.png" 
                                 alt="SmartCare Logo" 
@@ -46,7 +49,7 @@ export function Header() {
                         </div>
                     </Link>
 
-                    <nav className="hidden lg:flex items-center space-x-6">
+                    <nav className="hidden lg:flex items-center space-x-4 xl:space-x-6">
                         <Link href="/#home" className="text-gray-300 font-medium hover:text-red-500 transition-colors">
                             Home
                         </Link>
@@ -64,7 +67,19 @@ export function Header() {
                         </Link>
                     </nav>
 
-                    <div className="hidden md:flex items-center space-x-3">
+                    <div className="hidden md:flex items-center space-x-3 lg:space-x-2 xl:space-x-3">
+                        {/* A plain link: /tutorial is served as a whole page of its own (app/tutorial/route.ts), not a Next page.
+                            Four buttons beside the full menu do not fit between 1024 and 1279 px wide, so the lg classes on the
+                            logo box, the menu and this group tighten that range only. */}
+                        {showTutorial && (
+                            <Button asChild variant="outline" className="border-red-600 bg-transparent text-red-500 hover:bg-red-600 hover:text-white">
+                                {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- /tutorial is a whole page served by a route handler, not a Next page: it needs a full page load */}
+                                <a href="/tutorial">
+                                    <PlayCircle className="h-4 w-4 mr-2" />
+                                    Tutorial
+                                </a>
+                            </Button>
+                        )}
                          <Link href="/">
                             <Button variant="ghost" className="text-gray-300 hover:text-white hover:bg-gray-800">
                                 Login
@@ -82,7 +97,16 @@ export function Header() {
                         </Link>
                     </div>
 
-                    <div className="md:hidden">
+                    <div className="md:hidden flex items-center space-x-2">
+                        {showTutorial && (
+                            <Button asChild variant="outline" className="border-red-600 bg-transparent text-red-500 hover:bg-red-600 hover:text-white px-3 min-[380px]:px-4">
+                                {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- /tutorial is a whole page served by a route handler, not a Next page: it needs a full page load */}
+                                <a href="/tutorial" aria-label="Tutorial">
+                                    <PlayCircle className="h-4 w-4 min-[380px]:mr-2" />
+                                    <span className="hidden min-[380px]:inline">Tutorial</span>
+                                </a>
+                            </Button>
+                        )}
                         <Button variant="outline" className="border-gray-700 bg-gray-800 text-red-500">Menu</Button>
                     </div>
                 </div>

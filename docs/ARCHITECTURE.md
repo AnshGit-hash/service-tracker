@@ -833,6 +833,7 @@ Today's data cannot tell users deactivated by expiry from users a firm admin dea
 | Account-deletion requests from firm roles (`accountDeletion.service.ts:63`) | Become inquiries for the owner. | |
 | Platform notices / payment reminders (`notifyFirmFromPlatform`) | Off. | SaaS-only route. |
 | Marketing homepage `/home`, pricing | `/home` redirects to sign-in, or to a branded tracking page if M3. | page-level edition check |
+| Public tutorial `/tutorial` (files read from `TUTORIAL_DIR`, not part of the build) | 404 for the page and its files. No Tutorial button in the header or on the sign-in screen. | `isSingleFirm()` in `app/tutorial/*`, `components/homepage/header.tsx`; `brand.singleFirm` in `components/login-form.tsx` |
 | Legal pages | Generic text with the firm (from settings) as operator and the firm's contact details. The firm is responsible for its own policy (noted in the install guide). | `components/legal-page.tsx` reads `/api/instance` |
 | Reports across firms, firm filters, firm columns in exports | Removed (only one firm exists; columns hidden when `edition == single-firm`). | |
 | Branding | Firm name and logo in the web header, login page, PDFs, Excel titles, WhatsApp template variables and the mobile login (via `/api/instance`). "Powered by SmartCare" stays (PDF footers `pdf-utils.ts:212,425,691`, web footer, mobile login) unless the license has `whiteLabel: true`. | `lib/branding.ts` `brand()` |

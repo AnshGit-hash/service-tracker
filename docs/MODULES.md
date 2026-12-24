@@ -340,7 +340,7 @@ Tier, status, expiry, grace period, monthly RMA counter, subscription payments a
 
 ### 35. `public-site` (platform)
 Marketing homepage, contact/inquiry form, inquiries inbox, legal/store pages.
-- Gate points: web `app/home/page.tsx`, `components/homepage/*`, `app/register/page.tsx` (inquiry part), legal pages (`app/privacy`, `privacy-policy`, `terms`, `terms-of-service`, `support`, `data-deletion`, `delete-account`, `components/legal-page.tsx`), MA tab Inquiries `master-admin-dashboard.tsx:233/245`; API `public/inquiries`, `master-admin/inquiries`; in-app `notifyInquiryReceived` (`notification-events.ts:603`, called `app/api/public/inquiries/route.ts:59`); Flutter `public/register_screen.dart` (inquiry), `dashboard/master_admin/tabs/inquiries_tab.dart` (`master_admin_shell.dart` Inquiries tab).
+- Gate points: web `app/home/page.tsx`, `components/homepage/*`, the public tutorial `app/tutorial/route.ts` + `app/tutorial/[...file]/route.ts` (`lib/tutorial.ts`; Tutorial buttons in `components/homepage/header.tsx` and `components/login-form.tsx`), `app/register/page.tsx` (inquiry part), legal pages (`app/privacy`, `privacy-policy`, `terms`, `terms-of-service`, `support`, `data-deletion`, `delete-account`, `components/legal-page.tsx`), MA tab Inquiries `master-admin-dashboard.tsx:233/245`; API `public/inquiries`, `master-admin/inquiries`; in-app `notifyInquiryReceived` (`notification-events.ts:603`, called `app/api/public/inquiries/route.ts:59`); Flutter `public/register_screen.dart` (inquiry), `dashboard/master_admin/tabs/inquiries_tab.dart` (`master_admin_shell.dart` Inquiries tab).
 - Data: `inquiries`.
 
 ### 36. `whatsapp-inbox` (platform)
