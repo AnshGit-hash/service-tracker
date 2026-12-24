@@ -32,7 +32,7 @@ export function Header() {
                 {/* Main Header */}
                 <div className="flex justify-between items-center py-4">
                     <Link href="/" className="flex items-center space-x-3">
-                        {/* UPDATED LOGO CONTAINER: Wider width (w-48) and Left Alignment */}
+                        {/* Logo box, left aligned. Narrower on phones and between lg and xl, where four buttons sit beside the menu; the logo itself (110 px wide at this height) fits either way. */}
                         <div className="relative h-12 w-32 md:w-48 lg:w-32 xl:w-48">
                             <Image 
                                 src="/logo.png" 
@@ -72,7 +72,7 @@ export function Header() {
                             Four buttons beside the full menu do not fit between 1024 and 1279 px wide, so the lg classes on the
                             logo box, the menu and this group tighten that range only. */}
                         {showTutorial && (
-                            <Button asChild variant="outline" className="border-red-600 bg-transparent text-red-500 hover:bg-red-600 hover:text-white">
+                            <Button asChild variant="outline" className="border-red-600 bg-transparent text-red-400 hover:bg-red-600 hover:text-white">
                                 {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- /tutorial is a whole page served by a route handler, not a Next page: it needs a full page load */}
                                 <a href="/tutorial">
                                     <PlayCircle className="h-4 w-4 mr-2" />
@@ -99,7 +99,7 @@ export function Header() {
 
                     <div className="md:hidden flex items-center space-x-2">
                         {showTutorial && (
-                            <Button asChild variant="outline" className="border-red-600 bg-transparent text-red-500 hover:bg-red-600 hover:text-white px-3 min-[380px]:px-4">
+                            <Button asChild variant="outline" className="border-red-600 bg-transparent text-red-400 hover:bg-red-600 hover:text-white px-3 min-[380px]:px-4">
                                 {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- /tutorial is a whole page served by a route handler, not a Next page: it needs a full page load */}
                                 <a href="/tutorial" aria-label="Tutorial">
                                     <PlayCircle className="h-4 w-4 min-[380px]:mr-2" />
