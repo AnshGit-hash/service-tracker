@@ -347,6 +347,40 @@ export function OnSiteTicketFormModal({ mode, request, onClose, onSubmit }: Prop
         }
     }, [form.productSerialNumber, form.customerPhone, request?._id, anchorTick])
 
+    // ---- wizard steps: the same sections in their current order; Assign & message only exists when creating.
+    const [stepIdx, setStepIdx] = useState(0)
+    const [stepError, setStepError] = useState<string | null>(null)
+    const steps = useMemo(() => {
+        const list = ["Customer", "Product & issue", "Purchase & warranty", "Site details"]
+        if (!editing) list.push("Assign & message")
+        return list
+    }, [editing])
+
+    // Each step's required-field check, mirroring handleSubmit's rules exactly.
+    const validateStep = (i: number): string | null => {
+        if (i === 0) {
+            if (!form.customerName.trim() || !form.customerPhone.trim() || !form.customerAddress.trim()) return "Please fill in the customer's name, phone number and address."
+            if (!isValidPhone10(form.customerPhone)) return "Please enter a valid 10-digit customer phone number."
+            if (form.alternatePhone && !isValidPhone10(form.alternatePhone)) return "Please enter a valid 10-digit alternate phone number."
+        }
+        if (i === 1) {
+            if (!form.productName.trim() || !form.problemDescription.trim()) return "Please fill in the product and the reported issue."
+        }
+        if (i === 2) {
+            if (form.purchaseDate && form.purchaseDate > today()) return "The purchase date can't be in the future."
+            // A serial with no saved date must be given one (no "unknown" and no invoice bypass); a locked date is the server's.
+            if (anchorRequiresDate(anchor) && form.productSerialNumber.trim()) {
+                const dateError = validatePurchaseDate(form.purchaseDate, anchor?.mode)
+                if (dateError) return dateError
+            }
+        }
+        if (i === 3) {
+            if (form.contactPhone && !isValidPhone10(form.contactPhone)) return "Please enter a valid 10-digit on-site contact number."
+            if (form.mapLink && !/^https?:\/\/\S+$/i.test(form.mapLink.trim())) return "The map link must start with http:// or https://."
+        }
+        return null
+    }
+
     // A replaced unit keeps the warranty of the unit it replaced, so its purchase date is the original one and can't be changed.
     const carryOver = serialHistory?.carryOver ?? null
     const carryOverDate = carryOver ? dateInputValue(carryOver.originalPurchaseDate) : ""
@@ -485,9 +519,25 @@ export function OnSiteTicketFormModal({ mode, request, onClose, onSubmit }: Prop
         }
     }
 
+    const lastStep = steps.length - 1
+    const active = steps[stepIdx]
+    const next = () => {
+        const error = validateStep(stepIdx)
+        if (error) {
+            setStepError(error)
+            return
+        }
+        setStepError(null)
+        setStepIdx((i) => Math.min(i + 1, lastStep))
+    }
+    const back = () => {
+        setStepError(null)
+        setStepIdx((i) => Math.max(i - 1, 0))
+    }
+
     return (
         <Dialog open={true} onOpenChange={onClose}>
-            <DialogContent className="sm:max-w-[760px] max-h-[92vh] overflow-y-auto bg-gray-900 text-white border-gray-800 shadow-2xl">
+            <DialogContent className="sm:max-w-[860px] max-h-[92vh] bg-gray-900 text-white border-gray-800 shadow-2xl">
                 <DialogHeader>
                     <DialogTitle className="text-xl text-white">{editing ? "Edit On-Site Request" : "Create On-Site Request"}</DialogTitle>
                     <DialogDescription className="text-gray-400">
@@ -495,8 +545,28 @@ export function OnSiteTicketFormModal({ mode, request, onClose, onSubmit }: Prop
                     </DialogDescription>
                 </DialogHeader>
 
-                <form onSubmit={handleSubmit} className="grid gap-5 py-2">
-                    {duplicates.length > 0 && (
+                <form onSubmit={handleSubmit} className="flex flex-col gap-4 py-2">
+                    <div className="flex min-h-[380px]">
+                        <nav className="hidden w-44 shrink-0 border-r border-gray-800 pr-3 mr-4 sm:block">
+                            <div className="grid content-start gap-1">
+                                {steps.map((label, i) => {
+                                    const done = i < stepIdx
+                                    const isCurrent = i === stepIdx
+                                    return (
+                                        <div key={label} className={`flex items-start gap-2.5 rounded-md px-2 py-1.5 text-sm ${isCurrent ? "bg-primary/10 text-white" : done ? "text-green-300" : "text-gray-500"}`}>
+                                            <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[11px] font-bold ${isCurrent ? "border-primary bg-primary text-primary-foreground" : done ? "border-green-500 bg-green-600 text-white" : "border-gray-700 text-gray-500"}`}>
+                                                {done ? <CheckCircle2 className="h-3 w-3" /> : i + 1}
+                                            </span>
+                                            <span className="leading-5">{isCurrent ? label : <button type="button" className="text-left hover:text-gray-300" onClick={() => { setStepError(null); setStepIdx(i) }}>{label}</button>}</span>
+                                        </div>
+                                    )
+                                })}
+                            </div>
+                            {stepError && <div className="mt-2 px-2 text-xs text-red-400">{stepError}</div>}
+                        </nav>
+
+                        <div className="grid flex-1 content-start gap-5 overflow-y-auto">
+                    {stepIdx === 0 && duplicates.length > 0 && (
                         <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-200">
                             <div className="flex items-center gap-2 font-medium"><AlertTriangle className="h-4 w-4" /> Already open for this {duplicates.some((d) => d.matchedOn.includes("phone")) ? "customer" : "product"}</div>
                             <ul className="mt-1 space-y-0.5 text-xs">
@@ -512,6 +582,7 @@ export function OnSiteTicketFormModal({ mode, request, onClose, onSubmit }: Prop
                     )}
 
                     {/* ---------------- Customer ---------------- */}
+                    {stepIdx === 0 && (
                     <div className="grid gap-4">
                         <div className="text-sm font-medium text-gray-200">Customer</div>
                         {contacts.length > 0 && !editing && (
@@ -539,8 +610,10 @@ export function OnSiteTicketFormModal({ mode, request, onClose, onSubmit }: Prop
                             </label>
                         )}
                     </div>
+                    )}
 
                     {/* ---------------- Product & issue ---------------- */}
+                    {stepIdx === 1 && (
                     <Section title="Product & issue">
                         {products.length > 0 && (
                             <Field label="Search your products">
@@ -597,8 +670,10 @@ export function OnSiteTicketFormModal({ mode, request, onClose, onSubmit }: Prop
                         </Field>
                         <Field label="Reported Issue" required><Textarea name="problemDescription" value={form.problemDescription} onChange={onText} placeholder="Describe the problem reported by the customer…" className={`${inputClass} min-h-[90px]`} /></Field>
                     </Section>
+                    )}
 
                     {/* ---------------- Purchase & warranty ---------------- */}
+                    {stepIdx === 2 && (
                     <Section title="Purchase & warranty" hint={anchorIsEnforced(anchor) ? "The purchase date of a serial number is saved the first time it is registered and reused on every later visit. The warranty period comes from the product list." : "Optional, but it means the engineer's warranty check starts filled in. The warranty period comes from the product list."}>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <SerialAnchorDate
@@ -644,8 +719,10 @@ export function OnSiteTicketFormModal({ mode, request, onClose, onSubmit }: Prop
                             <div className="text-xs text-gray-500">Your product list has no warranty period for this product, so the engineer will enter it.</div>
                         )}
                     </Section>
+                    )}
 
                     {/* ---------------- Site ---------------- */}
+                    {stepIdx === 3 && (
                     <Section title="Site details" hint="Helps the engineer find the place and know who to ask for.">
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <Field label="Landmark"><Input name="landmark" value={form.landmark} onChange={onText} placeholder="e.g. Opposite the temple, blue gate" className={inputClass} /></Field>
@@ -666,9 +743,10 @@ export function OnSiteTicketFormModal({ mode, request, onClose, onSubmit }: Prop
                             )}
                         </div>
                     </Section>
+                    )}
 
                     {/* ---------------- Assign now ---------------- */}
-                    {!editing && canAssignNow && (
+                    {stepIdx === lastStep && !editing && canAssignNow && (
                         <Section title={isOffice ? "Service center & assignment" : "Assign now"} hint="Optional. Leave it as “Assign later” to pick an engineer from the ticket afterwards.">
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 {isOffice && branchesOn && (
@@ -712,7 +790,7 @@ export function OnSiteTicketFormModal({ mode, request, onClose, onSubmit }: Prop
                     )}
 
                     {/* ---------------- Customer message ---------------- */}
-                    {!editing && (
+                    {stepIdx === lastStep && !editing && (
                         <Section title="Message to the customer">
                             <label className={`flex items-start gap-2 text-sm ${whatsapp && !whatsapp.enabled ? "text-gray-500" : "text-gray-300"}`}>
                                 <Checkbox className="mt-0.5" checked={notifyCustomer && !!whatsapp?.enabled} disabled={!whatsapp?.enabled} onCheckedChange={(v) => setNotifyCustomer(v === true)} />
@@ -731,13 +809,25 @@ export function OnSiteTicketFormModal({ mode, request, onClose, onSubmit }: Prop
                             </label>
                         </Section>
                     )}
+                        </div>
+                    </div>
 
-                    <DialogFooter className="mt-2">
-                        <Button type="button" variant="outline" onClick={onClose} disabled={loading} className="border-gray-700 bg-transparent text-white hover:bg-gray-800">Cancel</Button>
-                        <Button type="submit" disabled={loading || uploading} className="bg-blue-600 hover:bg-blue-700 text-white">
-                            {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                            {editing ? "Save Changes" : "Create Request"}
-                        </Button>
+                    <DialogFooter className="mt-2 sm:justify-between">
+                        <div className="text-xs text-gray-500 self-center">Step {stepIdx + 1} of {steps.length} — {active}</div>
+                        <div className="flex gap-2">
+                            <Button type="button" variant="outline" onClick={onClose} disabled={loading} className="border-gray-700 bg-transparent text-white hover:bg-gray-800">Cancel</Button>
+                            {stepIdx > 0 && (
+                                <Button type="button" variant="outline" onClick={back} disabled={loading} className="border-gray-700 bg-transparent text-white hover:bg-gray-800">Back</Button>
+                            )}
+                            {stepIdx < lastStep ? (
+                                <Button type="button" onClick={next} className="bg-primary hover:bg-primary/90 text-primary-foreground">Next</Button>
+                            ) : (
+                                <Button type="submit" disabled={loading || uploading} className="bg-primary hover:bg-primary/90 text-primary-foreground">
+                                    {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                                    {editing ? "Save Changes" : "Create Request"}
+                                </Button>
+                            )}
+                        </div>
                     </DialogFooter>
                 </form>
             </DialogContent>
