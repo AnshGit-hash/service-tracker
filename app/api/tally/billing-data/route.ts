@@ -5,11 +5,36 @@ import { allowedTallyCollections, connectToTallyDatabase, listTallyCollectionNam
 import { connectToDatabase } from "@/lib/mongodb";
 import { DecodedToken } from "@/lib/models/user.model";
 import { Firm } from "@/lib/models/firm.model";
-import { ObjectId } from "mongodb";
+import { ObjectId, type Document } from "mongodb";
 
 // Helper function to escape regex special characters
 function escapeRegExp(string: string) {
   return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const NO_ACCESS = "This firm does not have access to any Tally billing data.";
+
+/**
+ * The bills of one collection that match the search: by a serial number (a line typed under an item), the party, the voucher
+ * number or the reference. A bill cancelled in Tally, or deleted there since it was synced, is left out (the Tally Connector
+ * sets both; bills from the old importer have neither field).
+ */
+function matchStages(collection: string, searchQuery: { $regex: string; $options: string }) {
+    return [
+        {
+            $match: {
+                cancelled: { $ne: true },
+                deleted_in_tally: { $ne: true },
+                $or: [
+                    { "items.serial_numbers": searchQuery },
+                    { party_name: searchQuery },
+                    { voucher_number: searchQuery },
+                    { reference: searchQuery },
+                ],
+            },
+        },
+        { $project: { _id: 1, voucher_number: 1, date: 1, party_name: 1, reference: 1, items: 1, source_collection: collection } },
+    ];
 }
 
 const getHandler = async (request: NextRequest, token: DecodedToken) => {
@@ -31,141 +56,43 @@ const getHandler = async (request: NextRequest, token: DecodedToken) => {
 
         const allowed = firm ? await allowedTallyCollections(firm) : [];
         if (allowed !== "all" && allowed.length === 0) {
-            return NextResponse.json({ error: "This firm does not have access to any Tally billing data." }, { status: 403 });
+            return NextResponse.json({ error: NO_ACCESS }, { status: 403 });
         }
 
         // 2. Connect to the Tally database ("all" on a single-firm install means every collection in it)
         const { db: tallyDb } = await connectToTallyDatabase();
         const accessibleCollections = allowed === "all" ? await listTallyCollectionNames(tallyDb) : allowed;
         if (accessibleCollections.length === 0) {
-            return NextResponse.json({ error: "This firm does not have access to any Tally billing data." }, { status: 403 });
+            return NextResponse.json({ error: NO_ACCESS }, { status: 403 });
         }
 
-        // 3. Build a dynamic aggregation pipeline to search across multiple collections
-        const initialCollectionName = accessibleCollections[0];
-        const otherCollectionNames = accessibleCollections.slice(1);
-        
-        const aggregationPipeline: any[] = [];
-
-        // Build $unionWith stages for other collections
-        otherCollectionNames.forEach(collName => {
-            aggregationPipeline.push({ $unionWith: { coll: collName } });
-        });
-
-        // 4. Add search and projection stages
-        const escapedQuery = escapeRegExp(query);
+        // 3. Search the first collection and union the others, each with its own name as the source
+        const [initialCollectionName, ...otherCollectionNames] = accessibleCollections;
+        const escapedQuery = escapeRegExp(query.trim());
         const searchQuery = { $regex: escapedQuery, $options: 'i' };
-
-        aggregationPipeline.push(
-            {
-                $match: {
-                    $or: [
-                        { "items.serial_numbers": searchQuery },
-                        { "party_name": searchQuery },
-                        { "voucher_number": searchQuery },
-                        { "reference": searchQuery }
-                    ]
-                }
-            },
-            { $sort: { "date": -1 } }, // Sort by date descending
-            { $limit: 100 }, // Limit results for performance
-            {
-                $project: {
-                    _id: { $toString: '$_id' },
-                    voucher_number: 1,
-                    date: 1,
-                    party_name: 1,
-                    reference: 1,
-                    items: {
-                        $filter: {
-                            input: "$items",
-                            as: "item",
-                            cond: {
-                                $or: [
-                                    { $in: [searchQuery, "$$item.serial_numbers"] },
-                                    { $regexMatch: { input: "$$item.name", regex: escapedQuery, options: 'i' } }
-                                ]
-                            }
-                        }
-                    },
-                    // Used to show which firm's data this is
-                    source_collection: initialCollectionName 
-                }
-            },
-             // A final filter to only include documents that still have matching items after projection
-            {
-                $match: {
-                    "items.0": { $exists: true } 
-                }
-            }
-        );
-
-        // For the $unionWith stage, we need to adjust the pipeline slightly
-        // We will run the query on the *first* collection and union the others.
-        
-        const initialPipeline: any[] = [
-            {
-                $match: {
-                    $or: [
-                        { "items.serial_numbers": searchQuery },
-                        { "party_name": searchQuery },
-                        { "voucher_number": searchQuery },
-                        { "reference": searchQuery }
-                    ]
-                }
-            },
-            {
-                $project: {
-                    _id: 1,
-                    voucher_number: 1,
-                    date: 1,
-                    party_name: 1,
-                    reference: 1,
-                    items: 1,
-                    source_collection: initialCollectionName // Add source collection field
-                }
-            }
-        ];
-        
-        // Create the $unionWith stages
-        const unionStages = otherCollectionNames.map(collName => {
-            return { 
-                $unionWith: { 
-                    coll: collName, 
-                    pipeline: [ 
-                         {
-                            $match: {
-                                $or: [
-                                    { "items.serial_numbers": searchQuery },
-                                    { "party_name": searchQuery },
-                                    { "voucher_number": searchQuery },
-                                    { "reference": searchQuery }
-                                ]
-                            }
+        const serialMatches = {
+            $filter: {
+                input: { $ifNull: ["$items", []] },
+                as: "item",
+                cond: {
+                    $anyElementTrue: {
+                        $map: {
+                            input: { $ifNull: ["$$item.serial_numbers", []] },
+                            as: "serial",
+                            in: { $regexMatch: { input: { $toString: "$$serial" }, regex: escapedQuery, options: 'i' } },
                         },
-                        {
-                            $project: {
-                                _id: 1,
-                                voucher_number: 1,
-                                date: 1,
-                                party_name: 1,
-                                reference: 1,
-                                items: 1,
-                                source_collection: collName // Add source collection field
-                            }
-                        }
-                    ] 
-                } 
-            };
-        });
+                    },
+                },
+            },
+        };
 
-        // Final pipeline
-        const finalPipeline: any[] = [
-            ...initialPipeline,
-            ...unionStages,
-            { $sort: { "date": -1 } },
+        const pipeline: Document[] = [
+            ...matchStages(initialCollectionName, searchQuery),
+            ...otherCollectionNames.map((collName) => ({ $unionWith: { coll: collName, pipeline: matchStages(collName, searchQuery) } })),
+            { $sort: { date: -1 } },
             { $limit: 100 },
-             {
+            { $addFields: { matchingItems: serialMatches } },
+            {
                 $project: {
                     _id: { $toString: '$_id' },
                     voucher_number: 1,
@@ -173,37 +100,14 @@ const getHandler = async (request: NextRequest, token: DecodedToken) => {
                     party_name: 1,
                     reference: 1,
                     source_collection: 1,
-                    items: { // Filter items to only show relevant ones
-                        $filter: {
-                            input: "$items",
-                            as: "item",
-                            cond: {
-                                // Check if any serial number in the item's array matches the query
-                                $reduce: {
-                                    input: "$$item.serial_numbers",
-                                    initialValue: false,
-                                    in: {
-                                        $or: [
-                                            "$$value",
-                                            { $regexMatch: { input: "$$this", regex: escapedQuery, options: 'i' } }
-                                        ]
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                    // Found by a serial number: only the items that carry it. Found by the party, the voucher number or the
+                    // reference: every item of the bill.
+                    items: { $cond: [{ $gt: [{ $size: "$matchingItems" }, 0] }, "$matchingItems", { $ifNull: ["$items", []] }] },
+                },
             },
-            // Final filter to ensure we only return entries that have matched serial numbers
-             {
-                $match: {
-                    "items.0": { $exists: true } 
-                }
-            }
         ];
 
-        const initialCollection = tallyDb.collection(initialCollectionName);
-        const results = await initialCollection.aggregate(finalPipeline).toArray();
+        const results = await tallyDb.collection(initialCollectionName).aggregate(pipeline).toArray();
 
         return NextResponse.json(results);
 

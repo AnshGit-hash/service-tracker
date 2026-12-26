@@ -289,7 +289,7 @@ Installation jobs: create, assign engineers, record installed items, upload bill
 - Data: `installations`, `counters` (`installation:<firm>:<year>`).
 
 ### 23. `tally-billing`
-Search a firm's Tally vouchers by party, voucher number, reference or serial, in a separate Tally MongoDB.
+Search a firm's Tally vouchers by party, voucher number, reference or serial, in a separate Tally MongoDB. The bills come from the Tally Connector (`docs/TALLY_CONNECTOR.md`): endpoints `integrations/tally/status` and `integrations/tally/push` (connector token), admin `master-admin/firms/[id]/tally-connection` and `owner/settings/tally/connection`, screen `components/tally/tally-connection-panel.tsx`.
 - Existing switch: `firms.accessibleTallyCollections` (empty = 403, `app/api/tally/billing-data/route.ts:32-34`).
 - Gate points: web tabs `firm-admin-dashboard.tsx:636/1181`, `employee-dashboard.tsx:535/976`, `components/tally-billing-view.tsx`; MA assignment UI `components/modals/manage-subscription-modal.tsx:48-105`; API `tally/billing-data`, `master-admin/tally-collections`; DB `lib/tally-mongodb.ts`; unused `lib/services/tally-api.service.ts`; Flutter `more_screen.dart:91`, `dashboard/firm/tabs/tally_tab.dart`, MA `dashboard/master_admin/subscription_sheets.dart:66`.
 

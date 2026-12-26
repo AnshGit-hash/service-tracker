@@ -116,6 +116,8 @@ export const ROUTE_TABLE: RouteRule[] = [
     rule("/api/firm-admin/reports/**", "reports"),
     rule("/api/firm-admin/deleted-logs/**", "deleted-logs"),
     rule("/api/tally/**", "tally-billing"),
+    // The Tally Connector's own endpoints: authenticated by its token, not by a session (lib/tally/connector-http.ts).
+    rule("/api/integrations/tally/**", "tally-billing"),
     rule("/api/serial-anchors/**", "serial-anchors"),
     rule("/api/firm-admin/serial-anchors/**", "serial-anchors"),
 

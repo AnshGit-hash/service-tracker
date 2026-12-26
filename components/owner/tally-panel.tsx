@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
+import { TallyConnectionPanel } from "@/components/tally/tally-connection-panel";
 import { useToast } from "@/hooks/use-toast";
 import { ownerRequest, useOwnerResource } from "./api";
 import { tallySelection } from "./logic";
@@ -20,22 +21,33 @@ import type { TallySettings } from "./types";
 export function TallyPanel() {
     const { state, reload } = useOwnerResource<TallySettings>("/api/owner/settings/tally");
     return (
-        <section aria-labelledby="tally-title" className="space-y-4">
-            <div>
-                <h2 id="tally-title" className="text-xl font-semibold text-white">Tally collections</h2>
-                <p className="text-sm text-gray-400">Choose which Tally collections your team can see in Tally Billing. All are visible until you choose.</p>
-            </div>
-            {state.kind === "loading" && <PanelLoading label="Loading Tally collections" />}
-            {state.kind === "error" && <PanelError message={state.message} onRetry={reload} />}
-            {state.kind === "unavailable" && <PanelUnavailable title="Tally collections are not available yet" />}
-            {state.kind === "ready" && (
-                (state.data.available ?? []).length === 0 ? (
-                    <PanelEmpty>No Tally collections found. Connect your Tally database first, or ask whoever installed SmartCare.</PanelEmpty>
-                ) : (
-                    <TallyForm settings={state.data} onSaved={reload} />
-                )
-            )}
-        </section>
+        <div className="space-y-8">
+            <section aria-labelledby="tally-connection-title" className="space-y-4">
+                <div>
+                    <h2 id="tally-connection-title" className="text-xl font-semibold text-white">Tally connection</h2>
+                    <p className="text-sm text-gray-400">Keep Tally Billing current from TallyPrime itself: the Tally Connector on your Tally PC sends your sales bills here as they are made.</p>
+                </div>
+                {/* A company chosen for import adds its collection to the visible ones: load them again. */}
+                <TallyConnectionPanel endpoint="/api/owner/settings/tally/connection" onImported={reload} />
+            </section>
+            <section aria-labelledby="tally-title" className="space-y-4">
+                <div>
+                    <h2 id="tally-title" className="text-xl font-semibold text-white">Tally collections</h2>
+                    <p className="text-sm text-gray-400">Choose which Tally collections your team can see in Tally Billing. All are visible until you choose.</p>
+                </div>
+                {state.kind === "loading" && <PanelLoading label="Loading Tally collections" />}
+                {state.kind === "error" && <PanelError message={state.message} onRetry={reload} />}
+                {state.kind === "unavailable" && <PanelUnavailable title="Tally collections are not available yet" />}
+                {state.kind === "ready" && (
+                    (state.data.available ?? []).length === 0 ? (
+                        <PanelEmpty>No Tally collections yet. They appear here once the connector has imported a company.</PanelEmpty>
+                    ) : (
+                        // Keyed by what the server holds, so the ticks follow a collection the connection above has just added.
+                        <TallyForm key={JSON.stringify([state.data.available, state.data.collections])} settings={state.data} onSaved={reload} />
+                    )
+                )}
+            </section>
+        </div>
     );
 }
 

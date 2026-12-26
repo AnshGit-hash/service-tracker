@@ -233,7 +233,7 @@ describe("owner Administration", () => {
         expect([...paths].sort()).toEqual([
             "/api/firm-admin/connect-qr", "/api/firm-admin/employees", "/api/firm-admin/employees/:id/status", "/api/firm-admin/inquiries", "/api/firm-admin/inquiries/:id",
             "/api/instance", "/api/owner/admins", "/api/owner/admins/:id", "/api/owner/admins/:id/password", "/api/owner/admins/:id/status",
-            "/api/owner/settings/branding", "/api/owner/settings/integrations", "/api/owner/settings/tally",
+            "/api/owner/settings/branding", "/api/owner/settings/integrations", "/api/owner/settings/tally", "/api/owner/settings/tally/connection",
         ].sort());
         for (const p of paths) expect(p).not.toMatch(/master-admin|entitlements|plans|limits|modules|licen[cs]es?\b/);
     });
