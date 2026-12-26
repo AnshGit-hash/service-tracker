@@ -6,14 +6,14 @@
 
 | What | Today |
 |---|---|
-| Live now | `d69ad5a` (`d69ad5ac19b02b9e515c9ddc889625aa56fc45d8`), since 24 December 2026, 13:03 India time. It is `8d7bca6` plus the public tutorial (PR #86): the page `/tutorial`, and a Tutorial button on the public header and on the sign-in screen |
-| Runs from | `/var/www/smart-care-d69ad5a`, pm2 app `smartcare`, port 3005, behind Apache and Cloudflare. It starts again by itself after a server restart |
+| Live now | `7d289ec` (`7d289ecf2270d491dbe68aaf7c58af1be415dfb2`), since 26 December 2026, 18:40 India time. It is `71287f0` plus PR #89: SmartCare receives sales bills from the Tally Connector (`/api/integrations/tally/status` and `/push`), and the master admin's firm dialog has a "Tally connection" section in its Tally tab ([`TALLY_CONNECTOR.md`](../TALLY_CONNECTOR.md)). No connector is connected yet: until one is, nothing about Tally Billing changes except the search (below, section 1) |
+| Runs from | `/var/www/smart-care-7d289ec`, pm2 app `smartcare`, port 3005, behind Apache and Cloudflare. It starts again by itself after a server restart |
 | Tutorial files | `/var/www/smartcare-tutorial-4daa84d869e2` (79 MB, 168 chapters, build `4daa84d869e2`). They are not in the code folder: the line `TUTORIAL_DIR=` in the running version's settings file names this folder. Do not delete it while a version points at it. Replacing it: [`TUTORIAL.md`](TUTORIAL.md) |
-| Way back | `8d7bca6` in `/var/www/smart-care-8d7bca6`, built and ready. Going back loses only the tutorial page and its two buttons (Part J, case 1a). `6694f98` in `/var/www/smart-care-6694f98` and `92101a1` in `/var/www/smart-care-92101a1` are still there too |
+| Way back | `71287f0` in `/var/www/smart-care-71287f0`, built and ready. Going back takes away the Tally connection screen and the connector's two addresses; the tutorial stays (Part J, case 1a, says what that means once a connector is connected). `d69ad5a` in `/var/www/smart-care-d69ad5a`, `8d7bca6` in `/var/www/smart-care-8d7bca6`, `6694f98` in `/var/www/smart-care-6694f98` and `92101a1` in `/var/www/smart-care-92101a1` are still there too |
 | Last resort only | `71e2670` in `/var/www/smart-care`, the version from before Releases 1 to 3. On 17 December it would have locked 5 firms at their next sign-in (Part J, case 1b) |
 | Customer data | Migrated: all 12 firms have a plan. Compare before and after: no differences |
 | Switches | `LIMITS_ENFORCEMENT=on`, `ENTITLEMENTS_ENFORCEMENT=shadow` |
-| Backups | `/root/smartcare-pre-golive-20261217-071651.gz` (restore tested) and `/root/smartcare-pre-migration-20261217-072800.gz`, and from before the 21 and 24 December switches `/root/smartcare-pre-deploy-8d7bca6-20261221-061244.gz` and `/root/smartcare-pre-deploy-d69ad5a-20261224-072821.gz` (not restore tested; those versions change no stored data). All four are also in the Google Drive folder `MongoDB_Backups` |
+| Backups | `/root/smartcare-pre-golive-20261217-071651.gz` (restore tested) and `/root/smartcare-pre-migration-20261217-072800.gz`, and from before the 21, 24, 25 and 26 December switches `/root/smartcare-pre-deploy-8d7bca6-20261221-061244.gz`, `/root/smartcare-pre-deploy-d69ad5a-20261224-072821.gz` `/root/smartcare-pre-deploy-71287f0-20261225-061120.gz` and `/root/smartcare-pre-deploy-7d289ec-20261226-130517.gz` (not restore tested; those versions change no stored data at the switch). From 26 December also `/root/smartcare-tally-pre-connector-20261226-130517.gz`: the Tally database (6 collections) as it was before any connector wrote to it. All seven are also in the Google Drive folder `MongoDB_Backups` |
 | Reports | `/root/smartcare-reports` on the server. They hold firm data: do not share them |
 
 Whoever puts a newer version live updates this table the same day.
@@ -22,12 +22,13 @@ Whoever puts a newer version live updates this table the same day.
 
 - [x] The helper file is on the server since 21 December 2026 (`~/smartcare-golive.sh`, both blocks). `sc_load` says `READY`. On 24 December it was compared with the two blocks printed on this page: the same, line for line, apart from the two version lines, which this page now shows as they are on the server.
 - [ ] **Now:** save the support contact (Part F). Until then firms see "Contact your provider" with no name or number.
-- [ ] **Now:** the short smoke test on the version that is live now, `d69ad5a`: E1, E2, E4, E5, E7, E12 (Part E). The last signed-in test was on 17 December, on `92101a1`. After the 21 December switch only `/api/health`, the home page, `/track`, `/register` and the log were checked; after the 24 December switch the same, plus the sign-in screen (not signed in) and the tutorial.
+- [ ] **Now:** connect the Tally Connector: [`TALLY_CONNECTOR.md`](../TALLY_CONNECTOR.md), "Setting it up" and "Bills imported before". Connect it under one firm (master admin, Firms, "Plan & access", tab "Tally") and import each Tally company into the collection the screen suggests (`rkdk`, `ansh_corporation`, `tcs`, `zoel_india`, `yash`, `smart-care`).
+- [ ] **Now:** the short smoke test on the version that is live now, `7d289ec`: E1, E2, E4, E5, E7, E12 (Part E). Also open Tally Billing as a firm admin and search a serial number, a party and a bill number. The last signed-in test was on 17 December, on `92101a1`. After the 21 December switch only `/api/health`, the home page, `/track`, `/register` and the log were checked; after the 24 December switch the same, plus the sign-in screen (not signed in) and the tutorial; after the 25 December switch `/api/health`, `/`, `/home`, `/track`, `/register`, `/tutorial` and the log; after the 26 December switch the same, and the connector's two addresses from outside (they refuse a request without a token, as they should). The new on-site ticket form has not been opened on the live site: open one on-site ticket to create and one to edit, and walk through the steps.
 - [ ] **17 to 24 December:** the 7-day log review (Part H). **Decide:** new versions went live inside the window, on 21 and on 24 December. Does the review start again? (Part H, at the top.)
 - [ ] **24 December at the earliest, after a clean review:** turn on full feature blocking (Part I). If the review starts again, that date moves with it.
 - [ ] **Before 1 January 2027:** one firm's subscription ends that day. Master admin, Firms, the firm, "Plan & access". If the firm paid: tab "Payments", record the payment. That also moves the end date by the months you choose, so do NOT change the date yourself as well. If there is no payment to record: tab "Plan and features", button "Renew or change end date". Check the new end date afterwards.
 - [ ] **Any time:** delete the old monthly job on the server. Run `crontab -e` and remove the line with `reset-monthly-counts`. It does nothing now, and the line holds a password, so do not copy it anywhere.
-- [ ] **Keep all five `smart-care` folders until 31 December** (7 days after the 24 December switch). After that, do not simply delete `/var/www/smart-care`: other work is stored inside it, in `.claude/worktrees`. Ask the developer first. `/var/www/smartcare-tutorial-4daa84d869e2` is not an old folder: the live site reads the tutorial from it.
+- [ ] **Keep all seven `smart-care` folders until 2 January 2027** (7 days after the 26 December switch). After that, do not simply delete `/var/www/smart-care`: other work is stored inside it, in `.claude/worktrees`. Ask the developer first. `/var/www/smartcare-tutorial-4daa84d869e2` is not an old folder: the live site reads the tutorial from it.
 
 Who runs this page: the Founder, on the VPS, signed in as `root`.
 
@@ -51,7 +52,7 @@ How to use this page:
 
 ## 1. What went live, in short
 
-Until 17 December production ran `71e2670`: PR #74, plus #78 (WhatsApp inbox polish) and the phone layout fix of #81, without the releases. `92101a1` added Release 1 (#75 plans and limits), Release 2 (#76 licenses, single-firm mode), Release 3 (#77 install package, mobile connect), and the fix PR (#79). `6694f98` added PR #83: "See your plan" on the "not in your plan" page now opens the plan page instead of the first tab. `8d7bca6` (21 December) added PR #85: our PDFs are uploaded to WhatsApp at send time. `d69ad5a` (24 December) added PR #86: the public tutorial at `/tutorial`.
+Until 17 December production ran `71e2670`: PR #74, plus #78 (WhatsApp inbox polish) and the phone layout fix of #81, without the releases. `92101a1` added Release 1 (#75 plans and limits), Release 2 (#76 licenses, single-firm mode), Release 3 (#77 install package, mobile connect), and the fix PR (#79). `6694f98` added PR #83: "See your plan" on the "not in your plan" page now opens the plan page instead of the first tab. `8d7bca6` (21 December) added PR #85: our PDFs are uploaded to WhatsApp at send time. `d69ad5a` (24 December) added PR #86: the public tutorial at `/tutorial`. `71287f0` (25 December) added PR #88: the on-site ticket create/edit form is a vertical stepper, with the same fields and rules. `7d289ec` (26 December) added PR #89: the Tally Connector's two addresses, the Tally connection screen, and a changed Tally Billing search (a bill found by party, number or reference shows all its items; a bill found by serial number shows the items with that serial; cancelled bills and bills deleted in Tally are left out once a connector marks them).
 
 On this page "the old build" means `71e2670`, unless a step says otherwise. Where the page says "at 5b961a6", it describes that old build too: between the two only the master-admin dashboard layout, the WhatsApp inbox, its file headers (`lib/whatsapp-media.ts`) and tests changed (`git diff --stat 5b961a6 71e2670`).
 
@@ -62,7 +63,7 @@ Checked in the code and by starting the build against unmigrated data: nothing h
 1. **Do not build in the live folder.** `next build` rebuilds `.next`; the live site can show errors for the whole build. Build in a NEW folder, then switch (Part D).
 2. **Upload links follow `MINIO_PUBLIC_URL`.** The order is `STORAGE_PUBLIC_URL`, else `MINIO_PUBLIC_URL`, else `https://storage.smarttcare.com` (`lib/storage/config.ts:86-103`). Production sets neither, so new links use `https://storage.smarttcare.com`. Keep it that way (A3).
 3. **Do not copy `.env.example` over the production environment file.** It holds `STORAGE_USE_SSL=false` and `STORAGE_PUBLIC_URL=http://localhost:9000`, which would break storage. A new folder gets a copy of the live file (D1).
-4. **Each folder has its own settings file.** Going back to an older folder also brings back that folder's switches. Example: `/var/www/smart-care-8d7bca6` still says `ENTITLEMENTS_ENFORCEMENT=shadow`, whatever you set later for `d69ad5a`, and it has no `TUTORIAL_DIR` line (only the `d69ad5a` file has one).
+4. **Each folder has its own settings file.** Going back to an older folder also brings back that folder's switches. Example: `/var/www/smart-care-8d7bca6` still says `ENTITLEMENTS_ENFORCEMENT=shadow`, whatever you set later for `7d289ec`, and it has no `TUTORIAL_DIR` line (only the `d69ad5a`, `71287f0` and `7d289ec` files have one).
 5. **Going back to `71e2670` has a real trap (Part J, case 1b).** It locks a firm, and a service centre, that is more than 5 days past its expiry at the next sign-in, and the lock stays after you go forward again. `92101a1` does not do this.
 6. **Switched-off features already disappear from the web screens, even in shadow mode.** Tabs hide as soon as a feature is off for a firm. Shadow mode only means the server does not refuse yet. So a missing tab does not prove that blocking is on (Part I, step 3 has the real check).
 7. Users who are switched off in the database stay off. No build switches anyone back on by itself.
@@ -78,10 +79,10 @@ The values below are already in the helper file. For a newer version you change 
 
 | Name | Meaning | Value today |
 |---|---|---|
-| `TARGET` | The version that runs, or that you are about to put live. Full commit id | `d69ad5ac19b02b9e515c9ddc889625aa56fc45d8` |
-| `PREVIOUS` | The version that was live before it. First 7 characters | `8d7bca6` |
-| `NEW_DIR`, `ENV_NEW` | The folder of `TARGET` and its settings file | `/var/www/smart-care-d69ad5a`, with `.env.local` in it |
-| `OLD_DIR`, `ENV_LIVE` | The folder of `PREVIOUS` and its settings file. Until the switch this is the live one; after it, the way back | `/var/www/smart-care-8d7bca6`, with `.env.local` in it |
+| `TARGET` | The version that runs, or that you are about to put live. Full commit id | `7d289ecf2270d491dbe68aaf7c58af1be415dfb2` |
+| `PREVIOUS` | The version that was live before it. First 7 characters | `71287f0` |
+| `NEW_DIR`, `ENV_NEW` | The folder of `TARGET` and its settings file | `/var/www/smart-care-7d289ec`, with `.env.local` in it |
+| `OLD_DIR`, `ENV_LIVE` | The folder of `PREVIOUS` and its settings file. Until the switch this is the live one; after it, the way back | `/var/www/smart-care-71287f0`, with `.env.local` in it |
 | `REPO_URL` | Where the code comes from. The server can already read it | `https://github.com/AnshGit-hash/service-tracker.git` |
 | `APP_PORT`, `CHECK_PORT` | The live port, and a spare port for the private check | `3005`, `3016` |
 | `PM_NAME` | The name in pm2 | `smartcare` |
@@ -97,8 +98,8 @@ The helper file is on the server since 21 December 2026, with both blocks, and s
 ```
 # smartcare-golive.sh - helper functions for the go-live runbook. Needs bash.
 # ---- STEP 1: for a newer version, change these two lines. Nothing else. ----
-export TARGET="d69ad5ac19b02b9e515c9ddc889625aa56fc45d8"
-export PREVIOUS="8d7bca6"
+export TARGET="7d289ecf2270d491dbe68aaf7c58af1be415dfb2"
+export PREVIOUS="71287f0"
 
 # ---- STEP 2: do not edit below this line ----
 [ -n "$BASH_VERSION" ] || echo "STOP: open bash first (type: bash)"
@@ -410,6 +411,28 @@ What happened on 24 December 2026 (India time):
 | 13:03 | `sc_deploy`: switch from `8d7bca6` to `d69ad5a` (PR #86, the tutorial) | `THE NEW VERSION IS LIVE.` The whole command, with its private check, took 7 seconds; the break itself was not measured. The automatic return was not needed |
 | after 13:03 | First minute (D5), and a look from outside | `/api/health` good, no line in the log filter. The home page, `/track`, `/register` and the sign-in screen open; `/tutorial` plays in a browser with its pictures, and a chapter link opens its chapter. Nobody signed in: the short smoke test is still to do |
 
+What happened on 25 December 2026 (India time):
+
+| Time | Step | Result |
+|---|---|---|
+| 11:38 | PR #88 merged into `master` as `71287f0` | GitHub's checks: 6 of 6 passed on the PR, and the run on `master` passed. Both finished after the merge and before the switch |
+| 11:41 | Backup, copied to Google Drive | 38 collections, `smartcare-pre-deploy-71287f0-20261225-061120.gz` |
+| 11:42 to 11:45 | New folder, `npm ci`, settings copy, `sc_pm_check`, build (B1, D1, D1b, D2) | All good: the copy is the same as the live file, with one `TUTORIAL_DIR` line and its folder found; the build listed `/tutorial`, five `ok:` lines; no override found |
+| 11:45 | `sc_deploy`: switch from `d69ad5a` to `71287f0` (PR #88, the on-site ticket form) | `THE NEW VERSION IS LIVE.` The whole command, with its private check, took 5 seconds; the break itself was not measured. The automatic return was not needed |
+| after 11:45 | First minute (D5), and a look from outside | `/api/health` good, no line in the log filter. `/`, `/home`, `/track`, `/register` and `/tutorial` answer 200. Nobody signed in: the new form was not opened on the live site, and the short smoke test is still to do |
+
+What happened on 26 December 2026 (India time):
+
+| Time | Step | Result |
+|---|---|---|
+| before 18:30 | A look at the live Tally database, reading only, before the merge | It showed what the first version of PR #89 did not handle: a collection named `smart-care`, the old importer's own serial-number index, collection names that differ from the firm names (`rkdk`, `zoel_india`, `yash`), and two firms whose books come from one Tally. All four were fixed in the PR before it was merged |
+| 18:34 | PR #89 merged into `master` as `7d289ec` | GitHub's checks: 6 of 6 passed on the PR's last commit. The first run had one failing test (a list of routes that do not use a user session); the two new addresses were added to it |
+| 18:35 | Helper file set to the new version (the file as it was is `~/smartcare-golive.sh.before-7d289ec`). Backup, copied to Google Drive | 38 collections, `smartcare-pre-deploy-7d289ec-20261226-130517.gz`, 1,612,095 bytes on the server and in Google Drive. Also the Tally database, 6 collections, `smartcare-tally-pre-connector-20261226-130517.gz`, 9,727,882 bytes in both places |
+| 18:36 to 18:39 | New folder, `npm ci`, settings copy, `sc_pm_check`, build (B1, D1, D1b, D2) | All good: the copy is the same as the live file, with one `TUTORIAL_DIR` line and its folder found; the build listed the two connector addresses and `/tutorial`, five `ok:` lines; no override found |
+| 18:39 | Extra look before the switch: the new build started by hand on port 3016, then stopped | Healthy. Both connector addresses answered 401 "Invalid or revoked connector token" without a good token, the admin address 401 without a sign-in, `/` and `/tutorial` 200 |
+| 18:40 | `sc_deploy`: switch from `71287f0` to `7d289ec` (PR #89, the Tally Connector) | `THE NEW VERSION IS LIVE.` The whole command, with its private check, took 8 seconds; the break itself was not measured. The automatic return was not needed |
+| after 18:40 | First minute (D5), and a look from outside | `/api/health` good, no line in the log filter. `/`, `/home`, `/track`, `/register` and `/tutorial` answer 200. Through Cloudflare both connector addresses answer 401 without a good token, also for a request of 1.9 MB (the connector sends at most 2 MB at a time). Nobody signed in, and no connector is connected yet |
+
 ## 5. What users and you will see right away
 
 These apply since 17 December 2026 (they follow `LIMITS_ENFORCEMENT=on`). Turning `ENTITLEMENTS_ENFORCEMENT` on later adds more (Part I).
@@ -650,7 +673,7 @@ sc_forget
 
 - [ ] Good: `done dumping` for every collection, no error, a non-empty file whose mode starts `-rw-------`. `sc_dump` never overwrites: if it says the file exists, you already have that backup; run it again and it makes a new name. If a dump fails: do not deploy. Write the file name: ____________
 - [ ] Copy the file off the VPS: `rclone copy "$HOME/<the file name>" gdrive:MongoDB_Backups`, then `rclone ls gdrive:MongoDB_Backups | grep smartcare-pre`. Good: the file is listed with the same size as in `ls -l`.
-- [ ] Storage files (photos, PDFs) are not in this dump. The new build never deletes or renames them, so the dump is enough. If you already snapshot the MinIO disk, take one now too. The Tally database is only read: no backup needed.
+- [ ] Storage files (photos, PDFs) are not in this dump. The new build never deletes or renames them, so the dump is enough. If you already snapshot the MinIO disk, take one now too. The Tally database: until 26 December it was only read. Since a connector can write to it, back it up too before a version that changes how bills are stored (the nightly backup covers it otherwise).
 
 ### C3. Restore test **[WRITES a scratch database only]** `[tested]`
 
@@ -910,7 +933,7 @@ The known bad-date line of A4a may appear here too. Stop and consider Part J, ca
 
 **Status: running.** It started on 17 December 2026, 13:57 India time, and ends on 24 December 2026, 13:57. At the start the log held no `[entitlements]` lines at all.
 
-**To decide, Founder.** Two newer versions went live inside this window: `8d7bca6` on 21 December (WhatsApp file upload) and `d69ad5a` on 24 December at 13:03, 54 minutes before the end (the tutorial). By section 4, step 8, the 7 days start again after a new version, unless you decide that the change cannot affect these rules. What `d69ad5a` changed: only `/tutorial`, a public page, and two buttons. It changed no plan, limit or feature rule (the files: `lib/tutorial.ts`, `app/tutorial`, the public header and the sign-in form). Decision: ____________  date: ________
+**To decide, Founder.** Two newer versions went live inside this window: `8d7bca6` on 21 December (WhatsApp file upload) and `d69ad5a` on 24 December at 13:03, 54 minutes before the end (the tutorial). By section 4, step 8, the 7 days start again after a new version, unless you decide that the change cannot affect these rules. What `d69ad5a` changed: only `/tutorial`, a public page, and two buttons. It changed no plan, limit or feature rule (the files: `lib/tutorial.ts`, `app/tutorial`, the public header and the sign-in form). A third version, `71287f0`, went live on 25 December, after the window had ended: it changed only the layout of the on-site ticket form (`components/modals/on-site-ticket-form-modal.tsx`), no plan, limit or feature rule. Decision: ____________  date: ________
 
 - [ ] Founder sign-off for the window: ____________  date: ________
 
@@ -982,7 +1005,7 @@ Which case do I need?
 | Problem | Use |
 |---|---|
 | Something broke right after putting a newer version live | Case 1a |
-| `d69ad5a`, `8d7bca6`, `6694f98` and `92101a1` are all broken, and the developer agrees | Case 1b |
+| `71287f0`, `d69ad5a`, `8d7bca6`, `6694f98` and `92101a1` are all broken, and the developer agrees | Case 1b |
 | A firm is refused a feature it should have | Case 4 for one firm, case 2 for all |
 | Everything new must stop at once | Case 5 |
 
@@ -990,16 +1013,16 @@ Which case do I need?
 
 #### Case 1a. Back to the version before (normal case)
 
-- [ ] `sc_previous`. Good: `RUNNING from ...` with the older folder. Today that is `8d7bca6`. It takes a few seconds, and nothing in the database needs undoing. `8d7bca6` has the same plans and limits and does NOT lock firms; only the tutorial is gone: the Tutorial buttons disappear and `/tutorial` answers "not found" (404), because that version has no such page. The tutorial folder stays where it is.
+- [ ] `sc_previous`. Good: `RUNNING from ...` with the older folder. Today that is `71287f0`. It takes a few seconds, and nothing in the database needs undoing. `71287f0` has the same plans and limits and does NOT lock firms. What it does not have is the Tally Connector: the Tally connection screen is gone, a connected connector is refused (404) and sends nothing until you go forward again, and Tally Billing search on `71287f0` also shows bills the connector had marked cancelled or deleted in Tally. Bills already received stay. The tutorial keeps working: the settings file of `71287f0` has the `TUTORIAL_DIR` line.
 - [ ] Check `https://smarttcare.com/api/health` (`"ok":true`) and sign in once.
-- [ ] In `~/smartcare-golive.sh` swap the two versions: `TARGET` gets the full id of the version that runs now (for `8d7bca6`: `8d7bca64d1a502a90f5e04ccefb508684b29b84b`), `PREVIOUS` the first 7 characters of the one you left. Load the file again. Until you do, `sc_setenv` and `sc_effective` refuse to work, so you cannot change the wrong file by mistake.
+- [ ] In `~/smartcare-golive.sh` swap the two versions: `TARGET` gets the full id of the version that runs now (for `71287f0`: `71287f050d95c397b0c7a66f31153aacb31e72d3`), `PREVIOUS` the first 7 characters of the one you left. Load the file again. Until you do, `sc_setenv` and `sc_effective` refuse to work, so you cannot change the wrong file by mistake.
 - [ ] **After this swap, do not use `sc_previous` until the next new version is live: it would start the version you just left.** If something is still wrong, call the developer.
 - [ ] Run `sc_effective`. The older folder has its own settings file, so a switch you changed later (for example Part I) is back at its old value there. Set it again if you need it.
-- [ ] The tutorial: the settings file of `8d7bca6` (and of every older folder) has no `TUTORIAL_DIR` line. Nothing to do now, because these versions have no tutorial page. But the next new version gets its settings from this file: at D1 the tutorial check will say `NO TUTORIAL FOLDER`, and you add the line then (`TUTORIAL.md`, "First time", steps 2 and 3). If the older file does have a line, D1 also asks you to compare its folder with "Where things stand".
+- [ ] The tutorial: after a way back to `d69ad5a` there is nothing to do, because its settings file has the `TUTORIAL_DIR` line. Only if you go further back: the settings file of `8d7bca6` (and of every older folder) has no `TUTORIAL_DIR` line. Nothing to do then either, because these versions have no tutorial page. But the next new version gets its settings from this file: at D1 the tutorial check will say `NO TUTORIAL FOLDER`, and you add the line then (`TUTORIAL.md`, "First time", steps 2 and 3). If the older file does have a line, D1 also asks you to compare its folder with "Where things stand".
 
 #### Case 1b. Back to `71e2670` (last resort)
 
-Only if none of the newer versions that are still built (`8d7bca6`, `6694f98`, `92101a1`) works either, and together with the developer.
+Only if none of the newer versions that are still built (`71287f0`, `d69ad5a`, `8d7bca6`, `6694f98`, `92101a1`) works either, and together with the developer.
 
 - [ ] `sc_q_exposure` first, to see who would be locked. On 17 December: 5 firms at risk, 0 service centres.
 - [ ] `sc_start_from /var/www/smart-care`. Good: `RUNNING from /var/www/smart-care`. The folder's settings file is unchanged and is used as it is.
@@ -1198,5 +1221,17 @@ Added 24 December 2026, the day `d69ad5a` (PR #86, the tutorial) went live:
 - The tutorial on the live site: the folder check of `TUTORIAL.md`; `/tutorial` and its files through Cloudflare (a picture file arrived with the same checksum as on the list; a file that is not on the list, and `build.json` itself, answered 404); the page in a browser.
 - PR #86 before the merge: GitHub's checks (6 of 6), both edition builds and `check:edition-build` on a development PC, 24 tests for the tutorial page.
 - Not done that day: a sign-in on the live site, and any way back.
+
+Added 25 December 2026, the day `71287f0` (PR #88, the on-site ticket form) went live:
+- On the real server, exactly as printed here: `sc_load`, `sc_dump`, `sc_forget`, `sc_target_ok`, `sc_pm_check` (no override), `sc_deploy` (a good switch; its automatic return was not needed), `sc_newlogs`, `sc_livedir`; the commands of B1, C2 (with another file name, and with the copy to Google Drive), D1 with its tutorial check (one line, folder found; `cp --update=none` in place of `cp -n`), D1b, D2 (the build's output went to a file) and D5. Run by the developer's assistant over SSH from scripts, not typed line by line.
+- PR #88: GitHub's checks (6 of 6 on the PR, and the run on `master`).
+- From outside, through Cloudflare: `/api/health`, `/`, `/home`, `/track`, `/register` and `/tutorial` answered 200.
+- Not done that day: a sign-in on the live site, opening the new on-site ticket form there, and any way back.
+
+Added 26 December 2026, the day `7d289ec` (PR #89, the Tally Connector) went live:
+- On the real server, exactly as printed here: `sc_load`, `sc_dump`, `sc_forget`, `sc_target_ok`, `sc_pm_check` (no override), `sc_deploy` (a good switch; its automatic return was not needed), `sc_newlogs`, `sc_livedir`, `sc_mongosh` (reading only); the commands of B1, C2 (with another file name, and with the copy to Google Drive), D1 with its tutorial check, D1b and D2. The Tally database was backed up with `mongodump --config` in the same form as `sc_dump`.
+- PR #89: GitHub's checks (6 of 6 on the last commit); 20 tests of its own; the connector's own sync code (Quote Manager 1.26.0) run on a development PC against a local SmartCare with a stand-in for TallyPrime.
+- From outside, through Cloudflare: `/api/health`, `/`, `/home`, `/track`, `/register` and `/tutorial` answered 200; `/api/integrations/tally/status` and `/push` answered 401 without a good token, also for a 1.9 MB request.
+- Not done that day: a sign-in on the live site, the Tally connection screen on the live site, a real connector against the live site, and any way back.
 
 Not tested: `sc_previous`, `sc_stop`, `sc_restart` and `sc_setenv` exactly as printed here on the real server; `sc_start_from` typed on its own, with an older folder, or after a failure; the automatic return of `sc_deploy` on the real server; replacing the tutorial folder on the real server; going back on the real server; turning on full blocking (Part I) on the live site; the new renewal dialog and per-firm reset on the live site; the service-centre dialog on the live site; the "See your plan" link on the live site; the 7-day log review; the systemd and Docker forms.
