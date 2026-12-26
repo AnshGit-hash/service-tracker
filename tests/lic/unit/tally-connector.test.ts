@@ -346,6 +346,8 @@ describe("connector endpoints", () => {
             party_name: "Sharma Electronics", party_gstin: null, reference: null, items: [{ name: "Inverter 1100VA", quantity: " 2 Nos", rate: "5000.00/Nos", amount: "10000.00", serial_numbers: [serial] }],
         });
         const { insertedIds } = await bills().insertMany([legacy("AC/101", "20250610", "OLD-SERIAL-1"), legacy("AC/090", "20250502", "GONE-FROM-TALLY"), legacy("AB/001", "20240410", "LAST-YEAR-1")]);
+        // The firm already reads its old collection, as the master admin set it; an import does not change who reads one that exists.
+        await world.db.collection("firms").updateOne({ _id: world.firmId }, { $set: { accessibleTallyCollections: [COLLECTION] } });
         await connectAndImport();
 
         // Tally has two bills numbered AC/101 on different days: the old unique index would have refused the second.
@@ -369,6 +371,48 @@ describe("connector endpoints", () => {
         // Removing a company's data takes only what the connector brought.
         expect((await adminCall({ action: "remove-data", key: nameKey(LIVE) })).body).toMatchObject({ removed: 2 });
         expect((await bills().find({}).toArray()).map((d) => d.voucher_number)).toEqual(["AB/001"]);
+    });
+
+    it("files a company with the bills its firm already has, under the old importer's own names and indexes, and leaves who reads them alone", async () => {
+        // As on the live server: collections named by hand ("rkdk", "smart-care"), each with the importer's two indexes.
+        const old = (firm: string, number: string) => ({
+            firm_name_from_file: firm, financial_year: "2024-25", source_file: "DayBook.xml", voucher_type: "Sales", voucher_number: number, date: "20240610",
+            party_name: "Old Party", party_gstin: null, reference: null, items: [{ name: "Item", quantity: " 1 Nos", rate: "10.00/Nos", amount: "10.00", serial_numbers: ["OLD-" + number] }],
+        });
+        for (const [name, firm] of [["rkdk", "RKDK GROUP(2019-20)"], ["smart-care", "SMART CARE"]] as const) {
+            await world.db.collection(name).drop().catch(() => undefined);
+            await world.db.collection(name).createIndex({ voucher_number: 1, voucher_type: 1, financial_year: 1 }, { unique: true });
+            await world.db.collection(name).createIndex({ "items.serial_numbers": 1 });
+            await world.db.collection(name).insertOne(old(firm, "1"));
+        }
+        await world.db.collection("firms").updateOne({ _id: world.firmId }, { $set: { accessibleTallyCollections: ["rkdk"] } });
+        token = (await adminCall({ action: "generate-token" })).body.token;
+        const seen = await checkIn([{ name: "RKDK GROUP(2026-27)", guid: "r1", booksFrom: "2026-04-01" }, { name: "Smart Care", guid: "s1", booksFrom: "2024-04-01" }, { name: "Brand New Traders", guid: "n1" }]);
+        expect(seen.status).toBe(200);
+        const view = (await call(admin, "GET", `/api/master-admin/firms/${world.firmId}/tally-connection`, { token: world.master.token, params: { id: String(world.firmId) } })).body;
+        expect(Object.fromEntries(view.companies.map((c: any) => [c.name, c.suggestedCollection]))).toEqual({ "RKDK GROUP(2026-27)": "rkdk", "Smart Care": "smart-care", "Brand New Traders": "brand_new_traders" });
+
+        // No collection named: each goes where its firm's bills are. Access to a collection that existed is not changed.
+        const smart = await adminCall({ action: "import", key: nameKey("Smart Care") });
+        expect(smart.status).toBe(200);
+        expect(smart.body.madeVisible).toBeUndefined();
+        expect(smart.body.connection.companies.find((c: any) => c.name === "Smart Care")).toMatchObject({ imported: true, collection: "smart-care" });
+        expect((await adminCall({ action: "import", key: nameKey("RKDK GROUP(2026-27)") })).body.connection.companies.find((c: any) => c.name === "RKDK GROUP(2026-27)")).toMatchObject({ collection: "rkdk" });
+        const fresh = await adminCall({ action: "import", key: nameKey("Brand New Traders") });
+        expect(fresh.body.madeVisible).toBe("brand_new_traders");
+        expect((await world.db.collection("firms").findOne({ _id: world.firmId }))?.accessibleTallyCollections).toEqual(["rkdk", "brand_new_traders"]);
+
+        // The connector writes into the old collection: its indexes are put right without a clash over the serial index.
+        const start = await pushBody({ kind: "start", company: { name: "Smart Care", guid: nameKey("Smart Care") }, full: ["ledgers", "bills", "voucherGuids", "stockItems"], voucherRange: { from: "2024-04-01", to: "2025-03-31" } });
+        expect(start.status).toBe(200);
+        const sent = await pushBody({ kind: "vouchers", runId: start.body.runId, records: [voucher({ guid: "sc-1", voucherType: "Sales", voucherNumber: "1", date: "20240610" }), voucher({ guid: "sc-2", voucherType: "Sales", voucherNumber: "1", date: "20240611" })] });
+        expect(sent.body).toMatchObject({ received: 2 });
+        await pushBody({ kind: "voucherGuids", runId: start.body.runId, records: [{ guid: "sc-1" }, { guid: "sc-2" }] });
+        expect((await pushBody({ kind: "complete", runId: start.body.runId, altMstId: 1, altVchId: 2 })).body).toMatchObject({ status: "completed" });
+        const names = (await world.db.collection("smart-care").indexes()).map((i) => i.name).sort();
+        expect(names).toEqual(["_id_", "company_date", "company_guid", "items.serial_numbers_1", "voucher_number"]);
+        expect(await world.db.collection("smart-care").countDocuments({})).toBe(2); // the old bill was taken over, the second is new
+        for (const name of ["rkdk", "smart-care", "brand_new_traders"]) await world.db.collection(name).drop().catch(() => undefined);
     });
 
     it("keeps one firm's connector out of another firm's collection, and out of anything that is not bills", async () => {

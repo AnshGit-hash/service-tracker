@@ -81,7 +81,8 @@ export function suggestedCollection(name: unknown): string {
     return slug.length >= 2 ? slug : "tally_bills";
 }
 
-export const COLLECTION_NAME = /^[a-z0-9][a-z0-9_]{1,59}$/;
+/** A hyphen is allowed for the collections the old importer made ("smart-care"). */
+export const COLLECTION_NAME = /^[a-z0-9][a-z0-9_-]{1,59}$/;
 
 /** The Indian financial year a day falls in, as "2025-26". '' for no day. */
 export function financialYearOf(day: string): string {

@@ -25,10 +25,12 @@ flowchart LR
    - Single-firm install: owner > Administration > **Tally**.
 2. Choose **Generate connector token**. The token (`tly_…`) is shown once; only its hash is stored. *New token* replaces it (the old one stops working at once), *Disconnect* removes it.
 3. **On the Tally PC**, run the connector's setup. If that PC already runs a connector for another CRM, add a named instance: `TallyConnectorService.exe --instance smartcare setup` (see `tally-file-server/README.md`, "Several on one PC"). Give it the SmartCare address (`https://…`) and the token, and at the question about companies press Enter: they are chosen in SmartCare.
-4. Within a minute the companies open in Tally are listed in SmartCare. Choose **Import** for each one wanted. *Kept in* is the Tally database collection its bills go to: the suggestion is the firm's name without the year, so every year of one firm lands in one collection. To continue a collection filled by the old importer, type that collection's name.
+4. Within a minute the companies open in Tally are listed in SmartCare. Choose **Import** for each one wanted. *Kept in* is the Tally database collection its bills go to. The suggestion is the collection that already holds bills of that firm (for "RKDK GROUP(2026-27)" the old importer's `rkdk`), so its history and its new bills are one; for a firm with no bills yet it is the firm's name without the year, so every year of one firm lands in one collection. Another name can be typed: 2 to 60 small letters, digits, underscores or hyphens.
 5. The connector imports the company (month by month, so Tally stays usable), then keeps it in sync by itself.
 
-An imported company's collection is added to what the firm can see in Tally Billing (`firms.accessibleTallyCollections` in SaaS, `installSettings.tally.collections` on a single-firm install, when the owner has narrowed the list).
+A **new** collection made by an import is added to what the firm can see in Tally Billing (`firms.accessibleTallyCollections` in SaaS, `installSettings.tally.collections` on a single-firm install, when the owner has narrowed the list). A collection that already held bills keeps its readers as they are: who reads it was decided before, in the firm's Tally tab.
+
+**Two SmartCare firms, one Tally PC (SaaS).** One connector belongs to one SmartCare firm, but it can import any company open in Tally. Where the books of two SmartCare firms are in one TallyPrime, connect the connector under one of them and import every company into its own collection; each firm goes on seeing only the collections ticked for it. The other firm's Tally tab then says "Not connected" although its bills are kept current.
 
 ## What the screen shows and does
 
@@ -66,15 +68,15 @@ The first six fields and `items` are the old importer's shape. Indexes are made 
 Collections filled by `import_tally.py` keep working and stay searchable. When a company is imported into such a collection:
 
 1. A connector bill that matches an old one (same number, type and date) **takes it over in place**, so no bill shows twice.
-2. The old unique index on number, type and year is dropped, because Tally itself allows two bills with one number (and the connector identifies a bill by GUID).
+2. The old unique index on number, type and year is dropped, because Tally itself allows two bills with one number (and the connector identifies a bill by GUID). The importer's serial-number index is kept as it is.
 3. Old bills **outside** the dates the connector has read (earlier years not open in Tally) stay as they are: they are the record for those years.
-4. Old bills **inside** those dates that Tally does not have are counted on the company's row ("no longer in Tally for these dates"). They are bills deleted or renumbered in Tally after the export. *Remove them* deletes them; until then they still show in search.
+4. Old bills **inside** those dates that are not among Tally's sales bills are counted on the company's row. They are bills deleted or renumbered in Tally after the export, and vouchers the old importer took for bills by their name (it kept every type with "sale" in it, so also Sales Orders). *Remove them* deletes them; until then they still show in search.
 
 Cut-over for a firm that has imported history:
 
 1. Import the current year's company into the firm's existing collection. Compare the *Sales bills* count with Tally's own count of sales vouchers for the year.
 2. Open each earlier year in Tally that is still available and import it into the same collection (it is read once).
-3. For each, look at the "no longer in Tally" count, spot-check a few of those bills in Tally, then *Remove them*.
+3. For each, look at the count of old bills that are not among Tally's sales bills, spot-check a few of them in Tally, then *Remove them*.
 4. Years that cannot be opened in Tally any more keep their old imported bills.
 5. Stop running `import_tally.py` for that firm. (After step 1 it would add duplicates of bills, since the unique index it relied on is gone.)
 

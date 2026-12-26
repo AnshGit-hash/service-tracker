@@ -15,7 +15,7 @@ import { connectToDatabase } from "@/lib/mongodb";
 import { HttpError } from "@/lib/security/validation";
 import { recordAudit, type AuditContext } from "@/lib/services/entitlementAudit.service";
 import {
-    COLLECTION_NAME, assignKeys, compactDay, dashedDay, firmLabelOf, isKept, legacyMatchKey, nameKey, normalizeVoucher, num, olderYears,
+    COLLECTION_NAME, assignKeys, compactDay, dashedDay, firmKeyOf, firmLabelOf, isKept, legacyMatchKey, nameKey, normalizeVoucher, num, olderYears,
     sameName, storedVoucher, str, suggestedCollection, waitingSince, yearTagOf, type IncomingVoucher,
 } from "@/lib/tally/connector-map";
 import { connectToTallyDatabase, listTallyCollectionNames } from "@/lib/tally-mongodb";
@@ -137,6 +137,7 @@ const indexedCollections = new Set<string>();
 /** Test hook: forget which collections have their indexes (a test database is emptied and reused). */
 export function resetTallyConnectorCaches(): void {
     indexedCollections.clear();
+    firmsByCollection.clear();
     mainIndexes = null;
 }
 
@@ -153,12 +154,15 @@ async function ensureVoucherIndexes(collection: Collection<Document>): Promise<v
         const keys = Object.keys(index.key ?? {}).join(",");
         if (index.unique && keys === "voucher_number,voucher_type,financial_year") await collection.dropIndex(index.name as string);
     }
-    await Promise.all([
-        collection.createIndex({ company_key: 1, guid: 1 }, { unique: true, partialFilterExpression: { guid: { $type: "string" } }, name: "company_guid" }),
-        collection.createIndex({ company_key: 1, date: 1 }, { name: "company_date" }),
-        collection.createIndex({ voucher_number: 1 }, { name: "voucher_number" }),
-        collection.createIndex({ "items.serial_numbers": 1 }, { name: "serial_numbers" }),
-    ]);
+    // The same fields indexed under another name (the old importer made `items.serial_numbers_1`) would be refused: left as it is.
+    const kept = (await collection.indexes().catch(() => [] as Document[])).map((index) => Object.keys(index.key ?? {}).join(","));
+    const wanted: [Record<string, 1>, { name: string; unique?: boolean; partialFilterExpression?: Document }][] = [
+        [{ company_key: 1, guid: 1 }, { unique: true, partialFilterExpression: { guid: { $type: "string" } }, name: "company_guid" }],
+        [{ company_key: 1, date: 1 }, { name: "company_date" }],
+        [{ voucher_number: 1 }, { name: "voucher_number" }],
+        [{ "items.serial_numbers": 1 }, { name: "serial_numbers" }],
+    ];
+    await Promise.all(wanted.filter(([key]) => !kept.includes(Object.keys(key).join(","))).map(([key, options]) => collection.createIndex(key, options)));
     indexedCollections.add(id);
 }
 
@@ -313,7 +317,7 @@ export async function getConnectionView(firmId: string | ObjectId, now: Date = n
             open: c.open,
             imported: c.imported,
             collection: c.collection,
-            suggestedCollection: suggestedCollection(c.name),
+            suggestedCollection: c.collection || (c.imported ? "" : await defaultCollection(c.name, collections)),
             booksFrom: c.booksFrom,
             lastVoucherDate: c.lastVoucherDate,
             lastSyncAt: iso(c.lastSyncAt),
@@ -386,6 +390,31 @@ export async function revokeToken(firmId: string | ObjectId, context: AuditConte
     await audit(context, conn.firmId, { token: `ending ${conn.tokenHint}` }, { token: "none" });
 }
 
+const firmsByCollection = new Map<string, { at: number; firms: Set<string> }>();
+const FIRMS_CACHE_MS = 10 * 60_000;
+
+/** The firms whose bills a collection holds, by the company name the old importer and the connector both write on each bill. */
+async function firmsIn(collection: string): Promise<Set<string>> {
+    const cached = firmsByCollection.get(collection);
+    if (cached && Date.now() - cached.at < FIRMS_CACHE_MS) return cached.firms;
+    const names = await (await billsCollection(collection)).distinct("firm_name_from_file").catch(() => [] as unknown[]);
+    const firms = new Set(names.map((name) => firmKeyOf(name)).filter(Boolean));
+    firmsByCollection.set(collection, { at: Date.now(), firms });
+    return firms;
+}
+
+/**
+ * Where a company's bills go when the admin does not say: the collection that already holds bills of that firm (the
+ * old importer's "rkdk" for "RKDK GROUP(2026-27)"), so its history and its new bills are one; else a name made from the firm's.
+ */
+async function defaultCollection(companyName: string, existing: string[]): Promise<string> {
+    const firm = firmKeyOf(companyName);
+    for (const name of existing) {
+        if (COLLECTION_NAME.test(name) && (await firmsIn(name)).has(firm)) return name;
+    }
+    return suggestedCollection(companyName);
+}
+
 /** A collection that exists and holds something other than bills (the Tally database may be the app's own on a small install). */
 async function holdsOtherData(name: string): Promise<boolean> {
     const sample = await (await billsCollection(name)).findOne({}, { projection: { voucher_number: 1 } });
@@ -397,7 +426,11 @@ async function usedByAnotherFirm(conn: TallyConnectionDoc, collection: string): 
     return !!(await (await connections()).findOne({ _id: { $ne: conn._id }, companies: { $elemMatch: { collection, imported: true } } }, { projection: { _id: 1 } }));
 }
 
-/** The firm sees the collection in Tally Billing: its own list in SaaS, the owner's chosen list on a single-firm install. */
+/**
+ * The firm sees the collection in Tally Billing: its own list in SaaS, the owner's chosen list on a single-firm install.
+ * Only for a collection that held no bills before: who reads one that exists was decided already (in SaaS two firms'
+ * books can come through one connector, and neither should be shown the other's).
+ */
 async function allowCollection(firmId: ObjectId, collection: string): Promise<void> {
     if (isSingleFirm()) {
         const chosen = (await readSettings()).tally?.collections ?? "all";
@@ -412,12 +445,13 @@ async function allowCollection(firmId: ObjectId, collection: string): Promise<vo
  * Choose a company for import, into `collection` (the suggestion when none is given). The connector picks it up at its next
  * check-in, within a minute, and imports its whole books. Choosing one again that is imported asks for it to be imported again.
  */
-export async function importCompany(firmId: string | ObjectId, input: { key?: unknown; collection?: unknown }, context: AuditContext): Promise<void> {
+export async function importCompany(firmId: string | ObjectId, input: { key?: unknown; collection?: unknown }, context: AuditContext): Promise<{ madeVisible: string }> {
     const conn = await requireConnection(firmId);
     const company = companyOf(conn, input.key);
-    const collection = str(input.collection, 80).toLowerCase() || company.collection || suggestedCollection(company.name);
+    const { db: tallyDb } = await connectToTallyDatabase();
+    const collection = str(input.collection, 80).toLowerCase() || company.collection || (await defaultCollection(company.name, await listTallyCollectionNames(tallyDb)));
     if (!COLLECTION_NAME.test(collection)) {
-        throw new HttpError("A collection name is 2 to 60 small letters, digits or underscores, for example ansh_corporation.", 400, { fields: { collection: "invalid" } });
+        throw new HttpError("A collection name is 2 to 60 small letters, digits, underscores or hyphens, for example ansh_corporation.", 400, { fields: { collection: "invalid" } });
     }
     if (company.collection && company.collection !== collection && company.vouchers > 0) {
         throw new HttpError(`${company.name} already has bills in ${company.collection}. Remove its data first to file it elsewhere.`, 409);
@@ -426,13 +460,16 @@ export async function importCompany(firmId: string | ObjectId, input: { key?: un
     if (!isSingleFirm() && (await usedByAnotherFirm(conn, collection))) {
         throw new HttpError(`The collection ${collection} is filled by another firm's connector. Choose another name.`, 409);
     }
+    const isNew = (await (await billsCollection(collection)).findOne({}, { projection: { _id: 1 } })) === null;
     const now = new Date();
     await (await connections()).updateOne(
         { _id: conn._id, "companies.key": company.key },
         { $set: { "companies.$.imported": true, "companies.$.collection": collection, "companies.$.importRequestedAt": now, "companies.$.lastError": "", updatedAt: now } },
     );
-    await allowCollection(conn.firmId, collection);
+    if (isNew) await allowCollection(conn.firmId, collection);
+    firmsByCollection.delete(collection);
     await audit(context, conn.firmId, { company: company.name, imported: company.imported, collection: company.collection || null }, { company: company.name, imported: true, collection });
+    return { madeVisible: isNew ? collection : "" };
 }
 
 /** Stop syncing a company. Its bills stay searchable as they are. */
@@ -819,15 +856,17 @@ export interface ConnectionActionResult {
     /** Only after `generate-token`, and only this once. */
     token?: string;
     removed?: number;
+    /** Only after `import`: the collection the firm can read from now on, when the import made it (a new collection). */
+    madeVisible?: string;
 }
 
 export async function runConnectionAction(firmId: string, body: Record<string, unknown>, context: AuditContext): Promise<ConnectionActionResult> {
     const action = str(body.action, 40) as ConnectionAction;
     if (!CONNECTION_ACTIONS.includes(action)) throw new HttpError("Unknown action.", 400);
-    const extra: { token?: string; removed?: number } = {};
+    const extra: { token?: string; removed?: number; madeVisible?: string } = {};
     if (action === "generate-token") extra.token = (await generateToken(firmId, context)).token;
     else if (action === "revoke-token") await revokeToken(firmId, context);
-    else if (action === "import") await importCompany(firmId, { key: body.key, collection: body.collection }, context);
+    else if (action === "import") extra.madeVisible = (await importCompany(firmId, { key: body.key, collection: body.collection }, context)).madeVisible || undefined;
     else if (action === "stop") await stopCompany(firmId, body.key, context);
     else if (action === "sync") await requestSync(firmId);
     else if (action === "refresh") await requestRefresh(firmId, body.key);

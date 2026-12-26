@@ -70,7 +70,7 @@ function ConfirmButton({ label, confirmLabel, onConfirm, disabled }: { label: st
 
 export interface TallyConnectionPanelProps {
     endpoint: string;
-    /** A company was chosen for import into this collection: the firm can now read it in Tally Billing. */
+    /** A company was chosen for import into this new collection, and the firm can now read it in Tally Billing. */
     onImported?: (collection: string) => void;
 }
 
@@ -110,10 +110,7 @@ export function TallyConnectionPanel({ endpoint, onImported }: TallyConnectionPa
         setLoad({ kind: "ready", view: result.data.connection });
         if (action === "generate-token") setToken(result.data.token ?? null);
         if (action === "revoke-token") setToken(null);
-        if (action === "import") {
-            const collection = result.data.connection.companies.find((c) => c.key === extra.key)?.collection;
-            if (collection) onImported?.(collection);
-        }
+        if (action === "import" && result.data.madeVisible) onImported?.(result.data.madeVisible);
     };
 
     const copyToken = async () => {
@@ -334,8 +331,8 @@ function CompanyRows({ company, busy, collections, name, onName, act }: {
                     <TableCell colSpan={6} className="pt-0">
                         <div className="flex flex-wrap items-center gap-3 text-sm text-yellow-100">
                             <span>
-                                {company.staleOldBills.toLocaleString("en-IN")} bill{company.staleOldBills === 1 ? "" : "s"} imported earlier from an XML export {company.staleOldBills === 1 ? "is" : "are"} no
-                                longer in Tally for these dates (deleted or renumbered there). They still show in search.
+                                {company.staleOldBills.toLocaleString("en-IN")} bill{company.staleOldBills === 1 ? "" : "s"} imported earlier from an XML export {company.staleOldBills === 1 ? "is" : "are"} not
+                                among Tally&apos;s sales bills for these dates (deleted or renumbered there, or never a sales bill, such as a sales order). They still show in search.
                             </span>
                             <ConfirmButton label="Remove them" confirmLabel="Remove these old bills?" disabled={busy !== null} onConfirm={() => act("remove-old-bills", { key: company.key })} />
                         </div>
