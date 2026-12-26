@@ -32,7 +32,7 @@ flowchart LR
   META[Meta WhatsApp Cloud API<br/>graph.facebook.com]
   CM[ChatMitra API<br/>optional alt provider]
   CRON[External scheduler<br/>calls /api/cron/*]
-  TALLY[Tally sync process<br/>writes Tally DB, not in this repo]
+  TALLY[Tally Connector on the Tally PC<br/>pushes sales bills over HTTPS,<br/>see TALLY_CONNECTOR.md]
 
   W -- cookie 'token' --> N
   M -- Bearer JWT --> N
@@ -58,7 +58,7 @@ flowchart LR
 | UI | Tailwind CSS 3 + shadcn/ui (Radix) in `components/ui/`, lucide icons, recharts, sonner | `components.json` is the shadcn config. |
 | API | Next.js route handlers (`app/api/**/route.ts`), wrapped by `withAuth` (`lib/handlers/api-handler.ts`) | 161 route files. |
 | Database | MongoDB via the official `mongodb` driver (`lib/mongodb.ts`) | `mongoose` is in `package.json` but not imported anywhere. No schema layer: `lib/models/*.ts` are TypeScript interfaces only. Transactions (serial anchors, transfers) need a replica set. |
-| Second database | Separate MongoDB "Tally" DB (`lib/tally-mongodb.ts`) | Read-only from this app; filled by an external Tally sync not in this repo. |
+| Second database | Separate MongoDB "Tally" DB (`lib/tally-mongodb.ts`) | Searched by Tally Billing; filled by the Tally Connector through `/api/integrations/tally/**` (`docs/TALLY_CONNECTOR.md`). Older bills came from a one-off XML importer outside this repo. |
 | Object storage | MinIO (S3 compatible), bucket `smart-care` | `lib/services/upload.service.ts` (photos, bills), `lib/pdf-utils.ts` (generated PDFs). Objects are publicly readable by URL. |
 | Auth | JWT HS256 via `jose`, bcrypt password hashes | See section 5. |
 | Messaging | WhatsApp Cloud API (Meta), optional ChatMitra relay | `lib/whatsapp-utils.ts`, `lib/services/whatsappInbox.service.ts`. No email sending exists anywhere. No push notifications (FCM/APNs); the mobile app polls. |
@@ -188,7 +188,7 @@ Indexes are created lazily in code (`lib/services/branchIndexes.ts`, `serialAnch
 
 ### Tally DB (`lib/tally-mongodb.ts`)
 
-Separate connection (`MONGODB_TALLY_URI`, `MONGODB_TALLY_DB`). Each collection holds one Tally company's vouchers (fields like `party_name`, `voucher_number`, `items.serial_numbers`). The master admin lists all collection names (`/api/master-admin/tally-collections`) and assigns some to a firm (`firms.accessibleTallyCollections`); `/api/tally/billing-data` runs a `$unionWith` search across only those. `lib/services/tally-api.service.ts` (TallyPrime HTTP client, env `TALLY_API_URL`, `TALLY_COMPANY_NAME`) is not imported anywhere (dead code today).
+Separate connection (`MONGODB_TALLY_URI`, `MONGODB_TALLY_DB`). Each collection holds one Tally company's vouchers (fields like `party_name`, `voucher_number`, `items.serial_numbers`). The master admin lists all collection names (`/api/master-admin/tally-collections`) and assigns some to a firm (`firms.accessibleTallyCollections`); `/api/tally/billing-data` runs a `$unionWith` search across only those. The collections are filled by the Tally Connector (`docs/TALLY_CONNECTOR.md`): its token, state and runs are in `tallyConnections` and `tallySyncRuns` in the main database. `lib/services/tally-api.service.ts` (TallyPrime HTTP client, env `TALLY_API_URL`, `TALLY_COMPANY_NAME`) is not imported anywhere (dead code today).
 
 ## 8. External services and background work
 
@@ -200,7 +200,7 @@ Separate connection (`MONGODB_TALLY_URI`, `MONGODB_TALLY_DB`). Each collection h
 | PDF generation | `lib/pdf-utils.ts` | RMA slip, delivery challan, transport challan, subscription receipt, field service report (FSR), direct stock bill invoice. Footer "Powered by Smart Care". |
 | Excel exports | `lib/export-service-requests.ts`, `lib/export-stock.ts`, `lib/export-transport-challans.ts`, `lib/export-workbook.ts` (browser-side); Flutter `core/rma_export.dart`, `core/challan_export.dart` | No server endpoint. |
 | Cron | `app/api/cron/reset-monthly-counts` (GET, `Authorization: Bearer $CRON_SECRET`) | Resets `monthlyRequestCount` for all firms. Comment says Vercel Cron; production is a VPS and no scheduler config exists in the repo, so who calls it in production is unknown (open question). |
-| Tally sync | external | Writes the Tally DB; not in this repo. |
+| Tally Connector | external program (Quote Manager repository), on the Tally PC | Reads TallyPrime and pushes to `/api/integrations/tally/status` and `/push` with a connector token; this app writes the sales bills to the Tally DB. `docs/TALLY_CONNECTOR.md`. |
 
 ## 9. Running and testing locally
 
@@ -607,6 +607,7 @@ An ordered list of `{ pattern, methods?, module, readOnlySafe?, editions? }`. Th
 | `/api/firm-admin/service-contacts/**` | `service-centers` |
 | `/api/firm-admin/reports/**` | `reports` |
 | `/api/tally/**` | `tally-billing` |
+| `/api/integrations/tally/**` (connector token, not a user session) | `tally-billing` |
 | `/api/firm-admin/contacts/**`, `/api/firm-admin/products/**`, `/api/firm-admin/companies/**` | `contacts`, `products`, `companies` |
 | `/api/firm-admin/deleted-logs/**` | `deleted-logs` |
 | `/api/serial-anchors/**`, `/api/firm-admin/serial-anchors/**` | `serial-anchors` |
@@ -837,7 +838,7 @@ Today's data cannot tell users deactivated by expiry from users a firm admin dea
 | Legal pages | Generic text with the firm (from settings) as operator and the firm's contact details. The firm is responsible for its own policy (noted in the install guide). | `components/legal-page.tsx` reads `/api/instance` |
 | Reports across firms, firm filters, firm columns in exports | Removed (only one firm exists; columns hidden when `edition == single-firm`). | |
 | Branding | Firm name and logo in the web header, login page, PDFs, Excel titles, WhatsApp template variables and the mobile login (via `/api/instance`). "Powered by SmartCare" stays (PDF footers `pdf-utils.ts:212,425,691`, web footer, mobile login) unless the license has `whiteLabel: true`. | `lib/branding.ts` `brand()` |
-| Tally (M15) | The firm's own Tally DB (`MONGODB_TALLY_URI`). The owner chooses the visible collections in settings (all by default). Note: the Tally sync tool is not in this repo (P2.19 risk 7). | |
+| Tally (M15) | The firm's own Tally DB (`MONGODB_TALLY_URI`). The owner chooses the visible collections in settings (all by default). The owner connects the Tally Connector under Administration > Tally (`docs/TALLY_CONNECTOR.md`). | |
 
 ### P2.9.3 Owner ("Master") role
 
@@ -1388,7 +1389,7 @@ No new paid service is required for any release.
 4c. **Upgrade, rollback and restore have not run on a real server yet** (P2.13.7 items 1 and 2). This must be settled before the first package goes to a firm.
 5. **Production storage SSL quirk:** the compatibility fallback must keep the inverted meaning when only `MINIO_USE_SSL` is set. QA tests both variables.
 6. **Stale `monthlyRequestCount`** in production (T-105). The migration seeds real counts; the Founder confirms the change (P2.8.4-2).
-7. **Tally sync is outside this repo.** M15 on a lifetime install only works if the Founder can deliver or install the Tally sync for that firm. Do not sell M15 for lifetime until this is confirmed.
+7. **Tally sync is outside this repo.** M15 on a lifetime install only works if the Founder can deliver or install the Tally sync for that firm. Do not sell M15 for lifetime until this is confirmed. *Update:* a single-firm install can now receive the Tally Connector (`docs/TALLY_CONNECTOR.md`); the firm still needs the connector program installed on its Tally PC. Whether that lifts D7 is the Founder's decision.
 8. **Security backports to many feature lines** add work for the Founder over the years. Keep feature lines yearly and the number of lifetime customers manageable, or limit backports to lines released in the last N years (a contract term).
 9. **The firm-admin status cascade** (`firm.service.ts:342-361`) still mass-changes users when the Founder toggles a firm admin. Recommended follow-up: a firm-level suspension flag.
 10. **Old Android master-admin builds** still send `subscriptionTier`. The adapter keeps them working for Legacy firms and ignores the tier for others.

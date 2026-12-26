@@ -32,7 +32,8 @@ Abbreviations: MA masterAdmin, FA firmAdmin, EMP employee, ENG engineer, BM bran
 | firm-management | `master-admin/firms`, `firms/[id]`, `admins` (+`[id]`, `[id]/password`, `[id]/status`), `service-centers`, `customers` (+`[id]`, `/password`, `/status`), `users` (search), `users/[id]/password` | MA | `master-admin` (l.446-493) |
 | firm-management (sign-ups) | `master-admin/pending-registrations`, `pending-registrations/[userId]`, `approve-registration` | MA | l.456; pending-registrations described in section 1 (l.89) |
 | subscription-billing | `master-admin/firms/[id]/subscription`, `master-admin/transactions`, `master-admin/notifications` (payment reminder), `firm-admin/transactions` (FA view) | MA (FA for its own transactions) | l.467-488, l.420 |
-| tally-billing (admin side) | `master-admin/tally-collections` | MA | l.482 |
+| tally-billing (admin side) | `master-admin/tally-collections`, `master-admin/firms/[id]/tally-connection` (GET state; POST `{ action, key?, collection? }`), single-firm `owner/settings/tally/connection` (same body) | MA; owner | l.482; `docs/TALLY_CONNECTOR.md` |
+| tally-billing (connector) | `integrations/tally/status` (GET, POST), `integrations/tally/push` (POST) | connector token `Bearer tly_…`, no user session | `docs/TALLY_CONNECTOR.md` |
 | public-inquiries | `master-admin/inquiries` | MA | l.472 |
 | whatsapp-inbox | `master-admin/whatsapp/{conversations, conversations/[waId], directory, media/[mediaId], send-template, send-text, templates, webhook-health}`, `master-admin/settings/whatsapp`, `whatsapp/webhook` | MA; webhook is signature-authenticated | Only `whatsapp/webhook` (l.613-622) and `conversations` (l.622) are documented; see README "WhatsApp inbox" |
 

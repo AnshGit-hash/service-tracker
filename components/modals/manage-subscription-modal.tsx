@@ -18,6 +18,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { FirmPlanPanel } from "@/components/master-admin/firm-plan-panel";
 import { masterAdminApi } from "@/components/master-admin/api";
+import { TallyConnectionPanel } from "@/components/tally/tally-connection-panel";
 
 interface FirmOrServiceCenter {
     id: string;
@@ -60,7 +61,12 @@ function useTallyCollections(initial: string[] | undefined) {
         })();
     }, []);
     const chosen = Object.entries(selected).filter(([, v]) => v).map(([k]) => k);
-    return { loadingTally, all, selected, setSelected, chosen };
+    /** The connector has just been pointed at this collection, and the server has given the firm access to it. */
+    const add = (name: string) => {
+        setAll((names) => (names.includes(name) ? names : [...names, name].sort()));
+        setSelected((prev) => ({ ...prev, [name]: true }));
+    };
+    return { loadingTally, all, selected, setSelected, chosen, add };
 }
 
 function TallyPicker({ t }: { t: ReturnType<typeof useTallyCollections> }) {
@@ -236,7 +242,15 @@ export function ManageSubscriptionModal({ firm, kind = "firm", onClose, onSubmit
 
                     {isFirm && (
                         <TabsContent value="tally">
-                            <form onSubmit={handleTallySubmit} className="space-y-4 mt-4 max-w-lg">
+                            <div className="mt-4 space-y-2">
+                                <Label className="text-white">Tally connection</Label>
+                                <p className="text-xs text-gray-400">The Tally Connector on this firm&apos;s Tally PC sends its sales bills here. A company you import is added to the collections below.</p>
+                                <TallyConnectionPanel
+                                    endpoint={`/api/master-admin/firms/${firm.id}/tally-connection`}
+                                    onImported={(collection) => { tally.add(collection); onSubmit(); }}
+                                />
+                            </div>
+                            <form onSubmit={handleTallySubmit} className="space-y-4 mt-6 max-w-lg">
                                 <div className="space-y-2">
                                     <Label className="text-white">Tally collections this firm can read</Label>
                                     <p className="text-xs text-gray-400">Tally Billing itself is switched on or off under Plan and features.</p>
