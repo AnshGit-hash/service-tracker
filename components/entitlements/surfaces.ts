@@ -37,6 +37,8 @@ export const DASHBOARD_TABS: Record<TabRole, TabSurface[]> = {
     T("stock", "Stock", "stock"),
     T("transport-challans", "Transport Challans", "transport-challans"),
     // "Billing & History" is the firm's subscription payment history: SaaS plan view, not a module.
+    // Before Billing: a firm that has only this module opens on it.
+    T("brand-warranty", "Brand Warranty", "brand-warranty"),
     T("billing", "Billing & History", null, ["saas"]),
     T("collections", "Collections", "reports"),
     T("employees", "Employees", "employees"),
@@ -56,6 +58,7 @@ export const DASHBOARD_TABS: Record<TabRole, TabSurface[]> = {
     T("stock", "Stock", "stock"),
     T("tally-billing", "Tally Billing", "tally-billing"),
     T("transport-challans", "Transport Challans", "transport-challans"),
+    T("brand-warranty", "Brand Warranty", "brand-warranty"),
   ],
   // Branch manager: whole role needs M6 to sign in (loginRoles). Tabs follow on-site/engineers/stock.
   branchManager: [

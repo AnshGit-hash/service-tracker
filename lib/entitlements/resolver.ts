@@ -11,7 +11,7 @@ import { edition } from "@/lib/edition";
 import { reportTamper } from "@/lib/license/tamper";
 import { licenseState, problemPhase, type LicenseState } from "@/lib/license/state";
 import { enforceDependencies } from "@/lib/modules/access";
-import { LIMIT_KEYS, MODULE_KEYS, REGISTRY_VERSION, type LimitKey, type ModuleKey } from "@/lib/modules/registry";
+import { LIMIT_KEYS, MODULE_KEYS, REGISTRY_VERSION, defaultModuleState, type LimitKey, type ModuleKey } from "@/lib/modules/registry";
 import { firmCache, templateCache } from "./cache";
 import { logEntitlementError } from "./fail-open";
 import { lifecycle } from "./lifecycle";
@@ -61,7 +61,7 @@ function brandingOf(firm: FirmEntitlementSource) {
     return { firmName: firm.name ?? "", logoUrl: null, poweredBy: true };
 }
 
-/** Stored value, else the template's, else the registry default (Legacy: on; any other template: off). */
+/** Stored value, else the template's, else the registry default (Legacy: on, except an opt-in module; any other template: off). */
 function resolveModules(firm: FirmEntitlementSource, template: PlanTemplateSeed): Record<ModuleKey, boolean> {
     const stored: ModuleValues = firm.entitlements?.modules ?? {};
     const legacy = isLegacyKey(template.key);
@@ -70,7 +70,7 @@ function resolveModules(firm: FirmEntitlementSource, template: PlanTemplateSeed)
             if (typeof stored[key] === "boolean") return [key, stored[key]];
             // Before the migration writes anything, M18 is the firm's own WhatsApp switch (missing = off, as the web shows today).
             if (legacy && key === "whatsapp-notifications") return [key, firm.enableWhatsApp === true];
-            return [key, typeof template.modules[key] === "boolean" ? template.modules[key] : legacy];
+            return [key, typeof template.modules[key] === "boolean" ? template.modules[key] : defaultModuleState(key, legacy)];
         }),
     ) as Record<ModuleKey, boolean>;
 }

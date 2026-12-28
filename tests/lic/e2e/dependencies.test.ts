@@ -45,7 +45,7 @@ describe("US-003: turning a required module off", () => {
         // Nothing was written: modules are all still on, and the version did not move.
         invalidateAll();
         const ent = await getEntitlements(String(w.firmId));
-        expect(Object.values(ent.modules).every(Boolean)).toBe(true);
+        expect(MODULE_KEYS.filter((k) => !ent.modules[k] && !MODULES[k].optIn)).toEqual([]);
         expect((await w.db.collection("entitlementAudit").countDocuments({ firmId: w.firmId, action: "module.set" }))).toBe(0);
         // Turning off the dependant together with it is accepted (the "turn these off too" path) when nothing else needs it.
         const cascade = enforceDependencies({ ...allOn(), ...Object.fromEntries(off.map((k) => [k, false])) });

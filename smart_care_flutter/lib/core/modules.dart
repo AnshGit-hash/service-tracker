@@ -6,7 +6,7 @@
 /// (App Store guideline 3.1.1).
 library;
 
-/// Registry keys of the 20 switchable modules, in registry order.
+/// Registry keys of the 21 switchable modules, in registry order.
 const List<String> kModuleKeys = [
   'service-requests',
   'customer-portal',
@@ -28,7 +28,11 @@ const List<String> kModuleKeys = [
   'serial-anchors',
   'mobile-app',
   'employees',
+  'brand-warranty',
 ];
+
+/// Off until the server says they are on (`optIn` in lib/modules/registry.ts).
+const Set<String> kOptInModules = {'brand-warranty'};
 
 /// Resource limits the server can set per firm (`LimitKey`).
 const List<String> kLimitKeys = [
@@ -40,7 +44,7 @@ const List<String> kLimitKeys = [
   'branches',
 ];
 
-/// Modules an employee can be granted individually. These nine keys are also
+/// Modules an employee can be granted individually. These ten keys are also
 /// the employee permission keys in `lib/permissions.ts`
 /// (EMPLOYEE_MODULE_PERMISSIONS), and each permission key equals its module key.
 /// Order and labels are the permission picker's.
@@ -54,6 +58,7 @@ const List<(String key, String label)> kEmployeePermissionModules = [
   ('stock', 'Stock'),
   ('tally-billing', 'Tally Billing'),
   ('transport-challans', 'Transport Challans'),
+  ('brand-warranty', 'Brand Warranty'),
 ];
 
 /// Just the keys of [kEmployeePermissionModules].
@@ -82,6 +87,7 @@ const Map<String, String> kModuleNames = {
   'serial-anchors': 'Serial Purchase-Date Tracking',
   'mobile-app': 'Mobile App Access',
   'employees': 'Employees',
+  'brand-warranty': 'Brand Warranty',
 };
 
 /// Modules with no employee permission key that stay admin-only, exactly as

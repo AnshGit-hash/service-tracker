@@ -23,7 +23,7 @@ function stringMap(name: string): Record<string, string> {
 describe("Dart modules.dart equals the server registry", () => {
     it("kModuleKeys = MODULE_KEYS, same order", () => {
         expect(stringList("kModuleKeys")).toEqual([...MODULE_KEYS]);
-        expect(MODULE_KEYS).toHaveLength(20);
+        expect(MODULE_KEYS).toHaveLength(21);
     });
     it("kLimitKeys = LIMIT_KEYS", () => {
         expect(stringList("kLimitKeys")).toEqual([...LIMIT_KEYS]);

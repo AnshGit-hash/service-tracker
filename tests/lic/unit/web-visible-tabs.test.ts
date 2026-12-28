@@ -38,6 +38,10 @@ function extractOnSiteSubTabs(src: string): Trigger[] {
   return extractTriggers(src, at);
 }
 
+/** Tabs of modules added after LIC: rendered by the dashboards, but visible only once the module is switched on. */
+const OPT_IN_TABS = ["brand-warranty"];
+const withoutOptIn = (tabs: string[]) => tabs.filter((tab) => !OPT_IN_TABS.includes(tab));
+
 // Snapshots of the tab lists as they were before LIC (the contract of US-009).
 const TODAY = {
   firmAdmin: ["requests", "on-site", "installation", "stock", "transport-challans", "billing", "collections", "employees", "contacts", "products", "companies", "tally-billing", "deletion-log"],
@@ -115,7 +119,7 @@ describe("visibleTabs with Legacy entitlements equals today's tab lists (US-009)
   });
   it("surfaces.ts matches the snapshot", () => {
     for (const role of ["firmAdmin", "employee", "branchManager", "service-center", "masterAdmin"] as const) {
-      expect(DASHBOARD_TABS[role].map((t) => t.value)).toEqual(TODAY[role]);
+      expect(withoutOptIn(DASHBOARD_TABS[role].map((t) => t.value))).toEqual(TODAY[role]);
     }
   });
 });
@@ -124,7 +128,8 @@ describe("the dashboards still render every tab, each one filtered through surfa
   it("firm-admin and employee: every trigger exists in today's order and is guarded by has(<same value>)", () => {
     for (const [src, today] of [[firm, TODAY.firmAdmin], [employee, TODAY.employee]] as const) {
       const t = extractTriggers(src);
-      expect(values(t)).toEqual(today);
+      expect(withoutOptIn(values(t))).toEqual(today);
+      expect(values(t)).toEqual(DASHBOARD_TABS[src === firm ? "firmAdmin" : "employee"].map((tab) => tab.value));
       expect(t.every((x) => x.guard === x.value)).toBe(true);
     }
   });
@@ -157,9 +162,9 @@ describe("a missing or older-server payload behaves like Legacy", () => {
   it.each([undefined, null, "x", 5])("normalizeEntitlements(%j) is Legacy", (raw) => {
     expect(normalizeEntitlements(raw)).toBe(LEGACY_ENTITLEMENTS);
   });
-  it("branding-only payloads (customer / service center) keep every module on", () => {
+  it("branding-only payloads (customer / service center) keep every module on, except an opt-in one", () => {
     const e = normalizeEntitlements({ edition: "saas", branding: { firmName: "X", logoUrl: null, poweredBy: true } });
-    expect(MODULE_KEYS.every((k) => e.modules[k])).toBe(true);
+    expect(MODULE_KEYS.filter((k) => !e.modules[k])).toEqual(["brand-warranty"]);
     expect(e.access.state).toBe("active");
   });
   it("ignores unknown keys and bad limits", () => {
@@ -245,12 +250,12 @@ describe("every error code of ARCHITECTURE P2.3.8 maps to a message", () => {
 describe("employee permission picker (T-135) and limit levels", () => {
   it("offers only keys of enabled modules and explains what is hidden", () => {
     const all = permissionPickerState(LEGACY_ENTITLEMENTS);
-    expect(all.available.map((p) => p.key)).toEqual(ALL_EMPLOYEE_PERMISSION_KEYS);
+    expect(all.available.map((p) => p.key)).toEqual(ALL_EMPLOYEE_PERMISSION_KEYS.filter((k) => k !== "brand-warranty"));
     expect(all.note).toBeNull();
     const some = permissionPickerState(withModules(["on-site", "tally-billing"]));
     expect(some.available.map((p) => p.key)).not.toContain("on-site");
     expect(some.available.map((p) => p.key)).not.toContain("tally-billing");
-    expect(some.offKeys).toEqual(["on-site", "tally-billing"]);
+    expect(some.offKeys).toEqual(["on-site", "tally-billing", "brand-warranty"]); // off, but the note does not mention it
     expect(some.note).toBe("Only features in your plan are shown. On-Site Service and Tally Billing are not in your plan, so they cannot be given to anyone.");
   });
   it("limit levels: 80% near, 100% reached, null unlimited, 0 reached", () => {

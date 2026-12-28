@@ -346,13 +346,13 @@ export type ModuleKey =
   | 'service-requests' | 'customer-portal' | 'public-tracking' | 'on-site' | 'engineers' | 'branches'
   | 'products' | 'companies' | 'stock' | 'installation' | 'service-centers' | 'transport-challans'
   | 'reports' | 'tally-billing' | 'contacts' | 'deleted-logs' | 'whatsapp-notifications'
-  | 'serial-anchors' | 'mobile-app' | 'employees';               // 20 switchable modules
+  | 'serial-anchors' | 'mobile-app' | 'employees' | 'brand-warranty'; // 21 switchable modules
 export type LimitKey = 'employees' | 'engineers' | 'monthlyServiceRequests' | 'products' | 'storageGb' | 'branches';
 export type Requirement = ModuleKey | { anyOf: ModuleKey[] };
 
 export interface ModuleDef {
   key: ModuleKey;
-  prdCode: string;              // 'M1'..'M21' (PRD section 5.2), Founder-facing numbering
+  prdCode: string;              // 'M1'..'M22' (PRD section 5.2), Founder-facing numbering
   name: string;                 // Founder-facing name (PRD wording)
   description: string;          // one line for the switch list
   areas: string[];              // technical areas from docs/MODULES.md (documentation + route table)
@@ -376,7 +376,7 @@ export const REGISTRY_VERSION: number;  // bumped when keys are added
 
 Unknown keys (in a stored firm document, a template or a license made by a newer issuer) are ignored. Keys missing from a firm document take the value from the firm's template, then the registry default for that template kind (P2.2.3).
 
-### P2.1.2 Reconciliation: 36 technical areas → 20 switchable modules + core + platform
+### P2.1.2 Reconciliation: 36 technical areas → 21 switchable modules + core + platform
 
 | Key | PRD | Founder name | Technical areas (`docs/MODULES.md` #) | Employee perm key | Logins gated | Requires (hard) |
 |---|---|---|---|---|---|---|
@@ -400,6 +400,7 @@ Unknown keys (in a stored firm document, a template or a license made by a newer
 | `serial-anchors` | M19 | Serial Purchase-Date Tracking | serial-anchors (27) | (uses `service-requests` / `on-site`) | none | `products`, anyOf(`service-requests`, `on-site`) |
 | `mobile-app` | M20 | Mobile App Access | Bearer-token API use by firm roles (all Flutter firm screens) | none | firm roles on mobile | none |
 | `employees` | M21 | Employees | employees (9) (the permission screen itself is core) | none; `adminOnly: true` | `employee` | none |
+| `brand-warranty` | M22 | Brand Warranty | none of the 36 (added 2026-12, `docs/BRAND_WARRANTY.md`); `optIn: true`: off until switched on, also for Legacy firms | `brand-warranty` | none | none |
 
 **Always-on core (both editions, not switchable):** `core-auth` (1), `core-notifications` (2), `core-uploads` (3), users and roles (permission screen, password resets, owner/firm-admin management), firm profile and settings, the firm's own plan/license view and plan history, full data export (Q11), audit log.
 
@@ -611,6 +612,7 @@ An ordered list of `{ pattern, methods?, module, readOnlySafe?, editions? }`. Th
 | `/api/firm-admin/contacts/**`, `/api/firm-admin/products/**`, `/api/firm-admin/companies/**` | `contacts`, `products`, `companies` |
 | `/api/firm-admin/deleted-logs/**` | `deleted-logs` |
 | `/api/serial-anchors/**`, `/api/firm-admin/serial-anchors/**` | `serial-anchors` |
+| `/api/firm-admin/brand-warranty/**` | `brand-warranty` (also checked by the service in every rollout mode) |
 | `/api/firm-admin/employees/**` | `employees` |
 | `/api/firm-admin/transactions`, `/api/master-admin/**`, `/api/cron/**` | `null`, editions `['saas']` |
 | `/api/auth/**`, `/api/profile/**`, `/api/notifications/**`, `/api/upload`, `/api/firms/*`, `/api/me/**`, `/api/meta/**` | `null` (core) |

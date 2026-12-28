@@ -35,7 +35,8 @@ export type ModuleKey =
     | "whatsapp-notifications"
     | "serial-anchors"
     | "mobile-app"
-    | "employees";
+    | "employees"
+    | "brand-warranty";
 
 export type LimitKey = "employees" | "engineers" | "monthlyServiceRequests" | "products" | "storageGb" | "branches";
 
@@ -44,7 +45,7 @@ export type Requirement = ModuleKey | { anyOf: ModuleKey[] };
 
 export interface ModuleDef {
     key: ModuleKey;
-    /** 'M1'..'M21' (PRD section 5.2), the Founder-facing numbering. M13 is not a module. */
+    /** 'M1'..'M22' (PRD section 5.2), the Founder-facing numbering. M13 is not a module. */
     prdCode: string;
     name: string;
     /** One line for the switch list. */
@@ -62,6 +63,11 @@ export interface ModuleDef {
     /** "Setup needed" when the integration is not configured (single-firm). */
     integration?: "whatsapp" | "tally-db";
     editions: Edition[];
+    /**
+     * Off until it is switched on for the firm (or its plan). Every other module counts as on when a Legacy firm or an older
+     * record does not mention it; a module added for new customers must not appear in the firms that are already there.
+     */
+    optIn?: boolean;
 }
 
 export interface LimitDef {
@@ -277,6 +283,17 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
         loginRoles: ["employee"],
         editions: BOTH,
     },
+    "brand-warranty": {
+        key: "brand-warranty",
+        prdCode: "M22",
+        name: "Brand Warranty",
+        description: "A brand registers its products and serial numbers, and anyone can check a unit's warranty on the public page",
+        areas: ["brand-warranty"],
+        requires: [],
+        permissionKey: "brand-warranty",
+        editions: BOTH,
+        optIn: true,
+    },
 };
 
 export const LIMITS: Record<LimitKey, LimitDef> = {
@@ -325,6 +342,8 @@ export const LIMITS: Record<LimitKey, LimitDef> = {
 };
 
 export const MODULE_KEYS = Object.keys(MODULES) as ModuleKey[];
+/** Modules that are off until switched on, whatever the plan or an older record leaves unsaid. */
+export const OPT_IN_MODULES: readonly ModuleKey[] = MODULE_KEYS.filter((key) => MODULES[key].optIn);
 export const LIMIT_KEYS = Object.keys(LIMITS) as LimitKey[];
 
 /** Always on in both editions, not switchable. */
@@ -365,10 +384,15 @@ export const SINGLE_FIRM_AREAS: string[] = [
 ];
 
 /** Bumped when module or limit keys are added. */
-export const REGISTRY_VERSION = 1;
+export const REGISTRY_VERSION = 2;
 
 export function isModuleKey(value: unknown): value is ModuleKey {
     return typeof value === "string" && Object.prototype.hasOwnProperty.call(MODULES, value);
+}
+
+/** What a module is when neither the firm nor its plan says: on for a Legacy plan, off for any other, always off for an opt-in module. */
+export function defaultModuleState(key: ModuleKey, legacyPlan: boolean): boolean {
+    return legacyPlan && !MODULES[key].optIn;
 }
 
 export function isLimitKey(value: unknown): value is LimitKey {

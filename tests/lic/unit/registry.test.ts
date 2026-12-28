@@ -18,6 +18,7 @@ const EXPECTED_KEYS: ModuleKey[] = [
     "service-requests", "customer-portal", "public-tracking", "on-site", "engineers", "branches", "products",
     "companies", "stock", "installation", "service-centers", "transport-challans", "reports", "tally-billing",
     "contacts", "deleted-logs", "whatsapp-notifications", "serial-anchors", "mobile-app", "employees",
+    "brand-warranty",
 ];
 
 /** ARCHITECTURE P2.1.2, column "Requires (hard)". */
@@ -42,14 +43,15 @@ const DEPENDENCY_TABLE: Record<ModuleKey, Requirement[]> = {
     "serial-anchors": ["products", { anyOf: ["service-requests", "on-site"] }],
     "mobile-app": [],
     employees: [],
+    "brand-warranty": [],
 };
 
 const allOn = () => Object.fromEntries(MODULE_KEYS.map((key) => [key, true])) as Record<ModuleKey, boolean>;
 
 describe("registry", () => {
-    it("has exactly the 20 switchable modules", () => {
+    it("has exactly the 21 switchable modules", () => {
         expect([...MODULE_KEYS].sort()).toEqual([...EXPECTED_KEYS].sort());
-        expect(MODULE_KEYS).toHaveLength(20);
+        expect(MODULE_KEYS).toHaveLength(21);
         for (const key of MODULE_KEYS) expect(MODULES[key].key).toBe(key);
     });
 
@@ -79,11 +81,11 @@ describe("registry", () => {
 
     it("uses unique PRD codes, none of them M13 (Billing and History is not switchable)", () => {
         const codes = MODULE_KEYS.map((key) => MODULES[key].prdCode);
-        expect(new Set(codes).size).toBe(20);
+        expect(new Set(codes).size).toBe(21);
         expect(codes).not.toContain("M13");
     });
 
-    it("reuses the 9 existing employee permission keys as they are", () => {
+    it("uses the employee permission keys as they are", () => {
         const keys = MODULE_KEYS.map((key) => MODULES[key].permissionKey).filter((key): key is string => !!key);
         for (const key of keys) expect(ALL_EMPLOYEE_PERMISSION_KEYS).toContain(key);
         expect([...new Set(keys)].sort()).toEqual([...ALL_EMPLOYEE_PERMISSION_KEYS].sort());
@@ -100,7 +102,7 @@ describe("registry", () => {
         expect(new Set(all).size).toBe(all.length);
         expect(PLATFORM_AREAS).toContain("subscription-billing");
         expect(SINGLE_FIRM_AREAS).toContain("setup-wizard");
-        expect(REGISTRY_VERSION).toBe(1);
+        expect(REGISTRY_VERSION).toBe(2);
     });
 });
 

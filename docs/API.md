@@ -55,6 +55,8 @@ Abbreviations: MA masterAdmin, FA firmAdmin, EMP employee, ENG engineer, BM bran
 | daily-report, collections-report | `firm-admin/reports/daily`, `firm-admin/reports/collections` | FA only | l.403-412 |
 | deleted-logs | `firm-admin/deleted-logs`, `deleted-logs/[id]` | FA | l.361 (`[id]` **missing**) |
 | tally-billing | `tally/billing-data` | FA, EMP perm:`tally-billing` | `tally` (l.692) |
+| brand-warranty | `firm-admin/brand-warranty/brands` (GET; POST FA), `brands/[id]` (PATCH FA), `brands/[id]/logo` (POST, DELETE FA), `products` (GET, POST), `products/[id]` (PATCH; DELETE FA), `batches` (GET; POST, `preview: true` writes nothing), `batches/[id]` (GET serials; DELETE FA), `serials` (GET), `serials/[id]` (PATCH), `misses` (GET) | FA, EMP perm:`brand-warranty` | `docs/BRAND_WARRANTY.md` |
+| brand-warranty (public) | `public/warranty/brands` (GET), `public/warranty/lookup?brand=&serial=` (GET) | none; 60 lookups per IP in 15 min | `docs/BRAND_WARRANTY.md` |
 | serial-anchors | `serial-anchors` (FA, EMP, ENG, BM perm:`service-requests`/`on-site`), `firm-admin/serial-anchors/{correct (FA), exceptions, grandfathered/review, placeholders (FA, MA)}` | as listed | l.716-806 |
 
 ## 4. On-site, branches and installation
@@ -157,7 +159,7 @@ Conventions added by LIC (in addition to the ones above):
 Shared types (referenced below):
 
 ```ts
-type ModuleKey = 'service-requests'|'customer-portal'|'public-tracking'|'on-site'|'engineers'|'branches'|'products'|'companies'|'stock'|'installation'|'service-centers'|'transport-challans'|'reports'|'tally-billing'|'contacts'|'deleted-logs'|'whatsapp-notifications'|'serial-anchors'|'mobile-app'|'employees';
+type ModuleKey = 'service-requests'|'customer-portal'|'public-tracking'|'on-site'|'engineers'|'branches'|'products'|'companies'|'stock'|'installation'|'service-centers'|'transport-challans'|'reports'|'tally-billing'|'contacts'|'deleted-logs'|'whatsapp-notifications'|'serial-anchors'|'mobile-app'|'employees'|'brand-warranty';
 type LimitKey = 'employees'|'engineers'|'monthlyServiceRequests'|'products'|'storageGb'|'branches';
 type AccessState = 'active'|'grace'|'readOnly'|'blocked';
 
@@ -195,7 +197,7 @@ interface Usage { resource: LimitKey; limit: number|null; used: number; period?:
   "modules": { "service-requests": true, "customer-portal": true, "public-tracking": true, "on-site": true, "engineers": true,
     "branches": true, "products": true, "companies": true, "stock": true, "installation": true, "service-centers": true,
     "transport-challans": true, "reports": true, "tally-billing": true, "contacts": true, "deleted-logs": true,
-    "whatsapp-notifications": false, "serial-anchors": true, "mobile-app": true, "employees": true },
+    "whatsapp-notifications": false, "serial-anchors": true, "mobile-app": true, "employees": true, "brand-warranty": false },
   "limits": { "employees": 2, "engineers": null, "monthlyServiceRequests": 100, "products": null, "storageGb": null, "branches": null },
   "access": { "state": "grace", "expiresOn": "2026-12-05", "graceEndsOn": "2026-12-10", "readOnlyEndsOn": "2027-01-09" },
   "setupNeeded": [],

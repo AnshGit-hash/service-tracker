@@ -6,6 +6,7 @@ import { Lock, Plus } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { MODULE_KEYS } from "@/components/entitlements/module-keys";
 import { masterAdminApi } from "./api";
 import { countOn, formatLimitValue } from "./logic";
 import { PlanEditor } from "./plan-editor";
@@ -68,7 +69,7 @@ export function PlansView() {
                     <div className="text-xs text-gray-400">{p.system ? "Every firm that existed before plans. Cannot be deleted." : p.description}</div>
                   </TableCell>
                   <TableCell className="text-gray-200">{p.firmCount}{p.firmsWithOverrides > 0 && <span className="text-xs text-gray-400"> ({p.firmsWithOverrides} with overrides)</span>}</TableCell>
-                  <TableCell className="text-gray-200">{countOn(p.modules)} of 20</TableCell>
+                  <TableCell className="text-gray-200">{countOn(p.modules)} of {MODULE_KEYS.length}</TableCell>
                   <TableCell className="text-gray-200">{p.system && p.limits.employees !== null ? "As today" : formatLimitValue("employees", p.limits.employees)}</TableCell>
                   <TableCell className="text-gray-200">{p.system ? "100 or 200, as today" : formatLimitValue("monthlyServiceRequests", p.limits.monthlyServiceRequests)}</TableCell>
                   <TableCell className="text-gray-200">{formatLimitValue("storageGb", p.limits.storageGb)}</TableCell>

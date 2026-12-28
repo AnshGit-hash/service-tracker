@@ -37,6 +37,7 @@ export const MODULE_GROUPS: { id: string; name: string; modules: ModuleKey[] }[]
   { id: "field", name: "Field work", modules: ["on-site", "engineers", "branches", "installation"] },
   { id: "inventory", name: "Products and stock", modules: ["products", "companies", "stock", "contacts"] },
   { id: "money", name: "Billing and reports", modules: ["reports", "tally-billing"] },
+  { id: "brands", name: "Brands", modules: ["brand-warranty"] },
   { id: "comms", name: "Messaging and access", modules: ["whatsapp-notifications", "mobile-app"] },
   { id: "team", name: "Team and records", modules: ["employees", "deleted-logs"] },
 ];

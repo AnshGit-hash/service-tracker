@@ -38,9 +38,9 @@ describe("templates", () => {
         expect(SEED_TEMPLATES.filter((t) => t.system).map((t) => t.key)).toEqual([LEGACY_BASIC, LEGACY_ADVANCED]);
     });
 
-    it("every template turns all 20 modules on and is dependency-consistent", () => {
+    it("every template turns all modules on except the opt-in ones, and is dependency-consistent", () => {
         for (const template of SEED_TEMPLATES) {
-            expect(MODULE_KEYS.every((key) => template.modules[key] === true)).toBe(true);
+            for (const key of MODULE_KEYS) expect(template.modules[key], key).toBe(key !== "brand-warranty");
             expect(validateModuleSet(template.modules).ok).toBe(true);
             expect(template.lifecycle).toEqual({ graceDays: 5, readOnlyDays: 30 });
         }
@@ -66,7 +66,7 @@ describe("Legacy default (a firm document without the new fields)", () => {
         expect(entitlements.limits).toEqual({ employees: 2, engineers: null, monthlyServiceRequests: 100, products: null, storageGb: null, branches: null });
         expect(entitlements.source).toBe("legacy-default");
         expect(entitlements.plan).toEqual({ templateKey: LEGACY_BASIC, name: "Legacy (Basic)", overridden: false });
-        expect(entitlements.version).toBe("0.1");
+        expect(entitlements.version).toBe("0.2");
         expect(entitlements.edition).toBe("saas");
     });
 
@@ -76,7 +76,7 @@ describe("Legacy default (a firm document without the new fields)", () => {
         expect(entitlements.plan?.templateKey).toBe(LEGACY_ADVANCED);
     });
 
-    it("has every module on except WhatsApp, which follows enableWhatsApp (missing = off)", () => {
+    it("has every module on except WhatsApp, which follows enableWhatsApp (missing = off), and the opt-in ones, which are off", () => {
         for (const tier of ["basic", "advanced"] as const) {
             const off = resolve(firmDoc({ subscriptionTier: tier })).entitlements.modules;
             const on = resolve(firmDoc({ subscriptionTier: tier, enableWhatsApp: true })).entitlements.modules;
@@ -84,7 +84,8 @@ describe("Legacy default (a firm document without the new fields)", () => {
             expect(off["whatsapp-notifications"]).toBe(false);
             expect(explicitOff["whatsapp-notifications"]).toBe(false);
             expect(on["whatsapp-notifications"]).toBe(true);
-            expect(MODULE_KEYS.filter((key) => key !== "whatsapp-notifications").every((key) => off[key] && on[key])).toBe(true);
+            expect([off["brand-warranty"], on["brand-warranty"]]).toEqual([false, false]);
+            expect(MODULE_KEYS.filter((key) => key !== "whatsapp-notifications" && key !== "brand-warranty").every((key) => off[key] && on[key])).toBe(true);
         }
     });
 
@@ -123,7 +124,7 @@ describe("filling and defence", () => {
         expect(entitlements.limits.employees).toBe(10);
         expect(entitlements.limits.monthlyServiceRequests).toBe(100);
         expect(entitlements.source).toBe("plan");
-        expect(entitlements.version).toBe("7.1");
+        expect(entitlements.version).toBe("7.2");
     });
 
     it("an explicit null limit stays unlimited and does not fall back to the template", () => {

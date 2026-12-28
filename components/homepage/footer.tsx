@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button"
+import { WarrantyLink } from "@/components/homepage/warranty-link"
 import { Phone, Mail, MapPin } from "lucide-react"
 import Image from "next/image"
 
@@ -38,6 +39,7 @@ export function Footer() {
                             <li><a href="#about" className="hover:text-white transition-colors">About Us</a></li>
                             <li><a href="#contact" className="hover:text-white transition-colors">Contact</a></li>
                             <li><a href="/track" className="hover:text-white transition-colors">Track Your Service</a></li>
+                            <li><WarrantyLink className="hover:text-white transition-colors">Check Your Warranty</WarrantyLink></li>
                         </ul>
                     </div>
 

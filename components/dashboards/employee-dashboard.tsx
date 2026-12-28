@@ -35,6 +35,7 @@ import {
 import { CreateContactModal } from "@/components/modals/create-contact-modal"
 import { EditContactModal } from "@/components/modals/edit-contact-modal"
 import { TallyBillingView } from "@/components/tally-billing-view"
+import { BrandWarrantyView } from "@/components/brand-warranty/brand-warranty-view"
 import { ServiceRequest, ServiceStatus, FirmDetails } from "@/lib/types"
 import { ProfileSettingsModal } from "@/components/modals/profile-settings-modal"
 import { TransportChallanView } from "@/components/transport-challan-view"
@@ -538,6 +539,7 @@ export function EmployeeDashboard() {
             {has("stock") && <TabsTrigger value="stock" className="data-[state=active]:bg-red-600">Stock</TabsTrigger>}
             {has("tally-billing") && <TabsTrigger value="tally-billing" className="data-[state=active]:bg-red-600">Tally Billing</TabsTrigger>}
             {has("transport-challans") && <TabsTrigger value="transport-challans" className="data-[state=active]:bg-red-600">Transport Challans</TabsTrigger>}
+            {has("brand-warranty") && <TabsTrigger value="brand-warranty" className="data-[state=active]:bg-red-600">Brand Warranty</TabsTrigger>}
           </TabsList>
 
           <TabsContent value="requests" className="space-y-6">
@@ -975,6 +977,10 @@ export function EmployeeDashboard() {
           </TabsContent>
           <TabsContent value="stock" className="space-y-6">
             <StockView key={refreshKey} />
+          </TabsContent>
+
+          <TabsContent value="brand-warranty" className="space-y-6">
+            <BrandWarrantyView />
           </TabsContent>
 
           <TabsContent value="tally-billing" className="space-y-6">

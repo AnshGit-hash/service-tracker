@@ -92,7 +92,7 @@ describe("response shapes: backend vs the UI types and fixtures", () => {
         const real = json(Object.fromEntries(await summarizeFirms([id])))[id];
         const fixture = (await fixtureApi.listFirms())[0];
         for (const k of ["plan", "modulesOn", "modulesTotal", "overridden", "access", "limitAlerts"] as const) expect(drift(real[k], fixture[k], k)).toEqual([]);
-        expect(real.modulesTotal).toBe(20);
+        expect(real.modulesTotal).toBe(21);
     });
 
     it("GET plans/[id]/impact", async () => {

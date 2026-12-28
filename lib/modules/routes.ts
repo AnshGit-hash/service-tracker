@@ -118,6 +118,8 @@ export const ROUTE_TABLE: RouteRule[] = [
     rule("/api/tally/**", "tally-billing"),
     // The Tally Connector's own endpoints: authenticated by its token, not by a session (lib/tally/connector-http.ts).
     rule("/api/integrations/tally/**", "tally-billing"),
+    // Brand Warranty: the brand's own screens. The public lookup is under /api/public/warranty (module checked per brand there).
+    rule("/api/firm-admin/brand-warranty/**", "brand-warranty"),
     rule("/api/serial-anchors/**", "serial-anchors"),
     rule("/api/firm-admin/serial-anchors/**", "serial-anchors"),
 

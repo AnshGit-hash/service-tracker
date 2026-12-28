@@ -52,6 +52,7 @@ import {
 import { CreateContactModal } from "@/components/modals/create-contact-modal"
 import { EditContactModal } from "@/components/modals/edit-contact-modal"
 import { TallyBillingView } from "@/components/tally-billing-view"
+import { BrandWarrantyView } from "@/components/brand-warranty/brand-warranty-view"
 import { CollectionsReportView } from "@/components/collections-report-view"
 import { ServiceRequest, ServiceStatus, FirmDetails } from "@/lib/types"
 import { Notification } from "@/lib/models/notification.model"
@@ -681,6 +682,7 @@ export function FirmAdminDashboard() {
             {has("installation") && <TabsTrigger value="installation" className="data-[state=active]:bg-red-600">Installation</TabsTrigger>}
             {has("stock") && <TabsTrigger value="stock" className="data-[state=active]:bg-red-600">Stock</TabsTrigger>}
             {has("transport-challans") && <TabsTrigger value="transport-challans" className="data-[state=active]:bg-red-600">Transport Challans</TabsTrigger>}
+            {has("brand-warranty") && <TabsTrigger value="brand-warranty" className="data-[state=active]:bg-red-600">Brand Warranty</TabsTrigger>}
             {has("billing") && <TabsTrigger value="billing" className="data-[state=active]:bg-red-600">Billing & History</TabsTrigger>}
             {has("collections") && <TabsTrigger value="collections" className="data-[state=active]:bg-red-600">Collections</TabsTrigger>}
             {has("employees") && <TabsTrigger value="employees" className="data-[state=active]:bg-red-600">Employees</TabsTrigger>}
@@ -1235,6 +1237,9 @@ export function FirmAdminDashboard() {
           </TabsContent>
           <TabsContent value="tally-billing" className="space-y-6">
             <TallyBillingView collectionsCount={tallyCollections?.length} />
+          </TabsContent>
+          <TabsContent value="brand-warranty" className="space-y-6">
+            <BrandWarrantyView />
           </TabsContent>
           <TabsContent value="deletion-log" className="space-y-6">
             <h2 className="text-xl font-semibold text-white">Deletion Log</h2>
