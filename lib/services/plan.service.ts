@@ -17,7 +17,7 @@ import { LEGACY_ADVANCED, LEGACY_BASIC, SEED_TEMPLATES, builtInTemplate, isLegac
 import type { Access, FirmEntitlements, FirmPlanRef, Usage } from "@/lib/models/entitlement.model";
 import type { LifecycleConfig, PlanTemplate, PlanTemplateSeed } from "@/lib/models/plan.model";
 import { validateModuleSet } from "@/lib/modules/access";
-import { LIMIT_KEYS, MODULE_KEYS, type LimitKey, type ModuleKey } from "@/lib/modules/registry";
+import { LIMIT_KEYS, MODULE_KEYS, defaultModuleState, type LimitKey, type ModuleKey } from "@/lib/modules/registry";
 import { connectToDatabase } from "@/lib/mongodb";
 import { inTransaction, recordAudit, type AuditContext, type AuditDraft } from "./entitlementAudit.service";
 import { PlanError, validationError } from "./planHttp";
@@ -147,10 +147,10 @@ export function parseInput<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, data:
 
 const isValidLimit = (value: unknown): value is number | null => value === null || (typeof value === "number" && Number.isInteger(value) && value >= 0);
 
-/** A template's full module map. A key the document lacks follows the resolver: Legacy = on, any other template = off. */
+/** A template's full module map. A key the document lacks follows the resolver: Legacy = on (opt-in modules off), any other template = off. */
 export function templateModules(template: PlanTemplateSeed): ModuleMap {
     const legacy = isLegacyKey(template.key);
-    return Object.fromEntries(MODULE_KEYS.map((key) => [key, typeof template.modules[key] === "boolean" ? template.modules[key] : legacy])) as ModuleMap;
+    return Object.fromEntries(MODULE_KEYS.map((key) => [key, typeof template.modules[key] === "boolean" ? template.modules[key] : defaultModuleState(key, legacy)])) as ModuleMap;
 }
 
 export function templateLimits(template: PlanTemplateSeed): LimitMap {

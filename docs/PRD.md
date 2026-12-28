@@ -90,6 +90,7 @@ Names and descriptions are for the Founder and designers. "Always on" items cann
 | M19 | **Serial Purchase-Date Tracking** | Warranty anchoring from serial history, corrections, exceptions | M1, M7 |
 | M20 | **Mobile App Access** | Staff, engineers and customers can log in on the mobile app | none |
 | M21 | **Employees** | Employee accounts (limit applies); the permission screen itself is always on | none |
+| M22 | **Brand Warranty** | A brand registers its products and serial numbers; anyone checks a unit's warranty on `/warranty`. Off until switched on (`docs/BRAND_WARRANTY.md`) | none |
 
 Notes:
 - The module list is built from the dashboards, permission keys, API areas and the mobile app. The architect may split or merge items; the Founder-facing wording should stay.

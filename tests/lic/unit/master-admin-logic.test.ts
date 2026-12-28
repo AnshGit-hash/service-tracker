@@ -14,10 +14,10 @@ const noLimits: LimitMap = { employees: null, engineers: null, monthlyServiceReq
 const LC = { graceDays: 5, readOnlyDays: 30 };
 
 describe("module groups", () => {
-    it("cover each of the 20 modules exactly once", () => {
+    it("cover each of the 21 modules exactly once", () => {
         const all = MODULE_GROUPS.flatMap((g) => g.modules);
         expect([...all].sort()).toEqual([...MODULE_KEYS].sort());
-        expect(all).toHaveLength(20);
+        expect(all).toHaveLength(21);
     });
     it("formats the Needs line from the registry", () => {
         expect(needsLine("transport-challans")).toBe("Needs: Service Centers, Stock");

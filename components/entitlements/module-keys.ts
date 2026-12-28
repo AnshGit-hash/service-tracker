@@ -4,11 +4,11 @@
 // imports keys, names and permission keys from here only. Backed by the backend registry
 // (lib/modules/registry.ts, the single source of truth).
 
-import { LIMITS, LIMIT_KEYS, MODULES, MODULE_KEYS, isLimitKey, isModuleKey } from "@/lib/modules/registry";
+import { LIMITS, LIMIT_KEYS, MODULES, MODULE_KEYS, OPT_IN_MODULES, isLimitKey, isModuleKey } from "@/lib/modules/registry";
 import type { LimitKey, ModuleKey } from "@/lib/modules/registry";
 
 export type { LimitKey, ModuleKey };
-export { LIMIT_KEYS, MODULE_KEYS, isLimitKey, isModuleKey };
+export { LIMIT_KEYS, MODULE_KEYS, OPT_IN_MODULES, isLimitKey, isModuleKey };
 
 export const moduleName = (key: ModuleKey): string => MODULES[key].name;
 export const moduleDescription = (key: ModuleKey): string => MODULES[key].description;

@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button"
+import { WarrantyLink } from "@/components/homepage/warranty-link"
 import { Card, CardContent } from "@/components/ui/card"
 import { Shield, MessageSquare, Clock, Store } from "lucide-react"
 
@@ -15,7 +16,7 @@ export function HeroSection() {
                             We bridge the gap between you and authorized service centers, ensuring a transparent and seamless repair process with real-time WhatsApp updates.
                         </p>
 
-                        <div className="flex flex-col sm:flex-row gap-4 justify-center lg:justify-start mb-12">
+                        <div className="flex flex-col sm:flex-row sm:flex-wrap gap-4 justify-center lg:justify-start mb-12">
                             <a href="#contact">
                                 <Button size="lg" className="w-full sm:w-auto bg-red-600 hover:bg-red-700 text-white px-8 py-3 text-base font-semibold shadow-md hover:shadow-lg transition-all">
                                     Request a Service
@@ -30,6 +31,7 @@ export function HeroSection() {
                                     Track with RMA Code
                                 </Button>
                             </a>
+                            <WarrantyLink className="self-center whitespace-nowrap text-base font-semibold text-red-600 hover:text-red-700 underline-offset-4 hover:underline">Check your warranty</WarrantyLink>
                         </div>
 
                         <div className="grid grid-cols-2 gap-6 text-left">

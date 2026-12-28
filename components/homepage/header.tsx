@@ -2,6 +2,7 @@ import { Button } from "@/components/ui/button"
 import { Phone, Mail, Clock, PlayCircle } from "lucide-react"
 import { isSingleFirm } from "@/lib/edition"
 import Link from "next/link"
+import { WarrantyLink } from "@/components/homepage/warranty-link"
 import Image from "next/image"
 
 export function Header() {
@@ -65,6 +66,7 @@ export function Header() {
                         <Link href="/#contact" className="text-gray-300 font-medium hover:text-red-500 transition-colors">
                             Contact
                         </Link>
+                        <WarrantyLink className="hidden xl:inline text-gray-300 font-medium hover:text-red-500 transition-colors">Warranty</WarrantyLink>
                     </nav>
 
                     <div className="hidden md:flex items-center space-x-3 lg:space-x-2 xl:space-x-3">

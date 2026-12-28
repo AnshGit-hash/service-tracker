@@ -193,7 +193,7 @@ describe("withAuth step 6 (enforcement mode on)", () => {
             signIn(role, {}, { firmId: null });
             const response = await call(withAuth(ok, [role as never]), "/api/master-admin/firms");
             expect(response.status).toBe(200);
-            expect(response.headers.get("X-SC-Entitlements-Version")).toBe("0.1");
+            expect(response.headers.get("X-SC-Entitlements-Version")).toBe("0.2");
         }
         expect(state.entCalls).toBe(0);
     });

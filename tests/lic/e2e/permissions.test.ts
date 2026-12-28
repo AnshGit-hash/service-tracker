@@ -20,7 +20,7 @@ vi.mock("@/lib/handlers/api-handler", async (importOriginal) => {
 });
 
 import { enforceDependencies } from "@/lib/modules/access";
-import { MODULE_KEYS, type ModuleKey } from "@/lib/modules/registry";
+import { MODULES, MODULE_KEYS, type ModuleKey } from "@/lib/modules/registry";
 import { matchRoute } from "@/lib/modules/routes";
 import { EMPLOYEE_MODULE_PERMISSIONS } from "@/lib/permissions";
 import { invalidateAll } from "@/lib/entitlements/cache";
@@ -64,7 +64,7 @@ async function guardAs(g: Guarded, token: string) {
 const setModules = (modules: Record<string, boolean>) => call(entRoute, "PUT", "/x", { token: w.master.token, params: { id: String(w.firmId) }, body: { modules } });
 
 describe("A) guard matrix over every permission-guarded route", () => {
-    it("there are permission-guarded routes for all 9 permission keys", () => {
+    it("there are permission-guarded routes for every permission key", () => {
         const seen = new Set(guarded.flatMap((g) => keysOf(g.permission)));
         for (const p of EMPLOYEE_MODULE_PERMISSIONS) expect(seen.has(p.key), p.key).toBe(true);
     });
@@ -75,6 +75,7 @@ describe("A) guard matrix over every permission-guarded route", () => {
         const without = await mkUser(w.db, "employee", w.firmId, { permissions: EMPLOYEE_MODULE_PERMISSIONS.map((p) => p.key).filter((k) => k !== key) });
         const routes = guarded.filter((g) => keysOf(g.permission).includes(key));
         const wrong: string[] = [];
+        if (MODULES[key as ModuleKey].optIn) expect((await setModules({ [key]: true })).status).toBe(200);
 
         // module on
         for (const g of routes) {
@@ -145,7 +146,7 @@ describe("B) employee create/update over HTTP", () => {
 
     it("a legacy employee (no list) stays legacy when the picker (visible keys only) is saved unchanged; hidden keys are not dropped", async () => {
         await turnOff("tally-billing");
-        const visible = EMPLOYEE_MODULE_PERMISSIONS.map((p) => p.key).filter((k) => k !== "tally-billing");
+        const visible = EMPLOYEE_MODULE_PERMISSIONS.map((p) => p.key).filter((k) => k !== "tally-billing" && !MODULES[k as ModuleKey].optIn);
         const upd = await call(empIdRoute, "PUT", "/x", { token: w.admin.token, params: { id: String(w.employee.id) }, body: { name: "Legacy", email: w.employee.email, permissions: visible } });
         expect(upd.status, JSON.stringify(upd.body)).toBe(200);
         expect((await w.db.collection("users").findOne({ _id: w.employee.id }))!.permissions).toBeUndefined(); // still legacy full access

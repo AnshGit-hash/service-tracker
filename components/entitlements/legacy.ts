@@ -3,12 +3,13 @@
 // missing, signed-out, master admin) so every screen behaves exactly as it does today, and
 // as the base when a payload omits keys (customers / service centers get only branding).
 
-import { LIMIT_KEYS, MODULE_KEYS, isLimitKey, isModuleKey, type LimitKey, type ModuleKey } from "./module-keys";
+import { LIMIT_KEYS, MODULE_KEYS, OPT_IN_MODULES, isLimitKey, isModuleKey, type LimitKey, type ModuleKey } from "./module-keys";
 import type { AccessState, Entitlements, EnforcementMode } from "./types";
 
+/** Every module on or off. An opt-in module is never "on" by default: only the server can say so. */
 export function allModules(on = true): Record<ModuleKey, boolean> {
   const out = {} as Record<ModuleKey, boolean>;
-  for (const k of MODULE_KEYS) out[k] = on;
+  for (const k of MODULE_KEYS) out[k] = on && !OPT_IN_MODULES.includes(k);
   return out;
 }
 
@@ -45,7 +46,7 @@ const STATES: AccessState[] = ["active", "grace", "readOnly", "blocked"];
 /**
  * Turns whatever the server sent into a complete Entitlements object.
  * - null / non-object  -> LEGACY_ENTITLEMENTS (everything on, as today)
- * - missing module key -> on (older server, or roles that only receive branding)
+ * - missing module key -> on (older server, or roles that only receive branding); an opt-in module -> off
  * - unknown module/limit keys are ignored (newer server)
  * - limits must be integer >= 0 or null; anything else -> null (unlimited)
  */

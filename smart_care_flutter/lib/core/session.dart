@@ -93,7 +93,7 @@ class AppSession extends ChangeNotifier {
   Entitlements? get entitlements => entitlementsStore.value;
 
   /// True when the firm itself has module [key] on (unknown or unrestricted: on).
-  bool moduleOn(String key) => entitlements?.isModuleOn(key) ?? true;
+  bool moduleOn(String key) => entitlements?.isModuleOn(key) ?? !kOptInModules.contains(key);
 
   /// Whether the signed-in user can see and use module [key]: the firm has it
   /// on AND the user's own permissions allow it (US-010). Employee permission

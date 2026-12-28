@@ -94,7 +94,7 @@ describe("updating keeps the keys of off modules", () => {
         await setModules(["tally-billing", "stock"]);
         const id = await insertEmployee();
         await edit(id, ["contacts", "products"]);
-        expect((await stored(id))!.sort()).toEqual(["contacts", "products", "stock", "tally-billing", "transport-challans"]); // transport-challans is off too: it requires stock
+        expect((await stored(id))!.sort()).toEqual(["brand-warranty", "contacts", "products", "stock", "tally-billing", "transport-challans"]); // brand-warranty was never switched on; transport-challans is off too: it requires stock
     });
 
     it("a legacy employee stays legacy when the request covers every key that is on", async () => {
@@ -130,6 +130,6 @@ describe("hasModuleAccess", () => {
         expect(hasModuleAccess(undefined, "stock")).toBe(true);
         expect(hasModuleAccess([], "stock")).toBe(false);
         expect(hasModuleAccess(["stock"], "stock")).toBe(true);
-        expect(ALL_EMPLOYEE_PERMISSION_KEYS).toHaveLength(9);
+        expect(ALL_EMPLOYEE_PERMISSION_KEYS).toHaveLength(10);
     });
 });

@@ -165,6 +165,11 @@ export const COLLECTIONS: { name: string; csv?: boolean }[] = [
     { name: "branchParts" },
     { name: "branchTransfers" },
     { name: "branchStockMovements" },
+    { name: "warrantyBrands", csv: true },
+    { name: "warrantyProducts", csv: true },
+    { name: "warrantyBatches" },
+    { name: "warrantySerials", csv: true },
+    { name: "warrantyMisses" },
     { name: "notifications" },
     { name: "transactions" },
 ];

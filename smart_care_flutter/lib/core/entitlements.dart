@@ -212,8 +212,8 @@ class Entitlements {
   static const Entitlements unrestricted = Entitlements();
 
   /// Unknown module keys, and a missing map, count as on: only an explicit
-  /// `false` from the server hides a module.
-  bool isModuleOn(String key) => modules[key] ?? true;
+  /// `false` from the server hides a module. An opt-in module needs an explicit `true`.
+  bool isModuleOn(String key) => modules[key] ?? !kOptInModules.contains(key);
 
   int? limitOf(String key) => limits[key];
 

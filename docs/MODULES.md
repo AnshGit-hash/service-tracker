@@ -2,6 +2,8 @@
 
 Status: survey of `master` at `11ac843` (2026-12-10), read-only. Purpose: the foundation for (1) per-firm feature switches and limits set by the master admin (subscription edition) and (2) a single-firm lifetime edition with features locked by license. This document describes **what exists and where it would have to be gated**. It does not design the flag or license system (that comes after Founder approval of the PRD).
 
+> **Update 2026-12-28:** module M22 `brand-warranty` was added after this inventory: see `docs/BRAND_WARRANTY.md`.
+>
 > **Update 2026-12-11 (T-106):** the design is now in `docs/ARCHITECTURE.md` Part 2. The 36 keys below are **technical areas**. They are grouped into **20 switchable modules** (PRD M1-M21; M13 "Billing and History" is part of the SaaS plan view and is not switchable), always-on core and SaaS-only platform areas. The reconciliation table and dependency rules are in ARCHITECTURE P2.1.2-P2.1.4. That table wins where it differs from the "Hard dependencies" column here. The single source of truth in code will be `lib/modules/registry.ts` (task T-110). The gate points listed below remain the checklist for implementation and QA.
 
 Conventions:

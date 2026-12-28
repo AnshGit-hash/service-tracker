@@ -56,10 +56,10 @@ void main() {
       expect(jsonEncode(e.toJson()), isNot(contains('Pro')));
     });
 
-    test('a missing module map or a missing key means on', () {
+    test('a missing module map or a missing key means on, except an opt-in module', () {
       final e = Entitlements.fromJson({'edition': 'saas', 'branding': {'firmName': 'X'}});
       for (final k in kModuleKeys) {
-        expect(e.isModuleOn(k), true);
+        expect(e.isModuleOn(k), !kOptInModules.contains(k), reason: k);
       }
       expect(e.access.state, AccessState.active);
     });
@@ -206,11 +206,11 @@ void main() {
 
     UserSession user(String role, {List<String>? permissions}) => UserSession(id: 'u', name: 'U', role: role, permissions: permissions);
 
-    test('with no entitlements every module is on (older server)', () {
+    test('with no entitlements every module is on (older server), except an opt-in module', () {
       final s = sessionFor(user('firmAdmin'));
       expect(s.entitlements, isNull);
       for (final k in kModuleKeys) {
-        expect(s.canUse(k), true, reason: k);
+        expect(s.canUse(k), !kOptInModules.contains(k), reason: k);
       }
       expect(s.accessState, AccessState.active);
       expect(s.isReadOnly, false);
@@ -450,13 +450,13 @@ void main() {
       expect(session.canUse('stock'), true);
     });
 
-    test('a login with no entitlements leaves every module on', () async {
+    test('a login with no entitlements leaves every module on, except an opt-in one', () async {
       final session = AppSession();
       session.api.handleResponse(jsonRes(200, {'token': 'tok', 'user': {'id': 'u1'}}), '/api/auth/login');
       await session.saveSession('tok', {'id': 'u1', 'name': 'U', 'role': 'firmAdmin'});
       expect(session.entitlements, isNull);
       for (final k in kModuleKeys) {
-        expect(session.canUse(k), true);
+        expect(session.canUse(k), !kOptInModules.contains(k), reason: k);
       }
     });
 
@@ -484,15 +484,15 @@ void main() {
   });
 
   group('modules.dart', () {
-    test('has the 20 registry keys and 6 limits', () {
-      expect(kModuleKeys.length, 20);
-      expect(kModuleKeys.toSet().length, 20);
+    test('has the 21 registry keys and 6 limits', () {
+      expect(kModuleKeys.length, 21);
+      expect(kModuleKeys.toSet().length, 21);
       expect(kLimitKeys.length, 6);
       expect(kModuleNames.keys.toSet(), kModuleKeys.toSet());
     });
 
-    test('the nine employee permission keys are modules and match the server list', () {
-      expect(kEmployeePermissionKeys.length, 9);
+    test('the ten employee permission keys are modules and match the server list', () {
+      expect(kEmployeePermissionKeys.length, 10);
       for (final k in kEmployeePermissionKeys) {
         expect(isKnownModule(k), true, reason: k);
       }

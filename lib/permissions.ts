@@ -19,6 +19,7 @@ export const EMPLOYEE_MODULE_PERMISSIONS: EmployeeModulePermission[] = [
     { key: "stock", label: "Stock" },
     { key: "tally-billing", label: "Tally Billing" },
     { key: "transport-challans", label: "Transport Challans" },
+    { key: "brand-warranty", label: "Brand Warranty" },
 ];
 
 export const ALL_EMPLOYEE_PERMISSION_KEYS: string[] = EMPLOYEE_MODULE_PERMISSIONS.map((p) => p.key);

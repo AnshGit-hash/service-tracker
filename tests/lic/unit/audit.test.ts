@@ -137,7 +137,7 @@ describe("firm list summary", () => {
             { _id: `${a}:products:all:80` as never, firmId: a, resource: "products", period: "all", threshold: 80, at: new Date() },
         ]);
         const summary = await summarizeFirms([a.toString(), b.toString(), "bad-id"]);
-        expect(summary.get(a.toString())).toMatchObject({ plan: { templateKey: "legacy-basic", name: "Legacy (Basic)" }, modulesOn: 18, modulesTotal: 20, overridden: true, access: { state: "active" }, limitAlerts: 3 });
+        expect(summary.get(a.toString())).toMatchObject({ plan: { templateKey: "legacy-basic", name: "Legacy (Basic)" }, modulesOn: 18, modulesTotal: 21, overridden: true, access: { state: "active" }, limitAlerts: 3 });
         expect(summary.get(b.toString())).toMatchObject({ modulesOn: 19, overridden: false, limitAlerts: 0 });
     });
 });

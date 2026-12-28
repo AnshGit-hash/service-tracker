@@ -85,6 +85,8 @@ beforeEach(async () => {
     process.env.ENTITLEMENTS_ENFORCEMENT = "on";
     await world.db.collection("firms").updateOne({ _id: world.firmId }, { $unset: { entitlements: "", plan: "" } });
     invalidateAll();
+    // The matrix starts with everything on; an opt-in module is off until it is switched on.
+    await putModules(Object.fromEntries(MODULE_KEYS.filter((k) => MODULES[k].optIn).map((k) => [k, true])));
 });
 afterAll(() => { delete process.env.ENTITLEMENTS_ENFORCEMENT; });
 
