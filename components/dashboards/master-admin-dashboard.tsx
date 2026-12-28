@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
+import { WarrantyCheckButton } from "@/components/brand-warranty/warranty-check-button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Plus, LogOut, Building2, Users, Wrench, Calendar as CalendarIcon, MessageCircle, CheckCircle, Edit, UserCog, RefreshCw, History, BellRing, UserPlus, Settings, KeyRound } from "lucide-react"
 import { WhatsAppSettingsModal } from "@/components/modals/whatsapp-settings-modal"
@@ -206,6 +207,7 @@ export function MasterAdminDashboard() {
                     <MessageCircle className="h-4 w-4 sm:mr-2" />
                     WhatsApp
                 </Button>
+                <WarrantyCheckButton className="px-3 sm:px-4 border-gray-600 text-white hover:bg-gray-700 bg-transparent" />
                 <Button onClick={() => setIsProfileModalOpen(true)} variant="outline" className="px-3 sm:px-4 border-gray-600 text-white hover:bg-gray-700 bg-transparent">
                     <Settings className="h-4 w-4 sm:mr-2" />
                     Settings

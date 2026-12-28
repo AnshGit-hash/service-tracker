@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo } from "react"
 import { Button } from "@/components/ui/button"
+import { WarrantyCheckButton } from "@/components/brand-warranty/warranty-check-button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Plus, LogOut, Edit, Search, Eye, Printer, X, Trash2, ShieldAlert, RefreshCw, Phone, Mail, Settings, Users, Download, AlertTriangle, ArrowUpRight, CalendarClock, Building2 }
   from "lucide-react"
@@ -466,12 +467,12 @@ export function EmployeeDashboard() {
     <div className="min-h-screen bg-gray-900">
       <header className="bg-gray-800 shadow-sm border-b border-gray-700">
         <div className="px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between items-center py-4">
+          <div className="flex flex-wrap justify-between items-center gap-3 py-4">
             <div>
               <h1 className="text-2xl font-bold text-white">Employee Dashboard</h1>
               <p className="text-sm text-gray-300">{user?.firmName} - {user?.name}</p>
             </div>
-            <div className="flex gap-2 items-center">
+            <div className="flex flex-wrap gap-2 items-center">
               {/* REFRESH BUTTON */}
               <Button
                 variant="outline"
@@ -484,6 +485,7 @@ export function EmployeeDashboard() {
                 Refresh Data
               </Button>
 
+              <WarrantyCheckButton />
               <Button onClick={() => setIsProfileModalOpen(true)} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent">
                 <Settings className="h-4 w-4 mr-2" />
                 Settings

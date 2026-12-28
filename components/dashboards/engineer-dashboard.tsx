@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo } from "react"
 import { Button } from "@/components/ui/button"
+import { WarrantyCheckButton } from "@/components/brand-warranty/warranty-check-button"
 import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -173,6 +174,7 @@ export function EngineerDashboard() {
                                     <Plus className="h-4 w-4 text-blue-300" />
                                 </Button>
                             )}
+                            <WarrantyCheckButton compact className="h-9 w-9 border-white/10 bg-white/5 hover:bg-white/10" />
                             <Button size="icon" variant="outline" className="h-9 w-9 border-white/10 bg-white/5 hover:bg-white/10" onClick={() => { fetchRequests(); fetchInstallations(); }}>
                                 <RefreshCw className="h-4 w-4 text-white" />
                             </Button>

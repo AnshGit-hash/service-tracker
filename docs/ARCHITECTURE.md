@@ -613,6 +613,7 @@ An ordered list of `{ pattern, methods?, module, readOnlySafe?, editions? }`. Th
 | `/api/firm-admin/deleted-logs/**` | `deleted-logs` |
 | `/api/serial-anchors/**`, `/api/firm-admin/serial-anchors/**` | `serial-anchors` |
 | `/api/firm-admin/brand-warranty/**` | `brand-warranty` (also checked by the service in every rollout mode) |
+| `/api/warranty/**` (*Check warranty* in every dashboard) | none (core) |
 | `/api/firm-admin/employees/**` | `employees` |
 | `/api/firm-admin/transactions`, `/api/master-admin/**`, `/api/cron/**` | `null`, editions `['saas']` |
 | `/api/auth/**`, `/api/profile/**`, `/api/notifications/**`, `/api/upload`, `/api/firms/*`, `/api/me/**`, `/api/meta/**` | `null` (core) |

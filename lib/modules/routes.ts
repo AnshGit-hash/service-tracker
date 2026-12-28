@@ -84,6 +84,8 @@ export const ROUTE_TABLE: RouteRule[] = [
     rule("/api/customer/**", null),
     rule("/api/service-center/**", null),
     rule("/api/public/**", null),
+    // "Check warranty" in every dashboard: a firm checks any brand, with or without the Brand Warranty module.
+    rule("/api/warranty/**", null),
     rule("/api/whatsapp/**", null),
 
     // Service requests. The list and detail reads are shared with the challan and stock screens.

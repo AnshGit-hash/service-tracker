@@ -1,6 +1,7 @@
 // Brand Warranty (docs/BRAND_WARRANTY.md): the warranty rule, reading serial numbers, and the real route handlers against the
 // local test MongoDB, including that no firm gets the module without it being switched on.
 /* eslint-disable @typescript-eslint/no-explicit-any -- response bodies of the routes under test */
+import { readdirSync, readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as batchRoute from "@/app/api/firm-admin/brand-warranty/batches/[id]/route";
 import * as batchesRoute from "@/app/api/firm-admin/brand-warranty/batches/route";
@@ -14,6 +15,7 @@ import * as serialRoute from "@/app/api/firm-admin/brand-warranty/serials/[id]/r
 import * as serialsRoute from "@/app/api/firm-admin/brand-warranty/serials/route";
 import * as publicBrandsRoute from "@/app/api/public/warranty/brands/route";
 import * as lookupRoute from "@/app/api/public/warranty/lookup/route";
+import * as dashboardLookupRoute from "@/app/api/warranty/lookup/route";
 import { LEGACY_ENTITLEMENTS, normalizeEntitlements } from "@/components/entitlements/legacy";
 import { resolveWarranty, saleDateProblem, type WarrantyFacts } from "@/lib/brand-warranty/rule";
 import { expandRange, looseKeyOf, parseSerialText, serialProblem } from "@/lib/brand-warranty/serials";
@@ -25,7 +27,7 @@ import { NextRequest } from "next/server";
 import { call, mkUser, seedWorld, type Person, type RouteModule, type World } from "../e2e/harness";
 
 const R = Object.fromEntries(
-    Object.entries({ batch: batchRoute, batches: batchesRoute, brand: brandRoute, brands: brandsRoute, misses: missesRoute, product: productRoute, products: productsRoute, serial: serialRoute, serials: serialsRoute, publicBrands: publicBrandsRoute, lookup: lookupRoute })
+    Object.entries({ batch: batchRoute, batches: batchesRoute, brand: brandRoute, brands: brandsRoute, misses: missesRoute, product: productRoute, products: productsRoute, serial: serialRoute, serials: serialsRoute, publicBrands: publicBrandsRoute, lookup: lookupRoute, dashboardLookup: dashboardLookupRoute })
         .map(([name, route]) => [name, route as unknown as RouteModule]),
 ) as Record<string, RouteModule>;
 const BASE = "/api/firm-admin/brand-warranty";
@@ -238,6 +240,46 @@ describe("the module and its routes", () => {
         const hit = () => call(R.lookup, "GET", `/api/public/warranty/lookup?brand=${brand.slug}&serial=ZI-001`, { headers: { "x-real-ip": "10.9.9.9" } });
         for (let i = 0; i < 60; i++) await hit();
         expect((await hit()).status).toBe(429);
+    });
+
+    it("everyone signed in can check any firm's brand from their dashboard, whatever their own firm has", async () => {
+        const { brand, product } = await setUp();
+        await api("batches", "POST", "/batches", entry(product.id, { serials: ["ZI-001"], reference: "SECRET-BATCH" }));
+        const check = (who?: Person, serial = "ZI-001") =>
+            call(R.dashboardLookup, "GET", `/api/warranty/lookup?${new URLSearchParams({ brand: brand.slug, serial })}`, { token: who?.token });
+        const other = world.otherFirm;
+        expect((await getEntitlements(String(other.firmId))).modules["brand-warranty"]).toBe(false);
+        const people = [other.admin, world.engineer, employee];
+        for (const role of ["employee", "engineer", "branchManager"]) people.push(await mkUser(world.db, role, other.firmId, { permissions: [] }));
+        for (const role of ["service-center", "customer", "masterAdmin"]) people.push(await mkUser(world.db, role, null));
+        for (const mode of ["shadow", "on"]) {
+            process.env.ENTITLEMENTS_ENFORCEMENT = mode;
+            for (const who of people) {
+                const answer = await check(who);
+                expect(answer.status).toBe(200);
+                expect(answer.body).toMatchObject({ brand: { name: "Zoel India" }, product: { name: "Power Supply" }, warranty: { status: "active" } });
+                expect(JSON.stringify(answer.body)).not.toMatch(/SECRET-BATCH|firmId|batch|QA Firm|createdBy/);
+            }
+        }
+        expect((await check()).status).toBe(401);
+        const unknown = await check(other.admin, "ZI-404");
+        expect([unknown.status, unknown.body.code]).toEqual([404, "SERIAL_NOT_FOUND"]);
+        expect((await api("misses", "GET", `/misses?brandId=${brand.id}`)).body.misses).toMatchObject([{ serial: "ZI-404", count: 1 }]);
+    });
+
+    it("limits checks from a dashboard per person, not per office", async () => {
+        const { brand } = await setUp();
+        const check = (who: Person) => call(R.dashboardLookup, "GET", `/api/warranty/lookup?brand=${brand.slug}&serial=ZI-001`, { token: who.token, headers: { "x-real-ip": "10.8.8.8" } });
+        for (let i = 0; i < 300; i += 25) await Promise.all(Array.from({ length: 25 }, () => check(world.admin)));
+        expect((await check(world.admin)).status).toBe(429);
+        expect((await check(employee)).status).toBe(404);
+    });
+
+    it("has the button in every dashboard", () => {
+        const dir = "components/dashboards";
+        const without = readdirSync(dir).filter((file) => !readFileSync(`${dir}/${file}`, "utf8").includes("<WarrantyCheckButton"));
+        // The owner sees the firm admin's dashboard; the other only loads the master admin's.
+        expect(without.sort()).toEqual(["master-admin-lazy.tsx", "owner-dashboard.tsx"]);
     });
 
     it("keeps what was promised when the product or the brand changes later", async () => {
