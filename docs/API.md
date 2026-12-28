@@ -57,6 +57,7 @@ Abbreviations: MA masterAdmin, FA firmAdmin, EMP employee, ENG engineer, BM bran
 | tally-billing | `tally/billing-data` | FA, EMP perm:`tally-billing` | `tally` (l.692) |
 | brand-warranty | `firm-admin/brand-warranty/brands` (GET; POST FA), `brands/[id]` (PATCH FA), `brands/[id]/logo` (POST, DELETE FA), `products` (GET, POST), `products/[id]` (PATCH; DELETE FA), `batches` (GET; POST, `preview: true` writes nothing), `batches/[id]` (GET serials; DELETE FA), `serials` (GET), `serials/[id]` (PATCH), `misses` (GET) | FA, EMP perm:`brand-warranty` | `docs/BRAND_WARRANTY.md` |
 | brand-warranty (public) | `public/warranty/brands` (GET), `public/warranty/lookup?brand=&serial=` (GET) | none; 60 lookups per IP in 15 min | `docs/BRAND_WARRANTY.md` |
+| brand-warranty (dashboards) | `warranty/lookup?brand=&serial=` (GET) | every role, no module or permission; 300 lookups per user in 15 min | `docs/BRAND_WARRANTY.md` |
 | serial-anchors | `serial-anchors` (FA, EMP, ENG, BM perm:`service-requests`/`on-site`), `firm-admin/serial-anchors/{correct (FA), exceptions, grandfathered/review, placeholders (FA, MA)}` | as listed | l.716-806 |
 
 ## 4. On-site, branches and installation

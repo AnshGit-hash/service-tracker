@@ -1,6 +1,6 @@
 # Brand Warranty
 
-Module M22, `brand-warranty`. A brand registers its products and the serial numbers it produced; anyone can then check a unit's warranty on the public page `/warranty`.
+Module M22, `brand-warranty`. A brand registers its products and the serial numbers it produced; anyone can then check a unit's warranty on the public page `/warranty`, or with **Check warranty** in any SmartCare dashboard.
 
 ## In short
 
@@ -37,6 +37,7 @@ Typed or scanned, as a range (`ZI-001` to `ZI-500`), from Excel or CSV, or numbe
 | Brands, logo, removing entries and products | yes | no | no |
 | Products, serial numbers, sale date, blocking | yes | yes | no |
 | `/warranty` | yes | yes | yes |
+| *Check warranty* in the dashboard | yes | yes | everyone signed in, of every firm |
 
 ## The public page
 
@@ -45,6 +46,17 @@ Typed or scanned, as a range (`ZI-001` to `ZI-500`), from Excel or CSV, or numbe
 - 60 checks per address in 15 minutes.
 - If the exact serial is not found, the same letters and digits with other dashes or spaces are accepted when that points at exactly one unit.
 - A serial nobody registered is noted (serial, times, last time; no visitor data) and listed under *Unknown serials* for 180 days.
+
+## In the dashboards
+
+**Check warranty** is in the header of every dashboard: master admin, firm admin (also the owner's), employee, branch manager, engineer, service center and customer. It opens the same form over whatever is on screen.
+
+- It covers every brand on the public page, whichever firm registered it. The person's own firm does not need the module, and an employee needs no permission for it.
+- It shows exactly what the public page shows, nothing more.
+- For checking many units: the brand stays chosen, the cursor starts in the serial box, and the next scan replaces the last number.
+- It asks `/api/warranty/lookup` (sign-in required), limited to 300 checks per person in 15 minutes, so an office does not share the public page's limit.
+
+Code: `components/brand-warranty/warranty-lookup.tsx` (form and answer, used by both), `warranty-check-button.tsx`, `lib/brand-warranty/lookup-http.ts`.
 
 ## Collections
 

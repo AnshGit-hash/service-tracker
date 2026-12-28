@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo } from "react"
 import { Button } from "@/components/ui/button"
+import { WarrantyCheckButton } from "@/components/brand-warranty/warranty-check-button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Plus, LogOut, Users, Settings, Package, Building2, Edit, Search, Eye, FileText, Printer, Download, X, RefreshCw, Trash2, ShieldAlert, MessageSquare, Phone, Mail, Bell, BellRing, AlertTriangle, Truck, MapPin, ArrowUpRight, CalendarClock }
   from "lucide-react"
@@ -583,10 +584,10 @@ export function FirmAdminDashboard() {
 
       <header className="bg-gray-800 shadow-sm border-b border-gray-700">
         <div className=" px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between items-center py-4">
+          <div className="flex flex-wrap justify-between items-center gap-3 py-4">
             <div><h1 className="text-2xl font-bold text-white">Firm Admin Dashboard</h1><p className="text-sm text-gray-300">{user?.firmName} - Welcome, {user?.name}</p></div>
 
-            <div className="flex gap-4 items-center">
+            <div className="flex flex-wrap gap-2 items-center">
               {/* REFRESH BUTTON */}
               <Button
                 variant="outline"
@@ -657,7 +658,8 @@ export function FirmAdminDashboard() {
                   </div>
                 </PopoverContent>
               </Popover>
-              <Button onClick={() => setIsProfileModalOpen(true)} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent mr-2"><Settings className="h-4 w-4 mr-2" /> Settings</Button>
+              <WarrantyCheckButton />
+              <Button onClick={() => setIsProfileModalOpen(true)} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent"><Settings className="h-4 w-4 mr-2" /> Settings</Button>
               <Button onClick={logout} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent"><LogOut className="h-4 w-4 mr-2" />Logout</Button>
             </div>
           </div>

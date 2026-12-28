@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
+import { WarrantyCheckButton } from "@/components/brand-warranty/warranty-check-button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { useAuth } from "@/components/auth-provider"
@@ -175,15 +176,16 @@ export function CustomerDashboard() {
         <div className="min-h-screen bg-gray-900 text-white">
             <header className="bg-gray-800 shadow-sm border-b border-gray-700">
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-                    <div className="flex justify-between items-center py-4">
+                    <div className="flex flex-wrap justify-between items-center gap-3 py-4">
                         <div>
                             <h1 className="text-2xl font-bold text-white">My Service Dashboard</h1>
                             <p className="text-sm text-gray-300">Welcome, {user?.name}</p>
                         </div>
-                        <div className="flex items-center gap-4">
+                        <div className="flex flex-wrap items-center gap-4">
                             <Button onClick={() => setIsPreRmaModalOpen(true)} className="bg-red-600 hover:bg-red-700 text-white">
                                 <Plus className="h-4 w-4 mr-2" /> Start New Request
                             </Button>
+                            <WarrantyCheckButton />
                             <Button onClick={() => setIsProfileModalOpen(true)} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent"><Settings className="h-4 w-4 mr-2" />Settings</Button>
                             <Button onClick={logout} variant="outline" className="border-gray-600 text-white hover:bg-gray-700 bg-transparent"><LogOut className="h-4 w-4 mr-2" />Logout</Button>
                         </div>
