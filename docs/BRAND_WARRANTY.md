@@ -61,6 +61,8 @@ All carry `firmId`; indexes are made on first use.
 
 ## Not built yet
 
-Sale dates entered by dealers or customers, the warranty shown on a service job, replacement units that keep the original warranty, mobile app screens, and label printing.
+The warranty shown on a service job, replacement units that keep the original warranty, and mobile app screens.
+
+Not planned (decided 28 December 2026): sale dates entered by dealers or customers, and label printing.
 
 Tests: `tests/lic/unit/brand-warranty.test.ts`.
