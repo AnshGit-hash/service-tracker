@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/api_client.dart' show ApiException;
 import '../../core/contact_text.dart';
 import '../../core/helpers.dart';
 import '../../core/onsite_ticket.dart' show isValidPhone10, localPhoneDigits;
@@ -453,6 +454,22 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
     }
   }
 
+  /// The loaded contact with this number: written the same way first, then the same number in another style.
+  Map<String, dynamic>? _contactWithPhone(FirmData d, String phone) =>
+      d.contacts.where((c) => c['phone'] == phone).firstOrNull ??
+      (isValidPhone10(phone) ? d.contacts.where((c) => localPhoneDigits('${c['phone'] ?? ''}') == localPhoneDigits(phone)).firstOrNull : null);
+
+  /// The contact that already has the number, when the server refused a new one for that reason: someone else saved it after
+  /// this list was loaded. Null for any other error.
+  Map<String, dynamic>? _alreadySaved(FirmData d, Object error) {
+    if (error is! ApiException || error.code != 'CONTACT_PHONE_EXISTS') return null;
+    final existing = error.details?['existing'];
+    if (existing is! Map) return null;
+    final contact = Map<String, dynamic>.from(existing);
+    if (!d.contacts.any((c) => recordId(c) == recordId(contact))) d.contacts.insert(0, contact);
+    return contact;
+  }
+
   /// Pulls a customer-raised pre-RMA (see the customer app's "New pre-RMA")
   /// into this wizard: products/items and, where possible, the matching
   /// contact — so front-desk staff don't re-type what the customer already
@@ -472,19 +489,25 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
 
       String? contactId;
       if (phone != null) {
-        final existing = d.contacts.where((c) => c['phone'] == phone);
-        if (existing.isNotEmpty) contactId = recordId(existing.first);
+        final existing = _contactWithPhone(d, phone);
+        if (existing != null) contactId = recordId(existing);
       }
       if (contactId == null && customer != null) {
-        final created = await d.session.api.request('POST', '/api/firm-admin/contacts', body: {
-          'name': customer['name'],
-          'phone': customer['phone'],
-          'email': customer['email'],
-          'type': 'customer',
-        });
-        final createdContact = created.data as Map;
-        contactId = recordId(Map<String, dynamic>.from(createdContact));
-        d.contacts.insert(0, Map<String, dynamic>.from(createdContact));
+        try {
+          final created = await d.session.api.request('POST', '/api/firm-admin/contacts', body: {
+            'name': customer['name'],
+            'phone': customer['phone'],
+            'email': customer['email'],
+            'type': 'customer',
+          });
+          final createdContact = created.data as Map;
+          contactId = recordId(Map<String, dynamic>.from(createdContact));
+          d.contacts.insert(0, Map<String, dynamic>.from(createdContact));
+        } on ApiException catch (e) {
+          final saved = _alreadySaved(d, e);
+          if (saved == null) rethrow;
+          contactId = recordId(saved);
+        }
       }
 
       final products = (doc['servicedProducts'] as List? ?? []).cast<Map>();
@@ -746,7 +769,7 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
     if (!isValidPhone10(phone)) return say('Enter a valid 10-digit phone number.', error: true);
 
     // The same number is never saved twice: use the contact that already has it.
-    final existing = d.contacts.where((c) => localPhoneDigits('${c['phone'] ?? ''}') == localPhoneDigits(phone)).firstOrNull;
+    final existing = _contactWithPhone(d, phone);
     if (existing != null) {
       setState(() => _chooseContact(existing));
       return say('That number is already saved as ${existing['name']}. Selected.');
@@ -768,7 +791,10 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
       say('Contact saved.');
       d.reload(['contacts']); // pick up anything the server added
     } catch (e) {
-      say(friendlyError(e), error: true);
+      final saved = _alreadySaved(d, e);
+      if (saved == null) return say(friendlyError(e), error: true);
+      if (mounted) setState(() => _chooseContact(saved));
+      say('That number is already saved as ${saved['name']}. Selected.');
     } finally {
       if (mounted) setState(() => _nctSaving = false);
     }

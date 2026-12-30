@@ -158,7 +158,7 @@ Naming trap: "service center" means two different things. (1) role `service-cent
 |---|---|---|
 | `users` | `user.model.ts` | All accounts, `role`, `status` (active/inactive/pending/rejected), `firmId`, `branchId`, `permissions[]`. |
 | `firms` | `firm.model.ts` | Tenant. `type` distributor/service-center, `adminId`, `subscriptionTier` (basic/advanced), `subscriptionStatus`, `subscriptionExpiryDate`, `monthlyRequestCount`, `enableWhatsApp`, `accessibleTallyCollections[]`. Fields used in code but missing from the interface: `serialAnchorMode` (off/shadow/on/inherit), `anchorPlaceholderSerials[]`. |
-| `contacts` | `contact.model.ts` | Firm's customers/dealers (and legacy `type: service_center` rows). Customer portal joins by phone. |
+| `contacts` | `contact.model.ts` | Firm's customers/dealers (and legacy `type: service_center` rows). Customer portal joins by phone. Production has a unique `{ firmId, phone }` index that no app code creates. |
 | `service_contacts` | `serviceContact.model.ts` | Firm's address book of external service centers (transport challan targets). |
 | `companies` | `company.model.ts` | Brands; `commonStatusDetails` per status. |
 | `products` | `product.model.ts` | Product models per firm/company. |
