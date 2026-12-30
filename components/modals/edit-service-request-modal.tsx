@@ -1,7 +1,7 @@
 "use client"
 
 import type React from "react"
-import { useState, useEffect, useMemo } from "react"
+import { useState, useEffect, useMemo, useRef } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -13,6 +13,7 @@ import { useAuth } from "@/components/auth-provider"
 import { useToast } from "@/hooks/use-toast"
 import { Combobox } from "@/components/ui/combobox"
 import { ProductForm } from "@/components/modals/product-form"
+import { ExistingContactNotice, saveNewContact, useExistingContact, type PickedContact } from "@/components/contacts/existing-contact"
 import { ServicedProductCard } from "@/components/modals/serviced-product-card"
 import { anchorErrorFromResponse } from "@/hooks/use-serial-anchor"
 
@@ -26,9 +27,7 @@ interface Company {
     name: string;
 }
 
-interface Contact {
-    _id: string; name: string; phone: string; email: string; address: string; type: 'customer' | 'dealer';
-}
+type Contact = PickedContact;
 
 interface ServicedItem {
     serialNumber: string;
@@ -111,6 +110,8 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
     const [newRequesterType, setNewRequesterType] = useState<'customer' | 'dealer'>('customer');
     const [selectedContact, setSelectedContact] = useState<Contact | null>(null);
     const [isCreatingNewContact, setIsCreatingNewContact] = useState(false);
+    const { existing: existingContact, setTaken } = useExistingContact(allContacts, newContactInfo.phone, isCreatingNewContact);
+    const requesterRef = useRef<HTMLDivElement>(null);
 
     const [billReferenceNo, setBillReferenceNo] = useState(service.billReferenceNo || "");
     const [overallServiceCharge, setOverallServiceCharge] = useState(service.overallServiceCharge?.toString() || "");
@@ -186,12 +187,14 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
         return allContacts.map(c => ({ value: c._id, label: `${c.name} - ${c.phone} (${c.type})` }));
     }, [allContacts]);
 
+    const chooseContact = (contact: Contact) => {
+        setAllContacts(prev => prev.some(c => c._id === contact._id) ? prev : [...prev, contact]);
+        setSelectedContact(contact);
+        setIsCreatingNewContact(false);
+    };
     const handleContactSelect = (contactId: string) => {
         const contact = allContacts.find(c => c._id === contactId);
-        if (contact) {
-            setSelectedContact(contact);
-            setIsCreatingNewContact(false);
-        }
+        if (contact) chooseContact(contact);
     };
     const handleContactCreate = (inputValue: string) => {
         setIsCreatingNewContact(true);
@@ -279,19 +282,22 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify(contactUpdateData),
                     });
-                    if (!contactRes.ok) throw new Error("Failed to update contact in directory.");
+                    if (!contactRes.ok) {
+                        const refusal = await contactRes.json().catch(() => null);
+                        throw new Error(refusal?.error || "Failed to update contact in directory.");
+                    }
                 }
             } else { // 'change' action
                 contactHasChanged = true; // Always true when changing the contact
                 if (isCreatingNewContact) {
-                    const res = await fetch('/api/firm-admin/contacts', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ ...newContactInfo, type: newRequesterType })
-                    });
-                    if (!res.ok) throw new Error('Failed to save new contact.');
-                    const newContact = await res.json();
-                    finalContactId = newContact._id;
+                    const saved = await saveNewContact({ ...newContactInfo, type: newRequesterType });
+                    if (!saved.contact) {
+                        if (saved.existing) setTaken(saved.existing);
+                        requesterRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+                        throw new Error(saved.error);
+                    }
+                    finalContactId = saved.contact._id;
+                    chooseContact(saved.contact); // saved now: if the request itself fails, a retry must not save the contact again
                 } else if (selectedContact) {
                     finalContactId = selectedContact._id;
                 } else {
@@ -381,7 +387,7 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                             )}
 
                             {requesterAction === 'change' && (
-                                <div className="space-y-4 pt-4 border-t border-gray-600">
+                                <div ref={requesterRef} className="space-y-4 pt-4 border-t border-gray-600">
                                     <Combobox
                                         value={selectedContact?._id || ""}
                                         onChange={handleContactSelect}
@@ -401,6 +407,7 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                                 <div className="space-y-2"><Label className="text-white">Name *</Label><Input value={newContactInfo.name} onChange={(e) => setNewContactInfo(p => ({ ...p, name: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" required /></div>
                                                 <div className="space-y-2"><Label className="text-white">Phone *</Label><Input value={newContactInfo.phone} onChange={(e) => setNewContactInfo(p => ({ ...p, phone: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" required /></div>
+                                                {existingContact && <div className="md:col-span-2"><ExistingContactNotice contact={existingContact} onUse={chooseContact} /></div>}
                                                 <div className="space-y-2"><Label className="text-white">Email</Label><Input type="email" value={newContactInfo.email} onChange={(e) => setNewContactInfo(p => ({ ...p, email: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" /></div>
                                                 <div className="space-y-2 md:col-span-2"><Label className="text-white">Address</Label><Textarea value={newContactInfo.address} onChange={(e) => setNewContactInfo(p => ({ ...p, address: e.target.value }))} className="bg-gray-700 border-gray-600 text-white" rows={2} /></div>
                                             </div>

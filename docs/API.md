@@ -43,7 +43,7 @@ Abbreviations: MA masterAdmin, FA firmAdmin, EMP employee, ENG engineer, BM bran
 |---|---|---|---|
 | service-requests | `employee/service-requests` (+`[id]`, `[id]/batch-status-update`, `[id]/items/[serialNumber]/status`, `[id]/payment`, `[id]/resend-notification`, `[id]/send-otp`, `[id]/status/[statusUpdateId]`, `bulk-update-pdfs`), `firm-admin/service-requests/[id]` (DELETE), `firm-admin/service-requests/replacement-lineage`, `firm-admin/service-requests/installation-lineage`, `firm-admin/products-with-company`, `firm-admin/companies/[id]/common-details` | FA, EMP perm:`service-requests` | `employee` (l.243-343), l.417 |
 | pre-service-requests | `firm-admin/pre-service-requests/[code]`; `customer/pre-service-requests` | FA, EMP perm:`service-requests`; CU | l.389, l.229-241 |
-| contacts | `firm-admin/contacts` | FA, EMP perm:`contacts` or `service-requests` | l.356 |
+| contacts | `firm-admin/contacts` | FA, EMP perm:`contacts` or `service-requests`. One contact per phone number: POST/PUT with a number the firm already has answers 409 `CONTACT_PHONE_EXISTS`, `error` naming the contact and `existing` holding it (absent for an old service center row). The website counts one number written differently as the same; a Bearer client only the identical text | l.356 |
 | products | `firm-admin/products`, `products/[id]` | FA, EMP perm:`products` (GET also `service-requests`) | l.392 |
 | companies | `firm-admin/companies`, `companies/[id]` | FA, EMP perm:`companies` (GET also `service-requests`) | l.349 |
 | employees | `firm-admin/employees` (+`[id]`, `/password`, `/status`) | FA | l.371 |
