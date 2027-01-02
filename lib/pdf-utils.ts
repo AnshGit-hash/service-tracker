@@ -1,4 +1,6 @@
 import { WARRANTY_REASON_LABELS } from "@/lib/utils/on-site-warranty";
+import { unitHistoryRows } from "@/lib/utils/service-charges";
+import { deliveryChallanChargeRows, deliveryChallanUnitText } from "@/lib/utils/delivery-challan-content";
 import jsPDF from "jspdf";
 import autoTable from 'jspdf-autotable';
 import JsBarcode from 'jsbarcode';
@@ -500,41 +502,10 @@ export const generateDeliveryChallan = async (db: any, firmDetails: any, contact
     let finalY = (doc as any).lastAutoTable.finalY + 10;
 
     const tableBody = [];
-    let totalCharge = 0;
-    let serviceChargeTotal = 0;
-    let courierChargeTotal = 0;
 
-    // Aggregate courier / return service charges across the whole request (not only last close update)
-    const allUpdates: any[] = serviceRequest.statusUpdates || [];
-    for (const upd of allUpdates) {
-        const details = upd?.details || {};
-        if (details.reversed || details.voided) continue;
-
-        if (upd.status === "back_from_service") {
-            const inbound = Number(details.inboundCourierCharge ?? details.courierCharge) || 0;
-            const svcReturn = Number(details.serviceChargeOnReturn ?? details.repairCost) || 0;
-            courierChargeTotal += inbound;
-            serviceChargeTotal += svcReturn;
-        }
-
-        // Outbound courier from manual send / transport challan share
-        if (Number(details.outboundCourierCharge) > 0) {
-            courierChargeTotal += Number(details.outboundCourierCharge) || 0;
-        }
-
-        // Terminal/replacement receive charges posted as informationUpdated
-        if (upd.status === "informationUpdated") {
-            courierChargeTotal += Number(details.inboundCourierCharge ?? details.courierCharge) || 0;
-            serviceChargeTotal += Number(details.serviceChargeOnReturn ?? details.repairCost) || 0;
-        }
-    }
-
-    // Replace the Resolution Details table building loop with this updated loop:
-    
     for (const serial of itemsToInclude ?? []) {
-        const updatesForItem = serviceRequest.statusUpdates.filter((upd: any) => upd.details.item === serial);
-        updatesForItem.sort((a: any, b: any) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-        const lastUpdate = updatesForItem[0];
+        // The rows that describe this unit: how it went out, how it came back, how it was closed.
+        const rows = unitHistoryRows(serviceRequest.statusUpdates, serial);
 
         // --- NEW: Find the specific item's closing date ---
         let closedDateStr = 'Date Unavailable';
@@ -545,92 +516,17 @@ export const generateDeliveryChallan = async (db: any, firmDetails: any, contact
                 break;
             } else if (item) {
                  // Fallback to update date if it was closed before this feature
-                 closedDateStr = lastUpdate ? new Date(lastUpdate.updatedAt).toLocaleDateString() : new Date().toLocaleDateString();
+                 closedDateStr = rows.closing ? new Date(rows.closing.updatedAt).toLocaleDateString() : new Date().toLocaleDateString();
                  break;
             }
         }
 
-        // Docket / courier from send & return updates for this serial
-        const goneUpd = updatesForItem.find((u: any) => u.status === 'gone_for_service');
-        const backUpd = updatesForItem.find((u: any) => u.status === 'back_from_service');
-        let logisticsText = '';
-        if (goneUpd?.details) {
-            const g = goneUpd.details;
-            if (g.docketNumber || g.trackingNumber) logisticsText += `Outbound Docket: ${g.docketNumber || g.trackingNumber}\n`;
-            if (g.courierName) logisticsText += `Courier (Out): ${g.courierName}\n`;
-        }
-        if (backUpd?.details) {
-            const b = backUpd.details;
-            if (b.inboundDocketNumber || b.docketNumber) logisticsText += `Return Docket: ${b.inboundDocketNumber || b.docketNumber}\n`;
-            if (b.courierName) logisticsText += `Courier (Return): ${b.courierName}\n`;
-            if (b.inboundCourierCharge || b.courierCharge) {
-                logisticsText += `Return Courier Charge: Rs. ${Number(b.inboundCourierCharge ?? b.courierCharge).toFixed(2)}\n`;
-            }
-            if (b.serviceChargeOnReturn || b.repairCost) {
-                logisticsText += `Service Charge (Return): Rs. ${Number(b.serviceChargeOnReturn ?? b.repairCost).toFixed(2)}\n`;
-            }
-            const remarks = await serviceCenterRemarksFor(db, serviceRequest, serial, b);
-            if (remarks) logisticsText += `Service Center Remarks: ${remarks}\n`;
-        }
+        const remarks = rows.returned
+            ? await serviceCenterRemarksFor(db, serviceRequest, serial, rows.returned.details || {})
+            : '';
 
-        if (lastUpdate) {
-            let detailsText = logisticsText;
-            const { details } = lastUpdate;
-            if (details.resolution) {
-                detailsText += `Resolution: ${details.resolution}\n`;
-            }
-            if (details.handoverNotes) {
-                detailsText += `Notes: ${details.handoverNotes}\n`;
-            }
-            if (details.partsAndServices && details.partsAndServices.length > 0) {
-                detailsText += `Parts: ${details.partsAndServices.map((p: any) => `${p.name} (Rs. ${p.cost})`).join(', ')}\n`;
-            }
-            if (details.replacements && details.replacements.length > 0) {
-                detailsText += `Replacements: ${details.replacements.map((r: any) => `${r.oldSerial} -> ${r.newSerial}`).join(', ')}\n`;
-            }
-            if (details.customerPayableCharge) {
-                detailsText += `Payable Charge: Rs. ${Number(details.customerPayableCharge).toFixed(2)}\n`;
-                serviceChargeTotal += Number(details.customerPayableCharge);
-            }
-            if (details.chargeNotes) {
-                detailsText += `Charge Notes: ${details.chargeNotes}\n`;
-            }
-            if (details.reason) {
-                detailsText += `Reason: ${details.reason}\n`;
-            }
-            if (details.totalAmount) {
-                serviceChargeTotal += Number(details.totalAmount);
-            }
-            if (details.paymentMode) {
-                detailsText += `Payment Mode: ${details.paymentMode}\n`;
-            }
-            if (details.paymentReference) {
-                detailsText += `Payment Ref: ${details.paymentReference}\n`;
-            }
-            
-            // Format the left column to show Serial No and Date Closed
-            const leftColText = `SN: ${serial}\nClosed: ${closedDateStr}`;
-            tableBody.push([leftColText, detailsText.trim() || 'Status updated without details.']);
-        } else {
-            tableBody.push([`SN: ${serial}\nClosed: ${closedDateStr}`, logisticsText.trim() || 'Details not available.']);
-        }
-    }
-
-    totalCharge = serviceChargeTotal + courierChargeTotal;
-
-    // If still zero, fall back to intake overall + item charges
-    if (totalCharge <= 0) {
-        const itemCharges = (serviceRequest.servicedProducts || []).reduce(
-            (sum: number, p: any) =>
-                sum +
-                (p.items || []).reduce(
-                    (s: number, i: any) => s + (Number(i.serviceCharge) || 0),
-                    0
-                ),
-            0
-        );
-        serviceChargeTotal = itemCharges + (Number(serviceRequest.overallServiceCharge) || 0);
-        totalCharge = serviceChargeTotal;
+        // Format the left column to show Serial No and Date Closed
+        tableBody.push([`SN: ${serial}\nClosed: ${closedDateStr}`, deliveryChallanUnitText(rows, remarks)]);
     }
 
     if (tableBody.length > 0) {
@@ -651,12 +547,12 @@ export const generateDeliveryChallan = async (db: any, firmDetails: any, contact
         finalY = (doc as any).lastAutoTable.finalY;
     }
 
-    if (totalCharge > 0 || serviceChargeTotal > 0 || courierChargeTotal > 0) {
-        const chargeRows: any[] = [
-            [{ content: 'Service Charges:', styles: { halign: 'right' } }, { content: `Rs. ${serviceChargeTotal.toFixed(2)}`, styles: { halign: 'right' } }],
-            [{ content: 'Courier / Delivery Charges:', styles: { halign: 'right' } }, { content: `Rs. ${courierChargeTotal.toFixed(2)}`, styles: { halign: 'right' } }],
-            [{ content: 'Total Amount to Collect:', styles: { halign: 'right', fontStyle: 'bold' } }, { content: `Rs. ${totalCharge.toFixed(2)}`, styles: { halign: 'right', fontStyle: 'bold' } }],
-        ];
+    // Same figures as the balance shown in the app: both come from computeCharges.
+    const chargeRows = deliveryChallanChargeRows(serviceRequest).map((row) => [
+        { content: row.label, styles: { halign: 'right' as const, ...(row.bold ? { fontStyle: 'bold' as const } : {}) } },
+        { content: row.amount, styles: { halign: 'right' as const, ...(row.bold ? { fontStyle: 'bold' as const } : {}) } },
+    ]);
+    if (chargeRows.length > 0) {
         autoTable(doc, {
             startY: finalY + 2,
             body: chargeRows,

@@ -29,8 +29,9 @@ import {
     type JobRef,
 } from "./serialAnchor.service";
 import { serialKeyOf } from "@/lib/utils/serial-key";
+import { TERMINAL_STATUSES } from "@/lib/utils/service-status-rules";
 
-const OTP_TERMINAL_STATUSES: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
+const OTP_TERMINAL_STATUSES = TERMINAL_STATUSES;
 
 /**
  * When staff closes with resolution "replaced", the defective (old) unit must stay

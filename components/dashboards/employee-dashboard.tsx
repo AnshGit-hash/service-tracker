@@ -62,6 +62,7 @@ import { AssignInstallationEngineersModal } from "@/components/modals/assign-ins
 import { InstallationBillUploadModal } from "@/components/modals/installation-bill-upload-modal"
 import { InstallationPaymentModal } from "@/components/modals/installation-payment-modal"
 import { InstallationDetailsModal, installationStatusColors, installationStatusLabels } from "@/components/modals/installation-details-modal"
+import { TERMINAL_STATUSES } from "@/lib/utils/service-status-rules"
 
 interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
@@ -88,7 +89,7 @@ const statusColors: Record<ServiceStatus, string> = {
   closed: "bg-gray-500",
 };
 
-const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
+const terminalStatuses = TERMINAL_STATUSES;
 
 const onSiteStatusLabels: Record<OnSiteStatusKey, string> = {
   open: "Open",

@@ -1,5 +1,10 @@
 // lib/utils/service-charges.ts
-// Shared helpers for service-request collectible charges & payment summaries.
+// What the customer owes on an RMA. Nothing is stored as a bill: the amounts are
+// read from the status history every time, by the one calculation in this file.
+// The balance on screen, the delivery challan, the Excel export and the mobile app
+// all use it, so they cannot show different totals.
+
+import { TERMINAL_STATUSES } from "@/lib/utils/service-status-rules";
 
 export type PaymentMode =
   | "cash"
@@ -20,7 +25,8 @@ export interface ServicePaymentRecord {
   collectedByName?: string;
 }
 
-function toNumber(value: unknown): number {
+/** Reads an amount from a stored value. Anything that is not a plain amount is 0. */
+export function parseAmount(value: unknown): number {
   if (value == null || value === "") return 0;
   if (typeof value === "number") return Number.isFinite(value) ? value : 0;
   const str = String(value).trim();
@@ -33,6 +39,8 @@ function toNumber(value: unknown): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+const toNumber = parseAmount;
+
 /** Split `total` across `count` rows in paise so shares always sum exactly. */
 export function allocateEvenly(total: number, count: number): number[] {
   if (count <= 0) return [];
@@ -42,24 +50,70 @@ export function allocateEvenly(total: number, count: number): number[] {
   return Array.from({ length: count }, (_, i) => (base + (i < remainder ? 1 : 0)) / 100);
 }
 
-/** Prefer the latest non-reversed status-update entry per serial for a given status. */
-export function latestDetailsByStatus(
-  statusUpdates: any[] | undefined,
-  status: string
-): Record<string, any>[] {
+// --- Which history rows count ------------------------------------------------
+
+/** The history form saves flags back as text, so "true" means true as well. */
+function isFlagSet(value: unknown): boolean {
+  return value === true || (typeof value === "string" && value.trim().toLowerCase() === "true");
+}
+
+/** A row that was reversed or voided no longer counts for anything. */
+export function isLiveUpdate(update: any): boolean {
+  const details = update?.details || {};
+  return !isFlagSet(details.reversed) && !isFlagSet(details.voided);
+}
+
+function timeOf(value: unknown): number {
+  const time = new Date(value as any).getTime();
+  return Number.isFinite(time) ? time : 0;
+}
+
+/**
+ * History rows, newest first. Rows saved together share one timestamp, so on a
+ * tie the row written later (further down the stored list) is the newer one.
+ */
+function newestFirst(statusUpdates: any[]): Array<{ update: any; index: number }> {
+  return statusUpdates
+    .map((update, index) => ({ update, index, time: timeOf(update?.updatedAt) }))
+    .sort((a, b) => b.time - a.time || b.index - a.index)
+    .map(({ update, index }) => ({ update, index }));
+}
+
+/**
+ * Rows are grouped by the unit they name; a row that names no unit stands alone.
+ * Units, row ids and list positions get separate key spaces so they can never collide.
+ */
+function unitKeyOf(update: any, index: number): string {
+  const item = update?.details?.item;
+  if (item) return `unit:${String(item)}`;
+  return update?._id ? `id:${String(update._id)}` : `index:${index}`;
+}
+
+/** The newest live row per unit among the rows that `matches`, newest first. */
+function latestLivePerUnit(statusUpdates: any[] | undefined, matches: (update: any) => boolean): any[] {
   if (!Array.isArray(statusUpdates)) return [];
-  const byItem = new Map<string, any>();
-  const sorted = [...statusUpdates].sort(
-    (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-  );
-  for (const update of sorted) {
-    if (update?.status !== status) continue;
-    const details = update.details || {};
-    if (details.reversed === true || details.voided === true) continue;
-    const itemKey = String(details.item || update._id || Math.random());
-    if (!byItem.has(itemKey)) byItem.set(itemKey, details);
+  const byUnit = new Map<string, any>();
+  for (const { update, index } of newestFirst(statusUpdates)) {
+    if (!update || !isLiveUpdate(update) || !matches(update)) continue;
+    const key = unitKeyOf(update, index);
+    if (!byUnit.has(key)) byUnit.set(key, update);
   }
-  return Array.from(byItem.values());
+  return Array.from(byUnit.values());
+}
+
+/**
+ * Reversing a transport challan receive puts the unit back to "gone for service"
+ * with a new history row that only records the reversal. It says nothing about the
+ * dispatch, so it must not stand in for the row that does.
+ */
+function isReceiveReversalRow(update: any): boolean {
+  const details = update?.details;
+  if (!details || typeof details !== "object") return false;
+  return "reversalOfReceiveAt" in details || "reversalReason" in details;
+}
+
+function isDispatchRow(update: any): boolean {
+  return update?.status === "gone_for_service" && !isReceiveReversalRow(update);
 }
 
 /**
@@ -73,23 +127,189 @@ export function latestDetailsByStatus(
  * an `informationUpdated` entry (see transportChallan.service.ts) since it never
  * passes through `gone_for_service` — that's included here too, same latest-wins rule.
  */
-function latestOutboundChargeDetails(statusUpdates: any[] | undefined): Record<string, any>[] {
-  if (!Array.isArray(statusUpdates)) return [];
-  const byItem = new Map<string, any>();
-  const sorted = [...statusUpdates].sort(
-    (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+function isOutboundChargeRow(update: any): boolean {
+  if (isDispatchRow(update)) return true;
+  return (
+    update?.status === "informationUpdated" &&
+    toNumber(update?.details?.outboundCourierCharge) > 0
   );
-  for (const update of sorted) {
-    const details = update?.details || {};
-    if (details.reversed === true || details.voided === true) continue;
-    const isOutboundBearing =
-      update?.status === "gone_for_service" ||
-      (update?.status === "informationUpdated" && toNumber(details.outboundCourierCharge) > 0);
-    if (!isOutboundBearing) continue;
-    const itemKey = String(details.item || update._id || Math.random());
-    if (!byItem.has(itemKey)) byItem.set(itemKey, details);
+}
+
+/**
+ * A unit that is already closed or replaced never goes to "back from service":
+ * the transport challan posts its return charges as an `informationUpdated` row.
+ */
+function isTerminalReceiveChargeRow(update: any): boolean {
+  if (update?.status !== "informationUpdated") return false;
+  const details = update.details || {};
+  return (
+    toNumber(details.inboundCourierCharge ?? details.courierCharge) > 0 ||
+    toNumber(details.serviceChargeOnReturn ?? details.repairCost) > 0
+  );
+}
+
+function inboundCourierOf(details: Record<string, any>): number {
+  return toNumber(details.inboundCourierCharge ?? details.courierCharge);
+}
+
+// finalEstimate is a free-text notes field ("Final Estimate Notes" in the UI) —
+// it must never be read as a charge amount, even via parseAmount's own safety net.
+function returnServiceChargeOf(details: Record<string, any>): number {
+  return toNumber(details.serviceChargeOnReturn ?? details.repairCost);
+}
+
+// --- The calculation ---------------------------------------------------------
+
+export type ChargeGroup = "service" | "courier" | "other";
+
+export type ChargeKind =
+  | "outbound_courier"
+  | "return_courier"
+  | "return_service"
+  | "closing_payable"
+  | "closing_parts"
+  | "closing_other"
+  | "intake_estimate"
+  | "intake_overall";
+
+/** One amount on the customer's bill and the history row it came from. */
+export interface ChargeLine {
+  /** Serial of the unit, or "" when the amount is for the whole RMA or the row names no unit. */
+  serial: string;
+  kind: ChargeKind;
+  group: ChargeGroup;
+  amount: number;
+  /** Status of the history row the amount was read from; absent for intake estimates. */
+  sourceStatus?: string;
+  sourceUpdateId?: string;
+}
+
+export interface ChargeSummary {
+  /** Every non-zero amount that makes up the totals below. */
+  lines: ChargeLine[];
+  serviceCharge: number;
+  courierCharge: number;
+  otherCharges: number;
+  amountDue: number;
+  /** True when no service charge is recorded yet and the intake estimate is billed instead. */
+  usedIntakeEstimate: boolean;
+  /** The history rows the amounts were read from (details objects, newest first). */
+  sources: {
+    outbound: Record<string, any>[];
+    returned: Record<string, any>[];
+    terminalReceive: Record<string, any>[];
+    closing: Record<string, any>[];
+  };
+}
+
+/**
+ * Works out what the customer owes for an RMA from its history.
+ * - Courier: the dispatch charge and the return charge of each unit.
+ * - Service: the service center's charge on return plus the charges typed at close.
+ *   While none of those is recorded, the intake estimate (per unit + overall) is billed.
+ * Per unit and per kind of row, only the newest live row counts.
+ */
+export function computeCharges(serviceRequest: any): ChargeSummary {
+  const statusUpdates: any[] = Array.isArray(serviceRequest?.statusUpdates)
+    ? serviceRequest.statusUpdates
+    : [];
+
+  const outboundRows = latestLivePerUnit(statusUpdates, isOutboundChargeRow);
+  const backRows = latestLivePerUnit(statusUpdates, (u) => u.status === "back_from_service");
+  const unitsBack = new Set(backRows.map((u) => String(u.details?.item || "")));
+  // Avoid double-counting if the same serial already has a live back_from_service row.
+  const terminalReceiveRows = latestLivePerUnit(statusUpdates, isTerminalReceiveChargeRow).filter(
+    (u) => !unitsBack.has(String(u.details?.item || ""))
+  );
+  const closingRows = [
+    ...latestLivePerUnit(statusUpdates, (u) => u.status === "closed"),
+    ...latestLivePerUnit(statusUpdates, (u) => u.status === "same_day_replacement"),
+  ];
+
+  let lines: ChargeLine[] = [];
+  let serviceCharge = 0;
+  let courierCharge = 0;
+  let otherCharges = 0;
+
+  const add = (update: any, kind: ChargeKind, group: ChargeGroup, amount: number) => {
+    if (group === "service") serviceCharge += amount;
+    else if (group === "courier") courierCharge += amount;
+    else otherCharges += amount;
+    if (amount === 0) return;
+    lines.push({
+      serial: String(update?.details?.item || ""),
+      kind,
+      group,
+      amount,
+      sourceStatus: update?.status,
+      sourceUpdateId: update?._id != null ? String(update._id) : undefined,
+    });
+  };
+
+  // Outbound courier is collectible from the customer — one charge per item
+  // (the latest recorded amount), never summed across re-recorded entries.
+  for (const update of outboundRows) {
+    add(update, "outbound_courier", "courier", toNumber(update.details?.outboundCourierCharge));
   }
-  return Array.from(byItem.values());
+
+  for (const update of [...backRows, ...terminalReceiveRows]) {
+    const details = update.details || {};
+    add(update, "return_courier", "courier", inboundCourierOf(details));
+    add(update, "return_service", "service", returnServiceChargeOf(details));
+  }
+
+  for (const update of closingRows) {
+    const details = update.details || {};
+    add(update, "closing_payable", "service", toNumber(details.customerPayableCharge));
+    add(update, "closing_parts", "service", toNumber(details.totalAmount));
+    add(update, "closing_other", "other", toNumber(details.otherCharges));
+  }
+
+  // Fallback to intake estimates if no return/close charges were recorded yet
+  let usedIntakeEstimate = false;
+  if (serviceCharge <= 0) {
+    usedIntakeEstimate = true;
+    lines = lines.filter((line) => line.group !== "service");
+    let itemCharges = 0;
+    for (const product of serviceRequest?.servicedProducts || []) {
+      // Added product by product: the order of additions decides the last decimal
+      // place, and a balance paid exactly in full must still come to exactly zero.
+      let productCharges = 0;
+      for (const item of product?.items || []) {
+        const estimate = toNumber(item?.serviceCharge);
+        productCharges += estimate;
+        if (estimate !== 0) {
+          lines.push({
+            serial: String(item?.serialNumber || ""),
+            kind: "intake_estimate",
+            group: "service",
+            amount: estimate,
+          });
+        }
+      }
+      itemCharges += productCharges;
+    }
+    const overall = toNumber(serviceRequest?.overallServiceCharge);
+    if (overall !== 0) {
+      lines.push({ serial: "", kind: "intake_overall", group: "service", amount: overall });
+    }
+    serviceCharge = itemCharges + overall;
+  }
+
+  return {
+    lines,
+    serviceCharge,
+    courierCharge,
+    otherCharges,
+    amountDue: Math.max(0, serviceCharge + courierCharge + otherCharges),
+    usedIntakeEstimate,
+    sources: {
+      outbound: outboundRows.map((u) => u.details || {}),
+      returned: backRows.map((u) => u.details || {}),
+      terminalReceive: terminalReceiveRows.map((u) => u.details || {}),
+      closing: closingRows.map((u) => u.details || {}),
+    },
+  };
 }
 
 export interface CollectibleBreakdown {
@@ -120,111 +340,63 @@ export interface CollectibleBreakdown {
  * - Courier charge: outbound (send-to-SC) + inbound (return-from-SC) courier charges
  */
 export function getCollectibleBreakdown(serviceRequest: any): CollectibleBreakdown {
-  const statusUpdates: any[] = serviceRequest?.statusUpdates || [];
+  const charges = computeCharges(serviceRequest);
   const payments: ServicePaymentRecord[] = Array.isArray(serviceRequest?.payments)
     ? serviceRequest.payments
     : [];
 
-  const outboundDetails = latestOutboundChargeDetails(statusUpdates);
-  const backDetails = latestDetailsByStatus(statusUpdates, "back_from_service");
-  const closedDetails = [
-    ...latestDetailsByStatus(statusUpdates, "closed"),
-    ...latestDetailsByStatus(statusUpdates, "same_day_replacement"),
-  ];
-
-  let serviceCharge = 0;
-  let courierCharge = 0;
-  let otherCharges = 0;
-
-  const docketOutbound = outboundDetails.map((d) => ({
+  const docketOutbound = charges.sources.outbound.map((d) => ({
     serial: d.item,
     docketNumber: d.docketNumber || d.trackingNumber || "",
     courierName: d.courierName || d.personName || "",
     outboundCourierCharge: toNumber(d.outboundCourierCharge),
   }));
 
-  // Outbound courier is collectible from the customer — one charge per item
-  // (the latest recorded amount), never summed across re-recorded entries.
-  for (const d of outboundDetails) {
-    courierCharge += toNumber(d.outboundCourierCharge);
-  }
+  const returnDetails = [...charges.sources.returned, ...charges.sources.terminalReceive].map((d) => ({
+    serial: d.item,
+    inboundDocketNumber: d.inboundDocketNumber || d.docketNumber || "",
+    courierName: d.courierName || d.personName || "",
+    inboundCourierCharge: inboundCourierOf(d),
+    serviceChargeOnReturn: returnServiceChargeOf(d),
+  }));
 
-  const returnDetails = backDetails.map((d) => {
-    const inbound = toNumber(d.inboundCourierCharge ?? d.courierCharge);
-    // finalEstimate is a free-text notes field ("Final Estimate Notes" in the
-    // UI) — it must never be read as a charge amount, even via toNumber's
-    // own safety net.
-    const svc = toNumber(d.serviceChargeOnReturn ?? d.repairCost);
-    courierCharge += inbound;
-    serviceCharge += svc;
-    return {
-      serial: d.item,
-      inboundDocketNumber: d.inboundDocketNumber || d.docketNumber || "",
-      courierName: d.courierName || d.personName || "",
-      inboundCourierCharge: inbound,
-      serviceChargeOnReturn: svc,
-    };
-  });
-
-  // Terminal / replacement receives may post charges via informationUpdated
-  // (item status does not move to back_from_service).
-  const infoInbound = latestDetailsByStatus(statusUpdates, "informationUpdated").filter(
-    (d) =>
-      toNumber(d.inboundCourierCharge ?? d.courierCharge) > 0 ||
-      toNumber(d.serviceChargeOnReturn ?? d.repairCost) > 0
-  );
-  for (const d of infoInbound) {
-    // Avoid double-counting if the same serial already has a live back_from_service row
-    if (backDetails.some((b) => String(b.item || "") === String(d.item || ""))) continue;
-    const inbound = toNumber(d.inboundCourierCharge ?? d.courierCharge);
-    const svc = toNumber(d.serviceChargeOnReturn ?? d.repairCost);
-    courierCharge += inbound;
-    serviceCharge += svc;
-    returnDetails.push({
-      serial: d.item,
-      inboundDocketNumber: d.inboundDocketNumber || d.docketNumber || "",
-      courierName: d.courierName || d.personName || "",
-      inboundCourierCharge: inbound,
-      serviceChargeOnReturn: svc,
-    });
-  }
-
-  for (const d of closedDetails) {
-    serviceCharge += toNumber(d.customerPayableCharge);
-    serviceCharge += toNumber(d.totalAmount);
-    otherCharges += toNumber(d.otherCharges);
-  }
-
-  // Fallback to intake estimates if no return/close charges were recorded yet
-  if (serviceCharge <= 0) {
-    const itemCharges = (serviceRequest?.servicedProducts || []).reduce(
-      (sum: number, product: any) =>
-        sum +
-        (product.items || []).reduce(
-          (itemSum: number, item: any) => itemSum + toNumber(item.serviceCharge),
-          0
-        ),
-      0
-    );
-    serviceCharge =
-      itemCharges + toNumber(serviceRequest?.overallServiceCharge);
-  }
-
-  const amountCollected = payments.reduce(
-    (sum, p) => sum + toNumber(p.amount),
-    0
-  );
-  const amountDue = Math.max(0, serviceCharge + courierCharge + otherCharges);
-  const balanceDue = Math.max(0, amountDue - amountCollected);
+  const amountCollected = payments.reduce((sum, p) => sum + toNumber(p.amount), 0);
+  const balanceDue = Math.max(0, charges.amountDue - amountCollected);
 
   return {
-    serviceCharge,
-    courierCharge,
-    otherCharges,
-    amountDue,
+    serviceCharge: charges.serviceCharge,
+    courierCharge: charges.courierCharge,
+    otherCharges: charges.otherCharges,
+    amountDue: charges.amountDue,
     amountCollected,
     balanceDue,
     docketOutbound,
     returnDetails,
+  };
+}
+
+// --- Rows the delivery challan prints for one unit ---------------------------
+
+export interface UnitHistoryRows {
+  /** The live row that sent the unit out, or null. */
+  dispatch: any | null;
+  /** The live row that brought it back, or null. */
+  returned: any | null;
+  /** The live row that closed, replaced or refused the unit; else its newest row; else null. */
+  closing: any | null;
+}
+
+/** The history rows the delivery challan describes a unit with. */
+export function unitHistoryRows(statusUpdates: any[] | undefined, serial: string): UnitHistoryRows {
+  if (!Array.isArray(statusUpdates)) return { dispatch: null, returned: null, closing: null };
+  const ofUnit = newestFirst(statusUpdates)
+    .map(({ update }) => update)
+    .filter((update) => update?.details?.item === serial);
+  const live = ofUnit.filter(isLiveUpdate);
+  return {
+    dispatch: live.find(isDispatchRow) ?? null,
+    returned: live.find((u) => u.status === "back_from_service") ?? null,
+    closing:
+      live.find((u) => (TERMINAL_STATUSES as readonly string[]).includes(u.status)) ?? ofUnit[0] ?? null,
   };
 }

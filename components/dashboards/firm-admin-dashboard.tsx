@@ -80,6 +80,7 @@ import { InstallationBillUploadModal } from "@/components/modals/installation-bi
 import { InstallationPaymentModal } from "@/components/modals/installation-payment-modal"
 import { InstallationDetailsModal, installationStatusColors, installationStatusLabels } from "@/components/modals/installation-details-modal"
 import { DeletedRequestDetailsModal } from "@/components/modals/deleted-request-details-modal"
+import { TERMINAL_STATUSES } from "@/lib/utils/service-status-rules"
 
 // Interfaces
 interface Employee { id: string; name: string; email: string; phone: string; role: string; status: "active" | "inactive"; createdAt: string; permissions?: string[]; }
@@ -121,7 +122,7 @@ const statusColors: Record<ServiceStatus, string> = {
   closed: "bg-gray-500",
 };
 
-const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
+const terminalStatuses = TERMINAL_STATUSES;
 
 const onSiteStatusLabels: Record<OnSiteStatusKey, string> = {
   open: "Open",

@@ -37,10 +37,11 @@ import {
 } from "./repairCycle.service";
 import { serviceCenterContactIds } from "./serviceCenter.service";
 import { HttpError } from "@/lib/security/validation";
+import { TERMINAL_STATUSES } from "@/lib/utils/service-status-rules";
 
 type Database = Awaited<ReturnType<typeof connectToDatabase>>["db"];
 
-const TERMINAL_ITEM_STATUSES: ServiceStatus[] = ['closed', 'rejected_for_service', 'same_day_replacement'];
+const TERMINAL_ITEM_STATUSES = TERMINAL_STATUSES;
 
 export interface TransportLogisticsInput {
     mode: TransportDispatchMode;

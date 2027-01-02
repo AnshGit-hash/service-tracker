@@ -22,9 +22,10 @@ import { Label } from "@/components/ui/label"
 import { ServiceRequest, ServiceStatus, ServicedItem, StatusUpdate, FirmDetails } from "@/lib/types"
 import { formatDetailValue } from "@/lib/utils/history-display"
 import { getCollectibleBreakdown } from "@/lib/utils/service-charges"
+import { TERMINAL_STATUSES } from "@/lib/utils/service-status-rules"
 import { exportSingleServiceRequestToXlsx } from "@/lib/export-service-requests"
 
-const OTP_TERMINAL_STATUSES: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
+const OTP_TERMINAL_STATUSES = TERMINAL_STATUSES;
 
 function flattenValueForSearch(value: unknown): string {
   if (value == null) return "";

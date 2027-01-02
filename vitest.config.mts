@@ -22,7 +22,7 @@ if (!/^mongodb:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/?]/.test(uri)) {
 export default defineConfig({
     resolve: { alias: { "@": fileURLToPath(new URL(".", import.meta.url)) } },
     test: {
-        include: ["tests/ws/**/*.test.ts", "tests/lic/**/*.test.ts"],
+        include: ["tests/ws/**/*.test.ts", "tests/lic/**/*.test.ts", "tests/unit/**/*.test.ts"],
         setupFiles: ["tests/ws/setup.ts"],
         env: {
             MONGODB_URI: uri,
