@@ -1,16 +1,21 @@
 // Serial numbers that change hands in a replacement, so a list search can find the customer by either one.
 // An RMA keeps them on its status updates (details.replacements[]); an on-site ticket on its DOA requests.
 
+import { isLiveUpdate } from "@/lib/utils/service-charges";
+
 function clean(value: unknown): string | null {
     return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
-/** Every serial in an RMA's replacements: the unit given to the customer (newSerial) and the one it replaced (oldSerial). */
+/**
+ * Every serial in an RMA's replacements: the unit given to the customer (newSerial) and the one it replaced (oldSerial).
+ * A replacement that was taken back (undone, reopened, or its receive reversed) is not one any more.
+ */
 export function rmaReplacementSerials(request: { statusUpdates?: { details?: Record<string, any> | null }[] | null } | null | undefined): string[] {
     const serials: string[] = [];
     for (const update of request?.statusUpdates ?? []) {
         const details = update?.details;
-        if (!details) continue;
+        if (!details || !isLiveUpdate(update)) continue;
         if (Array.isArray(details.replacements)) {
             for (const pair of details.replacements) {
                 for (const serial of [clean(pair?.newSerial), clean(pair?.oldSerial)]) if (serial) serials.push(serial);

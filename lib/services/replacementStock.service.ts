@@ -5,6 +5,7 @@ import { ReplacementStockItem, ReplacementStockItemDisplay, ReplacementStockStat
 import { Product } from "@/lib/models/product.model";
 import { User } from "@/lib/models/user.model";
 import { ServiceRequest } from "@/lib/models/serviceRequest.model";
+import { HttpError } from "@/lib/security/validation";
 
 /**
  * Adds one or more replacement stock items for a specific product.
@@ -151,8 +152,10 @@ export async function addReturnedItemToReplacementStock(params: {
     const status: ReplacementStockItem['status'] = action === 'returned_unrepaired' ? 'unrepaired' : 'available';
     const now = new Date();
 
+    // The unit handed to the customer as the replacement carries the same RMA and original serial (status "used").
+    // It is a different physical unit and is never the record of the faulty unit coming back.
     const result = await stockCollection.findOneAndUpdate(
-        identity,
+        { ...identity, status: { $ne: 'used' as ReplacementStockStatus } },
         {
             $set: {
                 productId: new ObjectId(productId),
@@ -173,6 +176,187 @@ export async function addReturnedItemToReplacementStock(params: {
     );
 
     return result as ReplacementStockItem;
+}
+
+/** The stock record of an RMA unit's own faulty unit, if there is one. The unit handed out as its replacement is a different record. */
+export async function getReturnedItemStockRecord(params: {
+    firmId: string;
+    serviceRequestId: string | ObjectId;
+    originalSerialNumber: string;
+    session?: ClientSession;
+}): Promise<ReplacementStockItem | null> {
+    const { db } = await connectToDatabase();
+    return db.collection<ReplacementStockItem>('replacementStock').findOne(
+        {
+            firmId: new ObjectId(params.firmId),
+            serviceRequestId: new ObjectId(params.serviceRequestId),
+            originalSerialNumber: params.originalSerialNumber,
+            status: { $ne: 'used' as ReplacementStockStatus },
+        },
+        { session: params.session }
+    );
+}
+
+/** What a transport challan receive wrote down about the stock record it put a returned unit into. */
+export interface ReturnedStockReceiveRecord {
+    stockRecordId: ObjectId;
+    /** True when the receive created the record; false when the record was already there. */
+    created: boolean;
+    /** The record as it was before the receive (only when it was already there). */
+    before?: { status: string; serialNumber: string; repairCycleCount: number } | null;
+    receivedAt?: Date;
+}
+
+/**
+ * A receive that put a replaced or closed unit's faulty unit on the shelf is being reversed: the unit is out at the
+ * service center again. Only the record that receive wrote is touched: it is deleted when the receive created it,
+ * and put back as it was (and marked as away on this challan) when it was already there. A record that has since
+ * left the shelf stops the reversal.
+ *
+ * Receives made before the record was written down (`recorded` missing) fall back to the unit's record by RMA and
+ * serial, and only while it is on the shelf.
+ */
+export async function removeReturnedItemFromReplacementStock(params: {
+    firmId: string;
+    serviceRequestId: ObjectId;
+    originalSerialNumber: string;
+    challanId: ObjectId;
+    recorded?: ReturnedStockReceiveRecord | null;
+    session?: ClientSession;
+}): Promise<void> {
+    const { db } = await connectToDatabase();
+    const stockCollection = db.collection<ReplacementStockItem>('replacementStock');
+    const firmOid = new ObjectId(params.firmId);
+    const { recorded, session } = params;
+
+    if (!recorded) {
+        const doc = await stockCollection.findOne(
+            {
+                firmId: firmOid,
+                serviceRequestId: params.serviceRequestId,
+                originalSerialNumber: params.originalSerialNumber,
+                status: { $in: ['available', 'unrepaired'] as ReplacementStockStatus[] },
+                currentChallanId: null,
+            },
+            { session }
+        );
+        if (!doc) return;
+        if ((doc.repairCycleCount ?? 1) > 1) {
+            await stockCollection.updateOne(
+                { _id: doc._id },
+                { $set: { currentChallanId: params.challanId }, $inc: { repairCycleCount: -1 } },
+                { session }
+            );
+            return;
+        }
+        await stockCollection.deleteOne({ _id: doc._id }, { session });
+        return;
+    }
+
+    const doc = await stockCollection.findOne({ _id: recorded.stockRecordId, firmId: firmOid }, { session });
+    if (!doc) return; // staff have already deleted it from replacement stock
+
+    const serial = doc.serialNumber || params.originalSerialNumber;
+    if (doc.status === 'used') {
+        const usedOnRma =
+            doc.serviceRequestId && !doc.serviceRequestId.equals(params.serviceRequestId)
+                ? await db.collection('serviceRequests').findOne({ _id: doc.serviceRequestId }, { projection: { rmaCode: 1 }, session })
+                : null;
+        throw new HttpError(
+            usedOnRma?.rmaCode
+                ? `${serial} has since been given out from replacement stock as the replacement on ${usedOnRma.rmaCode}. Reopen that replacement first, then undo this receive.`
+                : doc.origin && doc.serviceRequestId
+                  ? `${serial} has since been given out from replacement stock as a replacement on this service request. Reopen that replacement first, then undo this receive.`
+                  : `${serial} has since left replacement stock, so this receive can no longer be undone.`,
+            409
+        );
+    }
+    if (doc.currentChallanId && !doc.currentChallanId.equals(params.challanId)) {
+        const other = await db.collection('transportChallans').findOne({ _id: doc.currentChallanId }, { projection: { challanNumber: 1 }, session });
+        throw new HttpError(
+            `${serial} has since been sent again from replacement stock on transport challan ${other?.challanNumber || ''}. Receive it or remove it there first.`.replace('  ', ' '),
+            409
+        );
+    }
+    // A trip the record made from replacement stock after this receive, and already received back.
+    const laterTrip = await db.collection('repairCycles').findOne(
+        {
+            firmId: firmOid,
+            replacementStockId: doc._id,
+            ...(recorded.receivedAt ? { createdAt: { $gt: recorded.receivedAt } } : {}),
+        },
+        { sort: { createdAt: -1 }, session }
+    );
+    if (laterTrip) {
+        throw new HttpError(
+            `${serial} has since been sent again from replacement stock on transport challan ${laterTrip.challanNumber}. Undo its receive there and remove it from that challan first.`,
+            409
+        );
+    }
+
+    if (recorded.created) {
+        await stockCollection.deleteOne({ _id: doc._id }, { session });
+        return;
+    }
+    if (recorded.before) {
+        await stockCollection.updateOne(
+            { _id: doc._id },
+            {
+                $set: {
+                    status: recorded.before.status as ReplacementStockStatus,
+                    serialNumber: recorded.before.serialNumber,
+                    repairCycleCount: recorded.before.repairCycleCount,
+                    currentChallanId: params.challanId,
+                },
+            },
+            { session }
+        );
+        return;
+    }
+    await stockCollection.updateOne(
+        { _id: doc._id },
+        { $set: { currentChallanId: params.challanId }, $inc: { repairCycleCount: -1 } },
+        { session }
+    );
+}
+
+/**
+ * An RMA unit's line left a transport challan without being received (line removed, or challan deleted): if the
+ * unit's stock record was marked as away on that challan, it is on the shelf again.
+ */
+export async function clearReturnedItemChallan(params: {
+    firmId: string;
+    serviceRequestId: ObjectId;
+    originalSerialNumber: string;
+    challanId: ObjectId;
+    session?: ClientSession;
+}): Promise<void> {
+    const { db } = await connectToDatabase();
+    await db.collection<ReplacementStockItem>('replacementStock').updateMany(
+        {
+            firmId: new ObjectId(params.firmId),
+            serviceRequestId: params.serviceRequestId,
+            originalSerialNumber: params.originalSerialNumber,
+            currentChallanId: params.challanId,
+        },
+        { $set: { currentChallanId: null } },
+        { session: params.session }
+    );
+}
+
+/** Clears the "away on a challan" mark of a stock record, but only when it points at this challan. */
+export async function clearStockItemChallanIfOn(
+    firmId: string,
+    stockItemId: ObjectId,
+    challanId: ObjectId,
+    session?: ClientSession
+): Promise<void> {
+    const { db } = await connectToDatabase();
+    await db.collection<ReplacementStockItem>('replacementStock').updateOne(
+        { _id: stockItemId, firmId: new ObjectId(firmId), currentChallanId: challanId },
+        { $set: { currentChallanId: null } },
+        { session }
+    );
 }
 
 /** Reverts a stock doc to its pre-receive snapshot (used when a receive is reversed). */
@@ -356,14 +540,33 @@ export async function markReplacementStockAsUsed(
     };
     // --- END CORRECTION ---
 
-    const update = {
-        $set: {
-            status: 'used' as ReplacementStockStatus,
-            usedAt: new Date(),
-            serviceRequestId: new ObjectId(serviceRequestId),
-            originalSerialNumber: originalSerialNumber
-        }
-    };
+    // A faulty unit that came back from a service center carries the RMA and serial it came from. Those two
+    // fields are about to be overwritten, so they are kept in `origin` for releaseReplacementStockFromRma.
+    const update = [
+        {
+            $set: {
+                origin: {
+                    $cond: [
+                        {
+                            $or: [
+                                { $ne: [{ $ifNull: ['$serviceRequestId', null] }, null] },
+                                { $ne: [{ $ifNull: ['$originalSerialNumber', null] }, null] },
+                            ],
+                        },
+                        {
+                            serviceRequestId: { $ifNull: ['$serviceRequestId', null] },
+                            originalSerialNumber: { $ifNull: ['$originalSerialNumber', null] },
+                        },
+                        '$$REMOVE',
+                    ],
+                },
+                status: 'used' as ReplacementStockStatus,
+                usedAt: new Date(),
+                serviceRequestId: new ObjectId(serviceRequestId),
+                originalSerialNumber: { $literal: originalSerialNumber },
+            },
+        },
+    ];
 
     // Use findOneAndUpdate to get the updated document
     const result = await stockCollection.findOneAndUpdate(
@@ -717,4 +920,40 @@ export async function getAllReplacementStockForFirm(firmId: string): Promise<Rep
 
     const items = await stockCollection.aggregate(pipeline).toArray();
     return items as ReplacementStockItemDisplay[];
+}
+
+/**
+ * Puts a unit that an RMA took as a replacement back on the shelf: the replacement
+ * was not saved after all, or it was reopened. Only the RMA that took it can return it.
+ */
+export async function releaseReplacementStockFromRma(
+    stockItemId: string,
+    firmId: string,
+    serviceRequestId: string,
+    session?: ClientSession
+): Promise<boolean> {
+    if (!ObjectId.isValid(stockItemId)) return false;
+    const { db } = await connectToDatabase();
+    // The unit goes back to where it came from (see `origin` in markReplacementStockAsUsed). A unit that
+    // had no origin loses the two fields; they are not stored as null.
+    const result = await db.collection<ReplacementStockItem>("replacementStock").updateOne(
+        {
+            _id: new ObjectId(stockItemId),
+            firmId: new ObjectId(firmId),
+            status: "used" as ReplacementStockStatus,
+            serviceRequestId: new ObjectId(serviceRequestId),
+        },
+        [
+            {
+                $set: {
+                    status: "available" as ReplacementStockStatus,
+                    serviceRequestId: { $ifNull: ["$origin.serviceRequestId", "$$REMOVE"] },
+                    originalSerialNumber: { $ifNull: ["$origin.originalSerialNumber", "$$REMOVE"] },
+                },
+            },
+            { $unset: ["usedAt", "origin"] },
+        ],
+        { session }
+    );
+    return result.modifiedCount === 1;
 }

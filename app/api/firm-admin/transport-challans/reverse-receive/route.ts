@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
+import { HttpError } from "@/lib/security/validation";
+import { errorResponse } from "@/lib/security/http";
 import { DecodedToken } from "@/lib/models/user.model";
 import { reverseReceivedTransportChallanItem } from "@/lib/services/transportChallan.service";
 
@@ -31,6 +33,7 @@ const postHandler = async (request: NextRequest, token: DecodedToken) => {
 
         return NextResponse.json({ message: "Received entry reversed successfully." });
     } catch (err: any) {
+        if (err instanceof HttpError) return errorResponse(err);
         return NextResponse.json(
             { error: err?.message || "Failed to reverse received entry." },
             { status: 500 }

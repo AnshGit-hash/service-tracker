@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { X, Plus, Trash2, Loader2, ChevronDown, ChevronUp, History } from "lucide-react";
-import { useToast } from "@/components/ui/use-toast"; // Ensure correct import path
+import { useToast } from "@/hooks/use-toast";
 import { Combobox } from "@/components/ui/combobox";
 import { Separator } from "@/components/ui/separator";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -32,6 +32,8 @@ interface StatusUpdateDetailsModalProps {
     productId: string;
     newStatus: ServiceStatus;
     statusUpdates?: any[];
+    /** Replacement stock units already chosen in other pending changes of this RMA; they are not offered again. */
+    excludedStockIds?: string[];
     onClose: () => void;
     onSubmit: (details: Record<string, any>) => void;
 }
@@ -120,6 +122,12 @@ interface StockOption {
     serial: string;
 }
 
+/** The stock units that can still be picked: the ones not already chosen for another unit. */
+export function withoutChosenStock<T extends { value: string }>(options: T[], chosenIds: string[] | undefined): T[] {
+    const chosen = new Set((chosenIds || []).map(String));
+    return chosen.size === 0 ? options : options.filter(option => !chosen.has(String(option.value)));
+}
+
 interface ServiceCenterContact {
     _id: string;
     name: string;
@@ -147,7 +155,7 @@ const PAYMENT_MODES = [
     { value: "other", label: "Other" },
 ];
 
-export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, productId, newStatus, statusUpdates, onClose, onSubmit }: StatusUpdateDetailsModalProps) {
+export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, productId, newStatus, statusUpdates, excludedStockIds, onClose, onSubmit }: StatusUpdateDetailsModalProps) {
     const { toast } = useToast();
     // Cross-module sub-actions (ARCHITECTURE P2.1.4): the stock picker needs Stock, the registered
     // service-center picker needs Service Centers. Off => hidden, manual entry only.
@@ -234,11 +242,11 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
                     if (res.ok) {
                         const stockData: any[] = await res.json();
                         // CHANGED: Added productName to the label for better clarity since we now show all products
-                        const stockOptions = stockData.map(s => ({
+                        const stockOptions = withoutChosenStock(stockData.map(s => ({
                             value: s.id,
                             label: `${s.productName} - ${s.serialNumber}`,
                             serial: s.serialNumber
-                        }));
+                        })), excludedStockIds);
                         setAvailableStock(stockOptions);
                         if (stockOptions.length > 0) {
                             setReplacementChoice('stock');
@@ -315,13 +323,19 @@ export function StatusUpdateDetailsModal({ companyId, serviceId, serialNumber, p
         };
 
         setupForm();
+        // Set up once per form. The parent re-renders on every toast; listing its props here
+        // (onClose, statusUpdates, excludedStockIds) would reset what has been typed.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [companyId, newStatus, serviceId, stockOn, centersOn]);
 
+    // Escape closes the form. Kept apart from the setup above so a new onClose only re-binds the key.
+    useEffect(() => {
         const handleKeyDown = (event: KeyboardEvent) => {
             if (event.key === 'Escape') onClose();
         };
         document.addEventListener('keydown', handleKeyDown);
         return () => document.removeEventListener('keydown', handleKeyDown);
-    }, [companyId, newStatus, onClose, serviceId, toast, stockOn, centersOn]);
+    }, [onClose]);
 
     const totalAmount = useMemo(() => {
         const partsTotal = parts.reduce((sum, part) => sum + (Number(part.cost) || 0), 0);

@@ -1,14 +1,16 @@
 // lib/services/serviceRequest.service.ts
 import { connectToDatabase } from "@/lib/mongodb";
-import { ObjectId, type Db } from "mongodb";
+import { isFirmAdminRole } from "@/lib/auth/roles";
+import { ObjectId, type ClientSession, type Db } from "mongodb";
 import { HttpError, optionalString, requireObjectId, requireString } from "@/lib/security/validation";
 import { generateOtp, otpMatches } from "@/lib/security/otp";
 import { type ServiceRequest, type ServiceStatus, type StatusUpdate, type ServicedProduct, type ServicedItem, type PendingOtp, type ServicePayment } from "@/lib/models/serviceRequest.model";
 import { generateRmaSlip, generateDeliveryChallan, regeneratePdfsForRequest, deletePdfByUrl } from "@/lib/pdf-utils";
 import { sendWhatsAppMessage } from "@/lib/whatsapp-utils";
-import { markReplacementStockAsUsed } from "./replacementStock.service";
+import { markReplacementStockAsUsed, releaseReplacementStockFromRma } from "./replacementStock.service";
+import { getCyclesForRequestSerial, getCyclesForRequestSerials, getOpenCyclesForRequests, renameCyclesForRequestSerial } from "./repairCycle.service";
 import { deletePreServiceRequest } from "./preServiceRequest.service";
-import { getCollectibleBreakdown, type PaymentMode } from "@/lib/utils/service-charges";
+import { getCollectibleBreakdown, isLiveUpdate, type PaymentMode } from "@/lib/utils/service-charges";
 import { normalizeSerial } from "@/lib/utils";
 import { reserveMonthlyServiceRequest } from "@/lib/entitlements/limits";
 import { canSendFirmWhatsApp, requireModuleForAction } from "@/lib/entitlements/firm-checks";
@@ -29,28 +31,21 @@ import {
     type JobRef,
 } from "./serialAnchor.service";
 import { serialKeyOf } from "@/lib/utils/serial-key";
-import { TERMINAL_STATUSES } from "@/lib/utils/service-status-rules";
+import {
+    TERMINAL_STATUSES,
+    challanLockMessage,
+    challanSerialLockMessage,
+    isServiceStatus,
+    isTerminalStatus,
+    planStatusChanges,
+    statusBeforeChange,
+    statusLabel,
+    type ChallanLock,
+    type PlannedStatusChange,
+    type StatusChangeSource,
+} from "@/lib/utils/service-status-rules";
 
 const OTP_TERMINAL_STATUSES = TERMINAL_STATUSES;
-
-/**
- * When staff closes with resolution "replaced", the defective (old) unit must stay
- * challan-eligible so it can be sent to the service center. Map that close to
- * `same_day_replacement` while keeping replacement/payment details intact.
- */
-function resolveEffectiveItemStatus(
-    requestedStatus: ServiceStatus,
-    details: Record<string, any>
-): ServiceStatus {
-    if (
-        requestedStatus === "closed" &&
-        (details?.resolution === "replaced" ||
-            (Array.isArray(details?.replacements) && details.replacements.length > 0))
-    ) {
-        return "same_day_replacement";
-    }
-    return requestedStatus;
-}
 
 export interface ReplacementHistoryHop {
     /** Where the replacement was issued: an RMA, or an on-site DOA. */
@@ -160,6 +155,8 @@ export async function findReplacementLineage(
         let best: { update: StatusUpdate; entry: any; request: ServiceRequest } | null = null;
         for (const request of candidates) {
             for (const update of request.statusUpdates || []) {
+                // A replacement that was taken back (undone or reopened) never reached the customer.
+                if (!isLiveUpdate(update)) continue;
                 const replacements = Array.isArray(update.details?.replacements) ? update.details.replacements : [];
                 for (const entry of replacements) {
                     if (normalizeSerial(entry?.newSerial) !== current) continue;
@@ -612,10 +609,11 @@ async function verifyOtpForRequest(
         throw new HttpError("Invalid OTP.", 400);
     }
 
-    const otpSerials = pendingOtp.serialNumbers.slice().sort();
-    const providedSerials = serialNumbers.slice().sort();
+    // The customer's code covers the units it was sent for; closing only some of them is still covered.
+    const otpSerials = new Set(pendingOtp.serialNumbers.map((serial) => normalizeSerial(serial)));
+    const providedSerials = serialNumbers.map((serial) => normalizeSerial(serial));
 
-    if (JSON.stringify(otpSerials) !== JSON.stringify(providedSerials)) {
+    if (providedSerials.length === 0 || providedSerials.some((serial) => !otpSerials.has(serial))) {
         throw new HttpError("OTP mismatch. This OTP was intended for a different set of items.", 400);
     }
 
@@ -630,6 +628,435 @@ async function verifyOtpForRequest(
     }
 }
 
+export type StatusChangeInput = { serialNumber: string; newStatus: ServiceStatus; details: Record<string, any> };
+
+/**
+ * Detail keys only the server writes: the undo marks, and what a transport challan records on its rows.
+ * A status picked by staff never carries them (a row born "undone" could not be billed, undone or reopened).
+ */
+const SERVER_SET_DETAIL_KEYS = [
+    "reversed",
+    "voided",
+    "reversedAt",
+    "reversalReason",
+    "reversedByUserId",
+    "reversalOfReceiveAt",
+    "chargeSource",
+    "challanNumber",
+    "batchTotalCourierCharge",
+    "batchItemCount",
+    "carriedFromUpdateId",
+    "takenOffChallanNumber",
+    "stockRecordId",
+    "undoOfUpdateId",
+] as const;
+
+/**
+ * What an edit of a history entry keeps exactly as stored: the keys above, where the unit came from and
+ * went to, and the stock unit it was given (the Reopen returns that unit to the shelf by this id).
+ */
+const EDIT_KEPT_DETAIL_KEYS = [...SERVER_SET_DETAIL_KEYS, "from", "to", "requestedStatus", "replacementStockId"] as const;
+
+type StatusChangeOptions = { otp?: string; notifyCustomer?: boolean; source?: StatusChangeSource };
+
+/**
+ * The units of these RMAs that are on a transport challan which has not come back
+ * yet, by RMA id and then by serial number. While a unit is on one, the challan
+ * moves it and the RMA does not.
+ */
+export async function getChallanLocks(db: Db, firmId: string, requestIds: ObjectId[]): Promise<Map<string, Map<string, ChallanLock>>> {
+    const locks = new Map<string, Map<string, ChallanLock>>();
+    const cycles = await getOpenCyclesForRequests(firmId, requestIds);
+    if (cycles.length === 0) return locks;
+
+    const challanIds = Array.from(new Set(cycles.map((cycle) => cycle.challanId.toString()))).map((id) => new ObjectId(id));
+    const challans = await db
+        .collection("transportChallans")
+        .find(
+            { _id: { $in: challanIds }, firmId: new ObjectId(firmId) },
+            { projection: { status: 1, challanNumber: 1, "items.serialNumber": 1, "items.serviceRequestId": 1, "items.received": 1 } }
+        )
+        .toArray();
+    const challanById = new Map(challans.map((challan) => [challan._id.toString(), challan]));
+
+    for (const cycle of cycles) {
+        const challan = challanById.get(cycle.challanId.toString());
+        // A trip whose challan no longer exists locks nothing.
+        if (!challan || !cycle.serviceRequestId) continue;
+        const requestKey = cycle.serviceRequestId.toString();
+        // Old data: a line marked received whose trip was never closed. The challan can do nothing more with
+        // it (it cannot be received, reversed or removed), so it must not hold the unit either.
+        const line = (challan.items || []).find(
+            (item: any) => String(item.serviceRequestId ?? "") === requestKey && normalizeSerial(item.serialNumber) === normalizeSerial(cycle.originalSerialNumber)
+        );
+        if (line?.received === true) continue;
+        const forRequest = locks.get(requestKey) ?? new Map<string, ChallanLock>();
+        forRequest.set(normalizeSerial(cycle.originalSerialNumber), {
+            challanNumber: String(challan.challanNumber || cycle.challanNumber || ""),
+            challanId: challan._id.toString(),
+            sent: challan.status !== "open",
+        });
+        locks.set(requestKey, forRequest);
+    }
+    return locks;
+}
+
+/** Adds `onChallan` to every unit that is on an open transport challan, for the screens that offer status changes. */
+export async function attachChallanLocks<T extends Record<string, any>>(firmId: string, requests: T[]): Promise<T[]> {
+    const ids = requests
+        .map((request) => request?._id ?? request?.id)
+        .filter((id) => id && ObjectId.isValid(String(id)))
+        .map((id) => new ObjectId(String(id)));
+    if (ids.length === 0) return requests;
+    const { db } = await connectToDatabase();
+    const locks = await getChallanLocks(db, firmId, ids);
+    if (locks.size === 0) return requests;
+    return requests.map((request) => {
+        const forRequest = locks.get(String(request?._id ?? request?.id));
+        if (!forRequest || !Array.isArray(request.servicedProducts)) return request;
+        return {
+            ...request,
+            servicedProducts: request.servicedProducts.map((product: any) => ({
+                ...product,
+                items: (product.items || []).map((item: any) => {
+                    const lock = forRequest.get(normalizeSerial(item.serialNumber));
+                    return lock ? { ...item, onChallan: lock } : item;
+                }),
+            })),
+        };
+    });
+}
+
+/** Checks the changes against the rules and the transport challans. Throws what is wrong; nothing is written. */
+async function planChangesForRequest(
+    db: Db,
+    request: ServiceRequest,
+    firmId: string,
+    updates: StatusChangeInput[],
+    source: StatusChangeSource
+): Promise<PlannedStatusChange[]> {
+    const units = request.servicedProducts.flatMap((product) => product.items);
+    const locks = source === "manual" ? (await getChallanLocks(db, firmId, [request._id])).get(request._id.toString()) : undefined;
+    const plan = planStatusChanges(units, updates, { source, locks });
+    if (!plan.ok) {
+        const codes = new Set(plan.errors.map((error) => error.code));
+        const status = codes.has("unknown_unit") ? 404 : codes.has("invalid_details") || codes.has("unknown_status") || codes.has("duplicate_unit") ? 400 : 409;
+        throw new HttpError(plan.errors.map((error) => error.reason).join(" "), status, { errors: plan.errors });
+    }
+    if (source === "manual") await checkReplacementStockForChanges(db, firmId, plan.changes);
+    return plan.changes;
+}
+
+const stockIdOf = (details: Record<string, any> | undefined) => String(details?.replacementStockId ?? "").trim();
+
+/** The filter a replacement stock unit must match to be handed out: the one markReplacementStockAsUsed takes it with. */
+const takeableStockFilter = (stockId: string, firmId: string) => ({
+    _id: new ObjectId(stockId),
+    firmId: new ObjectId(firmId),
+    status: "available",
+    currentChallanId: null,
+});
+
+/**
+ * The replacement units picked from stock can really be handed out. Checked with the rules, before the OTP
+ * is asked for or used: a stale stock list must not cost the customer a second OTP.
+ */
+async function checkReplacementStockForChanges(db: Db, firmId: string, changes: PlannedStatusChange[]) {
+    const fromStock = changes.filter((change) => stockIdOf(change.details));
+    if (fromStock.length === 0) return;
+    const refuse = (change: PlannedStatusChange, code: "invalid_details" | "stock_unavailable", reason: string, status: number) => {
+        throw new HttpError(reason, status, { errors: [{ serialNumber: change.serialNumber, code, reason }] });
+    };
+
+    const chosenFor = new Map<string, PlannedStatusChange>();
+    for (const change of fromStock) {
+        const stockId = stockIdOf(change.details);
+        if (typeof change.details.replacementStockId !== "string" || !ObjectId.isValid(stockId)) {
+            refuse(change, "invalid_details", `${change.serialNumber}: The replacement unit chosen from stock is not valid. Choose it again.`, 400);
+        }
+        const other = chosenFor.get(stockId.toLowerCase());
+        if (other) {
+            refuse(change, "invalid_details", `The same replacement unit is chosen for ${other.serialNumber} and ${change.serialNumber}. Pick a different unit for one of them.`, 400);
+        }
+        chosenFor.set(stockId.toLowerCase(), change);
+    }
+
+    await requireModuleForAction(firmId, "stock", "rma-replacement-stock");
+    for (const change of fromStock) {
+        const unit = await db.collection("replacementStock").findOne(takeableStockFilter(stockIdOf(change.details), firmId), { projection: { _id: 1 } });
+        if (!unit) refuse(change, "stock_unavailable", "That replacement unit is no longer available. Pick another one.", 409);
+    }
+}
+
+/**
+ * Says whether these status changes would be accepted, without saving anything or
+ * using an OTP. The forms call it before they ask the customer for an OTP.
+ */
+export async function checkServiceRequestStatusChanges(serviceId: string, firmId: string, updates: StatusChangeInput[]) {
+    const { db } = await connectToDatabase();
+    const request = await db.collection<ServiceRequest>("serviceRequests").findOne({ _id: new ObjectId(serviceId), firmId: new ObjectId(firmId) });
+    if (!request) throw new HttpError("Service request not found or access denied.", 404);
+    const planned = await planChangesForRequest(db, request, firmId, updates, "manual");
+    return { needsOtp: planned.some((change) => isTerminalStatus(change.effective)) };
+}
+
+const prettyStatus = (status: string) => status.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+
+/**
+ * The one way a unit's status changes: staff in the web or mobile form, or a
+ * transport challan being sent or received. Every change is checked against the
+ * shared rules first, before an OTP is used or stock is taken, and is only saved
+ * if the unit is still where the check found it.
+ */
+async function applyStatusChanges(
+    serviceId: string,
+    firmId: string,
+    userId: string,
+    updates: StatusChangeInput[],
+    options: StatusChangeOptions = {}
+) {
+    const { otp, notifyCustomer = true, source = "manual" } = options;
+    const { db } = await connectToDatabase();
+    const serviceRequestCollection = db.collection<ServiceRequest>("serviceRequests");
+    const requestFilter = { _id: new ObjectId(serviceId), firmId: new ObjectId(firmId) };
+
+    const existingRequest = await serviceRequestCollection.findOne(requestFilter);
+    if (!existingRequest) throw new HttpError("Service request not found or access denied.", 404);
+
+    const planned = await planChangesForRequest(db, existingRequest, firmId, updates, source);
+
+    const terminalChanges = planned.filter((change) => isTerminalStatus(change.effective));
+    if (terminalChanges.length > 0) {
+        await verifyOtpForRequest(db, existingRequest, otp, terminalChanges.map((change) => change.serialNumber));
+    }
+
+    const firmDetails = await db.collection("firms").findOne({ _id: new ObjectId(firmId) });
+    if (!firmDetails) throw new Error("Firm details not found.");
+
+    const updateTime = new Date();
+    const storedUnits = existingRequest.servicedProducts.flatMap((product) => product.items);
+    const newLogEntries: StatusUpdate[] = [];
+    const payments: ServicePayment[] = [];
+    const takenStockIds: string[] = [];
+    const set: Record<string, any> = { updatedAt: updateTime };
+    const arrayFilters: Record<string, any>[] = [];
+    // Older RMAs kept serials with stray spaces: every stored form of the unit moves, as the check assumed.
+    const storedSerialsOf = (serialNumber: string) =>
+        Array.from(new Set(storedUnits.filter((unit) => normalizeSerial(unit.serialNumber) === normalizeSerial(serialNumber)).map((unit) => unit.serialNumber)));
+
+    try {
+        for (let index = 0; index < planned.length; index++) {
+            const change = planned[index];
+            const details: Record<string, any> = { ...change.details };
+            // What the server records about a change is not the form's to set.
+            if (source === "manual") for (const key of SERVER_SET_DETAIL_KEYS) delete details[key];
+            const storedSerials = storedSerialsOf(change.serialNumber);
+            const storedSerial = storedSerials[0];
+
+            const stockId = stockIdOf(details);
+            if (stockId) {
+                await requireModuleForAction(firmId, "stock", "rma-replacement-stock");
+                // The check before the OTP found the unit on the shelf; someone else can still have taken it since.
+                let stockItem: Awaited<ReturnType<typeof markReplacementStockAsUsed>> = null;
+                try {
+                    stockItem = await markReplacementStockAsUsed(stockId, firmId, serviceId, storedSerial);
+                } catch (stockError) {
+                    console.error(`Could not take replacement stock ${stockId} for ${change.serialNumber} on ${existingRequest.rmaCode}:`, stockError);
+                }
+                if (!stockItem) {
+                    const reason = "That replacement unit is no longer available. Pick another one.";
+                    throw new HttpError(reason, 409, { errors: [{ serialNumber: change.serialNumber, code: "stock_unavailable", reason }] });
+                }
+                takenStockIds.push(stockId);
+                details.replacementStockId = stockId;
+                details.replacements = [{ oldSerial: storedSerial, newSerial: stockItem.serialNumber }];
+            }
+
+            if (change.effective === "same_day_replacement" && change.requested === "closed") {
+                details.awaitingServiceCenterReturn = true;
+                details.customerHandedOver = true;
+                details.closedAsReplaced = true;
+            }
+
+            // Keep item.serialNumber as the defective unit (old serial) that goes to SC.
+            // Customer unit lives in details.replacements[].newSerial.
+            const filterName = `unit${index}`;
+            set[`servicedProducts.$[].items.$[${filterName}].status`] = change.effective;
+            if (isTerminalStatus(change.effective)) set[`servicedProducts.$[].items.$[${filterName}].closedAt`] = updateTime;
+            arrayFilters.push({ [`${filterName}.serialNumber`]: { $in: storedSerials }, [`${filterName}.status`]: change.from });
+
+            newLogEntries.push({
+                _id: new ObjectId(),
+                status: change.effective,
+                updatedAt: updateTime,
+                updatedByUserId: new ObjectId(userId),
+                details: {
+                    ...details,
+                    item: storedSerial,
+                    from: change.from,
+                    to: change.effective,
+                    requestedStatus: change.requested,
+                },
+            });
+
+            // Auto-record payment if staff entered amount while closing
+            const collectedNow = Number(details.amountCollectedNow);
+            if (Number.isFinite(collectedNow) && collectedNow > 0) {
+                payments.push({
+                    _id: new ObjectId(),
+                    amount: collectedNow,
+                    paymentMode: (details.paymentMode || "cash") as any,
+                    paymentReference: details.paymentReference || undefined,
+                    notes: details.chargeNotes || details.handoverNotes || "Collected on close",
+                    collectedAt: updateTime,
+                    collectedByUserId: new ObjectId(userId),
+                });
+            }
+        }
+
+        if (terminalChanges.length > 0) set.pendingOtp = null;
+        const push: Record<string, any> = { statusUpdates: { $each: newLogEntries } };
+        if (payments.length > 0) push.payments = { $each: payments };
+
+        // Saved only if every unit is still in the status the check found it in.
+        const stillThere = planned.flatMap((change) =>
+            storedSerialsOf(change.serialNumber).map((serialNumber) => ({
+                servicedProducts: { $elemMatch: { items: { $elemMatch: { serialNumber, status: change.from } } } },
+            }))
+        );
+        const written = await serviceRequestCollection.updateOne(
+            { ...requestFilter, $and: stillThere },
+            { $set: set, $push: push } as any,
+            { arrayFilters }
+        );
+        if (written.matchedCount === 0) {
+            throw new HttpError("This service request was changed by someone else just now. Refresh it and try again.", 409);
+        }
+    } catch (error) {
+        for (const stockId of takenStockIds) {
+            try {
+                await releaseReplacementStockFromRma(stockId, firmId, serviceId);
+            } catch (releaseError) {
+                console.error(`Could not return replacement stock ${stockId} after a failed status update on ${existingRequest.rmaCode}:`, releaseError);
+            }
+        }
+        throw error;
+    }
+
+    // The change is saved. What follows (overall status, PDF, messages) never undoes it.
+    const savedRequest = (await serviceRequestCollection.findOne(requestFilter)) ?? existingRequest;
+    const updatedServicedProducts = savedRequest.servicedProducts;
+    const overallStatus = calculateOverallStatus(updatedServicedProducts);
+    if (savedRequest.status !== overallStatus) {
+        await serviceRequestCollection.updateOne(requestFilter, { $set: { status: overallStatus } });
+    }
+
+    for (const entry of newLogEntries) await linkRmaReplacements(existingRequest, updatedServicedProducts, entry, firmId, userId);
+
+    const contactDetails = await db.collection("contacts").findOne({ _id: existingRequest.contactId });
+    const whatsAppOn = notifyCustomer && !!contactDetails?.phone && (await canSendFirmWhatsApp(firmDetails._id, "service-requests", firmDetails.enableWhatsApp));
+
+    if (terminalChanges.length > 0) {
+        try {
+            const userDetails = await db.collection("users").findOne({ _id: new ObjectId(userId) });
+            if (contactDetails && userDetails) {
+                const allTerminalItems = updatedServicedProducts.flatMap((p) => p.items).filter((i) => OTP_TERMINAL_STATUSES.includes(i.status)).map((i) => i.serialNumber);
+                const challanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, { ...savedRequest, status: overallStatus }, userDetails.name, allTerminalItems);
+                await serviceRequestCollection.updateOne(requestFilter, { $set: { finalChallanUrl: challanUrl } });
+
+                if (whatsAppOn && challanUrl) {
+                    try {
+                        await sendWhatsAppMessage({
+                            recipient_mobile_number: contactDetails.phone,
+                            messages: [{
+                                kind: "template",
+                                template: {
+                                    name: "delivery",
+                                    language: "en",
+                                    components: [
+                                        {
+                                            type: "header",
+                                            parameters: [
+                                                {
+                                                    type: "document",
+                                                    document: {
+                                                        link: challanUrl,
+                                                        filename: `Delivery_Challan_${existingRequest.rmaCode}.pdf`
+                                                    }
+                                                }
+                                            ]
+                                        },
+                                        {
+                                            type: "body",
+                                            parameters: [
+                                                { type: "text", text: contactDetails.name },
+                                                { type: "text", text: existingRequest.rmaCode }
+                                            ]
+                                        }
+                                    ]
+                                }
+                            }]
+                        });
+                    } catch (notificationError) {
+                        console.error(`Failed to send delivery notification for RMA ${existingRequest.rmaCode}. Error:`, notificationError);
+                    }
+                }
+            }
+        } catch (challanError) {
+            console.error(`The status of ${existingRequest.rmaCode} was saved, but its delivery challan could not be generated:`, challanError);
+        }
+    } else if (whatsAppOn && contactDetails) {
+        const statusTexts = planned
+            .map((change) => {
+                const productForItem = updatedServicedProducts.find((p) => p.items.some((i) => normalizeSerial(i.serialNumber) === normalizeSerial(change.serialNumber)));
+                return productForItem ? `- ${productForItem.productName} (${change.serialNumber}): ${prettyStatus(change.requested)}` : null;
+            })
+            .filter((text): text is string => text !== null);
+
+        if (statusTexts.length > 0) {
+            try {
+                await sendWhatsAppMessage({
+                    recipient_mobile_number: contactDetails.phone,
+                    messages: [{
+                        kind: "template",
+                        template: {
+                            name: "service_request_item_update",
+                            language: "en",
+                            components: [
+                                { type: "header", parameters: [ { type: "text", text: firmDetails.name } ] },
+                                {
+                                    type: "body",
+                                    parameters: [
+                                        { type: "text", text: contactDetails.name },
+                                        { type: "text", text: existingRequest.rmaCode },
+                                        { type: "text", text: statusTexts.join(", ") }
+                                    ]
+                                }
+                            ]
+                        }
+                    }]
+                });
+            } catch (notificationError) {
+                console.error(`Failed to send status update notification for RMA ${existingRequest.rmaCode}. Error:`, notificationError);
+            }
+        }
+    }
+
+    const serialsByStatus = new Map<string, string[]>();
+    for (const change of planned) {
+        serialsByStatus.set(change.effective, [...(serialsByStatus.get(change.effective) ?? []), change.serialNumber]);
+    }
+    for (const [status, serials] of serialsByStatus) {
+        let detail = `${serials.length} items`;
+        if (serials.length === 1) {
+            const productName = updatedServicedProducts.find((p) => p.items.some((i) => normalizeSerial(i.serialNumber) === normalizeSerial(serials[0])))?.productName;
+            detail = planned.length === 1 ? [productName, serials[0]].filter(Boolean).join(" · ") : serials[0];
+        }
+        await notifyRmaStatusChange(existingRequest, userId, status, { detail, notifyCustomer });
+    }
+    return true;
+}
+
 export async function updateServiceRequestItemStatus(
     serviceId: string,
     serialNumber: string,
@@ -638,210 +1065,10 @@ export async function updateServiceRequestItemStatus(
     newStatus: ServiceStatus,
     details: Record<string, any>,
     otp?: string,
-    notifyCustomer: boolean = true
+    notifyCustomer: boolean = true,
+    source: StatusChangeSource = "manual"
 ) {
-    const { db } = await connectToDatabase();
-    const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
-
-    const existingRequest = await serviceRequestCollection.findOne({
-        _id: new ObjectId(serviceId),
-        firmId: new ObjectId(firmId)
-    });
-    if (!existingRequest) throw new HttpError("Service request not found or access denied.", 404);
-
-    if (OTP_TERMINAL_STATUSES.includes(newStatus)) {
-        await verifyOtpForRequest(db, existingRequest, otp, [serialNumber]);
-    }
-
-    const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
-    if (!firmDetails) throw new Error("Firm details not found.");
-
-    if (details.replacementStockId) {
-        await requireModuleForAction(firmId, 'stock', 'rma-replacement-stock');
-        try {
-            const stockItem = await markReplacementStockAsUsed(
-                details.replacementStockId,
-                firmId,
-                serviceId,
-                serialNumber
-            );
-            if (!stockItem) throw new Error("Selected replacement stock item could not be used or was not found.");
-            details.replacements = [{ oldSerial: serialNumber, newSerial: stockItem.serialNumber }];
-        } catch (stockError: any) {
-            throw new Error(`Failed to use replacement stock: ${stockError.message}`);
-        }
-    }
-
-    let itemUpdated = false;
-    const updateTime = new Date();
-    const effectiveStatus = resolveEffectiveItemStatus(newStatus, details);
-    if (effectiveStatus === "same_day_replacement" && newStatus === "closed") {
-        details.awaitingServiceCenterReturn = true;
-        details.customerHandedOver = true;
-        details.closedAsReplaced = true;
-    }
-
-    const updatedServicedProducts = existingRequest.servicedProducts.map(product => {
-        const updatedItems = product.items.map(item => {
-            if (normalizeSerial(item.serialNumber) === normalizeSerial(serialNumber)) {
-                itemUpdated = true;
-               const updatedItem = { ...item, status: effectiveStatus };
-                // Keep item.serialNumber as the defective unit (old serial) that goes to SC.
-                // Customer unit lives in details.replacements[].newSerial.
-                if (OTP_TERMINAL_STATUSES.includes(effectiveStatus)) {
-                    updatedItem.closedAt = updateTime;
-                }
-                return updatedItem;
-            }
-            return item;
-        });
-        return { ...product, items: updatedItems };
-    });
-
-    if (!itemUpdated) throw new HttpError("Item with the specified serial number not found in this service request.", 404);
-
-    const overallStatus = calculateOverallStatus(updatedServicedProducts);
-
-    const newLogEntry: StatusUpdate = {
-        _id: new ObjectId(),
-        status: effectiveStatus,
-        updatedAt: updateTime,
-        updatedByUserId: new ObjectId(userId),
-        details: {
-            ...details,
-            item: serialNumber,
-            from: existingRequest.servicedProducts.flatMap(p => p.items).find(i => normalizeSerial(i.serialNumber) === normalizeSerial(serialNumber))?.status,
-            to: effectiveStatus,
-            requestedStatus: newStatus,
-        },
-    };
-
-    const updateOperation: any = {
-        $set: {
-            status: overallStatus,
-            servicedProducts: updatedServicedProducts,
-            updatedAt: updateTime
-        },
-        $push: { statusUpdates: newLogEntry }
-    };
-
-    if (OTP_TERMINAL_STATUSES.includes(effectiveStatus) || OTP_TERMINAL_STATUSES.includes(newStatus)) {
-        updateOperation.$set.pendingOtp = null;
-    }
-
-    // Auto-record payment if staff entered amount while closing
-    const collectedNow = Number(details.amountCollectedNow);
-    if (Number.isFinite(collectedNow) && collectedNow > 0) {
-        const payment: ServicePayment = {
-            _id: new ObjectId(),
-            amount: collectedNow,
-            paymentMode: (details.paymentMode || "cash") as any,
-            paymentReference: details.paymentReference || undefined,
-            notes: details.chargeNotes || details.handoverNotes || "Collected on close",
-            collectedAt: updateTime,
-            collectedByUserId: new ObjectId(userId),
-        };
-        updateOperation.$push = {
-            ...updateOperation.$push,
-            payments: payment,
-        };
-    }
-
-    const contactDetails = await db.collection('contacts').findOne({ _id: existingRequest.contactId });
-
-    if (OTP_TERMINAL_STATUSES.includes(effectiveStatus) || OTP_TERMINAL_STATUSES.includes(newStatus)) {
-        const userDetails = await db.collection('users').findOne({ _id: new ObjectId(userId) });
-
-        if (firmDetails && contactDetails && userDetails) {
-            const allTerminalItems = updatedServicedProducts.flatMap(p => p.items).filter(i => OTP_TERMINAL_STATUSES.includes(i.status)).map(i => i.serialNumber);
-            const challanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, { ...existingRequest, status: overallStatus, statusUpdates: [...existingRequest.statusUpdates, newLogEntry] }, userDetails.name, allTerminalItems);
-            updateOperation.$set.finalChallanUrl = challanUrl;
-
-            if (notifyCustomer && (await canSendFirmWhatsApp(firmDetails._id, 'service-requests', firmDetails.enableWhatsApp)) && challanUrl && contactDetails.phone) {
-                try {
-                    await sendWhatsAppMessage({
-                        recipient_mobile_number: contactDetails.phone,
-                        messages: [{
-                            kind: "template",
-                            template: {
-                                name: "delivery",
-                                language: "en",
-                                components: [
-                                    {
-                                        type: "header",
-                                        parameters: [
-                                            {
-                                                type: "document",
-                                                document: {
-                                                    link: challanUrl,
-                                                    filename: `Delivery_Challan_${existingRequest.rmaCode}.pdf`
-                                                }
-                                            }
-                                        ]
-                                    },
-                                    {
-                                        type: "body",
-                                        parameters: [
-                                            { type: "text", text: contactDetails.name },
-                                            { type: "text", text: existingRequest.rmaCode }
-                                        ]
-                                    }
-                                ]
-                            }
-                        }]
-                    });
-
-                } catch (notificationError) {
-                    console.error(`Failed to send delivery notification for RMA ${existingRequest.rmaCode}. Error:`, notificationError);
-                }
-            }
-        }
-    } else {
-        if (notifyCustomer && (await canSendFirmWhatsApp(firmDetails._id, 'service-requests', firmDetails.enableWhatsApp)) && contactDetails && contactDetails.phone) {
-            const productForItem = updatedServicedProducts.find(p => p.items.some(i => normalizeSerial(i.serialNumber) === normalizeSerial(serialNumber)));
-
-            if (productForItem) {
-                const statusLabel = newStatus.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-                const statusText = `- ${productForItem.productName} (${serialNumber}): ${statusLabel}`;
-
-                try {
-                    await sendWhatsAppMessage({
-                        recipient_mobile_number: contactDetails.phone,
-                        messages: [{
-                            kind: "template",
-                            template: {
-                                name: "service_request_item_update",
-                                language: "en",
-                                components: [
-                                    { type: "header", parameters: [ { type: "text", text: firmDetails.name } ] },
-                                    {
-                                        type: "body",
-                                        parameters: [
-                                            { type: "text", text: contactDetails.name },
-                                            { type: "text", text: existingRequest.rmaCode },
-                                            { type: "text", text: statusText }
-                                        ]
-                                    }
-                                ]
-                            }
-                        }]
-                    });
-                } catch (notificationError) {
-                    console.error(`Failed to send item status update notification for RMA ${existingRequest.rmaCode}, Item ${serialNumber}. Error:`, notificationError);
-                }
-            }
-        }
-    }
-
-    await serviceRequestCollection.updateOne({ _id: new ObjectId(serviceId) }, updateOperation);
-    await linkRmaReplacements(existingRequest, updatedServicedProducts, newLogEntry, firmId, userId);
-
-    const productName = updatedServicedProducts.find((p) => p.items.some((i) => normalizeSerial(i.serialNumber) === normalizeSerial(serialNumber)))?.productName;
-    await notifyRmaStatusChange(existingRequest, userId, effectiveStatus, {
-        detail: [productName, serialNumber].filter(Boolean).join(" · "),
-        notifyCustomer,
-    });
-    return true;
+    return applyStatusChanges(serviceId, firmId, userId, [{ serialNumber, newStatus, details }], { otp, notifyCustomer, source });
 }
 
 /**
@@ -907,222 +1134,262 @@ export async function batchUpdateServiceRequestItemStatus(
     serviceId: string,
     firmId: string,
     userId: string,
-    updates: { serialNumber: string, newStatus: ServiceStatus, details: Record<string, any> }[],
+    updates: StatusChangeInput[],
     otp?: string,
     notifyCustomer: boolean = true
 ) {
+    return applyStatusChanges(serviceId, firmId, userId, updates, { otp, notifyCustomer });
+}
+
+/**
+ * A unit left a transport challan that had been sent, or the challan was deleted: whatever that challan's dispatch
+ * wrote for the unit (its dispatch row, or the courier share posted on a unit that was already replaced) no longer counts.
+ */
+export async function voidChallanDispatchRows(serviceId: string, serialNumber: string, firmId: string, userId: string, challanNumber: string) {
     const { db } = await connectToDatabase();
-    const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
+    const serviceRequestCollection = db.collection<ServiceRequest>("serviceRequests");
+    const requestFilter = { _id: new ObjectId(serviceId), firmId: new ObjectId(firmId) };
+    const request = await serviceRequestCollection.findOne(requestFilter, { projection: { statusUpdates: 1 } });
+    // The challan keeps the serial trimmed; an older RMA can hold it, and its rows, with stray spaces.
+    const key = normalizeSerial(serialNumber);
+    const rowIds = (request?.statusUpdates || [])
+        .filter(
+            (update) =>
+                isLiveUpdate(update) &&
+                normalizeSerial(update.details?.item) === key &&
+                update.details?.chargeSource === "transport_challan_dispatch" &&
+                update.details?.challanNumber === challanNumber
+        )
+        .map((update) => update._id);
+    if (rowIds.length === 0) return false;
 
-    const existingRequest = await serviceRequestCollection.findOne({
-        _id: new ObjectId(serviceId),
-        firmId: new ObjectId(firmId)
-    });
-    if (!existingRequest) throw new HttpError("Service request not found or access denied.", 404);
-
-    const hasTerminalUpdate = updates.some(upd => OTP_TERMINAL_STATUSES.includes(upd.newStatus));
-    if (hasTerminalUpdate) {
-        const terminalSerialNumbers = updates
-            .filter(upd => OTP_TERMINAL_STATUSES.includes(upd.newStatus))
-            .map(upd => upd.serialNumber);
-        await verifyOtpForRequest(db, existingRequest, otp, terminalSerialNumbers);
-    }
-
-    const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
-    if (!firmDetails) throw new Error("Firm details not found.");
-
-    const newLogEntries: StatusUpdate[] = [];
-    let updatedServicedProducts = existingRequest.servicedProducts;
-    let anyTerminal = false;
-    const updateTime = new Date();
-
-    for (const update of updates) {
-        const { serialNumber, newStatus, details } = update;
-        let itemUpdated = false;
-
-        if (details.replacementStockId) {
-            await requireModuleForAction(firmId, 'stock', 'rma-replacement-stock');
-            try {
-                const stockItem = await markReplacementStockAsUsed(
-                    details.replacementStockId,
-                    firmId,
-                    serviceId,
-                    serialNumber
-                );
-                if (!stockItem) throw new Error(`Selected stock item for ${serialNumber} could not be used.`);
-                details.replacements = [{ oldSerial: serialNumber, newSerial: stockItem.serialNumber }];
-            } catch (stockError: any) {
-                throw new Error(`Failed to use replacement stock for ${serialNumber}: ${stockError.message}`);
-            }
-        }
-
-        const effectiveStatusForItem = resolveEffectiveItemStatus(newStatus, details);
-
-        updatedServicedProducts = updatedServicedProducts.map(product => {
-            const updatedItems = product.items.map(item => {
-                if (normalizeSerial(item.serialNumber) === normalizeSerial(serialNumber)) {
-                    itemUpdated = true;
-                    const fromStatus = item.status;
-                    const effectiveStatus = effectiveStatusForItem;
-                    if (effectiveStatus === "same_day_replacement" && newStatus === "closed") {
-                        details.awaitingServiceCenterReturn = true;
-                        details.customerHandedOver = true;
-                        details.closedAsReplaced = true;
-                    }
-                    newLogEntries.push({
-                        _id: new ObjectId(),
-                        status: effectiveStatus,
-                        updatedAt: updateTime,
-                        updatedByUserId: new ObjectId(userId),
-                        details: {
-                            ...details,
-                            item: serialNumber,
-                            from: fromStatus,
-                            to: effectiveStatus,
-                            requestedStatus: newStatus,
-                        },
-                    });
-                    
-                    const updatedItem = { ...item, status: effectiveStatus };
-                    if (OTP_TERMINAL_STATUSES.includes(effectiveStatus)) {
-                        updatedItem.closedAt = updateTime;
-                    }
-                    return updatedItem;
-                }
-                return item;
-            });
-            return { ...product, items: updatedItems };
-        });
-
-        if (!itemUpdated) throw new HttpError(`Item with serial number ${serialNumber} not found.`, 404);
-        if (OTP_TERMINAL_STATUSES.includes(newStatus) || OTP_TERMINAL_STATUSES.includes(resolveEffectiveItemStatus(newStatus, details))) {
-            anyTerminal = true;
-        }
-    }
-
-    const overallStatus = calculateOverallStatus(updatedServicedProducts);
-
-    const updateOperation: any = {
-        $set: {
-            status: overallStatus,
-            servicedProducts: updatedServicedProducts,
-            updatedAt: updateTime
+    const now = new Date();
+    const result = await serviceRequestCollection.updateOne(
+        requestFilter,
+        {
+            $set: {
+                "statusUpdates.$[entry].details.reversed": true,
+                "statusUpdates.$[entry].details.voided": true,
+                "statusUpdates.$[entry].details.reversedAt": now,
+                "statusUpdates.$[entry].details.reversalReason": `Removed from transport challan ${challanNumber}`,
+                "statusUpdates.$[entry].details.reversedByUserId": new ObjectId(userId),
+                updatedAt: now,
+            },
         },
-        $push: { statusUpdates: { $each: newLogEntries } }
+        { arrayFilters: [{ "entry._id": { $in: rowIds } }] }
+    );
+    return result.modifiedCount > 0;
+}
+
+/** Every history row that records a status of this unit, newest first: undone rows and challan-reversal rows included. */
+function statusRowsOf(request: ServiceRequest, serialNumber: string): StatusUpdate[] {
+    const key = normalizeSerial(serialNumber);
+    return (request.statusUpdates || [])
+        .map((update, index) => ({ update, index, time: new Date(update.updatedAt).getTime() || 0 }))
+        .filter(({ update }) => isServiceStatus(update.status) && normalizeSerial(update.details?.item) === key)
+        .sort((a, b) => b.time - a.time || b.index - a.index)
+        .map(({ update }) => update);
+}
+
+/** The unit's history rows that record a real status, newest first. Notes, undone rows and challan-reversal rows are left out. */
+function liveStatusRowsOf(request: ServiceRequest, serialNumber: string): StatusUpdate[] {
+    return statusRowsOf(request, serialNumber).filter((update) => isLiveUpdate(update) && !("reversalOfReceiveAt" in (update.details || {})));
+}
+
+/**
+ * Takes back the unit's last status change: the entry is kept in the history but
+ * marked as undone (so its charges no longer count) and the unit returns to the
+ * status it had before. Taking back a final status (closed, replaced, rejected) is
+ * a reopen and needs a firm admin. A change made by a transport challan is undone
+ * on the challan.
+ */
+export async function undoLastStatusChange(
+    serviceId: string,
+    serialNumber: string,
+    firmId: string,
+    actor: { id: string; role?: string },
+    reason: string,
+    /** Set by a transport challan taking back its own dispatch (a line removed from a sent challan). */
+    byChallan?: { challanNumber: string }
+) {
+    const why = String(reason ?? "").trim();
+    if (!why) throw new HttpError("Give the reason for undoing this status.", 400);
+
+    const { client, db } = await connectToDatabase();
+    const serviceRequestCollection = db.collection<ServiceRequest>("serviceRequests");
+    const requestFilter = { _id: new ObjectId(serviceId), firmId: new ObjectId(firmId) };
+    const request = await serviceRequestCollection.findOne(requestFilter);
+    if (!request) throw new HttpError("Service request not found or access denied.", 404);
+
+    const key = normalizeSerial(serialNumber);
+    const matching = request.servicedProducts.flatMap((product) => product.items).filter((item) => normalizeSerial(item.serialNumber) === key);
+    if (matching.length === 0) throw new HttpError(`${serialNumber} is not on this service request.`, 404);
+    if (!byChallan && matching.length > 1) {
+        throw new HttpError(`More than one unit on this service request has the serial number ${serialNumber}, so its status cannot be undone.`, 409);
+    }
+    // Units that share a placeholder serial went out on the challan together, so the challan takes them back
+    // together: the ones that are still out. One that was replaced meanwhile stays as it is.
+    const units = byChallan ? matching.filter((item) => item.status === "gone_for_service") : matching;
+    if (units.length === 0) throw new HttpError(`${serialNumber} is not out on transport challan ${byChallan!.challanNumber}.`, 409);
+    const unit = units[0];
+    // Older RMAs can hold the serial with stray spaces: messages show it without them.
+    const shown = normalizeSerial(unit.serialNumber);
+    const storedSerials = Array.from(new Set(units.map((item) => item.serialNumber)));
+    const currentStatus = unit.status;
+    const isReopen = isTerminalStatus(currentStatus);
+
+    const allRows = statusRowsOf(request, unit.serialNumber);
+    const rows = liveStatusRowsOf(request, unit.serialNumber);
+    const last = rows[0];
+    if (!last) throw new HttpError(`${shown} is as it was taken in. There is nothing to undo.`, 409);
+    if (last.status !== currentStatus) {
+        throw new HttpError(`The history does not show how ${shown} became ${statusLabel(currentStatus)}, so it cannot be undone.`, 409);
+    }
+
+    const lastSource = String(last.details?.chargeSource || "");
+    if (byChallan) {
+        const isItsDispatch =
+            currentStatus === "gone_for_service" &&
+            lastSource === "transport_challan_dispatch" &&
+            String(last.details?.challanNumber || "") === byChallan.challanNumber;
+        if (!isItsDispatch) throw new HttpError(`${shown} is not out on transport challan ${byChallan.challanNumber}.`, 409);
+    } else if (lastSource === "transport_challan_receive") {
+        throw new HttpError(`${shown} was received on transport challan ${last.details?.challanNumber || ""}. Undo the receive on the challan.`.replace("  ", " "), 409);
+    }
+    if (!byChallan && lastSource === "transport_challan_dispatch") {
+        throw new HttpError(`${shown} was sent on transport challan ${last.details?.challanNumber || ""}. Receive it on the challan; a sent challan is not undone here.`.replace("  ", " "), 409);
+    }
+
+    // Only a firm admin or the owner reopens; anyone else, a caller with no role included, is refused.
+    if (!byChallan && isReopen && !isFirmAdminRole(actor.role)) {
+        throw new HttpError(`Only a firm admin can reopen a unit that is ${statusLabel(currentStatus)}.`, 403);
+    }
+
+    // A final unit is reopened even while a challan still lists it: telling staff to receive a unit that was
+    // already handed back leads nowhere. Once reopened it is live again and the challan holds it as usual.
+    const lock = byChallan || isReopen ? undefined : (await getChallanLocks(db, firmId, [request._id])).get(request._id.toString())?.get(key);
+    if (lock) throw new HttpError(challanLockMessage(unit.serialNumber, lock), 409);
+
+    // Once the faulty unit has travelled to the service center after this entry, the entry stands.
+    const lastTime = new Date(last.updatedAt).getTime();
+    const cycles = byChallan ? [] : await getCyclesForRequestSerial(firmId, request._id, unit.serialNumber);
+    const laterTrip = cycles.find((cycle) => new Date(cycle.dispatchedAt).getTime() > lastTime);
+    if (laterTrip) {
+        throw new HttpError(`${shown} has since been put on transport challan ${laterTrip.challanNumber}, so this status can no longer be undone.`, 409);
+    }
+    // A unit replaced while it was away, whose faulty unit has come back into replacement stock, is on the shelf now.
+    const receivedSince = isReopen
+        ? cycles.find((cycle) => cycle.status === "received" && cycle.receivedAt && new Date(cycle.receivedAt).getTime() > lastTime)
+        : undefined;
+    if (receivedSince) {
+        throw new HttpError(
+            `${shown} has since been received from the service center on transport challan ${receivedSince.challanNumber}, so it can no longer be reopened. Undo the receive on the challan first.`,
+            409
+        );
+    }
+
+    const earlierLive = rows[1] && !isTerminalStatus(rows[1].status) ? (rows[1].status as ServiceStatus) : undefined;
+    let restoreStatus = statusBeforeChange(last);
+    if (!isServiceStatus(last.details?.from) && earlierLive) restoreStatus = earlierLive;
+    // The entry that put the unit into that status may have been struck out since (its challan was deleted, or its
+    // receive was reversed): the unit then goes back to what its history still shows. Older rows that do not
+    // name their unit are not found here, and the status the undone entry came from stands.
+    // The row a reversed receive writes only says the unit is out again: the dispatch is what sent it.
+    const cameFrom = allRows
+        .slice(allRows.indexOf(last) + 1)
+        .find((row) => row.status === restoreStatus && !("reversalOfReceiveAt" in (row.details || {})));
+    if (cameFrom && !isLiveUpdate(cameFrom)) restoreStatus = earlierLive ?? "in_for_service";
+
+    const now = new Date();
+    const set: Record<string, any> = {
+        "servicedProducts.$[].items.$[unit].status": restoreStatus,
+        "statusUpdates.$[entry].details.reversed": true,
+        "statusUpdates.$[entry].details.voided": true,
+        "statusUpdates.$[entry].details.reversedAt": now,
+        "statusUpdates.$[entry].details.reversalReason": why,
+        "statusUpdates.$[entry].details.reversedByUserId": new ObjectId(actor.id),
+        updatedAt: now,
     };
+    const update: Record<string, any> = { $set: set };
+    if (isReopen) update.$unset = { "servicedProducts.$[].items.$[unit].closedAt": "" };
 
-    if (hasTerminalUpdate) {
-        updateOperation.$set.pendingOtp = null;
-    }
+    const note = byChallan
+        ? `Removed from transport challan ${byChallan.challanNumber}: ${shown} is ${statusLabel(restoreStatus)} again.`
+        : isReopen
+        ? `Reopened: ${shown} was ${statusLabel(currentStatus)} and is ${statusLabel(restoreStatus)} again.`
+        : `Undone: ${shown} was ${statusLabel(currentStatus)} and is ${statusLabel(restoreStatus)} again.`;
+    const noteEntry: StatusUpdate = {
+        _id: new ObjectId(),
+        status: "informationUpdated",
+        updatedAt: now,
+        updatedByUserId: new ObjectId(actor.id),
+        details: {
+            item: unit.serialNumber,
+            note,
+            changes: note,
+            undoReason: why,
+            undoOfUpdateId: last._id.toString(),
+            undoneStatus: currentStatus,
+            restoredStatus: restoreStatus,
+        },
+    };
+    const lastDetails = last.details || {};
+    const stockId = stockIdOf(lastDetails);
 
-    const contactDetails = await db.collection('contacts').findOne({ _id: existingRequest.contactId });
-
-    if (anyTerminal) {
-        const userDetails = await db.collection('users').findOne({ _id: new ObjectId(userId) });
-
-        if (firmDetails && contactDetails && userDetails) {
-            const allTerminalItems = updatedServicedProducts.flatMap(p => p.items).filter(i => OTP_TERMINAL_STATUSES.includes(i.status)).map(i => i.serialNumber);
-            const challanUrl = await generateDeliveryChallan(db, firmDetails, contactDetails, { ...existingRequest, servicedProducts: updatedServicedProducts, statusUpdates: [...existingRequest.statusUpdates, ...newLogEntries] }, userDetails.name, allTerminalItems);
-            updateOperation.$set.finalChallanUrl = challanUrl;
-
-            if (notifyCustomer && (await canSendFirmWhatsApp(firmDetails._id, 'service-requests', firmDetails.enableWhatsApp)) && challanUrl && contactDetails.phone) {
-                try {
-                    await sendWhatsAppMessage({
-                        recipient_mobile_number: contactDetails.phone,
-                        messages: [{
-                            kind: "template",
-                            template: {
-                                name: "delivery",
-                                language: "en",
-                                components: [
-                                    {
-                                        type: "header",
-                                        parameters: [
-                                            {
-                                                type: "document",
-                                                document: {
-                                                    link: challanUrl,
-                                                    filename: `Delivery_Challan_${existingRequest.rmaCode}.pdf`
-                                                }
-                                            }
-                                        ]
-                                    },
-                                    {
-                                        type: "body",
-                                        parameters: [
-                                            { type: "text", text: contactDetails.name },
-                                            { type: "text", text: existingRequest.rmaCode }
-                                        ]
-                                    }
-                                ]
-                            }
-                        }]
-                    });
-
-                } catch (notificationError) {
-                    console.error(`Failed to send batch delivery notification for RMA ${existingRequest.rmaCode}. Error:`, notificationError);
-                }
+    // The unit, the entry, the note, the overall status and the replacement unit going back to the shelf are
+    // saved together or not at all: a half-done undo could not be finished later, because the entry would
+    // already be marked as undone and the next try would take back one status too many.
+    let saved: ServiceRequest = request;
+    const session = client.startSession();
+    try {
+        await session.withTransaction(async () => {
+            const written = await serviceRequestCollection.updateOne(
+                {
+                    ...requestFilter,
+                    $and: storedSerials.map((stored) => ({
+                        servicedProducts: { $elemMatch: { items: { $elemMatch: { serialNumber: stored, status: currentStatus } } } },
+                    })),
+                    statusUpdates: { $elemMatch: { _id: last._id, "details.reversed": { $ne: true } } },
+                },
+                update,
+                { arrayFilters: [{ "unit.serialNumber": { $in: storedSerials }, "unit.status": currentStatus }, { "entry._id": last._id }], session }
+            );
+            if (written.matchedCount === 0) {
+                throw new HttpError("This service request was changed by someone else just now. Refresh it and try again.", 409);
             }
-        }
-    }
+            await serviceRequestCollection.updateOne(requestFilter, { $push: { statusUpdates: noteEntry } }, { session });
 
-    if (notifyCustomer && !anyTerminal && (await canSendFirmWhatsApp(firmDetails._id, 'service-requests', firmDetails.enableWhatsApp)) && contactDetails && contactDetails.phone) {
-        const statusTexts = updates.map(update => {
-            const { serialNumber, newStatus } = update;
-            const productForItem = updatedServicedProducts.find(p => p.items.some(i => normalizeSerial(i.serialNumber) === normalizeSerial(serialNumber)));
-
-            if (productForItem) {
-                const statusLabel = newStatus.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-                return `- ${productForItem.productName} (${serialNumber}): ${statusLabel}`;
+            const after = await serviceRequestCollection.findOne(requestFilter, { session });
+            if (!after) throw new HttpError("Service request not found or access denied.", 404);
+            const overallStatus = calculateOverallStatus(after.servicedProducts);
+            if (after.status !== overallStatus) {
+                await serviceRequestCollection.updateOne(requestFilter, { $set: { status: overallStatus } }, { session });
             }
-            return null;
-        }).filter((text): text is string => text !== null);
+            saved = { ...after, status: overallStatus };
 
-        if (statusTexts.length > 0) {
-            const combinedStatusText = statusTexts.join(', ');
-            try {
-                await sendWhatsAppMessage({
-                    recipient_mobile_number: contactDetails.phone,
-                    messages: [{
-                        kind: "template",
-                        template: {
-                            name: "service_request_item_update",
-                            language: "en",
-                            components: [
-                                { type: "header", parameters: [ { type: "text", text: firmDetails.name } ] },
-                                {
-                                    type: "body",
-                                    parameters: [
-                                        { type: "text", text: contactDetails.name },
-                                        { type: "text", text: existingRequest.rmaCode },
-                                        { type: "text", text: combinedStatusText }
-                                    ]
-                                }
-                            ]
-                        }
-                    }]
-                });
-            } catch (error) {
-                console.error(`Failed to send batch WhatsApp notification for RMA ${existingRequest.rmaCode}:`, error);
-            }
-        }
-    }
-
-    await serviceRequestCollection.updateOne({ _id: new ObjectId(serviceId) }, updateOperation);
-    for (const entry of newLogEntries) await linkRmaReplacements(existingRequest, updatedServicedProducts, entry, firmId, userId);
-
-    const serialsByStatus = new Map<string, string[]>();
-    for (const u of updates) {
-        const status = resolveEffectiveItemStatus(u.newStatus, u.details ?? {});
-        serialsByStatus.set(status, [...(serialsByStatus.get(status) ?? []), u.serialNumber]);
-    }
-    for (const [status, serials] of serialsByStatus) {
-        await notifyRmaStatusChange(existingRequest, userId, status, {
-            detail: serials.length === 1 ? serials[0] : `${serials.length} items`,
-            notifyCustomer,
+            // A replacement that is taken back: its unit returns to the shelf.
+            if (stockId) await releaseReplacementStockFromRma(stockId, firmId, serviceId, session);
         });
+    } finally {
+        await session.endSession();
     }
-    return true;
+
+    // The undo is saved. The serial link and the delivery challan follow; both can be redone, and a failure
+    // here never takes the undo back.
+    const afterUndo = saved as ServiceRequest;
+    await syncReplacementLinksOnEdit(request, afterUndo.servicedProducts, last, lastDetails, { ...lastDetails, replacements: [] }, firmId, actor.id);
+
+    if (isReopen) {
+        const stillFinal = afterUndo.servicedProducts.some((product) => product.items.some((item) => isTerminalStatus(item.status)));
+        try {
+            if (stillFinal) await regenerateDeliveryChallanForTerminalItems(serviceId, firmId);
+            else if (afterUndo.finalChallanUrl) await serviceRequestCollection.updateOne(requestFilter, { $unset: { finalChallanUrl: "" } });
+        } catch (error) {
+            console.error(`Could not refresh the delivery challan after reopening ${shown} on ${request.rmaCode}:`, error);
+        }
+    }
+
+    return { serialNumber: unit.serialNumber, undoneStatus: currentStatus, restoredStatus: restoreStatus, reopened: isReopen };
 }
 
 export async function generateAndSendOtp(
@@ -1138,6 +1405,14 @@ export async function generateAndSendOtp(
         firmId: new ObjectId(firmId)
     });
     if (!request) throw new HttpError("Service request not found or access denied.", 404);
+
+    // No code is sent for a unit that is not on the request or is already final.
+    const units = request.servicedProducts.flatMap((product) => product.items);
+    for (const serial of serialNumbers) {
+        const unit = units.find((item) => normalizeSerial(item.serialNumber) === normalizeSerial(serial));
+        if (!unit) throw new HttpError(`${serial} is not on this service request.`, 404);
+        if (isTerminalStatus(unit.status)) throw new HttpError(`${serial} is already ${statusLabel(unit.status)}. No OTP is needed for it.`, 409);
+    }
 
     const lastSentAt = request.pendingOtp?.generatedAt;
     if (lastSentAt && Date.now() - new Date(lastSentAt).getTime() < RMA_OTP_RESEND_COOLDOWN_SECONDS * 1000) {
@@ -1431,7 +1706,7 @@ export async function getServiceRequestsByFirm(firmId: string) {
     const matchStage = { $match: { firmId: new ObjectId(firmId) } };
     const pipeline = buildFullServiceRequestPipeline(matchStage);
     const requests = await db.collection('serviceRequests').aggregate(pipeline).toArray();
-    return requests.map((req) => attachCollectibleBreakdown(req));
+    return attachChallanLocks(firmId, requests.map((req) => attachCollectibleBreakdown(req)));
 }
 
 export async function getServiceRequestById(serviceId: string, firmId: string): Promise<any | null> {
@@ -1439,7 +1714,8 @@ export async function getServiceRequestById(serviceId: string, firmId: string): 
     const matchStage = { $match: { _id: new ObjectId(serviceId), firmId: new ObjectId(firmId) } };
     const pipeline = buildFullServiceRequestPipeline(matchStage);
     const requests = await db.collection('serviceRequests').aggregate(pipeline).toArray();
-    return requests.length > 0 ? requests[0] : null;
+    if (requests.length === 0) return null;
+    return (await attachChallanLocks(firmId, [attachCollectibleBreakdown(requests[0])]))[0];
 }
 
 /**
@@ -1639,6 +1915,122 @@ async function applyAnchorsOnEdit(args: {
     }
 }
 
+/** A unit whose serial number is being corrected, or (`to` null) that is being taken off the RMA. */
+type UnitSerialChange = { from: string; to: string | null; status?: string };
+/** A corrected serial that has to follow outside the RMA document: the stored forms it replaces, and the new serial. */
+type SerialCarry = { from: string[]; to: string };
+
+/**
+ * The one check for every place that changes a unit's serial number or takes a unit off the RMA: the Edit RMA
+ * form, an edited history entry and the single-item status route. The transport challans, their trips (repair
+ * cycles) and replacement stock know a unit by its RMA and serial number, so:
+ *  - a unit a challan still holds (not received back) keeps its serial and stays on the RMA;
+ *  - a unit whose trips are all received may be corrected. What is returned here is then saved with the RMA
+ *    (`saveWithSerialCarries`), so the challan lock and the undo checks still find the unit under its new serial.
+ * `stillUsed` holds the serials that units keep after the change: units that share a placeholder serial share
+ * their trips, which stay with the units that keep the serial.
+ */
+async function checkUnitSerialChanges(
+    db: Db,
+    firmId: string,
+    request: ServiceRequest,
+    changes: UnitSerialChange[],
+    stillUsed: ReadonlySet<string> = new Set()
+): Promise<SerialCarry[]> {
+    // The forms post every unit back: only the ones that are removed or get another serial are looked at.
+    const real = changes.filter((change) => change.to === null || (normalizeSerial(change.to) && normalizeSerial(change.to) !== normalizeSerial(change.from)));
+    if (real.length === 0) return [];
+    const locks = (await getChallanLocks(db, firmId, [request._id])).get(request._id.toString());
+    for (const change of real) {
+        const lock = locks?.get(normalizeSerial(change.from));
+        // Units that share a placeholder serial: a sent challan moved its units on, so one that is still In for
+        // Service is not the one it holds, and may be corrected while another unit keeps the serial.
+        const notTheChallansUnit = !!lock?.sent && change.status === "in_for_service" && stillUsed.has(normalizeSerial(change.from));
+        if (lock && !notTheChallansUnit) throw new HttpError(challanSerialLockMessage(normalizeSerial(change.from), lock, change.to === null ? "remove" : "correct"), 409);
+    }
+
+    const renames = real.filter((change) => change.to !== null).map((change) => ({ from: change.from, to: normalizeSerial(change.to) }));
+    if (renames.length === 0) return [];
+
+    const cycles = await getCyclesForRequestSerials(firmId, request._id, renames.flatMap((rename) => [rename.from, rename.to]));
+    const cyclesOf = (serial: string) => cycles.filter((cycle) => normalizeSerial(cycle.originalSerialNumber) === normalizeSerial(serial));
+    const carries: SerialCarry[] = [];
+    for (const rename of renames) {
+        const taken = cyclesOf(rename.to)[0];
+        if (taken) {
+            throw new HttpError(
+                `${rename.to} has already been on transport challan ${taken.challanNumber} for this service request, so ${normalizeSerial(rename.from)} cannot be given that serial number.` +
+                    (renames.some((other) => normalizeSerial(other.from) === rename.to)
+                        ? " Correct one serial number at a time; to swap two, go through a temporary serial number."
+                        : ""),
+                409
+            );
+        }
+        if (stillUsed.has(normalizeSerial(rename.from))) continue;
+        const forms = Array.from(new Set([rename.from, normalizeSerial(rename.from)]));
+        const known =
+            cyclesOf(rename.from).length > 0 ||
+            (await db.collection("replacementStock").countDocuments(
+                {
+                    firmId: new ObjectId(firmId),
+                    $or: [
+                        { serviceRequestId: request._id, originalSerialNumber: { $in: forms } },
+                        { "origin.serviceRequestId": request._id, "origin.originalSerialNumber": { $in: forms } },
+                    ],
+                },
+                { limit: 1 }
+            )) > 0;
+        if (known) carries.push({ from: forms, to: rename.to });
+    }
+    return carries;
+}
+
+/** A corrected serial follows to the unit's trips, its transport challan lines and the replacement stock records of this RMA. */
+async function carrySerialChanges(db: Db, firmId: string, requestId: ObjectId, carries: SerialCarry[], session: ClientSession) {
+    const firmObjectId = new ObjectId(firmId);
+    for (const carry of carries) {
+        await renameCyclesForRequestSerial(firmId, requestId, carry.from, carry.to, session);
+        await db.collection("transportChallans").updateMany(
+            { firmId: firmObjectId, items: { $elemMatch: { serviceRequestId: requestId, serialNumber: { $in: carry.from } } } },
+            { $set: { "items.$[line].serialNumber": carry.to } },
+            { arrayFilters: [{ "line.serviceRequestId": requestId, "line.serialNumber": { $in: carry.from } }], session }
+        );
+        // The faulty unit's own stock record, and the unit given out in its place, both name the serial they belong to.
+        await db.collection("replacementStock").updateMany(
+            { firmId: firmObjectId, serviceRequestId: requestId, originalSerialNumber: { $in: carry.from } },
+            { $set: { originalSerialNumber: carry.to } },
+            { session }
+        );
+        // A returned unit that was later given out on another RMA remembers where it came from.
+        await db.collection("replacementStock").updateMany(
+            { firmId: firmObjectId, "origin.serviceRequestId": requestId, "origin.originalSerialNumber": { $in: carry.from } },
+            { $set: { "origin.originalSerialNumber": carry.to } },
+            { session }
+        );
+    }
+}
+
+/** Saves the RMA. When a corrected serial has to follow elsewhere, both are saved in one transaction or not at all. */
+async function saveWithSerialCarries(firmId: string, requestId: ObjectId, carries: SerialCarry[], save: (session?: ClientSession) => Promise<void>) {
+    if (carries.length === 0) return save();
+    const { client, db } = await connectToDatabase();
+    const session = client.startSession();
+    try {
+        await session.withTransaction(async () => {
+            await save(session);
+            await carrySerialChanges(db, firmId, requestId, carries, session);
+        });
+    } catch (error) {
+        // The trips are unique per RMA, serial and product: another unit took this serial at the same moment.
+        if ((error as { code?: number })?.code === 11000) {
+            throw new HttpError("That serial number is already used by a transport challan of this service request. Nothing was changed.", 409);
+        }
+        throw error;
+    } finally {
+        await session.endSession();
+    }
+}
+
 export async function updateServiceRequestInfo(
     serviceId: string, firmId: string, userId: string, updateData: any
 ) {
@@ -1657,6 +2049,48 @@ export async function updateServiceRequestInfo(
     const typedDates = new Map<ServicedItem, unknown>();
     const matches = new Map<ServicedItem, ServicedItem>();
     const servicedProducts = await sanitizeEditedProducts(db, firmId, existingRequest, updateData.servicedProducts, anchorMode, typedDates, matches);
+
+    // The form posts the whole list back. A stored unit that no submitted row matched is being removed; a matched
+    // one whose serial differs is being corrected. Both are checked before anything is registered or saved.
+    const keptUnits = new Set(matches.values());
+    const removedUnits = existingRequest.servicedProducts.flatMap((p) => p.items).filter((item) => !keptUnits.has(item));
+    const serialsAfterEdit = new Set(servicedProducts.flatMap((p) => p.items.map((i) => normalizeSerial(i.serialNumber))));
+    const serialCarries = await checkUnitSerialChanges(
+        db,
+        firmId,
+        existingRequest,
+        [
+            ...removedUnits.map((item) => ({ from: item.serialNumber, to: null, status: item.status })),
+            ...Array.from(matches, ([item, stored]) => ({ from: stored.serialNumber, to: item.serialNumber, status: stored.status })),
+        ],
+        serialsAfterEdit
+    );
+    // A new unit may not take the serial of a unit a challan holds: the challan could no longer tell them apart.
+    const addedUnits = servicedProducts.flatMap((p) => p.items).filter((item) => !matches.has(item));
+    if (addedUnits.length > 0) {
+        const locks = (await getChallanLocks(db, firmId, [existingRequest._id])).get(existingRequest._id.toString());
+        for (const item of addedUnits) {
+            const lock = locks?.get(normalizeSerial(item.serialNumber));
+            if (!lock) continue;
+            throw new HttpError(
+                `${normalizeSerial(item.serialNumber)} is ${lock.sent ? "out on" : "on"} transport challan ${lock.challanNumber}. Give the new unit another serial number.`,
+                409
+            );
+        }
+    }
+    for (const item of removedUnits) {
+        // A unit that has moved on leaves the RMA only after its status changes are undone: removing it and adding
+        // it again would otherwise turn a closed unit into a fresh one, with no OTP and no Reopen.
+        const moved = isServiceStatus(item.status) && item.status !== "in_for_service";
+        const hasHistory = !serialsAfterEdit.has(normalizeSerial(item.serialNumber)) && liveStatusRowsOf(existingRequest, item.serialNumber).length > 0;
+        if (moved || hasHistory) {
+            throw new HttpError(
+                `${normalizeSerial(item.serialNumber)} is ${statusLabel(item.status || "in_for_service")}. Undo its status changes before removing it from the service request.`,
+                409
+            );
+        }
+    }
+
     const updateTime = new Date();
     const anchorJob: JobRef = { kind: "rma", id: existingRequest._id.toString(), code: existingRequest.rmaCode };
     if (anchorMode !== "off") {
@@ -1681,13 +2115,14 @@ export async function updateServiceRequestInfo(
     if (serialRenameMap.size > 0) {
         statusUpdates = statusUpdates.map((u) => {
             const details = { ...(u.details || {}) };
-            if (details.item && serialRenameMap.has(String(details.item))) {
-                details.item = serialRenameMap.get(String(details.item));
+            // Rows of an older RMA can hold the serial with stray spaces: they follow the unit all the same.
+            if (details.item && serialRenameMap.has(normalizeSerial(details.item))) {
+                details.item = serialRenameMap.get(normalizeSerial(details.item));
             }
             if (Array.isArray(details.replacements)) {
                 details.replacements = details.replacements.map((r: any) => ({
                     ...r,
-                    oldSerial: serialRenameMap.get(String(r.oldSerial)) || r.oldSerial,
+                    oldSerial: serialRenameMap.get(normalizeSerial(r?.oldSerial)) || r?.oldSerial,
                 }));
             }
             return { ...u, details };
@@ -1742,13 +2177,18 @@ export async function updateServiceRequestInfo(
             billReferenceNo,
             overallServiceCharge: Number(overallServiceCharge) || 0,
             servicedProducts,
+            // Units can be added or removed here, so the overall status is worked out again (left alone on an
+            // RMA from before units had a status of their own).
+            status: servicedProducts.every((p) => p.items.every((i) => isServiceStatus(i.status))) ? calculateOverallStatus(servicedProducts) : existingRequest.status,
             statusUpdates: [...statusUpdates, newLogEntry, ...renameLogs],
             rmaSlipUrl: newRmaSlipUrl,
             updatedAt: updateTime,
         },
     };
 
-    await serviceRequestCollection.updateOne({ _id: new ObjectId(serviceId) }, updateOperation);
+    await saveWithSerialCarries(firmId, existingRequest._id, serialCarries, async (session) => {
+        await serviceRequestCollection.updateOne({ _id: new ObjectId(serviceId) }, updateOperation, { session });
+    });
 
     if (anchorMode !== "off") {
         const kept = new Set(newSerials.map((x) => serialKeyOf(x)));
@@ -1830,6 +2270,19 @@ export async function editStatusUpdateDetails(
     );
     const previousDetails = statusUpdate?.details || {};
     const previousItemSerial = String(previousDetails.item || "");
+    if (statusUpdate && !isLiveUpdate(statusUpdate)) {
+        throw new HttpError("This entry was undone and can no longer be edited.", 409);
+    }
+    if (newDetails === null || typeof newDetails !== "object" || Array.isArray(newDetails)) {
+        throw new HttpError("The details of the entry are missing.", 400);
+    }
+    // What the server recorded about the change itself is not the form's to rewrite: an edit corrects what
+    // staff typed, it does not undo the entry, change where the unit came from, or move it to another challan
+    // or stock unit.
+    for (const key of EDIT_KEPT_DETAIL_KEYS) {
+        if (key in previousDetails) newDetails[key] = previousDetails[key];
+        else delete newDetails[key];
+    }
 
     // Sync defective-unit serial on the item when replacement oldSerial / item key changes.
     // Transport challan stock searches `items.serialNumber` (the unit going to SC).
@@ -1842,7 +2295,12 @@ export async function editStatusUpdateDetails(
         previousItemSerial;
 
     let servicedProducts = request.servicedProducts;
+    let serialCarries: SerialCarry[] = [];
     if (nextOldSerial && previousItemSerial && nextOldSerial !== previousItemSerial) {
+        // The unit gets another serial: refused while a transport challan holds it, carried to its received trips otherwise.
+        if (normalizeSerial(nextOldSerial) !== normalizeSerial(previousItemSerial)) {
+            serialCarries = await checkUnitSerialChanges(db, firmId, request, [{ from: previousItemSerial, to: nextOldSerial }]);
+        }
         servicedProducts = request.servicedProducts.map((product) => ({
             ...product,
             items: product.items.map((item) => {
@@ -1854,6 +2312,8 @@ export async function editStatusUpdateDetails(
     } else if (nextOldSerial && !previousItemSerial) {
         newDetails.item = nextOldSerial;
     }
+    // A caller that leaves the unit out does not take the entry away from its unit (Undo finds the entry by it).
+    if (previousItemSerial && !newDetails.item) newDetails.item = previousItemSerial;
 
     // If this update is a replacement close that was wrongly left as `closed`,
     // flip the item to same_day_replacement so it shows in challan stock.
@@ -1894,20 +2354,24 @@ export async function editStatusUpdateDetails(
         (newDetails.resolution === "replaced" || replacements.length > 0)
     ) {
         updateOperation.$set["statusUpdates.$.status"] = "same_day_replacement";
+        if ("to" in newDetails) newDetails.to = "same_day_replacement";
     }
 
-    const result = await serviceRequestCollection.updateOne(
-        {
-            _id: new ObjectId(serviceId),
-            firmId: new ObjectId(firmId),
-            "statusUpdates._id": new ObjectId(statusUpdateId)
-        },
-        updateOperation
-    );
+    await saveWithSerialCarries(firmId, request._id, serialCarries, async (session) => {
+        const result = await serviceRequestCollection.updateOne(
+            {
+                _id: new ObjectId(serviceId),
+                firmId: new ObjectId(firmId),
+                "statusUpdates._id": new ObjectId(statusUpdateId)
+            },
+            updateOperation,
+            { session }
+        );
 
-    if (result.matchedCount === 0) {
-        throw new Error("Service request or status update not found.");
-    }
+        if (result.matchedCount === 0) {
+            throw new Error("Service request or status update not found.");
+        }
+    });
 
     if (statusUpdate) await syncReplacementLinksOnEdit(request, servicedProducts, statusUpdate, previousDetails, newDetails, firmId, userId);
 
@@ -1932,6 +2396,72 @@ export async function editStatusUpdateDetails(
     }
 
     return true;
+}
+
+export type ItemExtras = { repairCost?: number; newSerial?: string };
+
+const storedUnitsOf = (request: ServiceRequest, serialNumber: string) =>
+    request.servicedProducts.flatMap((product) => product.items).filter((item) => normalizeSerial(item.serialNumber) === normalizeSerial(serialNumber));
+
+/**
+ * The single-item status route can also carry a repair cost and a corrected serial for the unit. They are checked
+ * here, before anything is saved: a unit that is final keeps both (it changes only with the customer's OTP or a
+ * Reopen), a unit on a transport challan is left to the challan, and a serial changes only as everywhere else.
+ * Says whether the call changes no status, because the unit already is in `status`, and so only applies the extras.
+ */
+export async function checkItemExtras(serviceId: string, serialNumber: string, firmId: string, status: string, extras: ItemExtras): Promise<{ onlyExtras: boolean }> {
+    const { db } = await connectToDatabase();
+    const request = await db.collection<ServiceRequest>("serviceRequests").findOne({ _id: new ObjectId(serviceId), firmId: new ObjectId(firmId) });
+    if (!request) throw new HttpError("Service request not found or access denied.", 404);
+    const units = storedUnitsOf(request, serialNumber);
+    if (units.length === 0) throw new HttpError(`${serialNumber} is not on this service request.`, 404);
+
+    const onlyExtras = units.every((unit) => unit.status === status);
+    const final = units.find((unit) => isTerminalStatus(unit.status));
+    if (onlyExtras && final) {
+        throw new HttpError(
+            `${normalizeSerial(serialNumber)} is ${statusLabel(final.status)}, which is final. Its repair cost and serial number can no longer be changed here. Reopen the unit first.`,
+            409
+        );
+    }
+    if (extras.newSerial) {
+        await checkUnitSerialChanges(db, firmId, request, units.map((unit) => ({ from: unit.serialNumber, to: extras.newSerial! })));
+    }
+    const lock = (await getChallanLocks(db, firmId, [request._id])).get(request._id.toString())?.get(normalizeSerial(serialNumber));
+    if (lock) throw new HttpError(challanLockMessage(normalizeSerial(serialNumber), lock), 409);
+    return { onlyExtras };
+}
+
+/** Saves the extras that `checkItemExtras` allowed, after the status change of the same call (when it carried one). */
+export async function applyItemExtras(serviceId: string, serialNumber: string, firmId: string, userId: string, extras: ItemExtras) {
+    const { db } = await connectToDatabase();
+    const serviceRequestCollection = db.collection<ServiceRequest>("serviceRequests");
+    const requestFilter = { _id: new ObjectId(serviceId), firmId: new ObjectId(firmId) };
+    const before = await serviceRequestCollection.findOne(requestFilter);
+    if (!before) throw new HttpError("Service request not found or access denied.", 404);
+    const storedSerials = Array.from(new Set(storedUnitsOf(before, serialNumber).map((unit) => unit.serialNumber)));
+    if (storedSerials.length === 0) throw new HttpError(`${serialNumber} is not on this service request.`, 404);
+
+    const set: Record<string, any> = {};
+    const arrayFilters: Record<string, any>[] = [{ "item.serialNumber": { $in: storedSerials } }];
+    let serialCarries: SerialCarry[] = [];
+    if (extras.repairCost !== undefined) set["servicedProducts.$[].items.$[item].serviceCharge"] = extras.repairCost;
+    if (extras.newSerial) {
+        serialCarries = await checkUnitSerialChanges(db, firmId, before, storedSerials.map((from) => ({ from, to: extras.newSerial! })));
+        set["servicedProducts.$[].items.$[item].serialNumber"] = extras.newSerial;
+        // The unit's history follows it, so Undo and Reopen still find its entries.
+        if ((before.statusUpdates || []).some((update) => storedSerials.includes(update.details?.item))) {
+            set["statusUpdates.$[row].details.item"] = extras.newSerial;
+            arrayFilters.push({ "row.details.item": { $in: storedSerials } });
+        }
+    }
+    if (Object.keys(set).length === 0) return;
+
+    await saveWithSerialCarries(firmId, before._id, serialCarries, async (session) => {
+        await serviceRequestCollection.updateOne(requestFilter, { $set: set }, { arrayFilters, session });
+    });
+    // The unit is now the new serial: the purchase-date anchors follow (it replaces the old one).
+    if (extras.newSerial) await linkSerialRename(before, serialNumber, extras.newSerial, firmId, userId);
 }
 
 export async function regeneratePdfs(serviceId: string, firmId: string): Promise<boolean> {
@@ -2152,7 +2682,11 @@ export async function resendWhatsAppNotification(
         throw new Error("Requester does not have a phone number.");
     }
 
-    const sortedUpdates = [...existingRequest.statusUpdates].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+    // An entry that was undone (or struck out with its transport challan) is not a status the request reached:
+    // the customer is never told again about a close that was reopened.
+    const sortedUpdates = (existingRequest.statusUpdates || [])
+        .filter(isLiveUpdate)
+        .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
     let lastUpdates = [];
 
     if (targetStatus) {
@@ -2163,7 +2697,7 @@ export async function resendWhatsAppNotification(
         lastUpdates = sortedUpdates.filter(u => u.updatedAt.getTime() === specificUpdate.updatedAt.getTime());
     } else {
         const lastUpdateTime = existingRequest.updatedAt;
-        lastUpdates = existingRequest.statusUpdates.filter(
+        lastUpdates = sortedUpdates.filter(
             upd => upd.updatedAt.getTime() === lastUpdateTime.getTime()
         );
 

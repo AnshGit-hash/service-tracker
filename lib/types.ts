@@ -39,6 +39,8 @@ export interface ServicedItem {
     status: ServiceStatus;
     serviceCenterStatus?: string;
     closedAt?: Date | null;
+    /** Set by the server when the unit is on a transport challan that has not been received back yet. */
+    onChallan?: { challanNumber: string; challanId?: string; sent: boolean };
 }
 
 export interface ServicedProduct {

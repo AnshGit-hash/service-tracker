@@ -20,7 +20,12 @@ import { exportTransportChallansToXlsx } from "@/lib/export-transport-challans";
 import { isDateInRange } from "@/lib/export-workbook";
 import { isFirmAdminRole } from "@/lib/auth/roles"
 
-export function TransportChallanView() {
+interface TransportChallanViewProps {
+    /** Called after a challan is created, edited, deleted, sent, received or has a receive reversed: the units on it have moved on their service requests. */
+    onChanged?: () => void;
+}
+
+export function TransportChallanView({ onChanged }: TransportChallanViewProps = {}) {
     const { toast } = useToast();
     const { user } = useAuth();
     const gate = useWriteGate();
@@ -165,6 +170,7 @@ export function TransportChallanView() {
             if (res.ok) {
                 toast({ title: "Deleted", description: "Challan deleted successfully." });
                 fetchChallans();
+                onChanged?.();
             } else {
                 throw new Error("Failed to delete");
             }
@@ -220,6 +226,7 @@ export function TransportChallanView() {
                         : "Challan marked as Sent. Items updated.",
             });
             setMarkingSentChallan(null);
+            onChanged?.();
             await fetchChallans();
         } catch (err: any) {
             console.error("Failed to update challan status", err);
@@ -274,6 +281,7 @@ export function TransportChallanView() {
                         : `Successfully processed ${selectedItems.length} items. Service records and replacement stock have been updated where applicable.`
             });
 
+            onChanged?.();
             await fetchChallans();
 
         } catch (error: any) {
@@ -316,6 +324,7 @@ export function TransportChallanView() {
                 title: "Reversed",
                 description: `Receive entry reversed for ${historyItem.serialNumber}.`,
             });
+            onChanged?.();
             await fetchChallans();
         } catch (error: any) {
             toast({
@@ -624,7 +633,7 @@ export function TransportChallanView() {
             {isCreateModalOpen && (
                 <CreateTransportChallanModal
                     onClose={() => setIsCreateModalOpen(false)}
-                    onSuccess={fetchChallans}
+                    onSuccess={() => { fetchChallans(); onChanged?.(); }}
                 />
             )}
 
@@ -632,7 +641,7 @@ export function TransportChallanView() {
                 <EditTransportChallanModal
                     challan={editingChallan}
                     onClose={() => setEditingChallan(null)}
-                    onSuccess={fetchChallans}
+                    onSuccess={() => { fetchChallans(); onChanged?.(); }}
                 />
             )}
 

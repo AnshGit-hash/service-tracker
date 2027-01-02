@@ -374,3 +374,65 @@ export async function getCyclesForSubject(
         .sort({ cycleNumber: 1 })
         .toArray();
 }
+
+/**
+ * The open (sent or about to be sent, not yet received) cycles of the units on these
+ * RMAs: while one is open, the unit belongs to its transport challan and the RMA
+ * does not move it.
+ */
+export async function getOpenCyclesForRequests(firmId: string, serviceRequestIds: ObjectId[]): Promise<RepairCycle[]> {
+    if (serviceRequestIds.length === 0) return [];
+    const { db } = await connectToDatabase();
+    await ensureIndexes(db);
+    return db
+        .collection<RepairCycle>(COLLECTION)
+        .find({ firmId: new ObjectId(firmId), serviceRequestId: { $in: serviceRequestIds }, status: "in_transit" })
+        .toArray();
+}
+
+/** A serial as it is stored on the RMA and as the challan stores it (trimmed): older RMAs kept stray spaces. */
+function serialForms(serialNumbers: string[]): string[] {
+    return Array.from(new Set(serialNumbers.flatMap((serial) => [String(serial ?? ""), String(serial ?? "").trim()]))).filter(Boolean);
+}
+
+/** Every cycle (open or closed) of one unit on an RMA, by serial number alone. */
+export async function getCyclesForRequestSerial(firmId: string, serviceRequestId: ObjectId, serialNumber: string): Promise<RepairCycle[]> {
+    return getCyclesForRequestSerials(firmId, serviceRequestId, [serialNumber]);
+}
+
+/** Every cycle (open or closed) of these units on an RMA, by serial number alone. */
+export async function getCyclesForRequestSerials(firmId: string, serviceRequestId: ObjectId, serialNumbers: string[]): Promise<RepairCycle[]> {
+    const forms = serialForms(serialNumbers);
+    if (forms.length === 0) return [];
+    const { db } = await connectToDatabase();
+    await ensureIndexes(db);
+    return db
+        .collection<RepairCycle>(COLLECTION)
+        .find({ firmId: new ObjectId(firmId), serviceRequestId, originalSerialNumber: { $in: forms } })
+        .sort({ cycleNumber: 1 })
+        .toArray();
+}
+
+/**
+ * A unit's serial number was corrected on its RMA: its trips follow, so the transport
+ * challan lock and the undo checks still find them under the new serial. The caller has
+ * checked that the new serial has no trips of its own on this RMA.
+ */
+export async function renameCyclesForRequestSerial(
+    firmId: string,
+    serviceRequestId: ObjectId,
+    fromSerialNumbers: string[],
+    toSerialNumber: string,
+    session?: ClientSession
+): Promise<number> {
+    const forms = serialForms(fromSerialNumbers);
+    if (forms.length === 0) return 0;
+    const { db } = await connectToDatabase();
+    await ensureIndexes(db);
+    const result = await db.collection<RepairCycle>(COLLECTION).updateMany(
+        { firmId: new ObjectId(firmId), serviceRequestId, originalSerialNumber: { $in: forms } },
+        { $set: { originalSerialNumber: toSerialNumber, updatedAt: new Date() } },
+        { session }
+    );
+    return result.modifiedCount;
+}

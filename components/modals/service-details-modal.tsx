@@ -1,5 +1,5 @@
 "use client"
-import { useState, useMemo, useEffect } from "react"
+import { useState, useMemo, useEffect, useCallback } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -21,8 +21,8 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ServiceRequest, ServiceStatus, ServicedItem, StatusUpdate, FirmDetails } from "@/lib/types"
 import { formatDetailValue } from "@/lib/utils/history-display"
-import { getCollectibleBreakdown } from "@/lib/utils/service-charges"
-import { TERMINAL_STATUSES } from "@/lib/utils/service-status-rules"
+import { getCollectibleBreakdown, isLiveUpdate } from "@/lib/utils/service-charges"
+import { TERMINAL_STATUSES, isTerminalStatus, manualNextStatuses } from "@/lib/utils/service-status-rules"
 import { exportSingleServiceRequestToXlsx } from "@/lib/export-service-requests"
 
 const OTP_TERMINAL_STATUSES = TERMINAL_STATUSES;
@@ -80,10 +80,48 @@ interface ServiceDetailsModalProps {
   firmDetails: FirmDetails | null
 }
 
-interface PendingChange {
+export interface PendingChange {
   serialNumber: string;
   newStatus: ServiceStatus;
   details: Record<string, any>;
+}
+
+/** The statuses this RMA has reached, for Resend Notification. A row that was undone or struck out does not count. */
+export function reachedLiveStatuses(statusUpdates: StatusUpdate[] | undefined): Set<string> {
+  return new Set((statusUpdates || []).filter(isLiveUpdate).map(u => u.status));
+}
+
+/** Whether Undo (or Reopen, for a final unit) is offered for a unit. Reopen is not for employees. */
+export function canUndoUnit(
+  item: Pick<ServicedItem, "serialNumber" | "status" | "onChallan">,
+  role: string | undefined,
+  state: { hasPendingChange: boolean, awaitingOtp: boolean }
+): boolean {
+  const isFinal = isTerminalStatus(item.status);
+  return (
+    !!item.serialNumber &&
+    item.status !== 'in_for_service' &&
+    !state.hasPendingChange &&
+    !state.awaitingOtp &&
+    // A unit on a transport challan is moved by the challan; a final unit can still be reopened.
+    (!item.onChallan || isFinal) &&
+    (!isFinal || role !== 'employee')
+  );
+}
+
+/** The replacement stock units already chosen in the pending changes of the other units. */
+export function stockIdsChosenElsewhere(pendingChanges: PendingChange[], serialNumber: string): string[] {
+  return pendingChanges
+    .filter(change => change.serialNumber !== serialNumber && change.details?.replacementStockId)
+    .map(change => String(change.details.replacementStockId));
+}
+
+/** The pending changes the picker would still offer for the units as they are now. */
+export function pendingChangesStillOffered(service: Pick<ServiceRequest, "servicedProducts">, pendingChanges: PendingChange[]): PendingChange[] {
+  const units = (service.servicedProducts || []).flatMap(product => product.items || []);
+  return pendingChanges.filter(change =>
+    units.some(item => item.serialNumber === change.serialNumber && manualNextStatuses(item.status, item.onChallan).includes(change.newStatus))
+  );
 }
 
 const statusOptions: { value: ServiceStatus, label: string, color: string }[] = [
@@ -128,13 +166,21 @@ const ImageViewer = ({ src, onClose }: { src: string, onClose: () => void }) => 
   );
 };
 
-export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDetails }: ServiceDetailsModalProps) {
+export function ServiceDetailsModal({ service: listedService, onClose, onStatusUpdate, firmDetails }: ServiceDetailsModalProps) {
   const { user } = useAuth();
   const { toast } = useToast();
+  // The RMA as the server has it now. The row from the list can be out of date, for example after a unit
+  // was received on the Transport Challans tab; it is shown only until this arrives, or if it cannot be loaded.
+  const [freshService, setFreshService] = useState<ServiceRequest | null>(null);
+  const service = freshService && freshService.id === listedService.id ? freshService : listedService;
+  const serviceId = listedService.id;
+  // Bumped to load the RMA again after a change that leaves this screen open.
+  const [reloadCount, setReloadCount] = useState(0);
+  const reloadService = useCallback(() => setReloadCount(count => count + 1), []);
   const [showImageViewer, setShowImageViewer] = useState(false);
   const [showDetailsModal, setShowDetailsModal] = useState<{ item: ServicedItem, newStatus: ServiceStatus, productId: string } | null>(null);
   const [editingStatusUpdate, setEditingStatusUpdate] = useState<StatusUpdate | null>(null);
-  const [pendingChanges, setPendingChanges] = useState<PendingChange[]>([]);
+  const [pickedChanges, setPendingChanges] = useState<PendingChange[]>([]);
 
   const [awaitingOtpFor, setAwaitingOtpFor] = useState<PendingChange[] | null>(null);
   const [otpValue, setOtpValue] = useState("");
@@ -150,6 +196,33 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
   const [historySearchTerm, setHistorySearchTerm] = useState("");
   const [expandedHistoryIds, setExpandedHistoryIds] = useState<Set<string>>(new Set());
   const [expandedServiceCenterHistoryIds, setExpandedServiceCenterHistoryIds] = useState<Set<string>>(new Set());
+  // The unit whose last status is being undone (or which is being reopened), while the reason is typed.
+  const [undoTarget, setUndoTarget] = useState<{ key: string, serialNumber: string, isReopen: boolean, status: string } | null>(null);
+  const [undoReason, setUndoReason] = useState("");
+  const [isUndoing, setIsUndoing] = useState(false);
+  // One thing at a time: while a save, an OTP or an undo is on its way, nothing else on the units can be changed.
+  const busy = isSendingOtp || isVerifyingOtp || isUndoing;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const loadService = async () => {
+      try {
+        const response = await fetch(`/api/employee/service-requests/${serviceId}`, { signal: controller.signal });
+        if (!response.ok) return;
+        const data: ServiceRequest = await response.json();
+        if (controller.signal.aborted || !data || data.id !== serviceId || !Array.isArray(data.servicedProducts)) return;
+        setFreshService(data);
+      } catch (error) {
+        if (!controller.signal.aborted) console.error("Could not refresh the service request", error);
+      }
+    };
+    loadService();
+    // A late answer is dropped when the screen closes or a newer load has started.
+    return () => controller.abort();
+  }, [serviceId, reloadCount]);
+
+  // A change picked from the out-of-date row does not count once the fresh row no longer offers it.
+  const pendingChanges = useMemo(() => pendingChangesStillOffered(service, pickedChanges), [service, pickedChanges]);
 
   const collectible = useMemo(
     () => (service as any).collectible || getCollectibleBreakdown(service),
@@ -187,10 +260,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
   const getHistoryEntryKey = (update: StatusUpdate, index: number) =>
     String(update.id || `${update.status}-${update.updatedAt}-${index}`);
 
-  const reachedStatuses = useMemo(() => {
-    if (!service.statusUpdates) return new Set<string>();
-    return new Set(service.statusUpdates.map(u => u.status));
-  }, [service.statusUpdates]);
+  const reachedStatuses = useMemo(() => reachedLiveStatuses(service.statusUpdates), [service.statusUpdates]);
 
   const sortedServiceCenterStatusUpdates = useMemo(() => {
     if (!service.serviceCenterStatusUpdates) return [];
@@ -256,12 +326,78 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
 
   const handleDetailsSubmit = (details: Record<string, any>) => {
     if (showDetailsModal) {
-      setPendingChanges(prev => [...prev, {
+      const change: PendingChange = {
         serialNumber: showDetailsModal.item.serialNumber,
         newStatus: showDetailsModal.newStatus,
         details
-      }]);
+      };
+      // The form may have been opened from the out-of-date row.
+      if (pendingChangesStillOffered(service, [change]).length === 0) {
+        toast({ title: "Service request has changed", description: `${change.serialNumber} was updated while this form was open. Check its status and pick the new status again.`, variant: "destructive" });
+        setShowDetailsModal(null);
+        return;
+      }
+      // One pending change per unit: a new pick replaces the earlier one.
+      setPendingChanges(prev => [...prev.filter(c => c.serialNumber !== change.serialNumber), change]);
       setShowDetailsModal(null);
+    }
+  };
+
+  // Stable, so the details form does not see a new onClose on every render of this screen.
+  const closeDetailsForm = useCallback(() => setShowDetailsModal(null), []);
+
+  const removePendingChange = (serialNumber: string) => {
+    setPendingChanges(prev => prev.filter(c => c.serialNumber !== serialNumber));
+  };
+
+  // Asks the server whether these changes would be accepted. Nothing is saved and no OTP is used.
+  const checkPendingChanges = async (changes: PendingChange[]): Promise<boolean> => {
+    try {
+      const response = await fetch(`/api/employee/service-requests/${service.id}/batch-status-update`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates: changes, checkOnly: true })
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "These status changes cannot be saved.");
+      return true;
+    } catch (error: any) {
+      toast({ title: "Cannot save these changes", description: error.message, variant: "destructive" });
+      return false;
+    }
+  };
+
+  const closeUndo = () => {
+    setUndoTarget(null);
+    setUndoReason("");
+  };
+
+  const handleUndoStatus = async () => {
+    if (!undoTarget) return;
+    if (isSendingOtp || isVerifyingOtp || awaitingOtpFor) return;
+    const reason = undoReason.trim();
+    if (!reason) {
+      toast({ title: "Reason needed", description: "Type the reason before you continue.", variant: "destructive" });
+      return;
+    }
+    setIsUndoing(true);
+    try {
+      const response = await fetch(`/api/employee/service-requests/${service.id}/items/${encodeURIComponent(undoTarget.serialNumber)}/undo-status`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason })
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || (undoTarget.isReopen ? "The unit could not be reopened." : "The status could not be undone."));
+
+      toast({ title: "Success", description: result.message || (undoTarget.isReopen ? "Unit reopened." : "Status undone.") });
+      closeUndo();
+      onStatusUpdate();
+      onClose();
+    } catch (error: any) {
+      toast({ title: "Error", description: error.message, variant: "destructive" });
+    } finally {
+      setIsUndoing(false);
     }
   };
 
@@ -288,6 +424,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
       setPaymentAmount("");
       setPaymentReference("");
       onStatusUpdate();
+      reloadService();
     } catch (e: any) {
       toast({ title: "Error", description: e.message, variant: "destructive" });
     } finally {
@@ -315,6 +452,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
   };
 
   const handleBatchUpdate = async () => {
+    if (busy) return;
     setOtpError(null);
 
     if (awaitingOtpFor) {
@@ -347,6 +485,14 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
 
     if (pendingChanges.length === 0) return;
 
+    // Check with the server first, so the customer is not sent an OTP for a change that would be refused.
+    setIsSendingOtp(true);
+    const accepted = await checkPendingChanges(pendingChanges);
+    if (!accepted) {
+      setIsSendingOtp(false);
+      return;
+    }
+
     const terminalChanges = pendingChanges.filter(change => OTP_TERMINAL_STATUSES.includes(change.newStatus));
 
     if (terminalChanges.length > 0) {
@@ -378,7 +524,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
           body: JSON.stringify({ updates: pendingChanges })
         });
         if (!response.ok) {
-          const error = await response.json();
+          const error = await response.json().catch(() => ({}));
           throw new Error(error.error || "Failed to update statuses.");
         }
         toast({ title: "Success", description: "All status changes have been saved." });
@@ -569,6 +715,17 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                       const displayStatus = pendingChange ? pendingChange.newStatus : item.status;
                       const itemStatusInfo = statusOptions.find(s => s.value === displayStatus);
                       const scStatusColor = serviceCenterStatusColors[item.serviceCenterStatus || ''] || 'bg-gray-500';
+                      const storedStatusInfo = statusOptions.find(s => s.value === item.status);
+                      const isFinal = isTerminalStatus(item.status);
+                      // What may follow the stored status. A unit on a transport challan can only be replaced from here.
+                      const nextStatuses = manualNextStatuses(item.status, item.onChallan);
+                      const nextStatusOptions = statusOptions.filter(s => nextStatuses.includes(s.value));
+                      const showPicker = nextStatusOptions.length > 0;
+                      const unitKey = `${index}-${itemIndex}`;
+                      // Undo for a status that is not final, Reopen (not for employees) for one that is.
+                      const canUndo = canUndoUnit(item, user?.role, { hasPendingChange: !!pendingChange, awaitingOtp: !!awaitingOtpFor });
+                      // The panel closes if the unit's status changed under it (fresh data arrived), so a click meant as Undo never reopens.
+                      const isUndoOpen = canUndo && undoTarget?.key === unitKey && undoTarget.status === item.status;
 
                       return (
                         <div key={itemIndex} className="space-y-2 border-t border-gray-600 pt-3 mt-3">
@@ -579,7 +736,20 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                             </div>
                             <div>
                               <p className="text-gray-400">Firm Status</p>
-                              <Badge className={`${itemStatusInfo?.color} text-white`}>{itemStatusInfo?.label} {pendingChange && '(Pending)'}</Badge>
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <Badge className={`${itemStatusInfo?.color} text-white`}>{itemStatusInfo?.label} {pendingChange && '(Pending)'}</Badge>
+                                {pendingChange && !awaitingOtpFor && (
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    className="text-xs text-red-400 hover:text-red-300 underline disabled:opacity-50 disabled:cursor-not-allowed"
+                                    onClick={() => removePendingChange(item.serialNumber)}
+                                    title="Remove this pending change"
+                                  >
+                                    Remove
+                                  </button>
+                                )}
+                              </div>
                             </div>
                             {item.serviceCenterStatus && (
                               <div>
@@ -603,20 +773,108 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
                               <p className="font-semibold">Item Service Charge: Rs. {item.serviceCharge.toFixed(2)}</p>
                             </div>
                           )}
-                          <div className="flex items-center gap-4 pt-2">
-                            <div className="flex-1">
-                              <Select
-                                value={displayStatus}
-                                disabled={!!awaitingOtpFor}
-                                onValueChange={(value: ServiceStatus) => setShowDetailsModal({ item, newStatus: value, productId: product.productId })}
-                              >
-                                <SelectTrigger className="bg-gray-600 border-gray-500 text-white"><SelectValue /></SelectTrigger>
-                                <SelectContent className="bg-gray-800 border-gray-600 text-white">
-                                  {statusOptions.map((status) => (<SelectItem key={status.value} value={status.value}>{status.label}</SelectItem>))}
-                                </SelectContent>
-                              </Select>
+                          {(showPicker || canUndo) && (
+                            <div className="flex items-center gap-4 pt-2">
+                              {showPicker && (
+                                <div className="flex-1">
+                                  <Select
+                                    value={displayStatus}
+                                    disabled={!!awaitingOtpFor || busy}
+                                    onValueChange={(value: ServiceStatus) => {
+                                      // Picking the stored status again only takes back a pending change.
+                                      if (value === item.status) { removePendingChange(item.serialNumber); return; }
+                                      setShowDetailsModal({ item, newStatus: value, productId: product.productId });
+                                    }}
+                                  >
+                                    <SelectTrigger className="bg-gray-600 border-gray-500 text-white"><SelectValue /></SelectTrigger>
+                                    <SelectContent className="bg-gray-800 border-gray-600 text-white">
+                                      <SelectItem value={item.status}>{storedStatusInfo?.label || item.status} (current)</SelectItem>
+                                      {nextStatusOptions.map((status) => (<SelectItem key={status.value} value={status.value}>{status.label}</SelectItem>))}
+                                    </SelectContent>
+                                  </Select>
+                                </div>
+                              )}
+                              {canUndo && (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={busy}
+                                  className="border-gray-500 text-gray-200 hover:bg-gray-600 bg-transparent gap-2"
+                                  onClick={() => {
+                                    if (isUndoOpen) { closeUndo(); return; }
+                                    setUndoReason("");
+                                    setUndoTarget({ key: unitKey, serialNumber: item.serialNumber, isReopen: isFinal, status: item.status });
+                                  }}
+                                >
+                                  <RotateCcw className="h-3.5 w-3.5" />
+                                  {isFinal ? "Reopen" : "Undo last status"}
+                                </Button>
+                              )}
                             </div>
-                          </div>
+                          )}
+                          {item.onChallan && (
+                            <div className="flex items-start gap-2 text-xs text-amber-300 pt-1">
+                              <AlertTriangle className="h-3.5 w-3.5 mt-0.5 flex-shrink-0" />
+                              {item.status === 'same_day_replacement' ? (
+                                <p>The faulty unit is on transport challan {item.onChallan.challanNumber}{item.onChallan.sent ? "" : ", not sent yet"}.</p>
+                              ) : isFinal ? (
+                                <p>Still listed on transport challan {item.onChallan.challanNumber}.</p>
+                              ) : (
+                                <p>
+                                  {item.onChallan.sent
+                                    ? `Out on transport challan ${item.onChallan.challanNumber}. Receive it on the challan first, then update it here.`
+                                    : `On transport challan ${item.onChallan.challanNumber}, not sent yet. Send the challan or remove the unit from it first.`}
+                                  {showPicker && <span className="text-gray-400"> Until then, only Same Day Replacement can be chosen here.</span>}
+                                </p>
+                              )}
+                            </div>
+                          )}
+                          {isUndoOpen && undoTarget && (
+                            <div className="bg-gray-800 border border-gray-600 rounded-lg p-3 space-y-2">
+                              <p className="text-sm text-gray-200">
+                                {undoTarget.isReopen
+                                  ? `Reopen ${item.serialNumber}? It is ${storedStatusInfo?.label || item.status} now and goes back to the status it had before.`
+                                  : `Undo the last status of ${item.serialNumber}? It is ${storedStatusInfo?.label || item.status} now and goes back to the status it had before.`}
+                              </p>
+                              {pendingChanges.length > 0 && (
+                                <p className="text-xs text-amber-300">The pending changes on other units are not saved yet and will be lost. Save them first if you need them.</p>
+                              )}
+                              <div className="space-y-1">
+                                <Label className="text-gray-300 text-xs">Reason (required)</Label>
+                                <Input
+                                  value={undoReason}
+                                  onChange={(e) => setUndoReason(e.target.value)}
+                                  maxLength={500}
+                                  autoFocus
+                                  disabled={isUndoing}
+                                  placeholder="Why is this being taken back?"
+                                  className="bg-gray-700 border-gray-600 text-white"
+                                />
+                              </div>
+                              <div className="flex justify-end gap-2">
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={closeUndo}
+                                  disabled={isUndoing}
+                                  className="border-gray-600 text-white hover:bg-gray-700 bg-transparent"
+                                >
+                                  Cancel
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  onClick={handleUndoStatus}
+                                  disabled={busy || undoReason.trim() === ""}
+                                  className="bg-red-600 hover:bg-red-700"
+                                >
+                                  {isUndoing ? <Loader2 className="h-4 w-4 animate-spin" /> : (undoTarget.isReopen ? "Reopen" : "Undo last status")}
+                                </Button>
+                              </div>
+                            </div>
+                          )}
                         </div>
                       );
                     })}
@@ -930,7 +1188,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
               ) : (
                 <div className="flex justify-between items-center">
                   <p className="text-sm font-medium text-white">{pendingChanges.length} pending change(s)</p>
-                  <Button onClick={handleBatchUpdate} disabled={isSendingOtp} className="bg-green-600 hover:bg-green-700">
+                  <Button onClick={handleBatchUpdate} disabled={busy} className="bg-green-600 hover:bg-green-700">
                     {isSendingOtp ? <Loader2 className="h-4 w-4 animate-spin" /> : "Save All Changes"}
                   </Button>
                 </div>
@@ -947,7 +1205,8 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
           newStatus={showDetailsModal.newStatus}
           productId={showDetailsModal.productId}
           statusUpdates={service.statusUpdates}
-          onClose={() => setShowDetailsModal(null)}
+          excludedStockIds={stockIdsChosenElsewhere(pendingChanges, showDetailsModal.item.serialNumber)}
+          onClose={closeDetailsForm}
           companyId={companyId}
           onSubmit={handleDetailsSubmit}
         />
@@ -958,7 +1217,7 @@ export function ServiceDetailsModal({ service, onClose, onStatusUpdate, firmDeta
           serviceId={service.id}
           statusUpdate={editingStatusUpdate}
           onClose={() => setEditingStatusUpdate(null)}
-          onSubmit={() => { setEditingStatusUpdate(null); onStatusUpdate(); }}
+          onSubmit={() => { setEditingStatusUpdate(null); onStatusUpdate(); reloadService(); }}
         />
       )}
     </>

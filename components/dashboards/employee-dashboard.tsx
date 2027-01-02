@@ -992,7 +992,8 @@ export function EmployeeDashboard() {
 
           {/* TRANSPORT CHALLAN TAB CONTENT */}
           <TabsContent value="transport-challans" className="space-y-6">
-            <TransportChallanView key={refreshKey} />
+            {/* A challan moves units on their service requests, so the list is loaded again; the key is left alone so this tab is not reset. */}
+            <TransportChallanView key={refreshKey} onChanged={() => { if (canSee('service-requests')) fetchServiceRequests(); }} />
           </TabsContent>
 
         </Tabs>

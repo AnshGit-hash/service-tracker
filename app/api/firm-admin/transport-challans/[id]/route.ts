@@ -78,7 +78,7 @@ const deleteHandler = async (request: NextRequest, token: DecodedToken, context:
     try {
         if (!token.firmId) return NextResponse.json({ error: "Firm information is missing." }, { status: 403 });
         const { id } = await context.params;
-        await deleteTransportChallan(id, token.firmId);
+        await deleteTransportChallan(id, token.firmId, token.id);
         return NextResponse.json({ message: "Challan deleted successfully." });
     } catch (err) {
         const errorMessage = err instanceof Error ? err.message : "An unknown error occurred";

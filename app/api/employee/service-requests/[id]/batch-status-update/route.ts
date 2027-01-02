@@ -1,7 +1,7 @@
 // app/api/employee/service-requests/[id]/batch-status-update/route.ts
 import { type NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
-import { batchUpdateServiceRequestItemStatus } from "@/lib/services/serviceRequest.service";
+import { batchUpdateServiceRequestItemStatus, checkServiceRequestStatusChanges } from "@/lib/services/serviceRequest.service";
 import { DecodedToken } from "@/lib/models/user.model";
 import { errorResponse } from "@/lib/security/http";
 import { asString, optionalString, readJsonObject } from "@/lib/security/validation";
@@ -25,6 +25,12 @@ const putHandler = async (request: NextRequest, token: DecodedToken, { params }:
         );
         if (!wellFormed) {
             return NextResponse.json({ error: "Each update needs a serialNumber, newStatus and details." }, { status: 400 });
+        }
+
+        // The forms ask first, before an OTP goes to the customer, whether the changes would be accepted.
+        if (body.checkOnly === true) {
+            const result = await checkServiceRequestStatusChanges(id, token.firmId, updates);
+            return NextResponse.json({ ok: true, ...result });
         }
 
         await batchUpdateServiceRequestItemStatus(id, token.firmId, token.id, updates, otp);
