@@ -243,6 +243,16 @@ describe("the undo-status route", () => {
         expect(await rmaItem(w, rma.id, "A1001")).not.toHaveProperty("closedAt");
     });
 
+    it("with the status the user saw, a second try after a lost answer takes nothing more back (409)", async () => {
+        const rma = await rmaWith("A1001");
+        await move(rma.id, "A1001", "in_house_repair");
+        await move(rma.id, "A1001", "closed", { resolution: "repaired" });
+        const body = { reason: "Customer came back", expectedStatus: "closed" };
+        expect(await post(rma.id, "A1001", body, w.admin)).toMatchObject({ status: 200, body: { restoredStatus: "in_house_repair" } });
+        await httpRefused(() => post(rma.id, "A1001", body, w.admin), 409, "A1001 is In House Repair now, not Closed. Nothing was undone. Load the service request again and check.");
+        expect(await statusOf(rma.id, "A1001")).toBe("in_house_repair");
+    });
+
     it("an unknown unit, an unknown service request and another firm's service request are 404s", async () => {
         const rma = await rmaWith("A1001");
         await move(rma.id, "A1001", "in_house_repair");

@@ -8,6 +8,8 @@ import 'package:provider/provider.dart';
 import '../../core/api_client.dart' show ApiException;
 import '../../core/contact_text.dart';
 import '../../core/helpers.dart';
+import '../../core/status_rules.dart' show damageLabel, isFlagSet;
+import '../../sheets/status_form_fields.dart' show FormHint, FormTick;
 import '../../core/onsite_ticket.dart' show isValidPhone10, localPhoneDigits;
 import '../../core/serial_anchor.dart';
 import '../../theme/app_theme.dart';
@@ -17,6 +19,11 @@ import '../../widgets/sheet_scaffold.dart';
 import '../shared/serial_anchor_note.dart';
 import 'firm_data.dart';
 
+String _damageText(_DraftItem it) {
+  final damage = damageLabel({'waterDamage': it.waterDamage, 'physicalDamage': it.physicalDamage});
+  return damage.isEmpty ? '' : ' · $damage';
+}
+
 class _DraftItem {
   _DraftItem();
   final snCtl = TextEditingController();
@@ -24,6 +31,10 @@ class _DraftItem {
   final dateCtl = TextEditingController();
   final chargeCtl = TextEditingController();
   bool inWarranty = true;
+
+  /// Seen at intake. The RMA slip then says that charges may apply.
+  bool waterDamage = false;
+  bool physicalDamage = false;
 
   /// An item that came from the saved request being edited, and its status there (closed items are never touched).
   bool existing = false;
@@ -59,6 +70,8 @@ class _DraftItem {
     d.dateCtl.text = dateInput(it['purchaseDate']);
     d.chargeCtl.text = '${it['serviceCharge'] ?? 0}';
     d.inWarranty = it['inWarranty'] != false;
+    d.waterDamage = isFlagSet(it['waterDamage']);
+    d.physicalDamage = isFlagSet(it['physicalDamage']);
     d.existing = true;
     d.status = '${it['status'] ?? ''}';
     final loaded = d.snCtl.text.trim();
@@ -436,6 +449,8 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
         item.probCtl.text = it.probCtl.text.trim();
         item.dateCtl.text = it.dateCtl.text.trim();
         item.inWarranty = it.inWarranty;
+        item.waterDamage = it.waterDamage;
+        item.physicalDamage = it.physicalDamage;
         item.chargeCtl.text = it.inWarranty ? '0' : '$serviceCharge';
         item.anchor = it.anchor;
         item.anchorCheckedSerial = it.anchorCheckedSerial;
@@ -573,6 +588,8 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
           'problemDescription': problem,
           'purchaseDate': purchaseDate,
           'inWarranty': it.inWarranty,
+          'waterDamage': it.waterDamage,
+          'physicalDamage': it.physicalDamage,
           'serviceCharge': num.tryParse(it.chargeCtl.text.trim()) ?? 0,
         });
       }
@@ -845,7 +862,7 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
               ...p.items.map((it) => Padding(
                     padding: const EdgeInsets.only(top: 6),
                     child: Text(
-                      '${it.snCtl.text} · ${it.probCtl.text} · ${it.inWarranty ? "In warranty" : "Out of warranty"}',
+                      '${it.snCtl.text} · ${it.probCtl.text} · ${it.inWarranty ? "In warranty" : "Out of warranty"}${_damageText(it)}',
                       style: const TextStyle(fontSize: 11.5),
                     ),
                   )),
@@ -1247,6 +1264,11 @@ class _RequestWizardScreenState extends State<RequestWizardScreen> {
             const SizedBox(width: 8),
             _warrChip('Out of warranty', !it.inWarranty, () => applyWarranty(false)),
           ]),
+          const SizedBox(height: 6),
+          FormTick('Water damage', value: it.waterDamage, onTap: () => setState(() => it.waterDamage = !it.waterDamage)),
+          FormTick('Physical damage', value: it.physicalDamage, onTap: () => setState(() => it.physicalDamage = !it.physicalDamage)),
+          if (it.waterDamage || it.physicalDamage)
+            const FormHint('The RMA slip will say that charges may apply, and that the final amount is known only after the repair.', warning: true),
         ],
       ),
     );

@@ -498,7 +498,7 @@ export function ServiceDetailsModal({ service: listedService, onClose, onStatusU
       const response = await fetch(`/api/employee/service-requests/${service.id}/items/${encodeURIComponent(undoTarget.serialNumber)}/undo-status`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason })
+        body: JSON.stringify({ reason, expectedStatus: undoTarget.status })
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || (undoTarget.isReopen ? "The unit could not be reopened." : "The status could not be undone."));

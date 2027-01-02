@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/helpers.dart';
-import '../../../sheets/status_update_sheet.dart' show kServiceStatuses;
+import '../../../core/status_rules.dart' show kServiceStatuses;
 import '../../../theme/app_theme.dart';
 import '../../../theme/ph_icons.dart';
 import '../../../widgets/common.dart';

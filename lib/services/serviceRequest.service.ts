@@ -1363,7 +1363,9 @@ export async function undoLastStatusChange(
     actor: { id: string; role?: string },
     reason: string,
     /** Set by a transport challan taking back its own dispatch (a line removed from a sent challan). */
-    byChallan?: { challanNumber: string }
+    byChallan?: { challanNumber: string },
+    /** The status the caller saw. A second try after a lost answer would otherwise take back one status more. */
+    expectedStatus?: string
 ) {
     const why = String(reason ?? "").trim();
     if (!why) throw new HttpError("Give the reason for undoing this status.", 400);
@@ -1390,6 +1392,9 @@ export async function undoLastStatusChange(
     const storedSerials = Array.from(new Set(units.map((item) => item.serialNumber)));
     const currentStatus = unit.status;
     const isReopen = isTerminalStatus(currentStatus);
+    if (expectedStatus && expectedStatus !== currentStatus) {
+        throw new HttpError(`${shown} is ${statusLabel(currentStatus)} now, not ${statusLabel(expectedStatus)}. Nothing was undone. Load the service request again and check.`, 409);
+    }
 
     const allRows = statusRowsOf(request, unit.serialNumber);
     const rows = liveStatusRowsOf(request, unit.serialNumber);

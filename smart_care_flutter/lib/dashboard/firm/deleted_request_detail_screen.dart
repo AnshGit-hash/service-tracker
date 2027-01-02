@@ -5,6 +5,7 @@ import '../../core/helpers.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/ph_icons.dart';
 import '../../widgets/common.dart';
+import '../../widgets/pdf_viewer_screen.dart';
 import '../shared/error_retry.dart';
 import 'firm_data.dart';
 
@@ -108,7 +109,7 @@ class _DeletedRequestDetailScreenState extends State<DeletedRequestDetailScreen>
           ],
           const SizedBox(height: 22),
           const SectionLabel('Status history (at time of deletion)'),
-          RmaTimeline(entries: statusUpdates.map((u) => (label: labelize('${u['status'] ?? ''}'), at: formatDate(u['updatedAt']), note: '${(u['details'] as Map?)?['notes'] ?? ''}', by: '${u['updatedBy'] ?? ''}')).toList()),
+          RmaTimeline(entries: rmaTimelineEntries(statusUpdates), onOpenLink: (url) => openDocument(context, url)),
         ],
       ),
     );

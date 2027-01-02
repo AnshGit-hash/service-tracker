@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:smart_care_flutter/theme/ph_icons.dart';
 import '../core/helpers.dart';
+import '../core/status_rules.dart';
 import '../theme/app_theme.dart';
 import 'scan_screen.dart';
 
@@ -285,7 +286,7 @@ class AppHeader extends StatelessWidget implements PreferredSizeWidget {
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             if (canPop) ...[
-              ScIconButton(icon: PhosphorIconsRegular.arrowLeft, onTap: () => Navigator.of(context).pop()),
+              ScIconButton(icon: PhosphorIconsRegular.arrowLeft, onTap: () => Navigator.of(context).maybePop()),
               const SizedBox(width: 12),
             ],
             Expanded(
@@ -475,23 +476,42 @@ class FactCard extends StatelessWidget {
 /// A vertical status-update history — newest first, each entry showing its label,
 /// timestamp, an optional note and who made it. Shared by the request-detail screen
 /// (editable, via [onTapEntry]) and the read-only deleted-request view.
-class RmaTimeline extends StatelessWidget {
-  const RmaTimeline({super.key, required this.entries, this.onTapEntry});
-  final List<({String label, String at, String note, String by})> entries;
+/// One row of an RMA's history. [details] are its label and text pairs, shown when the row is opened.
+class RmaTimelineEntry {
+  const RmaTimelineEntry({required this.label, required this.at, this.note = '', this.by = '', this.item = '', this.details = const [], this.onEdit});
+  final String label;
+  final String at;
+  final String note;
+  final String by;
+  final String item;
+  final List<({String label, String text, String? href})> details;
+  final VoidCallback? onEdit;
+}
 
-  /// Called with the entry's index into [entries] (not the reversed
-  /// display order) when a row is tapped — lets the caller edit the
-  /// underlying record (e.g. `statusUpdates[i]`).
-  final void Function(int index)? onTapEntry;
+/// An RMA's history, newest first. A tap opens a row's details; the pencil corrects it, where that is allowed.
+class RmaTimeline extends StatefulWidget {
+  const RmaTimeline({super.key, required this.entries, this.onOpenLink});
+  final List<RmaTimelineEntry> entries;
+  final ValueChanged<String>? onOpenLink;
+
+  @override
+  State<RmaTimeline> createState() => _RmaTimelineState();
+}
+
+class _RmaTimelineState extends State<RmaTimeline> {
+  /// Indexes into [RmaTimeline.entries]: rows are only ever added at the end.
+  final _open = <int>{};
 
   @override
   Widget build(BuildContext context) {
+    final entries = widget.entries;
     if (entries.isEmpty) return Text('No entries yet.', style: TextStyle(fontSize: 12, color: AppColors.textMuted(0.5)));
     return Column(
       children: List.generate(entries.length, (i) {
-        final originalIndex = entries.length - 1 - i;
-        final e = entries[originalIndex];
+        final index = entries.length - 1 - i;
+        final e = entries[index];
         final isLast = i == entries.length - 1;
+        final open = _open.contains(index);
         final row = IntrinsicHeight(
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -510,26 +530,70 @@ class RmaTimeline extends StatelessWidget {
                       Row(children: [
                         Expanded(child: Text(e.label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500))),
                         Text(e.at, style: TextStyle(fontSize: 10.5, color: AppColors.textMuted(0.4))),
-                        if (onTapEntry != null) ...[
+                        if (e.details.isNotEmpty) ...[
                           const SizedBox(width: 6),
-                          Icon(PhosphorIconsRegular.notePencil, size: 13, color: AppColors.textMuted(0.4)),
+                          Icon(open ? PhosphorIconsRegular.caretUp : PhosphorIconsRegular.caretDown, size: 13, color: AppColors.textMuted(0.4)),
                         ],
                       ]),
-                      if (e.note.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 3), child: Text(e.note, style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(0.6)))),
+                      if (e.item.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 3), child: Text(e.item, style: TextStyle(fontSize: 11, color: AppColors.textMuted(0.6)))),
+                      if (e.note.isNotEmpty && !open) Padding(padding: const EdgeInsets.only(top: 3), child: Text(e.note, style: TextStyle(fontSize: 11.5, color: AppColors.textMuted(0.6)))),
                       if (e.by.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 3), child: Text('by ${e.by}', style: TextStyle(fontSize: 10.5, color: AppColors.textMuted(0.4)))),
+                      if (open)
+                        for (final d in e.details)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: d.href == null
+                                ? Text.rich(
+                                    TextSpan(children: [
+                                      TextSpan(text: '${d.label}: ', style: TextStyle(color: AppColors.textMuted(0.5))),
+                                      TextSpan(text: d.text),
+                                    ]),
+                                    style: const TextStyle(fontSize: 11.5, height: 1.4),
+                                  )
+                                : InkWell(onTap: () => widget.onOpenLink?.call(d.href!), child: Text('${d.label}: ${d.text}', style: const TextStyle(fontSize: 11.5, color: AppColors.accent))),
+                          ),
                     ],
                   ),
                 ),
               ),
+              if (e.onEdit != null)
+                IconButton(
+                  tooltip: 'Edit entry',
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(PhosphorIconsRegular.notePencil, size: 16, color: AppColors.textMuted(0.6)),
+                  onPressed: e.onEdit,
+                ),
             ],
           ),
         );
-        if (onTapEntry == null) return row;
-        return InkWell(onTap: () => onTapEntry!(originalIndex), child: row);
+        if (e.details.isEmpty) return row;
+        return InkWell(onTap: () => setState(() => open ? _open.remove(index) : _open.add(index)), child: row);
       }),
     );
   }
 }
+
+/// The history rows of an RMA as [RmaTimeline] shows them. [onEdit] gives a row's pencil, or null for none.
+List<RmaTimelineEntry> rmaTimelineEntries(List<Map> updates, {VoidCallback? Function(Map update)? onEdit}) => [
+      for (final u in updates)
+        () {
+          final details = u['details'];
+          final note = '${(details is Map ? details['notes'] : null) ?? ''}';
+          final status = '${u['status'] ?? ''}';
+          final name = rmaStatusName(status);
+          final serial = serialOf(details is Map ? details['item'] : null);
+          return RmaTimelineEntry(
+            // A service center's own statuses have no name in that list.
+            label: name == status ? labelize(status) : name,
+            at: formatDate(u['updatedAt']),
+            note: note == 'null' ? '' : note,
+            by: '${u['updatedBy'] ?? ''}',
+            item: [if (serial.isNotEmpty) serial, if (!isLiveUpdate(u)) 'undone'].join(' · '),
+            details: [...historyDetailRows(details), ...historyChangeRows(details)],
+            onEdit: onEdit?.call(u),
+          );
+        }(),
+    ];
 
 class ScSearchBar extends StatelessWidget {
   const ScSearchBar({super.key, required this.controller, required this.hint, this.onScan, this.onChanged});
