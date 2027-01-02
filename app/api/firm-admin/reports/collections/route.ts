@@ -1,4 +1,5 @@
 // app/api/firm-admin/reports/collections/route.ts
+// Kept only for phones with an older app version: the website and the current app have no Collections screen.
 import { type NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
 import { getServiceChargeCollectionsReport } from "@/lib/services/serviceRequest.service";
@@ -22,7 +23,6 @@ export const GET = withAuth(async (request: NextRequest, token) => {
             { status: 500 }
         );
     }
-// No employee-facing UI surfaces this report (only firm-admin-dashboard.tsx does),
-// and it exposes firm-wide revenue — restrict to firmAdmin rather than adding a new
+// No employee-facing UI ever surfaced this report, and it exposes firm-wide revenue — restrict to firmAdmin rather than adding a new
 // employee module-permission key for a feature employees were never meant to see.
 }, ["firmAdmin"]);

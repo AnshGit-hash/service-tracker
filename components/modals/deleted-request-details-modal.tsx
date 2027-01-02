@@ -166,7 +166,7 @@ export function DeletedRequestDetailsModal({ deletedLogId, onClose }: DeletedReq
                                     {request.payments.map((p: any, i: number) => (
                                         <div key={i} className="flex justify-between rounded-md border border-gray-700 bg-gray-900/50 p-2">
                                             <span>Rs. {Number(p.amount).toFixed(2)} ({p.paymentMode})</span>
-                                            <span className="text-xs text-gray-500">{formatDate(p.collectedAt)}</span>
+                                            <span className="text-xs text-gray-500">{formatDate(p.collectedAt)}{p.collectedByName ? `, collected by ${p.collectedByName}` : ""}</span>
                                         </div>
                                     ))}
                                 </CardContent>

@@ -485,6 +485,32 @@ describe("a payment recorded after the close", () => {
         expect(await challanUrl(rma.id)).toMatch(/challan\.pdf\?v=\d+$/);
     });
 
+    it("says who took it in the request, in the list and after the request is deleted", async () => {
+        const rma = await rmaOf("A1001");
+        await pay(rma.id, 50);
+        const s = await sr();
+        await s.recordServiceRequestPayment(rma.id, w.firmId, w.admin.id, { amount: 70, paymentMode: "cash" });
+        // Taken by someone who was removed since, and one stored without anybody.
+        await w.db.collection("serviceRequests").updateOne({ _id: new ObjectId(rma.id) }, { $push: { payments: { $each: [
+            { _id: new ObjectId(), amount: 5, paymentMode: "cash", collectedAt: new Date(), collectedByUserId: new ObjectId() },
+            { _id: new ObjectId(), amount: 6, paymentMode: "cash", collectedAt: new Date() },
+        ] } } } as any);
+        const nameOf = async (id: string) => (await w.db.collection("users").findOne({ _id: new ObjectId(id) }))!.name;
+        const expected = [[50, await nameOf(w.emp.id)], [70, await nameOf(w.admin.id)], [5, undefined], [6, undefined]];
+        expect(expected[0][1]).toBeTruthy();
+        const taken = (request: any) => request.payments.map((p: any) => [p.amount, p.collectedByName]);
+        const one = await s.getServiceRequestById(rma.id, w.firmId);
+        expect(taken(one)).toEqual(expected);
+        expect(one.collectible.amountCollected).toBe(131);
+        expect(taken((await s.getServiceRequestsByFirm(w.firmId)).find((r: any) => r.id === rma.id))).toEqual(expected);
+        // The name is looked up, not stored.
+        expect((await getRma(w, rma.id)).payments[0]).not.toHaveProperty("collectedByName");
+
+        await s.deleteServiceRequest(rma.id, w.firmId, w.admin.id);
+        const log = await w.db.collection("deletedServiceRequests").findOne({ rmaCode: rma.rmaCode });
+        expect(taken(await s.getDeletedServiceRequestById(String(log!._id), w.firmId))).toEqual(expected);
+    });
+
     it("leaves an older challan alone when no unit is final any more", async () => {
         const rma = await rmaOf("A1001", "A1002");
         await w.db.collection("serviceRequests").updateOne({ _id: new ObjectId(rma.id) }, { $set: { finalChallanUrl: "https://files.test/old.pdf" } });

@@ -79,7 +79,7 @@ const Map<String, String> kModuleNames = {
   'installation': 'Installation',
   'service-centers': 'Service Centers',
   'transport-challans': 'Transport Challans',
-  'reports': 'Collections and Reports',
+  'reports': 'Reports',
   'tally-billing': 'Tally Billing',
   'contacts': 'Contacts',
   'deleted-logs': 'Deletion Log',

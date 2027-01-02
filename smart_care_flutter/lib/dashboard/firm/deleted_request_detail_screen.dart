@@ -103,7 +103,7 @@ class _DeletedRequestDetailScreenState extends State<DeletedRequestDetailScreen>
             const SectionLabel('Payments recorded'),
             ...payments.map((p) => Padding(
                   padding: const EdgeInsets.only(bottom: 8),
-                  child: FactRow(k: '${formatRupees(p['amount'])} · ${labelize('${p['paymentMode'] ?? ''}')}', v: formatDate(p['collectedAt'])),
+                  child: FactRow(k: '${formatRupees(p['amount'])} · ${labelize('${p['paymentMode'] ?? ''}')}', v: paymentTakenText(p)),
                 )),
           ],
           const SizedBox(height: 22),

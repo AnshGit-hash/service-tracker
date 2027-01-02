@@ -198,7 +198,7 @@ class _RequestDetailScreenState extends State<RequestDetailScreen> {
               const SectionLabel('Payments'),
               ...payments.map((p) => Padding(
                     padding: const EdgeInsets.only(bottom: 8),
-                    child: FactRow(k: '${formatRupees(p['amount'])} · ${labelize('${p['paymentMode'] ?? ''}')}', v: formatDate(p['collectedAt'])),
+                    child: FactRow(k: '${formatRupees(p['amount'])} · ${labelize('${p['paymentMode'] ?? ''}')}', v: paymentTakenText(p)),
                   )),
             ],
           ],

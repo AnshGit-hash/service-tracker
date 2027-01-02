@@ -1861,7 +1861,7 @@ export async function getServiceRequestsByFirm(firmId: string) {
     const matchStage = { $match: { firmId: new ObjectId(firmId) } };
     const pipeline = buildFullServiceRequestPipeline(matchStage);
     const requests = await db.collection('serviceRequests').aggregate(pipeline).toArray();
-    return attachChallanLocks(firmId, requests.map((req) => attachCollectibleBreakdown(req)));
+    return attachChallanLocks(firmId, await attachPaymentCollectors(db, requests.map((req) => attachCollectibleBreakdown(req))));
 }
 
 export async function getServiceRequestById(serviceId: string, firmId: string): Promise<any | null> {
@@ -1870,7 +1870,7 @@ export async function getServiceRequestById(serviceId: string, firmId: string): 
     const pipeline = buildFullServiceRequestPipeline(matchStage);
     const requests = await db.collection('serviceRequests').aggregate(pipeline).toArray();
     if (requests.length === 0) return null;
-    return (await attachChallanLocks(firmId, [attachCollectibleBreakdown(requests[0])]))[0];
+    return (await attachChallanLocks(firmId, await attachPaymentCollectors(db, [attachCollectibleBreakdown(requests[0])])))[0];
 }
 
 /**
@@ -2845,8 +2845,9 @@ export async function getDeletedServiceRequestById(deletedLogId: string, firmId:
         { projection: { deletedAt: 1, deletedBy: 1 } }
     );
 
+    const [request] = await attachPaymentCollectors(db, [attachCollectibleBreakdown(requests[0])]);
     return {
-        ...attachCollectibleBreakdown(requests[0]),
+        ...request,
         deletedAt: deletionMeta?.deletedAt || null,
         deletedBy: deletionMeta?.deletedBy || 'Unknown User',
     };
@@ -3213,6 +3214,28 @@ export async function recordServiceRequestPayment(
     return { payment, breakdown };
 }
 
+/**
+ * Names the staff member who took each payment (`collectedByName`), for the payment history of a service request.
+ * A payment whose collector no longer exists is left without a name.
+ */
+async function attachPaymentCollectors<T extends { payments: any[] }>(db: Db, requests: T[]): Promise<T[]> {
+    const ids = [...new Set(requests.flatMap((request) => request.payments.map((payment) => String(payment?.collectedByUserId ?? ""))))].filter((id) => ObjectId.isValid(id));
+    if (ids.length === 0) return requests;
+    const users = await db.collection("users").find({ _id: { $in: ids.map((id) => new ObjectId(id)) } }).project({ name: 1 }).toArray();
+    const names = new Map(users.filter((user) => user.name).map((user) => [String(user._id), String(user.name)]));
+    return requests.map((request) => ({
+        ...request,
+        payments: request.payments.map((payment) => {
+            const collectedByName = names.get(String(payment?.collectedByUserId ?? ""));
+            return collectedByName ? { ...payment, collectedByName } : payment;
+        }),
+    }));
+}
+
+/**
+ * Totals of the payments taken on service requests. The website no longer shows it, and neither does the current
+ * mobile app; it is kept for phones that still have an older app version. Remove it with its route once they are gone.
+ */
 export async function getServiceChargeCollectionsReport(
     firmId: string,
     options: { from?: string; to?: string } = {}
@@ -3333,7 +3356,7 @@ export async function getServiceChargeCollectionsReport(
 
 export function attachCollectibleBreakdown<T extends Record<string, any>>(
     request: T
-): T & { collectible: ReturnType<typeof getCollectibleBreakdown> } {
+): T & { collectible: ReturnType<typeof getCollectibleBreakdown>; payments: any[] } {
     return {
         ...request,
         collectible: getCollectibleBreakdown(request),

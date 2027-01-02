@@ -42,7 +42,7 @@ Conventions:
 | 21 | `branch-transfers` | Stock transfers firm <-> branch | feature | FA, EMP, BM | `on-site` | branch-stock, replacement-stock |
 | 22 | `installation` | Installation jobs: assign, items, bill, payment, complete | feature | FA, EMP, ENG | `installation` | engineers, contacts |
 | 23 | `tally-billing` | Search Tally invoices (separate Tally DB) | feature | FA, EMP | `tally-billing` | Tally DB + collection assignment |
-| 24 | `collections-report` | Service-charge collections report | feature | FA | none (FA only) | service-requests (payments) |
+| 24 | `collections-report` | Service-charge collections report (screens removed, API kept for older app versions) | feature | FA | none (FA only) | service-requests (payments) |
 | 25 | `daily-report` | Daily RMA activity report | feature | FA | none (FA only) | service-requests |
 | 26 | `data-exports` | Excel/CSV exports (RMAs, stock, challans) | feature | FA, EMP | none | the exported module |
 | 27 | `serial-anchors` | Serial purchase-date anchoring, corrections, placeholders | feature (has mode) | FA, EMP, ENG, BM, MA | (uses `service-requests`/`on-site`) | service-requests and/or on-site |
@@ -297,7 +297,7 @@ Search a firm's Tally vouchers by party, voucher number, reference or serial, in
 
 ### 24. `collections-report`
 Service charges collected on RMAs over a date range (RMA only; on-site/installation payments not included).
-- Gate points: web tab "Collections" `firm-admin-dashboard.tsx:631/1071`, `components/collections-report-view.tsx`; API `firm-admin/reports/collections` (FA only, `route.ts:28`); service `serviceRequest.service.ts:2436 getServiceChargeCollectionsReport`; Flutter `dashboard/firm/report_sheets.dart`, button `dashboard/firm/tabs/requests_tab.dart:128`.
+- The web tab and the app's button were removed; each RMA shows its payments and who took them. Left for phones with an older app version: API `firm-admin/reports/collections` (FA only), service `getServiceChargeCollectionsReport`.
 
 ### 25. `daily-report`
 - Gate points: web header button `firm-admin-dashboard.tsx:569`, `components/modals/daily-report-modal.tsx` (`:1264`); API `firm-admin/reports/daily` (FA only); computed in the route from `serviceRequests`; Flutter `report_sheets.dart`, `requests_tab.dart:130`.
@@ -621,7 +621,6 @@ Intermediate folders without a `route.ts` are covered by their children.
 | firm-admin | Stock `:628` | stock, replacement-stock, direct-stock-bills |
 | firm-admin | Transport Challans `:629` | transport-challans |
 | firm-admin | Billing & History `:630` | subscription-billing |
-| firm-admin | Collections `:631` | collections-report |
 | firm-admin | Employees `:632` | employees |
 | firm-admin | Contacts `:633` | contacts |
 | firm-admin | Products `:634` | products |
@@ -653,7 +652,7 @@ Intermediate folders without a `route.ts` are covered by their children.
 | `dashboard/firm/firm_shell.dart` tabs: Dash/Today (`dashboard_tab.dart`), RMAs (`requests_tab.dart`), Team (`employees_tab.dart`), Billing (`transactions_tab.dart`), Stock (`stock_tab.dart`), Challans (`challans_tab.dart`), More (`more_screen.dart`) | service-requests; service-requests; employees + engineers; subscription-billing; stock / replacement-stock / direct-stock-bills; transport-challans; (menu) |
 | `more_screen.dart` rows: Alerts `:51`, On-site `:59`, Service center stock `:63`, Center transfers `:65`, Installation `:70`, Contacts `:74`, Products `:78`, Companies `:82`, Transport challans `:87`, Tally `:91`, Deletion log `:95`, Offline queue `:98`, Profile `:105` | core-notifications, on-site, branch-stock, branch-transfers, installation, contacts, products, companies, transport-challans, tally-billing, deleted-logs, core, core-auth |
 | `dashboard/firm/request_wizard_screen.dart`, `request_detail_screen.dart`, `sheets/status_update_sheet.dart`, `sheets/edit_status_update_sheet.dart`, `sheets/otp_close_sheet.dart` | service-requests |
-| `dashboard/firm/report_sheets.dart` | collections-report, daily-report |
+| `dashboard/firm/report_sheets.dart` | daily-report |
 | `dashboard/firm/create_challan_screen.dart`, `receive_challan_screen.dart`, `received_history_screen.dart`, `challan_details.dart`, `mark_sent_sheet.dart`, `logistics_panel.dart` | transport-challans |
 | `dashboard/firm/installations_tab.dart`, `installation_detail_screen.dart` | installation |
 | `dashboard/firm/tabs/onsite_tab.dart` | on-site |

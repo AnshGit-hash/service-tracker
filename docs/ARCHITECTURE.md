@@ -87,7 +87,7 @@ flowchart LR
 │  ├─ serial-anchor/      Purchase-date anchor UI
 │  ├─ homepage/           Marketing sections (pricing, brands, contact)
 │  ├─ ui/                 shadcn primitives
-│  └─ *.tsx               Shared views: stock-view, transport-challan-view, tally-billing-view, collections-report-view,
+│  └─ *.tsx               Shared views: stock-view, transport-challan-view, tally-billing-view,
 │                         whatsapp-inbox-view, pending-signups-view, login-form, auth-provider, legal-page
 ├─ hooks/                 use-serial-anchor, use-toast, use-mobile
 ├─ lib/
@@ -392,7 +392,7 @@ Unknown keys (in a stored firm document, a template or a license made by a newer
 | `installation` | M10 | Installation | installation (22) | `installation` | none | `engineers`, `products`, `contacts` |
 | `service-centers` | M11 | Service Centers | service-center-portal (15), service-center address book (`service_contacts`, part of 14) | (address book via `transport-challans`) | none (SC accounts are separate tenants; see P2.3.5) | `service-requests` |
 | `transport-challans` | M12 | Transport Challans | transport-challans (14), challan exports (26) | `transport-challans` | none | `service-centers`, `stock` |
-| `reports` | M14 | Collections and Reports | collections-report (24), daily-report (25) | none; `adminOnly: true` (as today) | none | `service-requests` |
+| `reports` | M14 | Reports | collections-report (24), daily-report (25) | none; `adminOnly: true` (as today) | none | `service-requests` |
 | `tally-billing` | M15 | Tally Billing | tally-billing (23) | `tally-billing` | none | none (needs a Tally DB: integration `tally-db`) |
 | `contacts` | M16 | Contacts | contacts (6) | `contacts` | none | none |
 | `deleted-logs` | M17 | Deletion Log | deleted-logs (29) | none; `adminOnly: true` | none | `service-requests` |

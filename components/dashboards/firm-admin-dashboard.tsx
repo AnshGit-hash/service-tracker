@@ -54,7 +54,6 @@ import { CreateContactModal } from "@/components/modals/create-contact-modal"
 import { EditContactModal } from "@/components/modals/edit-contact-modal"
 import { TallyBillingView } from "@/components/tally-billing-view"
 import { BrandWarrantyView } from "@/components/brand-warranty/brand-warranty-view"
-import { CollectionsReportView } from "@/components/collections-report-view"
 import { ServiceRequest, ServiceStatus, FirmDetails } from "@/lib/types"
 import { Notification } from "@/lib/models/notification.model"
 
@@ -687,7 +686,6 @@ export function FirmAdminDashboard() {
             {has("transport-challans") && <TabsTrigger value="transport-challans" className="data-[state=active]:bg-red-600">Transport Challans</TabsTrigger>}
             {has("brand-warranty") && <TabsTrigger value="brand-warranty" className="data-[state=active]:bg-red-600">Brand Warranty</TabsTrigger>}
             {has("billing") && <TabsTrigger value="billing" className="data-[state=active]:bg-red-600">Billing & History</TabsTrigger>}
-            {has("collections") && <TabsTrigger value="collections" className="data-[state=active]:bg-red-600">Collections</TabsTrigger>}
             {has("employees") && <TabsTrigger value="employees" className="data-[state=active]:bg-red-600">Employees</TabsTrigger>}
             {has("contacts") && <TabsTrigger value="contacts" className="data-[state=active]:bg-red-600">Contacts</TabsTrigger>}
             {has("products") && <TabsTrigger value="products" className="data-[state=active]:bg-red-600">Products</TabsTrigger>}
@@ -1124,20 +1122,6 @@ export function FirmAdminDashboard() {
                     {transactions.length === 0 && <TableRow><TableCell colSpan={6} className="text-center text-gray-500 py-4">No payment history found.</TableCell></TableRow>}
                   </TableBody>
                 </Table>
-              </CardContent>
-            </Card>
-          </TabsContent>
-
-          <TabsContent value="collections" className="space-y-6">
-            <Card className="bg-gray-800 border-gray-700">
-              <CardHeader>
-                <CardTitle className="text-white">Service Charge Collections</CardTitle>
-                <CardDescription className="text-gray-400">
-                  Payments collected from customers for service and courier charges.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <CollectionsReportView />
               </CardContent>
             </Card>
           </TabsContent>

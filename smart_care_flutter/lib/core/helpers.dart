@@ -82,6 +82,13 @@ String formatDate(dynamic value) {
   return '${parsed.day.toString().padLeft(2, '0')}/${parsed.month.toString().padLeft(2, '0')}/${parsed.year}';
 }
 
+/// When a payment of a service request was taken and by whom, e.g. "02/01/2027, by Anita Sharma".
+/// The name is missing when that user no longer exists, and from a server that does not send it yet.
+String paymentTakenText(Map payment) {
+  final by = '${payment['collectedByName'] ?? ''}'.trim();
+  return '${formatDate(payment['collectedAt'])}${by.isEmpty ? '' : ', by $by'}';
+}
+
 String dateInput(dynamic value) {
   if (value == null || '$value'.isEmpty) return '';
   final parsed = DateTime.tryParse('$value');

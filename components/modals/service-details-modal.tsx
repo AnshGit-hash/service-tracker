@@ -797,6 +797,7 @@ export function ServiceDetailsModal({ service: listedService, onClose, onStatusU
                     <p key={i}>
                       {new Date(p.collectedAt).toLocaleString()} — ₹{Number(p.amount).toFixed(2)} via {String(p.paymentMode || "").replace(/_/g, " ")}
                       {p.paymentReference ? ` (${p.paymentReference})` : ""}
+                      {p.collectedByName ? `, collected by ${p.collectedByName}` : ""}
                     </p>
                   ))}
                 </div>

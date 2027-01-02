@@ -272,12 +272,13 @@ Delivery is best effort and never fails the action that caused it. Recipient rul
     serviceCenterStatusUpdates: [{ id, status, updatedAt, updatedBy, details }],
     createdBy, createdAt, updatedAt,
     overallServiceCharge, rmaSlipUrl, finalChallanUrl,
-    payments: [{ _id, amount, paymentMode, paymentReference, notes, collectedAt, collectedByUserId }],
+    payments: [{ _id, amount, paymentMode, paymentReference, notes, collectedAt, collectedByUserId, collectedByName }],
     contactId,
     collectible: { serviceCharge, courierCharge, otherCharges, amountDue, amountCollected, balanceDue, companyBorne, docketOutbound[], returnDetails[] }
   }
   ```
 - `collectible.companyBorne` is what the company pays itself (entries with `details.chargeTo: "company"`). It is in none of the other figures.
+- `payments[].collectedByName` is the staff member who took the payment; it is left out when that user no longer exists.
 - Response 404 if not found/not this firm.
 
 #### `PUT /api/employee/service-requests/{id}`
@@ -446,11 +447,11 @@ Most routes here allow both `firmAdmin` and `employee` unless stated otherwise; 
 - `DELETE /api/firm-admin/replacement-stock/{id}` — Role `['firmAdmin','employee']`. Response: `{ message: "Replacement stock item deleted successfully." }`. 404 if not found; 400 if item already `used`.
 
 #### Reports
-- `GET /api/firm-admin/reports/collections` — Role `['firmAdmin','employee']`. Query: `from?`, `to?` (ISO date strings). Response:
+- `GET /api/firm-admin/reports/collections` — Role `['firmAdmin']`. **Deprecated**: kept for phones with an older app version; the website and the current app have no Collections screen (payments and who took them are on each service request). Query: `from?`, `to?` (ISO date strings). Response:
   ```
   { totalCollected, paymentCount, byPaymentMode: {mode: amount}, byCustomer: [{customerName, phone, total, payments}], payments: [{rmaCode, customerName, phone, amount, paymentMode, paymentReference, notes, collectedAt, collectedBy, amountDue, balanceDue}] }
   ```
-- `GET /api/firm-admin/reports/daily` — Role `['firmAdmin','employee']`. No params (always "today", server local time). Response:
+- `GET /api/firm-admin/reports/daily` — Role `['firmAdmin']`. No params (always "today", server local time). Response:
   ```
   { newRequests: [{rmaCode, customerName, productsSummary}], todaysUpdates: [{rmaCode, serialNumber, productName, newStatus, updatedBy}] }
   ```

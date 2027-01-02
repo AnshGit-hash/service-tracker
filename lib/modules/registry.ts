@@ -206,8 +206,8 @@ export const MODULES: Record<ModuleKey, ModuleDef> = {
     reports: {
         key: "reports",
         prdCode: "M14",
-        name: "Collections and Reports",
-        description: "Collections report and daily report",
+        name: "Reports",
+        description: "Today's report",
         areas: ["collections-report", "daily-report"],
         requires: ["service-requests"],
         adminOnly: true,
