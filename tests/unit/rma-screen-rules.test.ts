@@ -175,6 +175,114 @@ describe("a pending change picked from an out-of-date row", () => {
     });
 });
 
+describe("correcting a history entry from the RMA screen", () => {
+    const reversal = { reversalOfReceiveAt: "2027-01-02T10:00:00.000Z", reversalReason: "Wrong unit" };
+
+    it("canEditEntry: a status that stands, by the firm admin or an employee; not a note, an undone row or a reversed receive", async () => {
+        const { canEditEntry } = await screen();
+        const entry = row("1", "closed", "A1001");
+        expect(canEditEntry(entry, "firmAdmin")).toBe(true);
+        expect(canEditEntry(entry, "employee")).toBe(true);
+        expect(canEditEntry(entry, "owner")).toBe(true);
+        expect(canEditEntry(entry, undefined)).toBe(false);
+        expect(canEditEntry(undefined, "firmAdmin")).toBe(false);
+        expect(canEditEntry(row("", "closed", "A1001"), "firmAdmin")).toBe(false);
+        expect(canEditEntry(row("1", "informationUpdated", "A1001"), "firmAdmin")).toBe(false);
+        expect(canEditEntry(row("1", "closed", "A1001", { reversed: true }), "firmAdmin")).toBe(false);
+        expect(canEditEntry(row("1", "closed", "A1001", { voided: "true" }), "firmAdmin")).toBe(false);
+        // A row written by a transport challan can be corrected: who pays is changed there.
+        expect(canEditEntry(row("1", "gone_for_service", "A1001", { chargeSource: "transport_challan_dispatch" }), "employee")).toBe(true);
+        expect(canEditEntry(row("1", "gone_for_service", "A1001", reversal), "firmAdmin")).toBe(false);
+        // Very old rows can hold a plain text instead of details.
+        expect(canEditEntry({ ...entry, details: "Closed by phone" as any }, "firmAdmin")).toBe(false);
+    });
+
+    it("currentRepairEntry: the newest repair entry that stands, of this unit, while it is in In House Repair", async () => {
+        const { currentRepairEntry } = await screen();
+        const history = [
+            row("1", "in_house_repair", "A1001", { engineerName: "Ravi" }, 1),
+            row("2", "in_house_repair", " A1001 ", { engineerName: "Amit" }, 5),
+            row("3", "in_house_repair", "A1001", { engineerName: "Undone", reversed: true }, 6),
+            row("4", "in_house_repair", "A1002", {}, 7),
+            row("5", "closed", "A1001", { reversed: true }, 8),
+        ];
+        const repairing = unit("A1001", "in_house_repair");
+        expect(currentRepairEntry(repairing, history, "employee")?.id).toBe("2");
+        // Saved together, one timestamp: the later one in the list.
+        expect(currentRepairEntry(repairing, [row("1", "in_house_repair", "A1001", {}, 1), row("2", "in_house_repair", "A1001", {}, 1)], "employee")?.id).toBe("2");
+        // A reversed receive puts the unit back with a row of its own; the repair is the entry before it.
+        expect(currentRepairEntry(repairing, [...history, row("6", "in_house_repair", "A1001", reversal, 9)], "employee")?.id).toBe("2");
+        expect(currentRepairEntry(repairing, [row("6", "in_house_repair", "A1001", reversal, 9)], "employee")?.id).toBe("6");
+        expect(currentRepairEntry(unit("A1001", "back_from_service"), history, "employee")).toBeNull();
+        expect(currentRepairEntry(repairing, [row("3", "in_house_repair", "A1001", { reversed: true })], "employee")).toBeNull();
+        expect(currentRepairEntry(repairing, history, undefined)).toBeNull();
+        expect(currentRepairEntry(repairing, undefined, "employee")).toBeNull();
+        expect(currentRepairEntry(unit("", "in_house_repair"), [row("1", "in_house_repair", "")], "employee")).toBeNull();
+    });
+
+    it("Update repair is on the card of a unit in In House Repair, for an employee too, and not without an entry", async () => {
+        role = "employee";
+        const service = rma([unit("A1001", "in_house_repair")], [row("1", "in_house_repair", "A1001", {}, 1)]);
+        expect(buttons(await shown(service))).toContain("Update repair");
+        expect(buttons(await shown({ ...service, statusUpdates: [] }))).not.toContain("Update repair");
+        role = "serviceCenter";
+        expect(buttons(await shown(service))).not.toContain("Update repair");
+    });
+
+    it("the history list has an Edit for the rows that can be corrected only", async () => {
+        const count = async (rows: StatusUpdate[]) => (await shown(rma([unit("A1001", "back_from_service")], rows))).split('title="Edit Status Details"').length - 1;
+        expect(await count([row("1", "gone_for_service", "A1001"), row("2", "back_from_service", "A1001", {}, 1)])).toBe(2);
+        expect(await count([row("1", "gone_for_service", "A1001", { reversed: true }), row("2", "informationUpdated", "A1001", {}, 1)])).toBe(0);
+    });
+
+    it("a final status that still waits to be saved is pointed out after the unit's entry was corrected", async () => {
+        const { pendingCloseNote } = await screen();
+        const pending = [{ serialNumber: "A1001", newStatus: "closed" as const, details: {} }, { serialNumber: "A1002", newStatus: "in_house_repair" as const, details: {} }];
+        expect(pendingCloseNote(pending, " A1001 ")).toBe("The entry is saved. A1001 is still waiting to be saved as Closed. If its charges changed, remove that change and fill it in again.");
+        expect(pendingCloseNote(pending, "A1002")).toBeNull();
+        expect(pendingCloseNote(pending, "A1003")).toBeNull();
+        expect(pendingCloseNote(pending, undefined)).toBeNull();
+    });
+});
+
+describe("what the RMA screen says about a unit and its history", () => {
+    it("damage marks are badges on the unit; what the company bears is under the amounts", async () => {
+        const plain = await shown(rma([unit("A1001", "in_for_service")]));
+        expect(plain).not.toContain("Water damage");
+        expect(plain).not.toContain("Borne by company");
+        const html = await shown(rma([{ ...unit("A1001", "in_house_repair"), waterDamage: true, physicalDamage: "true" as any }], [row("1", "in_house_repair", "A1001", { repairCharge: 450, chargeTo: "company" }, 1)]));
+        expect(html).toContain("Water damage");
+        expect(html).toContain("Physical damage");
+        expect(html).toContain("Borne by company: ₹450.00");
+    });
+
+    it("historyDetailRows: plain names and values, repair lines as text, and no marks, copies or empty values", async () => {
+        const { historyDetailRows } = await screen();
+        const lines = (details: any) => historyDetailRows(details).map((detail) => `${detail.label}: ${detail.text}`);
+        expect(lines({
+            item: "A1001", from: "gone_for_service", to: "back_from_service", requestedStatus: "back_from_service", approvalOtp: "123456",
+            receiveMode: "hand_carry", personName: "Ravi", courierName: "", inboundCourierCharge: 80, courierCharge: 80,
+            partsAndServices: [{ name: "Fan motor", cost: 450 }, { name: "Gas refill", cost: "800" }], serviceChargeOnReturn: 1250, repairCost: 1250,
+            chargeTo: "company", chargeToReason: "Goodwill", informCustomer: false, waterDamage: "true", notes: "null", colour: "White", partBatch: 7,
+        })).toEqual([
+            "Came back by: Hand carry", "Carried by: Ravi", "Return courier charge: 80",
+            "Parts and service: Fan motor Rs. 450, Gas refill Rs. 800", "Service center charge: 1250",
+            "Who pays: Company (no charge)", "Reason for who pays: Goodwill", "Charges in the WhatsApp message: No", "Water damage found: Yes", "Colour: White", "Part Batch: 7",
+        ]);
+        // An old row that has an amount under the old key only still shows it.
+        expect(lines({ courierCharge: "55", repairCost: "300" })).toEqual(["Return courier charge: 55", "Repair cost: 300"]);
+        expect(historyDetailRows({ replacementStockId: "s1", replacements: [{ oldSerial: "A", newSerial: "B" }], challanUrl: "https://files/x.pdf" })).toEqual([
+            { key: "replacements", label: "Replaced", text: "A → B", fromStock: true },
+            { key: "challanUrl", label: "Challan", text: "View Document", href: "https://files/x.pdf" },
+        ]);
+        expect(lines({ changes: "Serial corrected from A to B", serialCorrection: { from: "A", to: "B" }, partsAndServices: [] })).toEqual([]);
+        // A note that an old version stored letter by letter.
+        expect(lines(Object.fromEntries(Array.from("Hello!").map((letter, i) => [i, letter])))).toEqual(["Details: Hello!"]);
+        expect(lines(undefined)).toEqual([]);
+        expect(lines("plain text")).toEqual([]);
+    });
+});
+
 describe("one toast store", () => {
     it("components/ui/use-toast is the hooks module, so a toast raised through either reaches the Toaster", async () => {
         const ui = await import("@/components/ui/use-toast");
@@ -226,6 +334,43 @@ describe("wiring pinned from the source", () => {
         expect(count(rma, "disabled={busy}")).toBe(3); // Remove, the Undo / Reopen toggle, Save All Changes
         expect(rma).toContain('disabled={busy || undoReason.trim() === ""}'); // the confirm button of the reason panel
         expect(rma).toContain("if (isSendingOtp || isVerifyingOtp || awaitingOtpFor) return;");
+    });
+
+    it("an entry saved in the editor only loads the RMA again; the dashboard is told when the screen closes", () => {
+        const rma = source("components/modals/service-details-modal.tsx");
+        const saved = rma.slice(rma.indexOf("const handleEntrySaved = () => {"), rma.indexOf("const removePendingChange"));
+        expect(saved).toContain("listOutOfDate.current = true;");
+        expect(saved).toContain("reloadService();");
+        expect(saved).not.toContain("onStatusUpdate");
+        expect(saved).not.toContain("setShowDetailsModal");
+        expect(saved).not.toContain("setPendingChanges");
+        expect(rma).toContain("onSubmit={handleEntrySaved}");
+        expect(rma).toContain("if (listOutOfDate.current) onStatusUpdate();\n    onClose();");
+        // Both ways to close the screen by hand: the area around it and the cross.
+        expect(count(rma, "onClick={closeScreen}")).toBe(2);
+        expect(rma).not.toContain("onClick={onClose} className=\"text-white hover:bg-gray-700\"><X className=\"h-4 w-4\" />");
+        // The closing form: the bill follows the loaded RMA, and Escape is left to the editor on top of it.
+        expect(rma).toContain("service={service}");
+        expect(rma).toContain("onEditEntry={entryEditorRole ? openEntryEditor : undefined}");
+        expect(rma).toContain("entryEditorOpen={editingStatusUpdate !== null}");
+        expect(rma.indexOf("<EditStatusUpdateModal")).toBeGreaterThan(rma.indexOf("<StatusUpdateDetailsModal"));
+        // Held while something is being saved and while the customer's OTP is awaited.
+        expect(count(rma, "disabled={entryEditingHeld}")).toBe(2);
+    });
+
+    it("the entry editor and Edit RMA open on what the server has now, once", () => {
+        const editor = source("components/modals/edit-status-update-modal.tsx");
+        expect(editor).toContain("fetch(`/api/employee/service-requests/${serviceId}`, { signal: controller.signal })");
+        expect(editor).toContain("}, [serviceId, entryId]);");
+        expect(editor).toContain("event.stopImmediatePropagation();");
+        expect(editor).toContain("throw new Error(answer.error");
+        const latest = source("components/modals/edit-latest-service-request-modal.tsx");
+        expect(latest).toContain("}, [serviceId]);");
+        for (const dashboard of ["employee-dashboard", "firm-admin-dashboard"]) {
+            const text = source(`components/dashboards/${dashboard}.tsx`);
+            expect(text).toContain("<EditLatestServiceRequestModal service={editingService} ");
+            expect(text).not.toContain("<EditServiceRequestModal");
+        }
     });
 
     it("the challan view reports every change, and both dashboards load the service requests again without resetting the tab", () => {

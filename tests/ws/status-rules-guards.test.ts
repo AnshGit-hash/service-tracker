@@ -54,6 +54,8 @@ const replace = (rmaId: string, serial: string, newSerial: string) => move(rmaId
 const undo = async (rmaId: string, serial: string, actor: { id: string; role?: string } = w.admin, reason = "Entered by mistake") =>
     (await svc()).undoLastStatusChange(rmaId, serial, w.firmId, { id: actor.id, role: actor.role }, reason);
 const editEntry = async (rmaId: string, row: any, details: Record<string, any>) => (await svc()).editStatusUpdateDetails(rmaId, String(row._id), w.firmId, w.emp.id, details);
+/** Marks the units of an RMA as out of warranty: what a transport challan posts for them is then billed to the customer. */
+const outOfWarranty = (rmaId: string) => w.db.collection("serviceRequests").updateOne({ _id: new ObjectId(rmaId) }, { $set: { "servicedProducts.$[].items.$[].inWarranty": false } });
 
 const line = (rma: { id: string; rmaCode: string }, serialNumber: string) => ({ serviceRequestId: rma.id, rmaCode: rma.rmaCode, customerName: "Rahul", serialNumber, productName: "Split AC", modelNo: "X1", problemDescription: "Not cooling" });
 async function draftChallan(rma: { id: string; rmaCode: string }, serials: string[]) {
@@ -548,7 +550,8 @@ describe("what only the server writes on a history entry", () => {
         const rma = await rmaWith("A1001", "A1002");
         await move(rma.id, "A1001", "gone_for_service", { ...forged(), from: "closed", to: "closed", requestedStatus: "closed", item: "A1002", serviceCenterName: "Zoel India", docketNumber: "D-7", outboundCourierCharge: 120 });
         const row = await lastRow(rma.id, "A1001");
-        expect(row.details).toEqual({ serviceCenterName: "Zoel India", docketNumber: "D-7", outboundCourierCharge: 120, item: "A1001", from: "in_for_service", to: "gone_for_service", requestedStatus: "gone_for_service" });
+        // The typed service center is one the firm has saved, so the entry also gets its id.
+        expect(row.details).toEqual({ serviceCenterName: "Zoel India", serviceCenterId: centerId, docketNumber: "D-7", outboundCourierCharge: 120, item: "A1001", from: "in_for_service", to: "gone_for_service", requestedStatus: "gone_for_service" });
         expect(getCollectibleBreakdown(await getRma(w, rma.id)).courierCharge).toBe(120);
         expect(await rowsOf(rma.id, "A1002")).toHaveLength(0);
 
@@ -563,6 +566,7 @@ describe("what only the server writes on a history entry", () => {
 
     it("an edit keeps what a transport challan wrote, and the unit it belongs to, whatever the caller sends", async () => {
         const rma = await rmaWith("A1001", "A1002");
+        await outOfWarranty(rma.id);
         const challan = await sentChallan(rma, ["A1001", "A1002"], { ...COURIER, totalCourierCharge: 60 });
         const row = await lastRow(rma.id, "A1001");
         expect(row.details).toMatchObject({ chargeSource: "transport_challan_dispatch", challanNumber: challan.number, outboundCourierCharge: 30, from: "in_for_service", to: "gone_for_service" });
@@ -661,6 +665,7 @@ describe("serials an older RMA stored with stray spaces", () => {
 
     it("voidChallanDispatchRows strikes out the dispatch entry of such a unit, once, and only for that challan", async () => {
         const rma = await rmaWith("W1", "W2");
+        await outOfWarranty(rma.id);
         await setSerial(rma.id, 0, "W1 ");
         const challan = await sentChallan(rma, ["W1", "W2"], { ...COURIER, totalCourierCharge: 60 });
         const dispatchRows = async () => ((await getRma(w, rma.id)).statusUpdates as any[]).filter((u) => u.details?.chargeSource === "transport_challan_dispatch").map((u) => [u.details.item, u.details.outboundCourierCharge, u.details.reversed === true]);

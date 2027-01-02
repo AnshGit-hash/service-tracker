@@ -1195,6 +1195,29 @@ describe("two people saving at the same moment", () => {
         expect((await getRma(w, rma.id)).statusUpdates).toHaveLength(2);
     });
 
+    it("an entry being edited while it is undone stays undone: the edit never brings it back", async () => {
+        const s = await svc();
+        for (let round = 0; round < 12; round += 1) {
+            const rma = await rmaWith(`R${round}`);
+            await move(rma.id, `R${round}`, "in_house_repair", { engineerName: "Ravi", repairCharge: 100 });
+            const entry = await lastRow(rma.id, `R${round}`);
+            const [undone, edited] = await Promise.allSettled([
+                undo(rma.id, `R${round}`),
+                s.editStatusUpdateDetails(rma.id, entry._id.toString(), w.firmId, w.emp.id, { ...entry.details, notes: "Ran it" }),
+            ]);
+            // Whoever comes second is refused, or works on what the first one saved.
+            for (const result of [undone, edited]) if (result.status === "rejected") expect(result.reason.status).toBe(409);
+            const row = (await rowsOf(rma.id, `R${round}`)).find((u: any) => String(u._id) === String(entry._id));
+            if (undone.status === "fulfilled") {
+                expect(row.details.reversed).toBe(true);
+                expect(await statusOf(rma.id, `R${round}`)).toBe("in_for_service");
+            } else {
+                expect(row.details.notes).toBe("Ran it");
+                expect(await statusOf(rma.id, `R${round}`)).toBe("in_house_repair");
+            }
+        }
+    });
+
     it("the same close fired twice with the same OTP closes once and records one payment", async () => {
         const rma = await rmaWith("A1001");
         await move(rma.id, "A1001", "in_house_repair");

@@ -13,6 +13,7 @@ import { ServiceRequest, ServiceStatus, StatusUpdate } from "@/lib/models/servic
 import { notifyCustomersItemsBackFromService, undoLastStatusChange, updateServiceRequestItemStatus, voidChallanDispatchRows } from "./serviceRequest.service";
 import { isLiveUpdate, parseAmount } from "@/lib/utils/service-charges";
 import { isServiceStatus, statusLabel } from "@/lib/utils/service-status-rules";
+import { defaultChargeTo, readChargeTo, readRepairLines, repairLinesTotal } from "@/lib/utils/status-details";
 import {
     addReturnedItemToReplacementStock,
     applyReceiveToStockItem,
@@ -1412,9 +1413,12 @@ async function markRmaUnitGoneOnChallan(params: {
     }
 
     const logisticsDetails = challanDispatchDetails(challan, logistics, share);
+    // Who pays this trip: the company for a unit under warranty with no damage marked, else the customer.
+    const chargeTo = defaultChargeTo(currentServiceItem);
 
     if (TERMINAL_ITEM_STATUSES.includes(currentServiceItem.status)) {
-        // Terminal / replaced units still get their share of courier on customer balance.
+        // A unit that is already final was handed back or replaced: its share of the courier is recorded, and
+        // the company bears it.
         if (share > 0 || logistics.mode === "hand_carry" || logistics.courierName || logistics.docketNumber) {
             await appendServiceRequestChargeUpdate({
                 db,
@@ -1425,8 +1429,9 @@ async function markRmaUnitGoneOnChallan(params: {
                 status: "informationUpdated",
                 details: {
                     ...logisticsDetails,
+                    chargeTo: "company",
                     note: `Transport challan ${challan.challanNumber} dispatch charge allocated while item was ${currentServiceItem.status}.`,
-                    changes: "Transport challan outbound courier allocated to customer balance.",
+                    changes: "Transport challan outbound courier recorded. Borne by the company: the unit was already final.",
                 },
             });
         }
@@ -1445,8 +1450,9 @@ async function markRmaUnitGoneOnChallan(params: {
                 status: "informationUpdated",
                 details: {
                     ...logisticsDetails,
+                    chargeTo,
                     note: `Additional transport challan ${challan.challanNumber} dispatch charge allocated.`,
-                    changes: "Transport challan outbound courier allocated to customer balance.",
+                    changes: chargeTo === "company" ? "Transport challan outbound courier recorded. Borne by the company." : "Transport challan outbound courier allocated to customer balance.",
                 },
             });
         }
@@ -1463,6 +1469,7 @@ async function markRmaUnitGoneOnChallan(params: {
         {
             note: params.note || `Dispatched to Service Center: ${challan.serviceCenterName}`,
             ...logisticsDetails,
+            chargeTo,
         },
         undefined,
         false,
@@ -1585,6 +1592,7 @@ function handMadeBackRowSinceDispatch(
  * The receive row becomes the unit's newest "back" row, and only the newest one is billed. So where the receive
  * form was left at zero, the amounts typed on the hand-made row are carried into it: the bill does not drop.
  * An amount typed in the receive form wins. The keys are the ones the charge calculation reads for a "back" row.
+ * Who pays follows the hand-made row too, so the amounts stay with the payer staff recorded them for.
  */
 function carryHandMadeReturnCharges(details: Record<string, any>, handMade: StatusUpdate | null): Record<string, any> {
     if (!handMade) return details;
@@ -1596,6 +1604,9 @@ function carryHandMadeReturnCharges(details: Record<string, any>, handMade: Stat
     if (parseAmount(details.serviceChargeOnReturn ?? details.repairCost) <= 0 && serviceCharge > 0) {
         next.serviceChargeOnReturn = serviceCharge;
         next.repairCost = serviceCharge;
+        // What was repaired belongs to the charge: the bill and the delivery challan name it from the same row.
+        const lines = readRepairLines(typed.partsAndServices);
+        if (lines.length > 0 && repairLinesTotal(lines) === serviceCharge) next.partsAndServices = lines;
         carried = true;
     }
     const courierCharge = parseAmount(typed.inboundCourierCharge ?? typed.courierCharge);
@@ -1609,6 +1620,11 @@ function carryHandMadeReturnCharges(details: Record<string, any>, handMade: Stat
         carried = true;
     }
     if (carried) next.carriedFromUpdateId = String(handMade._id);
+    // The payer staff chose on the hand-made row stands for this return. Amounts carried from a row that names
+    // no payer were billed to the customer, and stay so.
+    const chosen = readChargeTo(typed.chargeTo);
+    if (chosen) next.chargeTo = chosen;
+    else if (carried) next.chargeTo = "customer";
     return next;
 }
 
@@ -1871,8 +1887,10 @@ async function receiveChallanItems(
                                 status: "informationUpdated",
                                 details: {
                                     ...logisticsDetails,
+                                    // The customer already has their unit back (or a replacement): the company bears this.
+                                    chargeTo: "company",
                                     note: `Transport challan ${challan.challanNumber} receive charge allocated for replacement/terminal unit.`,
-                                    changes: "Transport challan inbound courier/service charge allocated to customer balance.",
+                                    changes: "Transport challan inbound courier/service charge recorded. Borne by the company: the unit was already final.",
                                 },
                             });
                         }
@@ -1889,8 +1907,10 @@ async function receiveChallanItems(
                         const statusKey = normalizeSerial(item.serialNumber);
                         if (!statusAlreadyWritten.has(statusKey)) {
                             const handMade = handMadeBackRowSinceDispatch(serviceRequest, serviceItem.status, challan, item.serialNumber);
+                            // Who pays the return: the company for a unit under warranty with no damage marked, else the customer.
+                            const receiveRow = { ...logisticsDetails, chargeTo: defaultChargeTo(serviceItem) };
                             const rowDetails = carryHandMadeReturnCharges(
-                                showNewSerial ? { ...logisticsDetails, newSerialNumber: returnedSerialNumber } : logisticsDetails,
+                                showNewSerial ? { ...receiveRow, newSerialNumber: returnedSerialNumber } : receiveRow,
                                 handMade
                             );
                             await updateServiceRequestItemStatus(

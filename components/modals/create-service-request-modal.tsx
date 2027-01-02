@@ -19,6 +19,7 @@ import { ServicedProductCard } from "@/components/modals/serviced-product-card"
 import { anchorErrorFromResponse } from "@/hooks/use-serial-anchor"
 import { isFirmAdminRole } from "@/lib/auth/roles"
 import { contactByPhone } from "@/lib/utils/phone"
+import { readDamageTicks } from "@/lib/utils/intake-damage"
 
 // --- Interfaces ---
 interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; warranty: number; serviceCharge: number; }
@@ -32,6 +33,8 @@ interface ServicedItem {
   purchaseDate: string;
   inWarranty: boolean;
   serviceCharge: number;
+  waterDamage?: boolean;
+  physicalDamage?: boolean;
 }
 interface ServicedProduct {
   clientId: string;
@@ -270,7 +273,8 @@ export function CreateServiceRequestModal({ onClose, onSubmit }: CreateServiceRe
         servicedProducts: servicedProducts.map(({ clientId, ...rest }) => ({
           ...rest,
           baseServiceCharge: rest.baseServiceCharge,
-          items: rest.items.map(item => ({ ...item, status: 'in_for_service' }))
+          // The two damage ticks always go as true or false, exactly as shown on the card.
+          items: rest.items.map(item => ({ ...item, ...readDamageTicks(item), status: 'in_for_service' }))
         })),
         billReferenceNo,
         billImageUrl,

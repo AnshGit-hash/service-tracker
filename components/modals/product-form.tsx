@@ -10,6 +10,7 @@ import { useToast } from "@/hooks/use-toast";
 import { PlusCircle, Check, ChevronsUpDown, History } from "lucide-react";
 import { computeInWarranty, formatDateDisplay } from "@/lib/utils";
 import { SerialHistoryModal } from "@/components/modals/serial-history-modal";
+import { UnitDamageTicks } from "@/components/modals/serviced-product-card";
 import { SerialAnchorDate } from "@/components/serial-anchor/serial-anchor-date";
 import { anchorIsEnforced, anchorLocksDate, validatePurchaseDate, type SerialAnchorView } from "@/hooks/use-serial-anchor";
 
@@ -124,6 +125,8 @@ interface ServicedItem {
     purchaseDate: string;
     inWarranty: boolean;
     serviceCharge: number;
+    waterDamage?: boolean;
+    physicalDamage?: boolean;
 }
 interface NewServicedProduct {
     productId: string;
@@ -187,7 +190,7 @@ export function ProductForm({ allProducts, allCompanies, contactId, onProductAdd
     const [newCompanyDetails, setNewCompanyDetails] = useState({ name: "", email: "", contact: "", address: "", website: "" });
     const [quantity, setQuantity] = useState(1);
     const [items, setItems] = useState<Omit<ServicedItem, 'serviceCharge'>[]>([
-        { serialNumber: '', problemDescription: '', purchaseDate: '', inWarranty: true }
+        { serialNumber: '', problemDescription: '', purchaseDate: '', inWarranty: true, waterDamage: false, physicalDamage: false }
     ]);
     const [isLoading, setIsLoading] = useState(false);
     const [lineageByIndex, setLineageByIndex] = useState<Record<number, ReplacementLineage | null>>({});
@@ -244,7 +247,9 @@ export function ProductForm({ allProducts, allCompanies, contactId, onProductAdd
                 serialNumber: '',
                 problemDescription: '',
                 purchaseDate: '',
-                inWarranty: true
+                inWarranty: true,
+                waterDamage: false,
+                physicalDamage: false
             });
             setItems(prev => [...prev, ...newItems]);
         } else if (newQuantity < currentLength) {
@@ -345,7 +350,7 @@ export function ProductForm({ allProducts, allCompanies, contactId, onProductAdd
         setIsCreatingNewCompany(false);
         setNewCompanyDetails({ name: "", email: "", contact: "", address: "", website: "" });
         setQuantity(1);
-        setItems([{ serialNumber: '', problemDescription: '', purchaseDate: '', inWarranty: true }]);
+        setItems([{ serialNumber: '', problemDescription: '', purchaseDate: '', inWarranty: true, waterDamage: false, physicalDamage: false }]);
         setLineageByIndex({});
         setLineageLoadingIndex(null);
         setLineageCheckedSerial({});
@@ -622,10 +627,12 @@ export function ProductForm({ allProducts, allCompanies, contactId, onProductAdd
                                         <Label htmlFor={`problem-${index}`} className="text-white text-xs">Problem Description</Label>
                                         <Textarea id={`problem-${index}`} value={item.problemDescription} onChange={(e) => handleItemChange(index, 'problemDescription', e.target.value)} placeholder={`Problem for SN ${index + 1}`} className="bg-gray-800 border-gray-600 text-white" rows={2} required />
                                     </div>
-                                    <div className="flex items-center space-x-2">
-                                        <Checkbox id={`warranty-${index}`} checked={item.inWarranty} onCheckedChange={(checked) => handleItemChange(index, 'inWarranty', Boolean(checked))} />
-                                        <Label htmlFor={`warranty-${index}`} className="text-white text-xs">In Warranty</Label>
-                                    </div>
+                                    <UnitDamageTicks idPrefix={`new-${index}`} unit={item} onChange={(field, value) => handleItemChange(index, field, value)}>
+                                        <div className="flex items-center space-x-2">
+                                            <Checkbox id={`warranty-${index}`} checked={item.inWarranty} onCheckedChange={(checked) => handleItemChange(index, 'inWarranty', Boolean(checked))} />
+                                            <Label htmlFor={`warranty-${index}`} className="text-white text-xs">In Warranty</Label>
+                                        </div>
+                                    </UnitDamageTicks>
                                 </div>
                             </div>
                         ))}

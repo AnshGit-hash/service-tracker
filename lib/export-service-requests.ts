@@ -1,6 +1,8 @@
 import * as XLSX from "xlsx-js-style";
 import { ServiceRequest, ServiceStatus } from "@/lib/types";
 import { exportBrandName } from "@/components/branding/brand-store";
+import { formatRepairLines } from "@/lib/utils/history-display";
+import { readChargeTo } from "@/lib/utils/status-details";
 
 export const STATUS_LABELS: Record<ServiceStatus, string> = {
   in_for_service: "In for Service",
@@ -372,6 +374,56 @@ function styleTableHeaderRow(ws: XLSX.WorkSheet, rowIndex: number, headers: stri
 }
 
 /**
+ * The money rows of the single-RMA summary, from the balance shown on screen.
+ * "Borne by Company" is listed only when the company bore something, so an RMA
+ * where the customer pays for everything exports as it always did.
+ */
+export function collectibleSummaryPairs(collectible: any): Array<[string, number]> {
+  const pairs: Array<[string, number]> = [
+    ["Service Charge (₹)", Number(collectible?.serviceCharge || 0)],
+    ["Courier Charge (₹)", Number(collectible?.courierCharge || 0)],
+    ["Amount Due (₹)", Number(collectible?.amountDue || 0)],
+    ["Amount Collected (₹)", Number(collectible?.amountCollected || 0)],
+    ["Balance Due (₹)", Number(collectible?.balanceDue || 0)],
+  ];
+  const companyBorne = Number(collectible?.companyBorne || 0);
+  if (companyBorne > 0) pairs.push(["Borne by Company (₹)", companyBorne]);
+  return pairs;
+}
+
+/** The "Details / Notes" cell of one history row of the single-RMA export. */
+export function historyDetailText(rowDetails: any): string {
+  const details = rowDetails || {};
+  const detailParts: string[] = [];
+  if (details.item) detailParts.push(`Item: ${details.item}`);
+  if (details.notes) detailParts.push(String(details.notes));
+  if (details.note) detailParts.push(String(details.note));
+  if (details.changes) detailParts.push(String(details.changes));
+  if (details.challanNumber) detailParts.push(`Challan: ${details.challanNumber}`);
+  if (details.courierName) detailParts.push(`Courier: ${details.courierName}`);
+  if (details.docketNumber) detailParts.push(`Docket: ${details.docketNumber}`);
+  if (details.repairCost != null && details.repairCost !== "") {
+    detailParts.push(`Repair Cost: ₹${details.repairCost}`);
+  }
+  if (details.repairCharge != null && details.repairCharge !== "") {
+    detailParts.push(`In-house Repair: ₹${details.repairCharge}`);
+  }
+  const repairLines = formatRepairLines(details.partsAndServices);
+  if (repairLines) detailParts.push(`Parts / Work: ${repairLines}`);
+  // An amount on a row the company bears is not charged to the customer.
+  if (readChargeTo(details.chargeTo) === "company") detailParts.push("Borne by company (no charge)");
+  if (details.serviceCenterAction) detailParts.push(`Action: ${details.serviceCenterAction}`);
+  if (Array.isArray(details.replacements) && details.replacements.length > 0) {
+    detailParts.push(
+      `Replacements: ${details.replacements
+        .map((r: any) => `${r.oldSerial || "?"} → ${r.newSerial || "?"}`)
+        .join("; ")}`
+    );
+  }
+  return detailParts.join(" | ") || "—";
+}
+
+/**
  * Exports one service request (single RMA) to a styled Excel workbook with:
  * summary details, item rows, status history, and payments (when present).
  */
@@ -438,13 +490,7 @@ export function exportSingleServiceRequestToXlsx(
   ];
 
   if (collectible) {
-    summaryPairs.push(
-      ["Service Charge (₹)", Number(collectible.serviceCharge || 0)],
-      ["Courier Charge (₹)", Number(collectible.courierCharge || 0)],
-      ["Amount Due (₹)", Number(collectible.amountDue || 0)],
-      ["Amount Collected (₹)", Number(collectible.amountCollected || 0)],
-      ["Balance Due (₹)", Number(collectible.balanceDue || 0)]
-    );
+    summaryPairs.push(...collectibleSummaryPairs(collectible));
   } else if (typeof request.overallServiceCharge === "number") {
     summaryPairs.push(["Overall Service Charge (₹)", request.overallServiceCharge]);
   }
@@ -506,27 +552,6 @@ export function exportSingleServiceRequestToXlsx(
     sheetData.push(["—", "No status updates", "—", "—", "—"]);
   } else {
     sortedUpdates.forEach((update, idx) => {
-      const details = update.details || {};
-      const detailParts: string[] = [];
-      if (details.item) detailParts.push(`Item: ${details.item}`);
-      if (details.notes) detailParts.push(String(details.notes));
-      if (details.note) detailParts.push(String(details.note));
-      if (details.changes) detailParts.push(String(details.changes));
-      if (details.challanNumber) detailParts.push(`Challan: ${details.challanNumber}`);
-      if (details.courierName) detailParts.push(`Courier: ${details.courierName}`);
-      if (details.docketNumber) detailParts.push(`Docket: ${details.docketNumber}`);
-      if (details.repairCost != null && details.repairCost !== "") {
-        detailParts.push(`Repair Cost: ₹${details.repairCost}`);
-      }
-      if (details.serviceCenterAction) detailParts.push(`Action: ${details.serviceCenterAction}`);
-      if (Array.isArray(details.replacements) && details.replacements.length > 0) {
-        detailParts.push(
-          `Replacements: ${details.replacements
-            .map((r: any) => `${r.oldSerial || "?"} → ${r.newSerial || "?"}`)
-            .join("; ")}`
-        );
-      }
-
       const statusLabel =
         update.status === "informationUpdated"
           ? "Information Updated"
@@ -537,7 +562,7 @@ export function exportSingleServiceRequestToXlsx(
         statusLabel,
         formatDateTime(update.updatedAt),
         (update as any).updatedBy || (update as any).updatedByName || "—",
-        detailParts.join(" | ") || "—",
+        historyDetailText(update.details),
       ]);
     });
   }

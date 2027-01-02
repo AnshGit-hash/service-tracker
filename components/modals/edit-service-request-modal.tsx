@@ -16,6 +16,7 @@ import { ProductForm } from "@/components/modals/product-form"
 import { ExistingContactNotice, saveNewContact, useExistingContact, type PickedContact } from "@/components/contacts/existing-contact"
 import { ServicedProductCard } from "@/components/modals/serviced-product-card"
 import { anchorErrorFromResponse } from "@/hooks/use-serial-anchor"
+import { loadedDamageTicks } from "@/lib/utils/intake-damage"
 
 // --- Interfaces (Updated) ---
 interface Product {
@@ -35,6 +36,8 @@ interface ServicedItem {
     purchaseDate: string;
     inWarranty: boolean;
     serviceCharge: number;
+    waterDamage?: boolean;
+    physicalDamage?: boolean;
     /** The serial as loaded from the server; lets the server keep the item's status/charge/history when the serial is corrected. */
     previousSerialNumber?: string;
 }
@@ -165,7 +168,9 @@ export function EditServiceRequestModal({ service, onClose, onSubmit }: EditServ
                         quantity: p.items.length,
                         baseServiceCharge: productDetails?.serviceCharge || 0,
                         items: p.items.map((item: any) => ({
+                            // Every loaded key goes back on save, the two damage ticks included (as true or false).
                             ...item,
+                            ...loadedDamageTicks(item),
                             previousSerialNumber: item.serialNumber,
                             purchaseDate: item.purchaseDate ? new Date(item.purchaseDate).toISOString().split('T')[0] : "",
                             serviceCharge: item.serviceCharge || 0

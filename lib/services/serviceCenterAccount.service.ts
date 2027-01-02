@@ -27,6 +27,10 @@ export async function createServiceCenterAccount(token: DecodedToken, body: Reco
     const { db } = await connectToDatabase();
     const contact = await db.collection("service_contacts").findOne({ _id: contactId, firmId });
     if (!contact) throw new HttpError("Service center not found in your address book.", 404);
+    // A center typed in a status form can be saved without a phone: nothing to match a login to.
+    if (!localPhoneDigits(contact.phone)) {
+        throw new HttpError("This service center has no phone number saved, so it cannot have a login yet.", 400, { code: "VALIDATION" });
+    }
     if (localPhoneDigits(phone) !== localPhoneDigits(contact.phone)) {
         throw new HttpError("The phone number must be the one saved for this service center.", 400, { code: "VALIDATION" });
     }

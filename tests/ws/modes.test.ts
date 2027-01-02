@@ -24,7 +24,8 @@ describe("mode off: today's behaviour exactly", () => {
         const noDate = await createRma(w, [{ serial: "NEW-100", date: null }]);
         expect(day(second.items[0].purchaseDate)).toBe("2026-08-08");
         expect(noDate.items[0].purchaseDate).toBeNull();
-        expect(Object.keys(await rmaItem(w, first.id, "A1001")).sort()).toEqual(["inWarranty", "problemDescription", "purchaseDate", "serialNumber", "serviceCharge", "status"]);
+        // No anchor fields. (The two damage ticks of the intake form are stored on every unit, in any mode.)
+        expect(Object.keys(await rmaItem(w, first.id, "A1001")).sort()).toEqual(["inWarranty", "physicalDamage", "problemDescription", "purchaseDate", "serialNumber", "serviceCharge", "status", "waterDamage"]);
         await replaceSameDay(w, first.id, "A1001", "B2002");
         expect(await w.db.collection("serialPurchaseAnchors").countDocuments()).toBe(0);
         expect(await view(w, "A1001")).toMatchObject({ mode: "off", state: "none", locked: false, purchaseDate: null });

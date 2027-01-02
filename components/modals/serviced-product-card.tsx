@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -9,6 +9,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Trash2, Edit, Save, XCircle, History } from "lucide-react";
 import { computeInWarranty, formatDateDisplay } from "@/lib/utils";
+import { DAMAGE_TICKS_HINT } from "@/lib/utils/intake-damage";
+import { isFlagSet } from "@/lib/utils/service-charges";
+import { damageLabel } from "@/lib/utils/status-details";
 import { SerialHistoryModal } from "@/components/modals/serial-history-modal";
 import { SerialAnchorDate } from "@/components/serial-anchor/serial-anchor-date";
 import { anchorIsEnforced, anchorLocksDate, validatePurchaseDate, type SerialAnchorView } from "@/hooks/use-serial-anchor";
@@ -20,6 +23,8 @@ interface ServicedItem {
     purchaseDate: string;
     inWarranty: boolean;
     serviceCharge: number;
+    waterDamage?: boolean;
+    physicalDamage?: boolean;
     previousSerialNumber?: string; // serial as loaded from the server (edit screen); sent back so a serial correction keeps the item's state
     purchaseDateSource?: string; // set by the server: first_registration | anchor | inherited | dated_later | typed
 }
@@ -80,6 +85,33 @@ const PURCHASE_SOURCE_LABEL: Record<string, string> = {
     dated_later: 'dated later',
 };
 
+interface UnitDamageTicksProps {
+    idPrefix: string; // must differ for every unit on the screen, so a label ticks its own box
+    unit: { waterDamage?: unknown; physicalDamage?: unknown };
+    onChange: (field: 'waterDamage' | 'physicalDamage', value: boolean) => void;
+    children?: ReactNode; // the "In Warranty" tick, kept first on the same line
+}
+
+/** One unit's ticks on one line: "In Warranty" (passed in), Water damage, Physical damage, with the hint under them. Used by this card and by the add-product form. */
+export function UnitDamageTicks({ idPrefix, unit, onChange, children }: UnitDamageTicksProps) {
+    return (
+        <div className="space-y-1 md:col-span-2">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+                {children}
+                <div className="flex items-center space-x-2">
+                    <Checkbox id={`${idPrefix}-water-damage`} checked={isFlagSet(unit.waterDamage)} onCheckedChange={(checked) => onChange('waterDamage', Boolean(checked))} />
+                    <Label htmlFor={`${idPrefix}-water-damage`} className="text-white text-xs">Water damage</Label>
+                </div>
+                <div className="flex items-center space-x-2">
+                    <Checkbox id={`${idPrefix}-physical-damage`} checked={isFlagSet(unit.physicalDamage)} onCheckedChange={(checked) => onChange('physicalDamage', Boolean(checked))} />
+                    <Label htmlFor={`${idPrefix}-physical-damage`} className="text-white text-xs">Physical damage</Label>
+                </div>
+            </div>
+            <p className="text-xs text-gray-400">{DAMAGE_TICKS_HINT}</p>
+        </div>
+    );
+}
+
 interface ServicedProductCardProps {
     product: ServicedProduct;
     allCompanies: Company[]; // <-- NEW PROP
@@ -114,7 +146,9 @@ export function ServicedProductCard({ product, allCompanies, warrantyMonths, con
                 problemDescription: '',
                 purchaseDate: '',
                 inWarranty: true,
-                serviceCharge: 0
+                serviceCharge: 0,
+                waterDamage: false,
+                physicalDamage: false
             });
             newItems.push(...blankItems);
         } else if (newQuantity < oldQuantity) {
@@ -269,6 +303,9 @@ export function ServicedProductCard({ product, allCompanies, warrantyMonths, con
                                             <span className="text-yellow-400 ml-2">(Charge: ₹{item.serviceCharge})</span>
                                         )}
                                     </p>
+                                    {damageLabel(item) && (
+                                        <p className="text-amber-300">{damageLabel(item)} marked. Charges may apply.</p>
+                                    )}
                                 </div>
                             ))}
                         </div>
@@ -421,10 +458,12 @@ export function ServicedProductCard({ product, allCompanies, warrantyMonths, con
                                 <Label htmlFor={`edit-problem-${index}`} className="text-white text-xs">Problem Description</Label>
                                 <Textarea id={`edit-problem-${index}`} value={item.problemDescription} onChange={(e) => handleItemChange(index, 'problemDescription', e.target.value)} placeholder={`Problem for SN ${index + 1}`} className="bg-gray-800 border-gray-600 text-white" rows={2} required />
                             </div>
-                            <div className="flex items-center space-x-2">
-                                <Checkbox id={`edit-warranty-${index}`} checked={item.inWarranty} onCheckedChange={(checked) => handleItemChange(index, 'inWarranty', Boolean(checked))} />
-                                <Label htmlFor={`edit-warranty-${index}`} className="text-white text-xs">In Warranty</Label>
-                            </div>
+                            <UnitDamageTicks idPrefix={`edit-${product.clientId}-${index}`} unit={item} onChange={(field, value) => handleItemChange(index, field, value)}>
+                                <div className="flex items-center space-x-2">
+                                    <Checkbox id={`edit-warranty-${index}`} checked={item.inWarranty} onCheckedChange={(checked) => handleItemChange(index, 'inWarranty', Boolean(checked))} />
+                                    <Label htmlFor={`edit-warranty-${index}`} className="text-white text-xs">In Warranty</Label>
+                                </div>
+                            </UnitDamageTicks>
                         </div>
                     </div>
                 ))}

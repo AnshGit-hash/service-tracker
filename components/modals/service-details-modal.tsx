@@ -1,5 +1,5 @@
 "use client"
-import { useState, useMemo, useEffect, useCallback } from "react"
+import { useState, useMemo, useEffect, useCallback, useRef } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -9,6 +9,7 @@ import { X, Calendar, Phone, MapPin, AlertCircle, FileImage, ZoomIn, ZoomOut, Ro
 import { StatusUpdateDetailsModal } from "./status-update-details-modal"
 import { EditStatusUpdateModal } from "./edit-status-update-modal"
 import { useAuth } from "@/components/auth-provider"
+import { useWriteGate } from "@/components/entitlements/gate"
 import { useToast } from "@/hooks/use-toast"
 import {
   InputOTP,
@@ -20,10 +21,13 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ServiceRequest, ServiceStatus, ServicedItem, StatusUpdate, FirmDetails } from "@/lib/types"
-import { formatDetailValue } from "@/lib/utils/history-display"
-import { getCollectibleBreakdown, isLiveUpdate } from "@/lib/utils/service-charges"
-import { TERMINAL_STATUSES, isTerminalStatus, manualNextStatuses } from "@/lib/utils/service-status-rules"
+import { normalizeSerial } from "@/lib/utils"
+import { formatDetailValue, formatRepairLines } from "@/lib/utils/history-display"
+import { getCollectibleBreakdown, isFlagSet, isLiveUpdate } from "@/lib/utils/service-charges"
+import { TERMINAL_STATUSES, isTerminalStatus, manualNextStatuses, statusLabel } from "@/lib/utils/service-status-rules"
+import { detailKeyLabel, detailValueLabel, hiddenDetailKeysFor } from "@/lib/utils/status-details"
 import { exportSingleServiceRequestToXlsx } from "@/lib/export-service-requests"
+import { isFirmAdminRole } from "@/lib/auth/roles";
 
 const OTP_TERMINAL_STATUSES = TERMINAL_STATUSES;
 
@@ -71,6 +75,80 @@ function buildDisplayDetails(details: any) {
   };
   numericKeys.forEach((k) => delete displayDetails[k]);
   return displayDetails;
+}
+
+export interface HistoryDetailRow {
+  key: string;
+  label: string;
+  text: string;
+  /** Set for a document: shown as a link. */
+  href?: string;
+  /** The replacement unit came from stock. */
+  fromStock?: boolean;
+}
+
+/** What the history list shows for the details of one row, in plain words. Internal marks, second copies and empty values are left out. */
+export function historyDetailRows(details: any): HistoryDetailRow[] {
+  const shown = buildDisplayDetails(details);
+  if (!shown || typeof shown !== "object") return [];
+  // `changes` has its own lines below the list, and its sentence already says what a serial correction was.
+  const hidden = [...hiddenDetailKeysFor(shown), "changes", ...(typeof shown.changes === "string" ? ["serialCorrection"] : [])];
+  const rows: HistoryDetailRow[] = [];
+  for (const [key, value] of Object.entries(shown)) {
+    if (hidden.includes(key)) continue;
+    if (value === null || value === undefined || (Array.isArray(value) && value.length === 0)) continue;
+    // The mobile app saves an empty value back as the word "null".
+    if (typeof value === "string" && (value.trim() === "" || value.trim() === "null")) continue;
+    if (key === "challanUrl") {
+      rows.push({ key, label: "Challan", text: "View Document", href: String(value) });
+    } else if (key === "replacements" && Array.isArray(value)) {
+      value.forEach((rep: any) => rows.push({ key, label: "Replaced", text: `${rep?.oldSerial || "-"} → ${rep?.newSerial || "-"}`, fromStock: !!shown.replacementStockId }));
+    } else if (key === "reconstructedNote") {
+      rows.push({ key, label: "Details", text: String(value) });
+    } else {
+      const split = key.replace(/([A-Z])/g, " $1").replace(/^./, (first) => first.toUpperCase());
+      const text = key === "partsAndServices" ? formatRepairLines(value) : detailValueLabel(key, value) ?? formatDetailValue(value);
+      if (text) rows.push({ key, label: detailKeyLabel(key) ?? split, text });
+    }
+  }
+  return rows;
+}
+
+/** Whether a history row has an Edit: a status that still stands, and for the office only. Notes and undone rows have none. */
+export function canEditEntry(update: StatusUpdate | undefined, role: string | undefined): boolean {
+  if (!update?.id || update.status === "informationUpdated" || !isLiveUpdate(update)) return false;
+  if (!update.details || typeof update.details !== "object") return false;
+  // Written when a transport challan receive was reversed. It is not the dispatch, and nothing typed on it would be billed.
+  if (update.status === "gone_for_service" && "reversalOfReceiveAt" in update.details) return false;
+  return isFirmAdminRole(role) || role === "employee";
+}
+
+/** The entry "Update repair" opens: the newest repair entry of a unit that is in In House Repair now. */
+export function currentRepairEntry(
+  item: Pick<ServicedItem, "serialNumber" | "status">,
+  statusUpdates: StatusUpdate[] | undefined,
+  role: string | undefined
+): StatusUpdate | null {
+  const serial = normalizeSerial(item.serialNumber);
+  if (!serial || item.status !== "in_house_repair") return null;
+  const entries = (statusUpdates || [])
+    .map((update, index) => ({ update, index, time: new Date(update.updatedAt).getTime() || 0 }))
+    .filter(({ update }) => update.status === "in_house_repair" && canEditEntry(update, role) && normalizeSerial(update.details.item) === serial)
+    .sort((a, b) => b.time - a.time || b.index - a.index)
+    .map(({ update }) => update);
+  // A row that only records a reversed receive has no engineer or parts: the repair itself is the one before it.
+  return entries.find((update) => !("reversalOfReceiveAt" in update.details)) ?? entries[0] ?? null;
+}
+
+/**
+ * Said after an entry of a unit was corrected while its final status still waits to be saved:
+ * the amount collected was typed in that form before the correction. Null when nothing waits.
+ */
+export function pendingCloseNote(pendingChanges: PendingChange[], serialNumber: unknown): string | null {
+  const serial = normalizeSerial(String(serialNumber ?? ""));
+  const waiting = pendingChanges.find((change) => serial !== "" && normalizeSerial(change.serialNumber) === serial && isTerminalStatus(change.newStatus));
+  if (!waiting) return null;
+  return `The entry is saved. ${waiting.serialNumber} is still waiting to be saved as ${statusLabel(waiting.newStatus)}. If its charges changed, remove that change and fill it in again.`;
 }
 
 interface ServiceDetailsModalProps {
@@ -169,6 +247,7 @@ const ImageViewer = ({ src, onClose }: { src: string, onClose: () => void }) => 
 export function ServiceDetailsModal({ service: listedService, onClose, onStatusUpdate, firmDetails }: ServiceDetailsModalProps) {
   const { user } = useAuth();
   const { toast } = useToast();
+  const writeGate = useWriteGate();
   // The RMA as the server has it now. The row from the list can be out of date, for example after a unit
   // was received on the Transport Challans tab; it is shown only until this arrives, or if it cannot be loaded.
   const [freshService, setFreshService] = useState<ServiceRequest | null>(null);
@@ -202,23 +281,38 @@ export function ServiceDetailsModal({ service: listedService, onClose, onStatusU
   const [isUndoing, setIsUndoing] = useState(false);
   // One thing at a time: while a save, an OTP or an undo is on its way, nothing else on the units can be changed.
   const busy = isSendingOtp || isVerifyingOtp || isUndoing;
+  // An entry is not corrected while the customer's OTP is awaited: the amounts being confirmed would change.
+  const entryEditingHeld = busy || !!awaitingOtpFor;
+  // History entries can be corrected by this user at all (not on a plan that is view only).
+  const entryEditorRole = writeGate().disabled ? undefined : user?.role;
+  // An entry was corrected while this screen stayed open. The dashboard closes the screen when it is told of a
+  // change, so it is told when the screen closes.
+  const listOutOfDate = useRef(false);
+  const closeScreen = () => {
+    if (listOutOfDate.current) onStatusUpdate();
+    onClose();
+  };
 
   useEffect(() => {
     const controller = new AbortController();
     const loadService = async () => {
       try {
         const response = await fetch(`/api/employee/service-requests/${serviceId}`, { signal: controller.signal });
-        if (!response.ok) return;
+        if (!response.ok) throw new Error(`The service request could not be loaded (${response.status}).`);
         const data: ServiceRequest = await response.json();
         if (controller.signal.aborted || !data || data.id !== serviceId || !Array.isArray(data.servicedProducts)) return;
         setFreshService(data);
       } catch (error) {
-        if (!controller.signal.aborted) console.error("Could not refresh the service request", error);
+        if (controller.signal.aborted) return;
+        console.error("Could not refresh the service request", error);
+        // After a change the amounts on this screen would be the old ones without anyone knowing.
+        if (reloadCount > 0) toast({ title: "Could not load the latest details", description: "The change is saved, but this screen shows the old amounts. Close it and open it again.", variant: "destructive" });
       }
     };
     loadService();
     // A late answer is dropped when the screen closes or a newer load has started.
     return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serviceId, reloadCount]);
 
   // A change picked from the out-of-date row does not count once the fresh row no longer offers it.
@@ -280,6 +374,8 @@ export function ServiceDetailsModal({ service: listedService, onClose, onStatusU
         new Date(update.updatedAt).toLocaleString(),
         getHistoryItemLabel(update.details),
         flattenValueForSearch(update.details),
+        // The words on the screen too, e.g. "Hand carry".
+        historyDetailRows(update.details).map((detail) => `${detail.label} ${detail.text}`).join(" "),
       ]
         .filter(Boolean)
         .join(" ")
@@ -345,6 +441,23 @@ export function ServiceDetailsModal({ service: listedService, onClose, onStatusU
 
   // Stable, so the details form does not see a new onClose on every render of this screen.
   const closeDetailsForm = useCallback(() => setShowDetailsModal(null), []);
+
+  // "Edit" on a line of the bill in the closing form: opens that history entry on top of the form.
+  const openEntryEditor = (updateId: string) => {
+    const entry = (service.statusUpdates || []).find(update => update.id === updateId);
+    if (entry) setEditingStatusUpdate(entry);
+  };
+
+  const closeEntryEditor = useCallback(() => setEditingStatusUpdate(null), []);
+
+  // Only the RMA is loaded again: this screen, its pending changes and a closing form below the editor stay as they are.
+  const handleEntrySaved = () => {
+    const note = pendingCloseNote(pendingChanges, editingStatusUpdate?.details?.item);
+    if (note) toast({ title: "Check the pending change", description: note });
+    listOutOfDate.current = true;
+    closeEntryEditor();
+    reloadService();
+  };
 
   const removePendingChange = (serialNumber: string) => {
     setPendingChanges(prev => prev.filter(c => c.serialNumber !== serialNumber));
@@ -540,7 +653,7 @@ export function ServiceDetailsModal({ service: listedService, onClose, onStatusU
 
   return (
     <>
-      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50" onClick={onClose}>
+      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50" onClick={closeScreen}>
         <Card className="w-full max-w-4xl max-h-[90vh] overflow-y-auto bg-gray-800 border-gray-700" onClick={(e) => e.stopPropagation()}>
           <CardHeader>
             <div className="flex justify-between items-start">
@@ -585,7 +698,7 @@ export function ServiceDetailsModal({ service: listedService, onClose, onStatusU
                 </div>
                 <CardDescription className="text-gray-400">RMA Code: {service.rmaCode}</CardDescription>
               </div>
-              <Button variant="ghost" size="sm" onClick={onClose} className="text-white hover:bg-gray-700"><X className="h-4 w-4" /></Button>
+              <Button variant="ghost" size="sm" onClick={closeScreen} className="text-white hover:bg-gray-700"><X className="h-4 w-4" /></Button>
             </div>
           </CardHeader>
           <CardContent className="space-y-6">
@@ -620,6 +733,9 @@ export function ServiceDetailsModal({ service: listedService, onClose, onStatusU
                 <div><p className="text-amber-200/70">Total Due</p><p className="text-white font-semibold">₹{Number(collectible.amountDue || 0).toFixed(2)}</p></div>
                 <div><p className="text-amber-200/70">Collected</p><p className="text-green-400 font-semibold">₹{Number(collectible.amountCollected || 0).toFixed(2)}</p></div>
               </div>
+              {Number(collectible.companyBorne) > 0 && (
+                <p className="text-sm text-amber-100/80">Borne by company: ₹{Number(collectible.companyBorne).toFixed(2)}</p>
+              )}
               {(collectible.docketOutbound?.length > 0 || collectible.returnDetails?.length > 0) && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-amber-100/80">
                   {collectible.docketOutbound?.filter((d: any) => d.docketNumber || d.courierName).map((d: any, i: number) => (
@@ -724,6 +840,7 @@ export function ServiceDetailsModal({ service: listedService, onClose, onStatusU
                       const unitKey = `${index}-${itemIndex}`;
                       // Undo for a status that is not final, Reopen (not for employees) for one that is.
                       const canUndo = canUndoUnit(item, user?.role, { hasPendingChange: !!pendingChange, awaitingOtp: !!awaitingOtpFor });
+                      const repairEntry = currentRepairEntry(item, service.statusUpdates, entryEditorRole);
                       // The panel closes if the unit's status changed under it (fresh data arrived), so a click meant as Undo never reopens.
                       const isUndoOpen = canUndo && undoTarget?.key === unitKey && undoTarget.status === item.status;
 
@@ -761,7 +878,11 @@ export function ServiceDetailsModal({ service: listedService, onClose, onStatusU
                             )}
                             <div>
                               <p className="text-gray-400">Warranty</p>
-                              <Badge variant={item.inWarranty ? "default" : "secondary"}>{item.inWarranty ? "In Warranty" : "Out of Warranty"}</Badge>
+                              <div className="flex items-center gap-1 flex-wrap">
+                                <Badge variant={item.inWarranty ? "default" : "secondary"}>{item.inWarranty ? "In Warranty" : "Out of Warranty"}</Badge>
+                                {isFlagSet(item.waterDamage) && <Badge className="bg-orange-600 text-white">Water damage</Badge>}
+                                {isFlagSet(item.physicalDamage) && <Badge className="bg-orange-600 text-white">Physical damage</Badge>}
+                              </div>
                             </div>
                           </div>
                           <div className="flex items-start gap-2 text-gray-300 leading-relaxed pt-2">
@@ -773,8 +894,8 @@ export function ServiceDetailsModal({ service: listedService, onClose, onStatusU
                               <p className="font-semibold">Item Service Charge: Rs. {item.serviceCharge.toFixed(2)}</p>
                             </div>
                           )}
-                          {(showPicker || canUndo) && (
-                            <div className="flex items-center gap-4 pt-2">
+                          {(showPicker || canUndo || repairEntry) && (
+                            <div className="flex flex-wrap items-center gap-4 pt-2">
                               {showPicker && (
                                 <div className="flex-1">
                                   <Select
@@ -793,6 +914,20 @@ export function ServiceDetailsModal({ service: listedService, onClose, onStatusU
                                     </SelectContent>
                                   </Select>
                                 </div>
+                              )}
+                              {repairEntry && (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={entryEditingHeld}
+                                  className="border-purple-500 text-purple-200 hover:bg-purple-900/30 bg-transparent gap-2"
+                                  onClick={() => setEditingStatusUpdate(repairEntry)}
+                                  title="Add the parts, the charges or damage found"
+                                >
+                                  <Wrench className="h-3.5 w-3.5" />
+                                  Update repair
+                                </Button>
                               )}
                               {canUndo && (
                                 <Button
@@ -962,10 +1097,11 @@ export function ServiceDetailsModal({ service: listedService, onClose, onStatusU
                             </div>
                             <div className="flex items-center gap-2 shrink-0">
                               <p className="text-xs text-gray-400">{new Date(update.updatedAt).toLocaleString()}</p>
-                              {!isInformationUpdate && update.id && (
+                              {canEditEntry(update, entryEditorRole) && (
                                 <Button
                                   variant="ghost"
                                   size="icon"
+                                  disabled={entryEditingHeld}
                                   className="h-6 w-6 text-gray-400 hover:text-white hover:bg-gray-600"
                                   onClick={(e) => {
                                     e.stopPropagation();
@@ -996,44 +1132,26 @@ export function ServiceDetailsModal({ service: listedService, onClose, onStatusU
                             {typeof displayDetails === 'string' ? (
                               <p><strong className="text-gray-300">Note: </strong> {displayDetails}</p>
                             ) : (
-                              Object.entries(displayDetails).map(([key, value]) => {
-                                if (['from', 'to', 'approvalOtp', 'changes'].includes(key)) return null;
-                                // The stored sentence ("Serial corrected from X to Y by ...") already says it.
-                                if (key === 'serialCorrection' && typeof displayDetails.changes === 'string') return null;
-
-                                if (key === 'challanUrl') {
-                                  return (
-                                    <p key={key} className="flex items-center gap-2 mt-1">
-                                      <strong className="text-gray-300">Challan: </strong>
-                                      <a
-                                        href={String(value)}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="text-blue-400 hover:underline flex items-center bg-blue-900/30 px-2 py-0.5 rounded border border-blue-800"
-                                      >
-                                        <FileText className="h-3 w-3 mr-1" /> View Document <ExternalLink className="h-3 w-3 ml-1" />
-                                      </a>
-                                    </p>
-                                  );
-                                }
-
-                                if (key === 'reconstructedNote') return <p key={key}><strong className="text-gray-300">Details: </strong> {String(value)}</p>;
-                                if (key === 'notes') return <p key={key}><strong className="text-gray-300">Note: </strong> {String(value)}</p>;
-
-                                if (key === 'replacements' && Array.isArray(value)) {
-                                  return value.map((rep: any, i: number) => (
-                                    <p key={`${key}-${i}`}>
-                                      <strong className="capitalize text-gray-300">Replaced: </strong>
-                                      {rep.oldSerial} → {rep.newSerial}
-                                      {displayDetails.replacementStockId &&
-                                        <span className="text-green-400"> (from Stock)</span>
-                                      }
-                                    </p>
-                                  ))
-                                }
-                                if (key === 'replacementStockId') return null;
-                                return <p key={key}><strong className="capitalize text-gray-300">{key.replace(/([A-Z])/g, ' $1')}:</strong> {formatDetailValue(value)}</p>
-                              })
+                              historyDetailRows(update.details).map((detail, i) => (
+                                detail.href ? (
+                                  <p key={`${detail.key}-${i}`} className="flex items-center gap-2 mt-1">
+                                    <strong className="text-gray-300">{detail.label}: </strong>
+                                    <a
+                                      href={detail.href}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="text-blue-400 hover:underline flex items-center bg-blue-900/30 px-2 py-0.5 rounded border border-blue-800"
+                                    >
+                                      <FileText className="h-3 w-3 mr-1" /> {detail.text} <ExternalLink className="h-3 w-3 ml-1" />
+                                    </a>
+                                  </p>
+                                ) : (
+                                  <p key={`${detail.key}-${i}`}>
+                                    <strong className="text-gray-300">{detail.label}: </strong> {detail.text}
+                                    {detail.fromStock && <span className="text-green-400"> (from Stock)</span>}
+                                  </p>
+                                )
+                              ))
                             )}
 
                             {typeof displayDetails !== 'string' && typeof displayDetails?.changes === 'string' && displayDetails.changes.trim() !== '' && (
@@ -1206,6 +1324,11 @@ export function ServiceDetailsModal({ service: listedService, onClose, onStatusU
           productId={showDetailsModal.productId}
           statusUpdates={service.statusUpdates}
           excludedStockIds={stockIdsChosenElsewhere(pendingChanges, showDetailsModal.item.serialNumber)}
+          waitingChanges={pendingChanges}
+          unit={showDetailsModal.item}
+          service={service}
+          onEditEntry={entryEditorRole ? openEntryEditor : undefined}
+          entryEditorOpen={editingStatusUpdate !== null}
           onClose={closeDetailsForm}
           companyId={companyId}
           onSubmit={handleDetailsSubmit}
@@ -1213,11 +1336,10 @@ export function ServiceDetailsModal({ service: listedService, onClose, onStatusU
       )}
       {editingStatusUpdate && (
         <EditStatusUpdateModal
-          companyId={companyId}
           serviceId={service.id}
           statusUpdate={editingStatusUpdate}
-          onClose={() => setEditingStatusUpdate(null)}
-          onSubmit={() => { setEditingStatusUpdate(null); onStatusUpdate(); reloadService(); }}
+          onClose={closeEntryEditor}
+          onSubmit={handleEntrySaved}
         />
       )}
     </>

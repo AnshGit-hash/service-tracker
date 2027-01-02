@@ -16,7 +16,7 @@ import { CreateCompanyModal } from "@/components/modals/create-company-modal"
 import { CreateServiceRequestModal } from "@/components/modals/create-service-request-modal"
 import { EditProductModal } from "@/components/modals/edit-product-modal"
 import { EditCompanyModal } from "@/components/modals/edit-company-modal"
-import { EditServiceRequestModal } from "@/components/modals/edit-service-request-modal"
+import { EditLatestServiceRequestModal } from "@/components/modals/edit-latest-service-request-modal"
 import { ServiceDetailsModal } from "@/components/modals/service-details-modal"
 import { Badge } from "@/components/ui/badge"
 import { StatusGroupModal } from "../modals/status-group-modal"
@@ -1009,7 +1009,7 @@ export function EmployeeDashboard() {
       {editingProduct && (<EditProductModal product={editingProduct} companies={companies} onClose={() => setEditingProduct(null)} onSubmit={() => { setEditingProduct(null); fetchProducts(); }} />)}
       {editingCompany && (<EditCompanyModal company={editingCompany} onClose={() => setEditingCompany(null)} onSubmit={() => { setEditingCompany(null); fetchCompanies(); }} />)}
       {editingContact && (<EditContactModal contact={editingContact} onClose={() => setEditingContact(null)} onSubmit={() => { setEditingContact(null); fetchContacts(); }} />)}
-      {editingService && (<EditServiceRequestModal service={editingService as any} onClose={() => setEditingService(null)} onSubmit={() => { setEditingService(null); fetchServiceRequests(); }} />)}
+      {editingService && (<EditLatestServiceRequestModal service={editingService} onClose={() => setEditingService(null)} onSubmit={() => { setEditingService(null); fetchServiceRequests(); }} />)}
       {viewingService && (
         <ServiceDetailsModal
           firmDetails={firmDetails}

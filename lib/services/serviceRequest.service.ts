@@ -10,10 +10,12 @@ import { sendWhatsAppMessage } from "@/lib/whatsapp-utils";
 import { markReplacementStockAsUsed, releaseReplacementStockFromRma } from "./replacementStock.service";
 import { getCyclesForRequestSerial, getCyclesForRequestSerials, getOpenCyclesForRequests, renameCyclesForRequestSerial } from "./repairCycle.service";
 import { deletePreServiceRequest } from "./preServiceRequest.service";
-import { getCollectibleBreakdown, isLiveUpdate, type PaymentMode } from "@/lib/utils/service-charges";
+import { findOrCreateServiceContact } from "./serviceContact.service";
+import { getCollectibleBreakdown, isFlagSet, isLiveUpdate, parseAmount, type PaymentMode } from "@/lib/utils/service-charges";
+import { readChargeTo, readRepairLines, repairLinesTotal } from "@/lib/utils/status-details";
 import { normalizeSerial } from "@/lib/utils";
 import { reserveMonthlyServiceRequest } from "@/lib/entitlements/limits";
-import { canSendFirmWhatsApp, requireModuleForAction } from "@/lib/entitlements/firm-checks";
+import { canSendFirmWhatsApp, moduleAllowsSideEffect, requireModuleForAction } from "@/lib/entitlements/firm-checks";
 import { generateRmaCode } from "@/lib/utils/rma-code";
 import { localPhoneDigits } from "@/lib/utils/phone";
 import type { DoaRequest, OnSiteRequest } from "@/lib/models/onSiteRequest.model";
@@ -35,6 +37,7 @@ import {
     TERMINAL_STATUSES,
     challanLockMessage,
     challanSerialLockMessage,
+    checkDetailValues,
     isServiceStatus,
     isTerminalStatus,
     planStatusChanges,
@@ -429,6 +432,9 @@ export async function createServiceRequest(
                 problemDescription: item.problemDescription,
                 purchaseDate: item.purchaseDate ? new Date(item.purchaseDate) : null,
                 inWarranty: item.inWarranty,
+                // The two damage ticks of the intake form; a form that has no ticks (the mobile app) leaves them off.
+                waterDamage: isFlagSet(item.waterDamage),
+                physicalDamage: isFlagSet(item.physicalDamage),
                 serviceCharge: item.serviceCharge || 0,
                 status: 'in_for_service',
             };
@@ -657,6 +663,113 @@ const SERVER_SET_DETAIL_KEYS = [
  */
 const EDIT_KEPT_DETAIL_KEYS = [...SERVER_SET_DETAIL_KEYS, "from", "to", "requestedStatus", "replacementStockId"] as const;
 
+/**
+ * What an edit keeps from the stored entry when the caller leaves the key out altogether: the mobile app's edit
+ * form does not send these back. A key that is sent, even empty or as an empty list, is a real edit.
+ * `totalAmount` is the billed amount of the parts added at close: the mobile app sends it for a closed unit, but
+ * not for a close that was stored as a replacement.
+ */
+const EDIT_KEPT_WHEN_ABSENT_KEYS = [
+    "partsAndServices",
+    "repairCharge",
+    "totalAmount",
+    "chargeTo",
+    "chargeToReason",
+    "informCustomer",
+    "dispatchMode",
+    "receiveMode",
+    "personName",
+    "handoverMode",
+    "receivedByName",
+    "receivedByPhone",
+    "handoverCourierName",
+    "handoverDocketNumber",
+    "waterDamage",
+    "physicalDamage",
+    "notes",
+] as const;
+
+const DAMAGE_FLAGS = ["waterDamage", "physicalDamage"] as const;
+
+/** The statuses whose form has the "damage found" ticks. */
+const hasDamageTicks = (status: unknown) => status === "in_house_repair" || status === "back_from_service";
+
+/**
+ * Where the amount of the repair lines is stored, the billed key first: `repairCharge` for in-house work,
+ * `serviceChargeOnReturn` (and its older copy `repairCost`) for a service center's work.
+ */
+function repairAmountKeys(status: unknown): readonly string[] {
+    if (status === "in_house_repair") return ["repairCharge"];
+    if (status === "back_from_service") return ["serviceChargeOnReturn", "repairCost"];
+    return [];
+}
+
+/** Money is billed from one amount per entry, never from the repair lines. So that amount is set to their sum. */
+function setChargeFromRepairLines(status: unknown, details: Record<string, any>) {
+    const lines = readRepairLines(details.partsAndServices);
+    if (lines.length === 0) return;
+    for (const key of repairAmountKeys(status)) details[key] = repairLinesTotal(lines);
+}
+
+/**
+ * Keeps the repair lines of an edited entry and its billed amount together. `sent` holds the keys the caller sent,
+ * `details` the entry as it will be saved.
+ * - Lines sent: the amount is their sum.
+ * - An empty list sent: the amount of the removed lines goes with them, unless another amount was typed.
+ * - No list sent (the mobile app drops it and shows only the amount): the amount that was typed is billed. When the
+ *   kept lines no longer add up to it they become one line, with all their names and the typed amount, so the next
+ *   edit on the web, which bills the sum of the lines, does not bring the old amount back.
+ */
+function settleRepairAmount(status: unknown, details: Record<string, any>, previous: Record<string, any>, sent: ReadonlySet<string>) {
+    const keys = repairAmountKeys(status);
+    if (keys.length === 0) return;
+    const lines = readRepairLines(details.partsAndServices);
+    // The entry holds the amount twice for older readers: the copy that was changed is the one that was typed.
+    const changed = keys.find((key) => sent.has(key) && parseAmount(details[key]) !== parseAmount(previous[key]));
+
+    if (sent.has("partsAndServices")) {
+        if (lines.length > 0) setChargeFromRepairLines(status, details);
+        else if (readRepairLines(previous.partsAndServices).length > 0) {
+            const amount = changed ? parseAmount(details[changed]) : 0;
+            for (const key of keys) details[key] = amount;
+        }
+        return;
+    }
+
+    if (lines.length === 0) return;
+    const typed = changed ?? keys.find((key) => sent.has(key));
+    if (!typed) return;
+    const amount = parseAmount(details[typed]);
+    if (repairLinesTotal(lines) !== amount) {
+        const names = lines.map((line) => line.name).filter(Boolean).join(", ");
+        details.partsAndServices = [{ name: names || "Repair", cost: amount }];
+    }
+    for (const key of keys) details[key] = amount;
+}
+
+/**
+ * A service center typed in the "Gone for Service" form is saved in the firm's list (or found there), so it can
+ * be picked next time, and the entry gets its id. Only with the Service Centers module. If it cannot be saved
+ * the status change goes on without the id.
+ */
+async function saveTypedServiceCenter(firmId: string, details: Record<string, any>, rmaCode: string) {
+    const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+    const name = text(details.serviceCenterName);
+    if (!name || String(details.serviceCenterId ?? "").trim()) return;
+    try {
+        if (!(await moduleAllowsSideEffect(firmId, "service-centers", "rma-save-typed-service-center"))) return;
+        const { contact } = await findOrCreateServiceContact({
+            firmId,
+            name,
+            phone: text(details.serviceCenterPhone),
+            address: text(details.serviceCenterAddress) || text(details.address),
+        });
+        details.serviceCenterId = contact._id.toString();
+    } catch (error) {
+        console.error(`Could not save the service center "${name}" typed on ${rmaCode}; the status change goes on without it:`, error);
+    }
+}
+
 type StatusChangeOptions = { otp?: string; notifyCustomer?: boolean; source?: StatusChangeSource };
 
 /**
@@ -803,6 +916,29 @@ export async function checkServiceRequestStatusChanges(serviceId: string, firmId
 const prettyStatus = (status: string) => status.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 
 /**
+ * What a "Back from Service" entry tells the customer they owe, or 0. Only when staff ticked "tell the customer",
+ * the customer pays, and the entry's own repair and courier amounts come to more than nothing.
+ */
+function chargesToTellCustomer(status: unknown, details: Record<string, any> | null | undefined): number {
+    if (status !== "back_from_service" || !details || !isFlagSet(details.informCustomer)) return 0;
+    if (readChargeTo(details.chargeTo) === "company") return 0;
+    const courier = Math.max(0, parseAmount(details.inboundCourierCharge ?? details.courierCharge));
+    const service = Math.max(0, parseAmount(details.serviceChargeOnReturn ?? details.repairCost));
+    return Math.round((courier + service) * 100) / 100;
+}
+
+/**
+ * One unit's line in the customer's `service_request_item_update` WhatsApp. Everything that sends that message
+ * (a status change, a transport challan receive, both kinds of resend) builds the line here, from the stored
+ * entry, so a resend reads exactly like the first message. The line stays on one line: it is a template variable.
+ */
+export function customerItemUpdateLine(productName: string, serialNumber: string, status: string, details?: Record<string, any> | null): string {
+    const charges = chargesToTellCustomer(status, details);
+    const amount = Number.isInteger(charges) ? String(charges) : charges.toFixed(2);
+    return `- ${productName} (${normalizeSerial(serialNumber)}): ${prettyStatus(status)}${charges > 0 ? `, charges Rs. ${amount}` : ""}`;
+}
+
+/**
  * The one way a unit's status changes: staff in the web or mobile form, or a
  * transport challan being sent or received. Every change is checked against the
  * shared rules first, before an OTP is used or stock is taken, and is only saved
@@ -848,8 +984,12 @@ async function applyStatusChanges(
         for (let index = 0; index < planned.length; index++) {
             const change = planned[index];
             const details: Record<string, any> = { ...change.details };
-            // What the server records about a change is not the form's to set.
-            if (source === "manual") for (const key of SERVER_SET_DETAIL_KEYS) delete details[key];
+            if (source === "manual") {
+                // What the server records about a change is not the form's to set.
+                for (const key of SERVER_SET_DETAIL_KEYS) delete details[key];
+                setChargeFromRepairLines(change.effective, details);
+                if (change.effective === "gone_for_service") await saveTypedServiceCenter(firmId, details, existingRequest.rmaCode);
+            }
             const storedSerials = storedSerialsOf(change.serialNumber);
             const storedSerial = storedSerials[0];
 
@@ -883,6 +1023,12 @@ async function applyStatusChanges(
             const filterName = `unit${index}`;
             set[`servicedProducts.$[].items.$[${filterName}].status`] = change.effective;
             if (isTerminalStatus(change.effective)) set[`servicedProducts.$[].items.$[${filterName}].closedAt`] = updateTime;
+            // Damage the engineer found marks the unit too. It is never unmarked here: that is done in Edit RMA.
+            if (hasDamageTicks(change.effective)) {
+                for (const flag of DAMAGE_FLAGS) {
+                    if (isFlagSet(details[flag])) set[`servicedProducts.$[].items.$[${filterName}].${flag}`] = true;
+                }
+            }
             arrayFilters.push({ [`${filterName}.serialNumber`]: { $in: storedSerials }, [`${filterName}.status`]: change.from });
 
             newLogEntries.push({
@@ -1005,11 +1151,16 @@ async function applyStatusChanges(
         } catch (challanError) {
             console.error(`The status of ${existingRequest.rmaCode} was saved, but its delivery challan could not be generated:`, challanError);
         }
-    } else if (whatsAppOn && contactDetails) {
+    }
+
+    // A closed unit is told by the delivery message above. Beside one, the message below goes out only
+    // for the returned units whose charges staff asked to tell the customer.
+    if (whatsAppOn && contactDetails) {
         const statusTexts = planned
-            .map((change) => {
+            .map((change, index) => {
+                if (terminalChanges.length > 0 && !(chargesToTellCustomer(change.requested, newLogEntries[index].details) > 0)) return null;
                 const productForItem = updatedServicedProducts.find((p) => p.items.some((i) => normalizeSerial(i.serialNumber) === normalizeSerial(change.serialNumber)));
-                return productForItem ? `- ${productForItem.productName} (${change.serialNumber}): ${prettyStatus(change.requested)}` : null;
+                return productForItem ? customerItemUpdateLine(productForItem.productName, change.serialNumber, change.requested, newLogEntries[index].details) : null;
             })
             .filter((text): text is string => text !== null);
 
@@ -1086,7 +1237,7 @@ export async function notifyCustomersItemsBackFromService(firmId: string, serial
             try {
                 const request = await db.collection<ServiceRequest>("serviceRequests").findOne(
                     { _id: new ObjectId(requestId), firmId: new ObjectId(firmId) },
-                    { projection: { rmaCode: 1, contactId: 1, servicedProducts: 1 } }
+                    { projection: { rmaCode: 1, contactId: 1, servicedProducts: 1, statusUpdates: 1 } }
                 );
                 if (!request) continue;
                 const contact = await db.collection("contacts").findOne({ _id: request.contactId }, { projection: { name: 1, phone: 1 } });
@@ -1095,7 +1246,9 @@ export async function notifyCustomersItemsBackFromService(firmId: string, serial
                 const lines = [...serials]
                     .map((serial) => {
                         const product = request.servicedProducts.find((p) => p.items.some((i) => normalizeSerial(i.serialNumber) === normalizeSerial(serial)));
-                        return product ? `- ${product.productName} (${serial}): Back From Service` : null;
+                        // The entry the receive just wrote for the unit: the same one a resend reads.
+                        const backRow = liveStatusRowsOf(request, serial).find((update) => update.status === "back_from_service");
+                        return product ? customerItemUpdateLine(product.productName, serial, "back_from_service", backRow?.details) : null;
                     })
                     .filter((line): line is string => line !== null);
                 if (lines.length === 0) continue;
@@ -1651,6 +1804,8 @@ const buildFullServiceRequestPipeline = (matchStage: Record<string, any>) => [
                                     problemDescription: '$$i.problemDescription',
                                     purchaseDate: '$$i.purchaseDate',
                                     inWarranty: '$$i.inWarranty',
+                                    waterDamage: { $ifNull: ['$$i.waterDamage', false] },
+                                    physicalDamage: { $ifNull: ['$$i.physicalDamage', false] },
                                     serviceCharge: '$$i.serviceCharge',
                                     status: '$$i.status',
                                     closedAt: '$$i.closedAt',
@@ -1819,6 +1974,10 @@ async function sanitizeEditedProducts(
             // Mode on: a closed job is untouched, so its warranty flag and charge never come from the form (the purchase
             // date is restored by the anchor step). Other modes keep today's behaviour.
             const keepClosed = anchorMode === "on" && !!stored && OTP_TERMINAL_STATUSES.includes(stored.status);
+            // The damage ticks are editable, but a form that does not send them (the mobile app posts the whole list
+            // without them) must not clear them: then the unit keeps what is stored.
+            const damageFlag = (key: "waterDamage" | "physicalDamage") =>
+                rawItem[key] === undefined || rawItem[key] === null ? isFlagSet(stored?.[key]) : isFlagSet(rawItem[key]);
             const item: ServicedItem = {
                 // Progress fields (status, closedAt, acceptedByServiceCenterId, ...) come only from the stored item.
                 ...(stored ?? { status: "in_for_service" as ServiceStatus }),
@@ -1826,6 +1985,8 @@ async function sanitizeEditedProducts(
                 problemDescription: text(rawItem.problemDescription, "Problem description", 1000),
                 purchaseDate: renamed && keepClosed ? stored!.purchaseDate ?? (rawItem.purchaseDate ? new Date(rawItem.purchaseDate) : null) : rawItem.purchaseDate ? new Date(rawItem.purchaseDate) : null,
                 inWarranty: keepClosed ? stored!.inWarranty : Boolean(rawItem.inWarranty),
+                waterDamage: damageFlag("waterDamage"),
+                physicalDamage: damageFlag("physicalDamage"),
                 serviceCharge: keepClosed ? stored!.serviceCharge : Number.isFinite(serviceCharge) && serviceCharge >= 0 ? serviceCharge : 0,
             };
             typedDates?.set(item, renamed && keepClosed ? item.purchaseDate : rawItem.purchaseDate);
@@ -2246,6 +2407,20 @@ export async function updateServiceRequestInfo(
     return { items: intakeItems(servicedProducts) };
 }
 
+/**
+ * What is wrong with the details of an edited entry, or null: the checks of a new status change (amounts, repair
+ * lines, who pays, how it travelled) without its required fields, which an older client cannot always send.
+ * A fault the stored entry already had is let through: an edit is refused for what it makes wrong, not for what
+ * was saved before these checks existed.
+ */
+function editedDetailsProblem(next: Record<string, any>, previous: Record<string, any>): string | null {
+    // The mobile app's edit form writes a stored null back as the text "null": it still means nothing was entered.
+    const entered = (details: Record<string, any>) => Object.fromEntries(Object.entries(details).filter(([, value]) => value !== "null"));
+    const problemOf = (details: Record<string, any>) => checkDetailValues(entered(details));
+    const problem = problemOf(next);
+    return problem && problem !== problemOf(previous) ? problem : null;
+}
+
 export async function editStatusUpdateDetails(
     serviceId: string,
     statusUpdateId: string,
@@ -2266,7 +2441,7 @@ export async function editStatusUpdateDetails(
     }
 
     const statusUpdate = request.statusUpdates.find(
-        (u) => u._id?.toString() === statusUpdateId
+        (u) => u._id?.toString() === String(statusUpdateId).toLowerCase()
     );
     const previousDetails = statusUpdate?.details || {};
     const previousItemSerial = String(previousDetails.item || "");
@@ -2283,6 +2458,18 @@ export async function editStatusUpdateDetails(
         if (key in previousDetails) newDetails[key] = previousDetails[key];
         else delete newDetails[key];
     }
+    // What an older client leaves out is kept as stored. A list of lines that is sent brings its own amount, so the
+    // stored amount is not put back beside it (least of all beside a list that was emptied).
+    const sentKeys = new Set(Object.keys(newDetails));
+    for (const key of EDIT_KEPT_WHEN_ABSENT_KEYS) {
+        if (sentKeys.has(key) || !(key in previousDetails)) continue;
+        if ((key === "repairCharge" || key === "totalAmount") && sentKeys.has("partsAndServices")) continue;
+        newDetails[key] = previousDetails[key];
+    }
+
+    const problem = editedDetailsProblem(newDetails, previousDetails);
+    if (problem) throw new HttpError(problem, 400);
+    settleRepairAmount(statusUpdate?.status, newDetails, previousDetails, sentKeys);
 
     // Sync defective-unit serial on the item when replacement oldSerial / item key changes.
     // Transport challan stock searches `items.serialNumber` (the unit going to SC).
@@ -2315,6 +2502,18 @@ export async function editStatusUpdateDetails(
     // A caller that leaves the unit out does not take the entry away from its unit (Undo finds the entry by it).
     if (previousItemSerial && !newDetails.item) newDetails.item = previousItemSerial;
 
+    // Damage the engineer ticks while correcting a repair entry marks the unit too. A tick that was already
+    // there does nothing, so an unrelated edit does not bring back a mark that was removed in Edit RMA.
+    const damageFound = hasDamageTicks(statusUpdate?.status) ? DAMAGE_FLAGS.filter((flag) => isFlagSet(newDetails[flag]) && !isFlagSet(previousDetails[flag])) : [];
+    const damagedSerial = normalizeSerial(String(newDetails.item || ""));
+    if (damageFound.length > 0 && damagedSerial) {
+        const marks = Object.fromEntries(damageFound.map((flag) => [flag, true]));
+        servicedProducts = servicedProducts.map((product) => ({
+            ...product,
+            items: product.items.map((item) => (normalizeSerial(item.serialNumber) === damagedSerial ? { ...item, ...marks } : item)),
+        }));
+    }
+
     // If this update is a replacement close that was wrongly left as `closed`,
     // flip the item to same_day_replacement so it shows in challan stock.
     if (
@@ -2343,7 +2542,8 @@ export async function editStatusUpdateDetails(
             "statusUpdates.$.details": newDetails,
             "statusUpdates.$.editedAt": new Date(),
             "statusUpdates.$.editedByUserId": new ObjectId(userId),
-            servicedProducts,
+            // Written only when this edit changes the units, so it cannot put back an older copy of them.
+            ...(servicedProducts !== request.servicedProducts ? { servicedProducts } : {}),
             updatedAt: new Date(),
         },
     };
@@ -2362,14 +2562,16 @@ export async function editStatusUpdateDetails(
             {
                 _id: new ObjectId(serviceId),
                 firmId: new ObjectId(firmId),
-                "statusUpdates._id": new ObjectId(statusUpdateId)
+                "statusUpdates._id": new ObjectId(statusUpdateId),
+                // Saved only on the RMA as it was read: an Undo or a status change made meanwhile is never overwritten.
+                updatedAt: request.updatedAt,
             },
             updateOperation,
             { session }
         );
 
         if (result.matchedCount === 0) {
-            throw new Error("Service request or status update not found.");
+            throw new HttpError("This service request was changed by someone else just now. Refresh it and try again.", 409);
         }
     });
 
@@ -2694,7 +2896,9 @@ export async function resendWhatsAppNotification(
         if (!specificUpdate) {
             throw new Error(`Status '${targetStatus}' has not been reached for this request.`);
         }
-        lastUpdates = sortedUpdates.filter(u => u.updatedAt.getTime() === specificUpdate.updatedAt.getTime());
+        // Units saved together share one time. Only the status that was picked is told again: beside a closed unit,
+        // "Back from Service" is the message with the charges, not the delivery challan.
+        lastUpdates = sortedUpdates.filter(u => u.status === targetStatus && u.updatedAt.getTime() === specificUpdate.updatedAt.getTime());
     } else {
         const lastUpdateTime = existingRequest.updatedAt;
         lastUpdates = sortedUpdates.filter(
@@ -2703,7 +2907,9 @@ export async function resendWhatsAppNotification(
 
         if (lastUpdates.length === 0) {
             if (sortedUpdates.length > 0) {
-                lastUpdates.push(sortedUpdates[0]);
+                // Something was saved after the last status (an edit, a payment): tell all units that were saved with it.
+                const latestTime = sortedUpdates[0].updatedAt.getTime();
+                lastUpdates = sortedUpdates.filter((update) => update.updatedAt.getTime() === latestTime);
             } else {
                 throw new Error("No status updates found for this request.");
             }
@@ -2825,15 +3031,44 @@ export async function resendWhatsAppNotification(
                 }]
             });
 
+            // As in the first send: a returned unit saved together with a closed one has its charges told beside the challan.
+            const chargeTexts = lastUpdates
+                .filter((update) => chargesToTellCustomer(update.status, update.details) > 0)
+                .map((update) => {
+                    const product = existingRequest.servicedProducts.find((p) => p.items.some((i) => normalizeSerial(i.serialNumber) === normalizeSerial(update.details.item)));
+                    return product ? customerItemUpdateLine(product.productName, update.details.item, update.status, update.details) : null;
+                })
+                .filter((text): text is string => text !== null);
+            if (chargeTexts.length > 0) {
+                await sendWhatsAppMessage({
+                    recipient_mobile_number: contactDetails.phone,
+                    messages: [{
+                        kind: "template",
+                        template: {
+                            name: "service_request_item_update",
+                            language: "en",
+                            components: [
+                                { type: "header", parameters: [ { type: "text", text: firmDetails.name } ] },
+                                {
+                                    type: "body",
+                                    parameters: [
+                                        { type: "text", text: contactDetails.name },
+                                        { type: "text", text: existingRequest.rmaCode },
+                                        { type: "text", text: chargeTexts.join(", ") }
+                                    ]
+                                }
+                            ]
+                        }
+                    }]
+                });
+            }
+
         // 4. Batch Status Update (Non-Terminal)
         } else if (isBatchItemUpdate) {
             const statusTexts = lastUpdates.map(update => {
                 const serialNumber = update.details.item;
                 const productForItem = existingRequest.servicedProducts.find(p => p.items.some(i => normalizeSerial(i.serialNumber) === normalizeSerial(serialNumber)));
-                if (productForItem) {
-                    const statusLabel = update.status.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase());
-                    return `- ${productForItem.productName} (${serialNumber}): ${statusLabel}`;
-                }
+                if (productForItem) return customerItemUpdateLine(productForItem.productName, serialNumber, update.status, update.details);
                 return null;
             }).filter((text): text is string => text !== null);
 
@@ -2870,8 +3105,7 @@ export async function resendWhatsAppNotification(
             const productForItem = existingRequest.servicedProducts.find(p => p.items.some(i => normalizeSerial(i.serialNumber) === normalizeSerial(serialNumber)));
 
             if (productForItem) {
-                const statusLabel = firstOfLastUpdates.status.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase());
-                const statusText = `- ${productForItem.productName} (${serialNumber}): ${statusLabel}`;
+                const statusText = customerItemUpdateLine(productForItem.productName, serialNumber, firstOfLastUpdates.status, firstOfLastUpdates.details);
 
                 await sendWhatsAppMessage({
                     recipient_mobile_number: contactDetails.phone,
@@ -2965,6 +3199,17 @@ export async function recordServiceRequestPayment(
 
     const updated = await collection.findOne({ _id: request._id });
     const breakdown = getCollectibleBreakdown(updated);
+
+    // The delivery challan prints what was received and the balance, so it is drawn again. The payment stands either way.
+    // An older RMA can have a challan and no unit that is still final: its challan is left as it was issued.
+    const hasFinalUnit = updated?.servicedProducts.some((product) => product.items.some((item) => OTP_TERMINAL_STATUSES.includes(item.status)));
+    if (updated?.finalChallanUrl && hasFinalUnit) {
+        try {
+            await regenerateDeliveryChallanForTerminalItems(serviceId, firmId);
+        } catch (error) {
+            console.error(`Could not refresh the delivery challan of ${request.rmaCode} after a payment:`, error);
+        }
+    }
     return { payment, breakdown };
 }
 

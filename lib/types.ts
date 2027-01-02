@@ -36,6 +36,9 @@ export interface ServicedItem {
     purchaseDate: string; 
     inWarranty: boolean;
     serviceCharge: number;
+    /** Ticked at intake, in Edit RMA, or when the engineer finds it: charges may apply even in warranty. */
+    waterDamage?: boolean;
+    physicalDamage?: boolean;
     status: ServiceStatus;
     serviceCenterStatus?: string;
     closedAt?: Date | null;

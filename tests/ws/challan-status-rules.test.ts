@@ -28,7 +28,20 @@ beforeEach(async () => {
     await w.db.collection("service_contacts").insertOne({ _id: center, firmId: w.firmOid, name: "Zoel India", phone: "9598640640", address: "Shivpur", createdAt: new Date() });
 });
 
-const rmaOf = (serials: string[]) => createRma(w, serials.map((serial) => ({ serial, date: "2026-02-05" })));
+/** The units' fields as the intake form posts them; out of warranty unless a test says otherwise. */
+const unitsBody = (serials: string[], inWarranty = false) => {
+    const body = rmaBody(w, serials.map((serial) => ({ serial, date: "2026-02-05" })));
+    for (const product of body.servicedProducts) for (const item of product.items) item.inWarranty = inWarranty;
+    return body;
+};
+/**
+ * An RMA whose units are out of warranty: what a transport challan posts for a live unit is then billed to the
+ * customer. (For a unit under warranty with no damage marked the company bears it: tests/ws/status-forms.test.ts.)
+ */
+async function rmaOf(serials: string[]) {
+    const created = await (await sr()).createServiceRequest(unitsBody(serials), w.firmId, w.emp.id);
+    return { id: created._id.toString(), rmaCode: created.rmaCode, items: created.servicedProducts.flatMap((p) => p.items) };
+}
 const line = (rma: Rma, serialNumber: string, status?: string) => ({ serviceRequestId: rma.id, rmaCode: rma.rmaCode, customerName: "Rahul", serialNumber, productName: "Split AC", modelNo: "X1", problemDescription: "No power", ...(status ? { status } : {}) });
 
 async function makeChallan(lines: Array<Record<string, unknown>>) {
@@ -252,8 +265,9 @@ describe("2. marking the challan sent", () => {
         const bill = await breakdown(rma.id);
         expect(bill.courierCharge).toBeCloseTo(100, 2);
         expect(bill.balanceDue).toBeCloseTo(100, 2);
+        // S3 went out twice: its first trip, which came back, is listed too (it was sent at no charge).
         expect(bill.docketOutbound.map((d) => [d.serial, d.docketNumber, d.courierName, d.outboundCourierCharge]).sort()).toEqual([
-            ["S1", "D-100", "DTDC", 33.34], ["S2", "D-100", "DTDC", 33.33], ["S3", "D-100", "DTDC", 33.33],
+            ["S1", "D-100", "DTDC", 33.34], ["S2", "D-100", "DTDC", 33.33], ["S3", "D-100", "DTDC", 0], ["S3", "D-100", "DTDC", 33.33],
         ]);
     });
 
@@ -364,8 +378,10 @@ describe("4. a replacement given while the unit is away on a sent challan", () =
 
         const charge = (await rowsOf(rma.id, "W1")).filter((u) => u.status === "informationUpdated" && u.details.chargeSource === "transport_challan_receive");
         expect(charge).toHaveLength(1);
-        expect(charge[0].details).toMatchObject({ challanNumber: challan.number, repairCost: 200, serviceChargeOnReturn: 200, inboundCourierCharge: 40 });
-        expect(await breakdown(rma.id)).toMatchObject({ serviceCharge: 200, courierCharge: 70, amountDue: 270 });
+        expect(charge[0].details).toMatchObject({ challanNumber: challan.number, repairCost: 200, serviceChargeOnReturn: 200, inboundCourierCharge: 40, chargeTo: "company" });
+        // The customer already has the replacement: what the faulty unit's return cost is borne by the company.
+        // The courier that took the unit out while it was still the customer's (30) stays on the bill.
+        expect(await breakdown(rma.id)).toMatchObject({ serviceCharge: 0, courierCharge: 30, amountDue: 30, companyBorne: 240 });
     });
 
     it("a close recorded as 'replaced' while the unit is away is stored as a same day replacement; an unrepaired return lands in stock as unrepaired", async () => {
@@ -404,8 +420,9 @@ describe("4. a replacement given while the unit is away on a sent challan", () =
         await send(challan.id, { mode: "courier", courierName: "DTDC", docketNumber: "D-100", totalCourierCharge: 60 });
         expect(await statusOf(rma.id, "W1")).toBe("same_day_replacement");
         expect(await lastRow(rma.id, "W1", "gone_for_service")).toBeUndefined();
-        expect((await lastRow(rma.id, "W1", "informationUpdated")).details).toMatchObject({ chargeSource: "transport_challan_dispatch", challanNumber: challan.number, outboundCourierCharge: 60 });
-        expect((await breakdown(rma.id)).courierCharge).toBe(60);
+        expect((await lastRow(rma.id, "W1", "informationUpdated")).details).toMatchObject({ chargeSource: "transport_challan_dispatch", challanNumber: challan.number, outboundCourierCharge: 60, chargeTo: "company" });
+        // The unit was already replaced when it went out: the share is recorded, and the company bears it.
+        expect(await breakdown(rma.id)).toMatchObject({ courierCharge: 0, amountDue: 0, companyBorne: 60 });
 
         await receive(challan.id, ["W1"]);
         expect(await statusOf(rma.id, "W1")).toBe("same_day_replacement");
@@ -463,15 +480,16 @@ describe("5. a replacement first, then the faulty unit on a challan", () => {
         expect(await lastRow(rma.id, "P1", "gone_for_service")).toBeUndefined();
         const note = (await rowsOf(rma.id, "P1")).filter((u) => u.status === "informationUpdated");
         expect(note).toHaveLength(1);
-        expect(note[0].details).toMatchObject({ item: "P1", chargeSource: "transport_challan_dispatch", challanNumber: challan.number, serviceCenterName: "Zoel India", courierName: "DTDC", docketNumber: "D-100", outboundCourierCharge: 40 });
-        expect((await breakdown(rma.id)).courierCharge).toBe(80);
+        expect(note[0].details).toMatchObject({ item: "P1", chargeSource: "transport_challan_dispatch", challanNumber: challan.number, serviceCenterName: "Zoel India", courierName: "DTDC", docketNumber: "D-100", outboundCourierCharge: 40, chargeTo: "company" });
+        // P2 is still the customer's unit and pays its share; the share of P1, already replaced, is borne by the company.
+        expect(await breakdown(rma.id)).toMatchObject({ courierCharge: 40, companyBorne: 40 });
 
         await receive(challan.id, ["P1"], { logistics: { mode: "courier", courierName: "BlueDart", docketNumber: "B-7", totalCourierCharge: 20 } });
         expect(await statusOf(rma.id, "P1")).toBe("same_day_replacement");
         expect(await lastRow(rma.id, "P1", "back_from_service")).toBeUndefined();
         expect(await stockOf(rma.id, "P1")).toMatchObject({ serialNumber: "P1", status: "available", currentChallanId: null });
-        expect((await rowsOf(rma.id, "P1")).filter((u) => u.details.chargeSource === "transport_challan_receive").map((u) => [u.status, u.details.inboundCourierCharge])).toEqual([["informationUpdated", 20]]);
-        expect((await breakdown(rma.id)).courierCharge).toBe(100);
+        expect((await rowsOf(rma.id, "P1")).filter((u) => u.details.chargeSource === "transport_challan_receive").map((u) => [u.status, u.details.inboundCourierCharge, u.details.chargeTo])).toEqual([["informationUpdated", 20, "company"]]);
+        expect(await breakdown(rma.id)).toMatchObject({ courierCharge: 40, companyBorne: 60 });
         expect((await challanDoc(challan.id)).status).toBe("partially_received");
         expect((await getRma(w, rma.id)).status).toBe("gone_for_service");
     });
@@ -672,14 +690,15 @@ describe("7. changing the lines of a challan", () => {
         await replaceSameDay(w, rma.id, "P1", "N2");
         const challan = await makeChallan([line(rma, "P1", "same_day_replacement")]);
         await send(challan.id, { mode: "courier", courierName: "DTDC", docketNumber: "D-100", totalCourierCharge: 80 });
-        expect((await breakdown(rma.id)).courierCharge).toBe(80);
+        // The share of a unit that was already replaced is borne by the company, not billed to the customer.
+        expect(await breakdown(rma.id)).toMatchObject({ courierCharge: 0, companyBorne: 80 });
 
         await (await tc()).deleteTransportChallan(challan.id, w.firmId, w.admin.id);
         expect(await challanDoc(challan.id)).toBeNull();
         expect(await statusOf(rma.id, "P1")).toBe("same_day_replacement");
         expect(await openCycles(rma.id)).toBe(0);
         const bill = await breakdown(rma.id);
-        return () => expect(bill.courierCharge).toBe(0);
+        return () => expect(bill).toMatchObject({ courierCharge: 0, companyBorne: 0 });
     });
 });
 
@@ -1103,13 +1122,14 @@ describe("13. taking a unit off a sent challan", () => {
         const challan = await makeChallan([line(rma, "K1", "closed")]);
         await send(challan.id, { mode: "courier", courierName: "DTDC", docketNumber: "D-100", totalCourierCharge: 80 });
         expect(await statusOf(rma.id, "K1")).toBe("closed");
-        expect(await breakdown(rma.id)).toMatchObject({ serviceCharge: 250, courierCharge: 80, amountDue: 330 });
+        // The unit was already final: the courier share is recorded as borne by the company, and the bill stays 250.
+        expect(await breakdown(rma.id)).toMatchObject({ serviceCharge: 250, courierCharge: 0, amountDue: 250, companyBorne: 80 });
 
         await removeChallan(challan.id);
         expect(await statusOf(rma.id, "K1")).toBe("closed");
         const share = (await rowsOf(rma.id, "K1")).find((u) => u.status === "informationUpdated" && u.details.chargeSource === "transport_challan_dispatch");
-        expect(share.details).toMatchObject({ challanNumber: challan.number, outboundCourierCharge: 80, reversed: true, voided: true });
-        expect(await breakdown(rma.id)).toMatchObject({ serviceCharge: 250, courierCharge: 0, amountDue: 250 });
+        expect(share.details).toMatchObject({ challanNumber: challan.number, outboundCourierCharge: 80, chargeTo: "company", reversed: true, voided: true });
+        expect(await breakdown(rma.id)).toMatchObject({ serviceCharge: 250, courierCharge: 0, amountDue: 250, companyBorne: 0 });
         expect((await rowsOf(rma.id, "K1")).some((u) => String(u.details.note || "").startsWith("Taken off transport challan"))).toBe(false);
         expect(await openCycles(rma.id)).toBe(0);
     });

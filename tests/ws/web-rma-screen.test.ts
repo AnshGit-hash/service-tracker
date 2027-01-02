@@ -94,7 +94,9 @@ describe("a unit received on the Transport Challans tab while the dashboard stil
         expect(manualNextStatuses(unitOf(fresh, "A1001").status, unitOf(fresh, "A1001").onChallan)).toContain("closed");
         expect(fresh.statusUpdates.filter((u: any) => u.status === "back_from_service" && u.details?.item === "A1001")).toHaveLength(1);
         expect(fresh.statusUpdates.length).toBeGreaterThan(stale.statusUpdates.length);
-        expect(fresh.collectible.serviceCharge).toBe(300);
+        // The unit is under warranty with no damage marked, so the company bears the service center's charge:
+        // the fresh load carries it, and the customer is not billed for it.
+        expect(fresh.collectible).toMatchObject({ serviceCharge: 0, amountDue: 0, companyBorne: 300 });
 
         const freshHtml = await shown(fresh);
         expect(freshHtml).not.toContain("Receive it on the challan first");

@@ -202,6 +202,7 @@ const AMOUNT_FIELDS: ReadonlyArray<[string, string]> = [
   ["courierCharge", "Courier charge"],
   ["serviceChargeOnReturn", "Service charge"],
   ["repairCost", "Repair cost"],
+  ["repairCharge", "Repair charge"],
   ["customerPayableCharge", "Payable charge"],
   ["totalAmount", "Total amount"],
   ["otherCharges", "Other charges"],
@@ -222,17 +223,18 @@ function hasText(value: unknown): boolean {
   return typeof value === "string" && value.trim() !== "";
 }
 
+const CARRIER_MODES: readonly string[] = ["courier", "hand_carry"];
+const HANDOVER_MODES: readonly string[] = ["person", "courier"];
+const PAYERS: readonly string[] = ["customer", "company"];
+
 /**
- * Checks the details typed for a status before anything is saved or an OTP is
- * used. Returns what is wrong, or null. The required fields are ones both the web
- * and the mobile form send. The web form does not let them go empty; the mobile
- * form still can, and is then refused here until it gets the same checks.
+ * Checks the values in a set of details, whatever the status: amounts, the parts
+ * list, who pays and how the unit travels. A key that is absent or blank is fine;
+ * nothing is required here except the name of the person when the unit is hand
+ * carried. Amounts may be numbers or numeric text (an edit from the mobile app
+ * sends text). Returns what is wrong, or null.
  */
-export function checkStatusDetails(
-  status: ServiceStatus,
-  details: Record<string, any> | undefined,
-  serialNumber = ""
-): string | null {
+export function checkDetailValues(details: Record<string, any> | undefined): string | null {
   if (details === null || typeof details !== "object" || Array.isArray(details)) {
     return "The details of the update are missing.";
   }
@@ -242,9 +244,45 @@ export function checkStatusDetails(
   if (details.partsAndServices !== undefined && details.partsAndServices !== null) {
     if (!Array.isArray(details.partsAndServices)) return "Parts and service charges must be a list.";
     for (const part of details.partsAndServices) {
-      if (!isBlank(part?.cost) && !isAmount(part?.cost)) return "Each part or service cost must be a number that is zero or more.";
+      // The mobile app opens every entry of this list as a name and a cost.
+      if (part === null || typeof part !== "object" || Array.isArray(part)) return "Each part or service must have a name and a cost.";
+      if (!isBlank(part.cost) && !isAmount(part.cost)) return "Each part or service cost must be a number that is zero or more.";
     }
   }
+  if (!isBlank(details.chargeTo) && !PAYERS.includes(details.chargeTo)) {
+    return "Choose who pays: the customer or the company.";
+  }
+  if (!isBlank(details.dispatchMode) && !CARRIER_MODES.includes(details.dispatchMode)) {
+    return "Choose how the unit is sent: by courier or hand carry.";
+  }
+  if (!isBlank(details.receiveMode) && !CARRIER_MODES.includes(details.receiveMode)) {
+    return "Choose how the unit came back: by courier or hand carry.";
+  }
+  if ((details.dispatchMode === "hand_carry" || details.receiveMode === "hand_carry") && !hasText(details.personName)) {
+    return "Enter the name of the person carrying the unit.";
+  }
+  if (!isBlank(details.handoverMode) && !HANDOVER_MODES.includes(details.handoverMode)) {
+    return "Choose who takes the product: a person or a courier.";
+  }
+  return null;
+}
+
+/**
+ * Checks the details typed for a status before anything is saved or an OTP is
+ * used. Returns what is wrong, or null. The required fields are ones both the web
+ * and the mobile form send. The web form does not let them go empty; the mobile
+ * form still can, and is then refused here until it gets the same checks.
+ * The newer details (who pays, how the unit travels, who takes it) are checked
+ * only when they are there: the mobile form does not send them.
+ */
+export function checkStatusDetails(
+  status: ServiceStatus,
+  details: Record<string, any> | undefined,
+  serialNumber = ""
+): string | null {
+  const wrongValue = checkDetailValues(details);
+  if (wrongValue) return wrongValue;
+  if (!details) return "The details of the update are missing.";
   if (status === "gone_for_service" && !hasText(details.serviceCenterName)) {
     return "Choose the service center the unit is going to.";
   }

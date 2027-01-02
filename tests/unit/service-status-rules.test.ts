@@ -9,6 +9,7 @@ import {
   isTerminalStatus,
   challanLockMessage,
   challanSerialLockMessage,
+  checkDetailValues,
   checkStatusDetails,
   effectiveStatus,
   manualNextStatuses,
@@ -279,6 +280,183 @@ describe("the details typed for a status", () => {
     expect(checkStatusDetails("closed", { partsAndServices: "Fan" })).toBe("Parts and service charges must be a list.");
     expect(checkStatusDetails("closed", { partsAndServices: [{ name: "Fan", cost: "x" }] })).toBe("Each part or service cost must be a number that is zero or more.");
     expect(checkStatusDetails("closed", { customerPayableCharge: "", otherCharges: null, repairCost: undefined })).toBeNull();
+  });
+
+  it("accepts what the new web forms send", () => {
+    expect(
+      checkStatusDetails("gone_for_service", {
+        serviceCenterSource: "manual", serviceCenterName: "Cool Care", serviceCenterPhone: "", serviceCenterAddress: "", address: "", engineerName: "Cool Care",
+        dispatchMode: "courier", courierName: "BlueDart", docketNumber: "D1", trackingNumber: "D1", outboundCourierCharge: 80, chargeTo: "customer",
+      })
+    ).toBeNull();
+    expect(checkStatusDetails("gone_for_service", { serviceCenterName: "Cool Care", dispatchMode: "hand_carry", personName: "Ravi", outboundCourierCharge: 0, chargeTo: "company", chargeToReason: "" })).toBeNull();
+    expect(
+      checkStatusDetails("in_house_repair", {
+        engineerName: "Ravi", partsAndServices: [{ name: "Fan motor", cost: 450 }, { name: "Gas refill", cost: "800" }], repairCharge: 1250,
+        chargeTo: "company", chargeToReason: "", waterDamage: false, physicalDamage: true, notes: "",
+      })
+    ).toBeNull();
+    expect(checkStatusDetails("in_house_repair", { engineerName: "Ravi", partsAndServices: [], repairCharge: 0, chargeTo: "customer" })).toBeNull();
+    expect(
+      checkStatusDetails("back_from_service", {
+        receiveMode: "hand_carry", personName: "Sunil", inboundCourierCharge: 0, courierCharge: 0,
+        partsAndServices: [{ name: "Board", cost: 900 }], serviceChargeOnReturn: 900, repairCost: 900, billDetails: "INV-7", finalEstimate: "",
+        chargeTo: "customer", informCustomer: true, waterDamage: false, physicalDamage: false,
+      })
+    ).toBeNull();
+    expect(
+      checkStatusDetails("closed", {
+        resolution: "repaired", handoverNotes: "", partsAndServices: [{ name: "Labour", cost: 150 }], totalAmount: 150, chargeTo: "customer",
+        handoverMode: "person", receivedByName: "Asha", receivedByPhone: "", amountCollectedNow: 150, paymentMode: "cash", paymentReference: "",
+      })
+    ).toBeNull();
+    expect(checkStatusDetails("closed", { resolution: "repaired", handoverMode: "courier", handoverCourierName: "DTDC", handoverDocketNumber: "H1" })).toBeNull();
+    expect(checkStatusDetails("rejected_for_service", { reason: "Beyond repair", handoverMode: "person", receivedByName: "Asha" })).toBeNull();
+  });
+
+  it("asks for none of the new details: the mobile app does not send them", () => {
+    // Exactly what the status sheet of the app sends for each status.
+    expect(checkStatusDetails("in_house_repair", { notes: "", remarks: "", serviceCenterSource: "manual", serviceCenterName: "", serviceCenterPhone: "", serviceCenterAddress: "", address: "", engineerName: "", docketNumber: "", trackingNumber: "", courierName: "" })).toBeNull();
+    expect(checkStatusDetails("gone_for_service", { notes: "", remarks: "", serviceCenterSource: "registered", serviceCenterId: "65f0c0c0c0c0c0c0c0c0c0c0", serviceCenterName: "Cool Care", serviceCenterPhone: "", serviceCenterAddress: "", address: "", engineerName: "Cool Care", docketNumber: "", trackingNumber: "", courierName: "", outboundCourierCharge: 0 })).toBeNull();
+    expect(checkStatusDetails("back_from_service", { notes: "", remarks: "", inboundDocketNumber: "", docketNumber: "", courierName: "", inboundCourierCharge: 0, courierCharge: 0, serviceChargeOnReturn: 0 })).toBeNull();
+    expect(checkStatusDetails("closed", { notes: "", remarks: "", resolution: "repaired", handoverNotes: "", repairCost: 500, totalAmount: 500, paymentMode: "cash", paymentReference: "" })).toBeNull();
+    expect(checkStatusDetails("same_day_replacement", { notes: "", remarks: "", resolution: "replaced", handoverNotes: "", repairCost: 0, customerPayableCharge: 0, chargeNotes: "", replacements: [{ oldSerial: "SN1", newSerial: "N1" }], paymentMode: "cash", paymentReference: "" }, "SN1")).toBeNull();
+    expect(checkStatusDetails("rejected_for_service", { notes: "Liquid damage", remarks: "Liquid damage" })).toBeNull();
+    // Blank is the same as not sent.
+    expect(checkStatusDetails("in_house_repair", { chargeTo: "", dispatchMode: "", receiveMode: null, handoverMode: undefined, repairCharge: "", personName: "" })).toBeNull();
+  });
+
+  it("refuses a payer that is not the customer or the company", () => {
+    for (const chargeTo of ["Company", "COMPANY", "firm", "both", "null", true, 1, ["company"], { is: "company" }]) {
+      expect(checkStatusDetails("back_from_service", { chargeTo }), String(chargeTo)).toBe("Choose who pays: the customer or the company.");
+    }
+    expect(checkStatusDetails("back_from_service", { chargeTo: "customer" })).toBeNull();
+    expect(checkStatusDetails("back_from_service", { chargeTo: "company" })).toBeNull();
+  });
+
+  it("refuses a way of travelling it does not know, for any status", () => {
+    const center = { serviceCenterName: "Cool Care" };
+    for (const mode of ["post", "Courier", "hand carry", "person", true, 7]) {
+      expect(checkStatusDetails("gone_for_service", { ...center, dispatchMode: mode }), String(mode)).toBe("Choose how the unit is sent: by courier or hand carry.");
+      expect(checkStatusDetails("back_from_service", { receiveMode: mode }), String(mode)).toBe("Choose how the unit came back: by courier or hand carry.");
+    }
+    for (const mode of ["hand_carry", "Person", "customer", true, 7]) {
+      expect(checkStatusDetails("closed", { handoverMode: mode }), String(mode)).toBe("Choose who takes the product: a person or a courier.");
+      expect(checkStatusDetails("rejected_for_service", { reason: "x", handoverMode: mode }), String(mode)).toBe("Choose who takes the product: a person or a courier.");
+    }
+    expect(checkStatusDetails("gone_for_service", { ...center, dispatchMode: "courier" })).toBeNull();
+    expect(checkStatusDetails("back_from_service", { receiveMode: "courier" })).toBeNull();
+    expect(checkStatusDetails("closed", { handoverMode: "person" })).toBeNull();
+    expect(checkStatusDetails("closed", { handoverMode: "courier" })).toBeNull();
+  });
+
+  it("needs the name of the person when the unit is hand carried", () => {
+    const center = { serviceCenterName: "Cool Care" };
+    for (const personName of [undefined, null, "", "   ", 5]) {
+      expect(checkStatusDetails("gone_for_service", { ...center, dispatchMode: "hand_carry", personName })).toBe("Enter the name of the person carrying the unit.");
+      expect(checkStatusDetails("back_from_service", { receiveMode: "hand_carry", personName })).toBe("Enter the name of the person carrying the unit.");
+    }
+    expect(checkStatusDetails("gone_for_service", { ...center, dispatchMode: "hand_carry", personName: "Ravi" })).toBeNull();
+    expect(checkStatusDetails("back_from_service", { receiveMode: "hand_carry", personName: " Sunil " })).toBeNull();
+    // By courier, or with no mode at all, no person is asked for.
+    expect(checkStatusDetails("gone_for_service", { ...center, dispatchMode: "courier", personName: "" })).toBeNull();
+    expect(checkStatusDetails("gone_for_service", { ...center, personName: "" })).toBeNull();
+    // Nor for who takes the product at close: the web form asks for that name.
+    expect(checkStatusDetails("closed", { handoverMode: "person", receivedByName: "" })).toBeNull();
+  });
+
+  it("checks the repair charge like every other amount", () => {
+    expect(checkStatusDetails("in_house_repair", { repairCharge: -1 })).toBe("Repair charge must be a number that is zero or more.");
+    expect(checkStatusDetails("in_house_repair", { repairCharge: "abc" })).toBe("Repair charge must be a number that is zero or more.");
+    expect(checkStatusDetails("in_house_repair", { repairCharge: [450] })).toBe("Repair charge must be a number that is zero or more.");
+    expect(checkStatusDetails("in_house_repair", { repairCharge: Number.NaN })).toBe("Repair charge must be a number that is zero or more.");
+    for (const repairCharge of [0, 450, 450.5, "450", "450.50", " 450 ", "", null, undefined]) {
+      expect(checkStatusDetails("in_house_repair", { repairCharge }), String(repairCharge)).toBeNull();
+    }
+  });
+
+  it("needs every part or service to be a row with a name and a cost", () => {
+    for (const partsAndServices of [["Fan"], [null], [5], [["Fan", 200]], [{ name: "Fan", cost: 200 }, "Labour"]]) {
+      expect(checkStatusDetails("in_house_repair", { partsAndServices })).toBe("Each part or service must have a name and a cost.");
+    }
+    expect(checkStatusDetails("in_house_repair", { partsAndServices: "[{name: Fan, cost: 200}]" })).toBe("Parts and service charges must be a list.");
+    expect(checkStatusDetails("back_from_service", { partsAndServices: [{ name: "Fan", cost: -5 }] })).toBe("Each part or service cost must be a number that is zero or more.");
+    expect(checkStatusDetails("back_from_service", { partsAndServices: [{ name: "Fan" }, { name: "Labour", cost: "" }, { cost: "100.00" }, {}] })).toBeNull();
+    expect(checkStatusDetails("back_from_service", { partsAndServices: null })).toBeNull();
+  });
+
+  it("checks the values alone for an edit, where nothing is required", () => {
+    // What a status needs is not asked for here.
+    expect(checkDetailValues({})).toBeNull();
+    expect(checkDetailValues({ serviceCenterName: "" })).toBeNull();
+    expect(checkDetailValues({ reason: "" })).toBeNull();
+    // The mobile app saves every value of an entry back as text.
+    expect(checkDetailValues({ inboundCourierCharge: "150", courierCharge: "150", serviceChargeOnReturn: "800", repairCost: "800", chargeTo: "company", receiveMode: "courier", informCustomer: "true", personName: "" })).toBeNull();
+    expect(checkDetailValues({ totalAmount: "0.00", partsAndServices: [{ name: "Fan", cost: "250" }], customerPayableCharge: 0, chargeNotes: "" })).toBeNull();
+    expect(checkDetailValues({ repairCharge: "450.50", chargeTo: "customer", dispatchMode: "hand_carry", personName: "Ravi", handoverMode: "courier" })).toBeNull();
+    expect(checkDetailValues({ repairCharge: "four hundred" })).toBe("Repair charge must be a number that is zero or more.");
+    expect(checkDetailValues({ chargeTo: "null" })).toBe("Choose who pays: the customer or the company.");
+    expect(checkDetailValues({ dispatchMode: "null" })).toBe("Choose how the unit is sent: by courier or hand carry.");
+    expect(checkDetailValues({ receiveMode: "hand_carry", personName: "" })).toBe("Enter the name of the person carrying the unit.");
+    expect(checkDetailValues({ handoverMode: "hand_carry" })).toBe("Choose who takes the product: a person or a courier.");
+    expect(checkDetailValues(null as any)).toBe("The details of the update are missing.");
+    expect(checkDetailValues(undefined)).toBe("The details of the update are missing.");
+    expect(checkDetailValues([] as any)).toBe("The details of the update are missing.");
+  });
+
+  it("says the same about the values as the check for a new status", () => {
+    const samples: Record<string, any>[] = [
+      { chargeTo: "firm" },
+      { dispatchMode: "post" },
+      { receiveMode: "hand_carry" },
+      { handoverMode: "x" },
+      { repairCharge: -1 },
+      { partsAndServices: ["Fan"] },
+      { outboundCourierCharge: "abc" },
+    ];
+    for (const details of samples) {
+      const problem = checkDetailValues(details);
+      expect(problem).not.toBeNull();
+      for (const status of ["in_house_repair", "back_from_service", "closed"] as const) {
+        expect(checkStatusDetails(status, details)).toBe(problem);
+      }
+    }
+  });
+});
+
+describe("planning a change that carries the new details", () => {
+  const units = [
+    { serialNumber: "SN1", status: "in_for_service" },
+    { serialNumber: "SN2", status: "gone_for_service" },
+  ];
+
+  it("refuses a manual change with a wrong value and names the unit", () => {
+    const plan = planStatusChanges(units, [
+      { serialNumber: "SN1", newStatus: "gone_for_service", details: { serviceCenterName: "Cool Care", dispatchMode: "hand_carry", personName: " " } },
+      { serialNumber: "SN2", newStatus: "back_from_service", details: { chargeTo: "firm" } },
+    ]);
+    expect(plan).toEqual({
+      ok: false,
+      errors: [
+        { serialNumber: "SN1", code: "invalid_details", reason: "SN1: Enter the name of the person carrying the unit." },
+        { serialNumber: "SN2", code: "invalid_details", reason: "SN2: Choose who pays: the customer or the company." },
+      ],
+    });
+  });
+
+  it("leaves the rows a transport challan writes alone: staff do not type them", () => {
+    const dispatch = planStatusChanges(
+      units,
+      [{ serialNumber: "SN1", newStatus: "gone_for_service", details: { dispatchMode: "hand_carry", personName: "" } }],
+      { source: "transport_challan_dispatch" }
+    );
+    expect(dispatch.ok).toBe(true);
+    const receive = planStatusChanges(
+      units,
+      [{ serialNumber: "SN2", newStatus: "back_from_service", details: { receiveMode: "hand_carry", personName: "" } }],
+      { source: "transport_challan_receive" }
+    );
+    expect(receive.ok).toBe(true);
   });
 });
 
