@@ -75,7 +75,8 @@ function subjectFilter(subject: RepairCycleSubject): Filter<RepairCycle> {
     if (subject.kind === "rma_item") {
         return {
             serviceRequestId: subject.serviceRequestId,
-            originalSerialNumber: subject.originalSerialNumber,
+            // An older challan line can have stray spaces that its trip was stored without.
+            originalSerialNumber: { $in: serialForms([subject.originalSerialNumber]) },
             productId: subject.productId,
         };
     }
@@ -165,7 +166,7 @@ export async function getOpenCyclesForSubjects(
         // re-check the exact subjectKey() against what's returned, so this is safe.
         or.push({
             serviceRequestId: { $in: rmaKeys.map((s) => s.serviceRequestId) },
-            originalSerialNumber: { $in: rmaKeys.map((s) => s.originalSerialNumber) },
+            originalSerialNumber: { $in: serialForms(rmaKeys.map((s) => s.originalSerialNumber)) },
             productId: { $in: rmaKeys.map((s) => s.productId) },
         });
     }

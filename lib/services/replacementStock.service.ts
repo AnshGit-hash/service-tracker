@@ -6,6 +6,10 @@ import { Product } from "@/lib/models/product.model";
 import { User } from "@/lib/models/user.model";
 import { ServiceRequest } from "@/lib/models/serviceRequest.model";
 import { HttpError } from "@/lib/security/validation";
+import { normalizeSerial } from "@/lib/utils";
+
+/** Matches a stored serial whatever stray spaces older records kept around it. */
+const sameSerial = (serial: string) => new RegExp(`^\\s*${normalizeSerial(serial).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`);
 
 /**
  * Adds one or more replacement stock items for a specific product.
@@ -128,7 +132,7 @@ export async function addReturnedItemToReplacementStock(params: {
     const identity = {
         firmId: new ObjectId(firmId),
         serviceRequestId: new ObjectId(serviceRequestId),
-        originalSerialNumber,
+        originalSerialNumber: sameSerial(originalSerialNumber),
     };
 
     // Guard against a genuine physical-serial collision with a *different* RMA
@@ -140,7 +144,7 @@ export async function addReturnedItemToReplacementStock(params: {
             serialNumber: cleanedSerial,
             $or: [
                 { serviceRequestId: { $ne: identity.serviceRequestId } },
-                { originalSerialNumber: { $ne: originalSerialNumber } },
+                { originalSerialNumber: { $not: identity.originalSerialNumber } },
             ],
         },
         { session }
@@ -167,6 +171,7 @@ export async function addReturnedItemToReplacementStock(params: {
                 currentChallanId: null,
             },
             $setOnInsert: {
+                originalSerialNumber: normalizeSerial(originalSerialNumber),
                 addedAt: now,
                 addedByUserId: new ObjectId(userId),
             },
@@ -190,7 +195,7 @@ export async function getReturnedItemStockRecord(params: {
         {
             firmId: new ObjectId(params.firmId),
             serviceRequestId: new ObjectId(params.serviceRequestId),
-            originalSerialNumber: params.originalSerialNumber,
+            originalSerialNumber: sameSerial(params.originalSerialNumber),
             status: { $ne: 'used' as ReplacementStockStatus },
         },
         { session: params.session }
@@ -234,7 +239,7 @@ export async function removeReturnedItemFromReplacementStock(params: {
             {
                 firmId: firmOid,
                 serviceRequestId: params.serviceRequestId,
-                originalSerialNumber: params.originalSerialNumber,
+                originalSerialNumber: sameSerial(params.originalSerialNumber),
                 status: { $in: ['available', 'unrepaired'] as ReplacementStockStatus[] },
                 currentChallanId: null,
             },
@@ -336,7 +341,7 @@ export async function clearReturnedItemChallan(params: {
         {
             firmId: new ObjectId(params.firmId),
             serviceRequestId: params.serviceRequestId,
-            originalSerialNumber: params.originalSerialNumber,
+            originalSerialNumber: sameSerial(params.originalSerialNumber),
             currentChallanId: params.challanId,
         },
         { $set: { currentChallanId: null } },

@@ -28,6 +28,7 @@ import {
 } from "./replacementStock.service";
 import { allocateEvenly } from "@/lib/utils/service-charges";
 import { normalizeSerial } from "@/lib/utils";
+import { isStatusMissing, withUnitStatuses } from "@/lib/utils/missing-unit-status";
 import { getAnchorMode, linkReplacement, unlink } from "@/lib/services/serialAnchor.service";
 import { serialKeyOf } from "@/lib/utils/serial-key";
 import { localPhoneDigits } from "@/lib/utils/phone";
@@ -236,6 +237,24 @@ const replacementsOf = (row: string) => ({
     $cond: [{ $isArray: `${row}.details.replacements` }, `${row}.details.replacements`, []],
 });
 
+/** Gives the units stored without a status the one their history shows, and leaves out those that cannot be sent in it. */
+async function withStatusOfSendableUnits(db: Database, units: any[]): Promise<any[]> {
+    const requestIds = units.filter((unit) => isStatusMissing(unit.status)).map((unit) => unit.serviceRequestId);
+    if (requestIds.length === 0) return units;
+    const requests = await db
+        .collection<ServiceRequest>("serviceRequests")
+        .find({ _id: { $in: requestIds } }, { projection: { servicedProducts: 1, statusUpdates: 1 } })
+        .toArray();
+    const requestById = new Map(requests.map((request) => [String(request._id), withUnitStatuses(request)]));
+    return units.flatMap((unit) => {
+        if (!isStatusMissing(unit.status)) return [unit];
+        const status = (requestById.get(String(unit.serviceRequestId))?.servicedProducts ?? [])
+            .flatMap((product) => product.items)
+            .find((item) => normalizeSerial(item.serialNumber) === normalizeSerial(unit.serialNumber))?.status;
+        return status && SENDABLE_ITEM_STATUSES.includes(status) ? [{ ...unit, status }] : [];
+    });
+}
+
 // UPDATED: Accepts 'search' parameter for server-side filtering
 export async function getServiceStock(firmId: string, search: string = "") {
     const { db } = await connectToDatabase();
@@ -246,7 +265,8 @@ export async function getServiceStock(firmId: string, search: string = "") {
     // `back_from_service` is included so a customer unit the service center
     // returned unrepaired can be re-sent; it is narrowed below to only those
     // whose latest repair cycle really came back unrepaired.
-    const allowedStatuses = ["in_for_service", "in_house_repair", "same_day_replacement", "back_from_service", "closed"];
+    // null: an older unit stored without a status. What it is, is worked out below.
+    const allowedStatuses = ["in_for_service", "in_house_repair", "same_day_replacement", "back_from_service", "closed", null, ""];
 
     const pipeline: any[] = [
         {
@@ -273,7 +293,7 @@ export async function getServiceStock(firmId: string, search: string = "") {
                 $or: [
                     {
                         "servicedProducts.items.status": {
-                            $in: ["in_for_service", "in_house_repair", "same_day_replacement", "back_from_service"],
+                            $in: ["in_for_service", "in_house_repair", "same_day_replacement", "back_from_service", null, ""],
                         },
                     },
                     // Legacy: closed + replaced should still be sendable to SC
@@ -588,7 +608,7 @@ export async function getServiceStock(firmId: string, search: string = "") {
         }
     );
 
-    const rawRmaItems = await db.collection<ServiceRequest>("serviceRequests").aggregate(pipeline).toArray();
+    const rawRmaItems = await withStatusOfSendableUnits(db, await db.collection<ServiceRequest>("serviceRequests").aggregate(pipeline).toArray());
 
     // A `back_from_service` unit is normally ready for customer pickup, so it is
     // only offered for re-sending when its most recent repair cycle was
@@ -756,10 +776,10 @@ const SENDABLE_ITEM_STATUSES: ServiceStatus[] = ["in_for_service", "in_house_rep
 async function assertRmaUnitsCanGoOnChallan(db: any, firmId: string, docs: TransportChallanItem[]) {
     for (const doc of docs) {
         if (!doc.serviceRequestId) continue;
-        const serviceRequest = (await db.collection("serviceRequests").findOne(
+        const serviceRequest = withUnitStatuses((await db.collection("serviceRequests").findOne(
             { _id: doc.serviceRequestId, firmId: new ObjectId(firmId) },
             { projection: { servicedProducts: 1, statusUpdates: 1 } }
-        )) as ServiceRequest | null;
+        )) as ServiceRequest | null);
         const unit = serviceRequest?.servicedProducts
             .flatMap((product) => product.items)
             .find((item) => normalizeSerial(item.serialNumber) === normalizeSerial(doc.serialNumber));
@@ -1399,10 +1419,10 @@ async function markRmaUnitGoneOnChallan(params: {
     const { db, firmId, userId, challan, item, logistics, share } = params;
     if (!item.serviceRequestId) return;
 
-    const serviceRequest = (await db.collection("serviceRequests").findOne({
+    const serviceRequest = withUnitStatuses((await db.collection("serviceRequests").findOne({
         _id: item.serviceRequestId,
         firmId: new ObjectId(firmId),
-    })) as ServiceRequest | null;
+    })) as ServiceRequest | null);
     const currentServiceItem = serviceRequest?.servicedProducts
         .flatMap((product) => product.items)
         .find((serviceItem) => normalizeSerial(serviceItem.serialNumber) === normalizeSerial(item.serialNumber));
@@ -1755,7 +1775,7 @@ async function receiveChallanItems(
                     };
 
                     await db.collection("transportChallans").updateOne(
-                        { _id: challanOid, "items.serialNumber": item.serialNumber },
+                        { _id: challanOid, "items.serialNumber": originalItem.serialNumber },
                         {
                             $set: {
                                 "items.$.received": true,
@@ -1784,10 +1804,10 @@ async function receiveChallanItems(
 
                     // Track 1: a live RMA line item.
                     const serviceRequestId = originalItem.serviceRequestId!;
-                    const serviceRequest = await db.collection<ServiceRequest>("serviceRequests").findOne(
+                    const serviceRequest = withUnitStatuses(await db.collection<ServiceRequest>("serviceRequests").findOne(
                         { _id: serviceRequestId },
                         { session }
-                    );
+                    ));
 
                     if (!serviceRequest) continue;
 
@@ -1841,7 +1861,7 @@ async function receiveChallanItems(
                         const stockBefore = await getReturnedItemStockRecord({
                             firmId,
                             serviceRequestId,
-                            originalSerialNumber: item.serialNumber,
+                            originalSerialNumber: originalItem.serialNumber,
                             session,
                         });
                         const stocked = await addReturnedItemToReplacementStock({
@@ -1854,12 +1874,12 @@ async function receiveChallanItems(
                             serialNumber: returnedSerialNumber,
                             action: item.action,
                             serviceRequestId: serviceRequestId.toString(),
-                            originalSerialNumber: item.serialNumber,
+                            originalSerialNumber: originalItem.serialNumber,
                             session,
                         });
                         // Which stock record this receive wrote, and what it looked like before: a reversal acts on it alone.
                         await db.collection("transportChallans").updateOne(
-                            { _id: challanOid, "items.serialNumber": item.serialNumber },
+                            { _id: challanOid, "items.serialNumber": originalItem.serialNumber },
                             {
                                 $set: {
                                     "items.$.receiveDetails.stockRecordId": stocked._id,
@@ -2051,7 +2071,7 @@ export async function reverseReceivedTransportChallanItem(params: {
                     previousReceiveDetails: challanItem.receiveDetails,
                 };
                 await db.collection<TransportChallan>("transportChallans").updateOne(
-                    { _id: challan._id, firmId: new ObjectId(firmId), "items.serialNumber": serialNumber },
+                    { _id: challan._id, firmId: new ObjectId(firmId), "items.serialNumber": challanItem.serialNumber },
                     {
                         $set: { "items.$.received": false, updatedAt: now },
                         $unset: { "items.$.receiveDetails": "" },
@@ -2075,10 +2095,10 @@ export async function reverseReceivedTransportChallanItem(params: {
                 return; // stock-sourced subject: nothing else to do
             }
 
-            const serviceRequest = await db.collection<ServiceRequest>("serviceRequests").findOne(
+            const serviceRequest = withUnitStatuses(await db.collection<ServiceRequest>("serviceRequests").findOne(
                 { _id: challanItem.serviceRequestId, firmId: new ObjectId(firmId) },
                 { session }
-            );
+            ));
             if (!serviceRequest) throw new Error("Linked service request not found.");
 
             const swappedSerial = challanItem.receiveDetails.action === "replaced" ? challanItem.receiveDetails.newSerialNumber?.trim() : "";
@@ -2261,7 +2281,7 @@ export async function reverseReceivedTransportChallanItem(params: {
             };
 
             await db.collection<TransportChallan>("transportChallans").updateOne(
-                { _id: challan._id, firmId: new ObjectId(firmId), "items.serialNumber": serialNumber },
+                { _id: challan._id, firmId: new ObjectId(firmId), "items.serialNumber": challanItem.serialNumber },
                 {
                     $set: {
                         "items.$.received": false,

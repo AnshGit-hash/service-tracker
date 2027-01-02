@@ -14,6 +14,7 @@ import { findOrCreateServiceContact } from "./serviceContact.service";
 import { getCollectibleBreakdown, isFlagSet, isLiveUpdate, parseAmount, type PaymentMode } from "@/lib/utils/service-charges";
 import { readChargeTo, readRepairLines, repairLinesTotal } from "@/lib/utils/status-details";
 import { normalizeSerial } from "@/lib/utils";
+import { withUnitStatuses } from "@/lib/utils/missing-unit-status";
 import { reserveMonthlyServiceRequest } from "@/lib/entitlements/limits";
 import { canSendFirmWhatsApp, moduleAllowsSideEffect, requireModuleForAction } from "@/lib/entitlements/firm-checks";
 import { generateRmaCode } from "@/lib/utils/rma-code";
@@ -840,6 +841,30 @@ export async function attachChallanLocks<T extends Record<string, any>>(firmId: 
     });
 }
 
+/**
+ * Saves the statuses `withUnitStatuses` worked out for units stored without one, just before such a request is
+ * changed: the change itself is only saved where the unit's status is the one it was checked against.
+ */
+async function saveMissingUnitStatuses(db: Db, stored: ServiceRequest, filled: ServiceRequest, session?: ClientSession) {
+    if (filled === stored) return;
+    const before = stored.servicedProducts.flatMap((product) => product.items);
+    // By serial: units that share a placeholder serial share their history, so they get the same status.
+    const statusBySerial = new Map(
+        filled.servicedProducts
+            .flatMap((product) => product.items)
+            .filter((unit, index) => unit !== before[index])
+            .map((unit) => [unit.serialNumber, unit.status])
+    );
+    const set: Record<string, any> = {};
+    const arrayFilters: Record<string, any>[] = [];
+    for (const [serialNumber, status] of statusBySerial) {
+        const name = `missing${arrayFilters.length}`;
+        set[`servicedProducts.$[].items.$[${name}].status`] = status;
+        arrayFilters.push({ [`${name}.serialNumber`]: serialNumber, [`${name}.status`]: { $in: [null, ""] } });
+    }
+    await db.collection<ServiceRequest>("serviceRequests").updateOne({ _id: stored._id }, { $set: set }, { arrayFilters, session });
+}
+
 /** Checks the changes against the rules and the transport challans. Throws what is wrong; nothing is written. */
 async function planChangesForRequest(
     db: Db,
@@ -848,7 +873,7 @@ async function planChangesForRequest(
     updates: StatusChangeInput[],
     source: StatusChangeSource
 ): Promise<PlannedStatusChange[]> {
-    const units = request.servicedProducts.flatMap((product) => product.items);
+    const units = withUnitStatuses(request).servicedProducts.flatMap((product) => product.items);
     const locks = source === "manual" ? (await getChallanLocks(db, firmId, [request._id])).get(request._id.toString()) : undefined;
     const plan = planStatusChanges(units, updates, { source, locks });
     if (!plan.ok) {
@@ -968,6 +993,8 @@ async function applyStatusChanges(
 
     const firmDetails = await db.collection("firms").findOne({ _id: new ObjectId(firmId) });
     if (!firmDetails) throw new Error("Firm details not found.");
+
+    await saveMissingUnitStatuses(db, existingRequest, withUnitStatuses(existingRequest));
 
     const updateTime = new Date();
     const storedUnits = existingRequest.servicedProducts.flatMap((product) => product.items);
@@ -1373,8 +1400,9 @@ export async function undoLastStatusChange(
     const { client, db } = await connectToDatabase();
     const serviceRequestCollection = db.collection<ServiceRequest>("serviceRequests");
     const requestFilter = { _id: new ObjectId(serviceId), firmId: new ObjectId(firmId) };
-    const request = await serviceRequestCollection.findOne(requestFilter);
-    if (!request) throw new HttpError("Service request not found or access denied.", 404);
+    const stored = await serviceRequestCollection.findOne(requestFilter);
+    if (!stored) throw new HttpError("Service request not found or access denied.", 404);
+    const request = withUnitStatuses(stored);
 
     const key = normalizeSerial(serialNumber);
     const matching = request.servicedProducts.flatMap((product) => product.items).filter((item) => normalizeSerial(item.serialNumber) === key);
@@ -1501,11 +1529,12 @@ export async function undoLastStatusChange(
     const session = client.startSession();
     try {
         await session.withTransaction(async () => {
+            await saveMissingUnitStatuses(db, stored, request, session);
             const written = await serviceRequestCollection.updateOne(
                 {
                     ...requestFilter,
-                    $and: storedSerials.map((stored) => ({
-                        servicedProducts: { $elemMatch: { items: { $elemMatch: { serialNumber: stored, status: currentStatus } } } },
+                    $and: storedSerials.map((serial) => ({
+                        servicedProducts: { $elemMatch: { items: { $elemMatch: { serialNumber: serial, status: currentStatus } } } },
                     })),
                     statusUpdates: { $elemMatch: { _id: last._id, "details.reversed": { $ne: true } } },
                 },
@@ -1565,7 +1594,7 @@ export async function generateAndSendOtp(
     if (!request) throw new HttpError("Service request not found or access denied.", 404);
 
     // No code is sent for a unit that is not on the request or is already final.
-    const units = request.servicedProducts.flatMap((product) => product.items);
+    const units = withUnitStatuses(request).servicedProducts.flatMap((product) => product.items);
     for (const serial of serialNumbers) {
         const unit = units.find((item) => normalizeSerial(item.serialNumber) === normalizeSerial(serial));
         if (!unit) throw new HttpError(`${serial} is not on this service request.`, 404);
@@ -1866,7 +1895,7 @@ export async function getServiceRequestsByFirm(firmId: string) {
     const matchStage = { $match: { firmId: new ObjectId(firmId) } };
     const pipeline = buildFullServiceRequestPipeline(matchStage);
     const requests = await db.collection('serviceRequests').aggregate(pipeline).toArray();
-    return attachChallanLocks(firmId, await attachPaymentCollectors(db, requests.map((req) => attachCollectibleBreakdown(req))));
+    return attachChallanLocks(firmId, await attachPaymentCollectors(db, requests.map((req) => attachCollectibleBreakdown(withUnitStatuses(req)))));
 }
 
 export async function getServiceRequestById(serviceId: string, firmId: string): Promise<any | null> {
@@ -1875,7 +1904,7 @@ export async function getServiceRequestById(serviceId: string, firmId: string): 
     const pipeline = buildFullServiceRequestPipeline(matchStage);
     const requests = await db.collection('serviceRequests').aggregate(pipeline).toArray();
     if (requests.length === 0) return null;
-    return (await attachChallanLocks(firmId, await attachPaymentCollectors(db, [attachCollectibleBreakdown(requests[0])])))[0];
+    return (await attachChallanLocks(firmId, await attachPaymentCollectors(db, [attachCollectibleBreakdown(withUnitStatuses(requests[0]))])))[0];
 }
 
 /**
@@ -2203,10 +2232,10 @@ export async function updateServiceRequestInfo(
     const { db } = await connectToDatabase();
     const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
 
-    const existingRequest = await serviceRequestCollection.findOne({
+    const existingRequest = withUnitStatuses(await serviceRequestCollection.findOne({
         _id: new ObjectId(serviceId),
         firmId: new ObjectId(firmId)
-    });
+    }));
     if (!existingRequest) throw new HttpError("Service request not found or access denied.", 404);
 
     const { billReferenceNo, overallServiceCharge } = updateData;
@@ -2436,11 +2465,11 @@ export async function editStatusUpdateDetails(
     const { db } = await connectToDatabase();
     const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
 
-    const request = await serviceRequestCollection.findOne({
+    const request = withUnitStatuses(await serviceRequestCollection.findOne({
         _id: new ObjectId(serviceId),
         firmId: new ObjectId(firmId),
         "statusUpdates._id": new ObjectId(statusUpdateId),
-    });
+    }));
     if (!request) {
         throw new Error("Service request or status update not found.");
     }
@@ -2618,7 +2647,7 @@ const storedUnitsOf = (request: ServiceRequest, serialNumber: string) =>
  */
 export async function checkItemExtras(serviceId: string, serialNumber: string, firmId: string, status: string, extras: ItemExtras): Promise<{ onlyExtras: boolean }> {
     const { db } = await connectToDatabase();
-    const request = await db.collection<ServiceRequest>("serviceRequests").findOne({ _id: new ObjectId(serviceId), firmId: new ObjectId(firmId) });
+    const request = withUnitStatuses(await db.collection<ServiceRequest>("serviceRequests").findOne({ _id: new ObjectId(serviceId), firmId: new ObjectId(firmId) }));
     if (!request) throw new HttpError("Service request not found or access denied.", 404);
     const units = storedUnitsOf(request, serialNumber);
     if (units.length === 0) throw new HttpError(`${serialNumber} is not on this service request.`, 404);
@@ -2675,7 +2704,7 @@ export async function regeneratePdfs(serviceId: string, firmId: string): Promise
     const { db } = await connectToDatabase();
     const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
 
-    const request = await serviceRequestCollection.findOne({ _id: new ObjectId(serviceId), firmId: new ObjectId(firmId) });
+    const request = withUnitStatuses(await serviceRequestCollection.findOne({ _id: new ObjectId(serviceId), firmId: new ObjectId(firmId) }));
     if (!request) throw new Error("Service request not found.");
 
     const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
@@ -2711,7 +2740,7 @@ export async function regenerateDeliveryChallanForTerminalItems(serviceId: strin
     const { db } = await connectToDatabase();
     const serviceRequestCollection = db.collection<ServiceRequest>('serviceRequests');
 
-    const request = await serviceRequestCollection.findOne({ _id: new ObjectId(serviceId), firmId: new ObjectId(firmId) });
+    const request = withUnitStatuses(await serviceRequestCollection.findOne({ _id: new ObjectId(serviceId), firmId: new ObjectId(firmId) }));
     if (!request) throw new Error("Service request not found.");
 
     const firmDetails = await db.collection('firms').findOne({ _id: new ObjectId(firmId) });
@@ -2850,7 +2879,7 @@ export async function getDeletedServiceRequestById(deletedLogId: string, firmId:
         { projection: { deletedAt: 1, deletedBy: 1 } }
     );
 
-    const [request] = await attachPaymentCollectors(db, [attachCollectibleBreakdown(requests[0])]);
+    const [request] = await attachPaymentCollectors(db, [attachCollectibleBreakdown(withUnitStatuses(requests[0]))]);
     return {
         ...request,
         deletedAt: deletionMeta?.deletedAt || null,
