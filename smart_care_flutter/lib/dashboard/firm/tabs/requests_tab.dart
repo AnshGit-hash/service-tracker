@@ -121,12 +121,9 @@ class _RequestsTabState extends State<RequestsTab> with AutomaticKeepAliveClient
             Row(
               children: [
                 Expanded(child: ScSearchBar(controller: _query, hint: 'RMA code, customer, serial', onScan: () => _scan(d), onChanged: (_) => setState(() {}))),
-                // Both report endpoints are firmAdmin-only on the backend (they
-                // expose firm-wide revenue) — showing these to an employee just
-                // gets them a 403, so hide them here to match.
+                // The report endpoint is firmAdmin-only on the backend: showing
+                // this to an employee just gets them a 403, so it is hidden.
                 if (d.session.user?.role == 'firmAdmin') ...[
-                  const SizedBox(width: 8),
-                  ScIconButton(icon: PhosphorIconsRegular.chartBar, onTap: () => showCollectionsReportSheet(context)),
                   const SizedBox(width: 8),
                   ScIconButton(icon: PhosphorIconsRegular.clipboardText, onTap: () => showDailyReportSheet(context)),
                 ],

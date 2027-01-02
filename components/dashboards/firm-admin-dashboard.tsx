@@ -27,7 +27,7 @@ import { EditEmployeeModal } from "@/components/modals/edit-employee-modal"
 import { ProfileSettingsModal } from "@/components/modals/profile-settings-modal"
 import { EditProductModal } from "@/components/modals/edit-product-modal"
 import { EditCompanyModal } from "@/components/modals/edit-company-modal"
-import { EditServiceRequestModal } from "@/components/modals/edit-service-request-modal"
+import { EditLatestServiceRequestModal } from "@/components/modals/edit-latest-service-request-modal"
 import { ServiceDetailsModal } from "@/components/modals/service-details-modal"
 import { DailyReportModal } from "@/components/modals/daily-report-modal"
 import { Badge } from "@/components/ui/badge"
@@ -54,7 +54,6 @@ import { CreateContactModal } from "@/components/modals/create-contact-modal"
 import { EditContactModal } from "@/components/modals/edit-contact-modal"
 import { TallyBillingView } from "@/components/tally-billing-view"
 import { BrandWarrantyView } from "@/components/brand-warranty/brand-warranty-view"
-import { CollectionsReportView } from "@/components/collections-report-view"
 import { ServiceRequest, ServiceStatus, FirmDetails } from "@/lib/types"
 import { Notification } from "@/lib/models/notification.model"
 
@@ -80,6 +79,7 @@ import { InstallationBillUploadModal } from "@/components/modals/installation-bi
 import { InstallationPaymentModal } from "@/components/modals/installation-payment-modal"
 import { InstallationDetailsModal, installationStatusColors, installationStatusLabels } from "@/components/modals/installation-details-modal"
 import { DeletedRequestDetailsModal } from "@/components/modals/deleted-request-details-modal"
+import { TERMINAL_STATUSES } from "@/lib/utils/service-status-rules"
 
 // Interfaces
 interface Employee { id: string; name: string; email: string; phone: string; role: string; status: "active" | "inactive"; createdAt: string; permissions?: string[]; }
@@ -121,7 +121,7 @@ const statusColors: Record<ServiceStatus, string> = {
   closed: "bg-gray-500",
 };
 
-const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
+const terminalStatuses = TERMINAL_STATUSES;
 
 const onSiteStatusLabels: Record<OnSiteStatusKey, string> = {
   open: "Open",
@@ -686,7 +686,6 @@ export function FirmAdminDashboard() {
             {has("transport-challans") && <TabsTrigger value="transport-challans" className="data-[state=active]:bg-red-600">Transport Challans</TabsTrigger>}
             {has("brand-warranty") && <TabsTrigger value="brand-warranty" className="data-[state=active]:bg-red-600">Brand Warranty</TabsTrigger>}
             {has("billing") && <TabsTrigger value="billing" className="data-[state=active]:bg-red-600">Billing & History</TabsTrigger>}
-            {has("collections") && <TabsTrigger value="collections" className="data-[state=active]:bg-red-600">Collections</TabsTrigger>}
             {has("employees") && <TabsTrigger value="employees" className="data-[state=active]:bg-red-600">Employees</TabsTrigger>}
             {has("contacts") && <TabsTrigger value="contacts" className="data-[state=active]:bg-red-600">Contacts</TabsTrigger>}
             {has("products") && <TabsTrigger value="products" className="data-[state=active]:bg-red-600">Products</TabsTrigger>}
@@ -1091,7 +1090,8 @@ export function FirmAdminDashboard() {
           </TabsContent>
 
           <TabsContent value="transport-challans" className="space-y-6">
-            <TransportChallanView key={refreshKey} />
+            {/* A challan moves units on their service requests, so the list is loaded again; the key is left alone so this tab is not reset. */}
+            <TransportChallanView key={refreshKey} onChanged={() => { if (moduleOn("service-requests")) fetchServiceRequests(); }} />
           </TabsContent>
 
           <TabsContent value="billing" className="space-y-6">
@@ -1122,20 +1122,6 @@ export function FirmAdminDashboard() {
                     {transactions.length === 0 && <TableRow><TableCell colSpan={6} className="text-center text-gray-500 py-4">No payment history found.</TableCell></TableRow>}
                   </TableBody>
                 </Table>
-              </CardContent>
-            </Card>
-          </TabsContent>
-
-          <TabsContent value="collections" className="space-y-6">
-            <Card className="bg-gray-800 border-gray-700">
-              <CardHeader>
-                <CardTitle className="text-white">Service Charge Collections</CardTitle>
-                <CardDescription className="text-gray-400">
-                  Payments collected from customers for service and courier charges.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <CollectionsReportView />
               </CardContent>
             </Card>
           </TabsContent>
@@ -1292,7 +1278,7 @@ export function FirmAdminDashboard() {
       {editingProduct && (<EditProductModal product={editingProduct} companies={companies} onClose={() => setEditingProduct(null)} onSubmit={() => { setEditingProduct(null); fetchProducts(); }} />)}
       {editingCompany && (<EditCompanyModal company={editingCompany} onClose={() => setEditingCompany(null)} onSubmit={() => { setEditingCompany(null); fetchCompanies(); }} />)}
       {editingContact && (<EditContactModal contact={editingContact} onClose={() => setEditingContact(null)} onSubmit={() => { setEditingContact(null); fetchContacts(); }} />)}
-      {editingService && (<EditServiceRequestModal service={editingService as any} onClose={() => setEditingService(null)} onSubmit={() => { setEditingService(null); fetchServiceRequests(); }} />)}
+      {editingService && (<EditLatestServiceRequestModal service={editingService} onClose={() => setEditingService(null)} onSubmit={() => { setEditingService(null); fetchServiceRequests(); }} />)}
       {viewingService && (
         <ServiceDetailsModal
           firmDetails={firmDetails}

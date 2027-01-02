@@ -7,8 +7,9 @@ import { X, Eye, Edit, Download } from "lucide-react"
 import { ServiceRequest, ServiceStatus } from "@/lib/types";
 import { exportServiceRequestsToXlsx } from "@/lib/export-service-requests";
 import { useToast } from "@/hooks/use-toast";
+import { TERMINAL_STATUSES } from "@/lib/utils/service-status-rules";
 
-const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
+const terminalStatuses = TERMINAL_STATUSES;
 
 interface StatusGroupModalProps {
     status: ServiceStatus;

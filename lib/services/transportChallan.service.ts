@@ -10,17 +10,25 @@ import {
     TransportDispatchMode,
 } from "@/lib/models/transportChallan.model";
 import { ServiceRequest, ServiceStatus, StatusUpdate } from "@/lib/models/serviceRequest.model";
-import { notifyCustomersItemsBackFromService, updateServiceRequestItemStatus } from "./serviceRequest.service";
+import { notifyCustomersItemsBackFromService, undoLastStatusChange, updateServiceRequestItemStatus, voidChallanDispatchRows } from "./serviceRequest.service";
+import { isLiveUpdate, parseAmount } from "@/lib/utils/service-charges";
+import { isServiceStatus, statusLabel } from "@/lib/utils/service-status-rules";
+import { defaultChargeTo, readChargeTo, readRepairLines, repairLinesTotal } from "@/lib/utils/status-details";
 import {
     addReturnedItemToReplacementStock,
     applyReceiveToStockItem,
+    clearReturnedItemChallan,
+    clearStockItemChallanIfOn,
     getReplacementStockItemForFirm,
     getReshippableReplacementStock,
+    getReturnedItemStockRecord,
+    removeReturnedItemFromReplacementStock,
     restoreReplacementStockSnapshot,
     setStockItemChallan,
 } from "./replacementStock.service";
 import { allocateEvenly } from "@/lib/utils/service-charges";
 import { normalizeSerial } from "@/lib/utils";
+import { isStatusMissing, withUnitStatuses } from "@/lib/utils/missing-unit-status";
 import { getAnchorMode, linkReplacement, unlink } from "@/lib/services/serialAnchor.service";
 import { serialKeyOf } from "@/lib/utils/serial-key";
 import { localPhoneDigits } from "@/lib/utils/phone";
@@ -37,10 +45,11 @@ import {
 } from "./repairCycle.service";
 import { serviceCenterContactIds } from "./serviceCenter.service";
 import { HttpError } from "@/lib/security/validation";
+import { TERMINAL_STATUSES } from "@/lib/utils/service-status-rules";
 
 type Database = Awaited<ReturnType<typeof connectToDatabase>>["db"];
 
-const TERMINAL_ITEM_STATUSES: ServiceStatus[] = ['closed', 'rejected_for_service', 'same_day_replacement'];
+const TERMINAL_ITEM_STATUSES = TERMINAL_STATUSES;
 
 export interface TransportLogisticsInput {
     mode: TransportDispatchMode;
@@ -213,6 +222,39 @@ async function getUnrepairedReturnKeys(firmId: string, rows: any[]): Promise<Set
     return result;
 }
 
+/** Aggregation expression: the flag is set, read the way isLiveUpdate reads it (true, or the text "true" the history form saves). */
+const flagIsSet = (path: string) => ({
+    $eq: [{ $toLower: { $trim: { input: { $convert: { input: path, to: "string", onError: "", onNull: "" } } } } }, "true"],
+});
+
+/** Aggregation expression: the history row still counts. An undone row (reversed or voided) is not a replacement any more. */
+const rowIsLive = (row: string) => ({
+    $not: [{ $or: [flagIsSet(`${row}.details.reversed`), flagIsSet(`${row}.details.voided`)] }],
+});
+
+/** Aggregation expression: the row's list of replacements, or an empty list. */
+const replacementsOf = (row: string) => ({
+    $cond: [{ $isArray: `${row}.details.replacements` }, `${row}.details.replacements`, []],
+});
+
+/** Gives the units stored without a status the one their history shows, and leaves out those that cannot be sent in it. */
+async function withStatusOfSendableUnits(db: Database, units: any[]): Promise<any[]> {
+    const requestIds = units.filter((unit) => isStatusMissing(unit.status)).map((unit) => unit.serviceRequestId);
+    if (requestIds.length === 0) return units;
+    const requests = await db
+        .collection<ServiceRequest>("serviceRequests")
+        .find({ _id: { $in: requestIds } }, { projection: { servicedProducts: 1, statusUpdates: 1 } })
+        .toArray();
+    const requestById = new Map(requests.map((request) => [String(request._id), withUnitStatuses(request)]));
+    return units.flatMap((unit) => {
+        if (!isStatusMissing(unit.status)) return [unit];
+        const status = (requestById.get(String(unit.serviceRequestId))?.servicedProducts ?? [])
+            .flatMap((product) => product.items)
+            .find((item) => normalizeSerial(item.serialNumber) === normalizeSerial(unit.serialNumber))?.status;
+        return status && SENDABLE_ITEM_STATUSES.includes(status) ? [{ ...unit, status }] : [];
+    });
+}
+
 // UPDATED: Accepts 'search' parameter for server-side filtering
 export async function getServiceStock(firmId: string, search: string = "") {
     const { db } = await connectToDatabase();
@@ -223,7 +265,8 @@ export async function getServiceStock(firmId: string, search: string = "") {
     // `back_from_service` is included so a customer unit the service center
     // returned unrepaired can be re-sent; it is narrowed below to only those
     // whose latest repair cycle really came back unrepaired.
-    const allowedStatuses = ["in_for_service", "same_day_replacement", "back_from_service", "closed"];
+    // null: an older unit stored without a status. What it is, is worked out below.
+    const allowedStatuses = ["in_for_service", "in_house_repair", "same_day_replacement", "back_from_service", "closed", null, ""];
 
     const pipeline: any[] = [
         {
@@ -250,7 +293,7 @@ export async function getServiceStock(firmId: string, search: string = "") {
                 $or: [
                     {
                         "servicedProducts.items.status": {
-                            $in: ["in_for_service", "same_day_replacement", "back_from_service"],
+                            $in: ["in_for_service", "in_house_repair", "same_day_replacement", "back_from_service", null, ""],
                         },
                     },
                     // Legacy: closed + replaced should still be sendable to SC
@@ -265,6 +308,8 @@ export async function getServiceStock(firmId: string, search: string = "") {
                                             as: "u",
                                             cond: {
                                                 $and: [
+                                                    // A replacement that was reopened is not one any more.
+                                                    rowIsLive("$$u"),
                                                     {
                                                         $or: [
                                                             {
@@ -360,6 +405,7 @@ export async function getServiceStock(firmId: string, search: string = "") {
                                                                 as: "r",
                                                                 cond: {
                                                                     $and: [
+                                                                        rowIsLive("$$u"),
                                                                         // Only this item's replacement row
                                                                         {
                                                                             $eq: [
@@ -420,6 +466,7 @@ export async function getServiceStock(firmId: string, search: string = "") {
                                             as: "u",
                                             cond: {
                                                 $and: [
+                                                    rowIsLive("$$u"),
                                                     {
                                                         $eq: [
                                                             "$$u.details.item",
@@ -456,35 +503,58 @@ export async function getServiceStock(firmId: string, search: string = "") {
     pipeline.push(
         {
             $addFields: {
+                // The serial the customer holds now: from the unit's newest replacement that still stands.
                 customerNewSerial: {
                     $let: {
                         vars: {
-                            matchedUpdates: {
-                                $filter: {
-                                    input: { $ifNull: ["$statusUpdates", []] },
-                                    as: "u",
-                                    cond: {
-                                        $or: [
-                                            {
-                                                $eq: [
-                                                    "$$u.details.item",
-                                                    "$servicedProducts.items.serialNumber",
-                                                ],
-                                            },
-                                            {
-                                                $in: [
-                                                    "$servicedProducts.items.serialNumber",
+                            newestReplacement: {
+                                $reduce: {
+                                    input: {
+                                        $filter: {
+                                            input: { $ifNull: ["$statusUpdates", []] },
+                                            as: "u",
+                                            cond: {
+                                                $and: [
+                                                    rowIsLive("$$u"),
+                                                    { $gt: [{ $size: replacementsOf("$$u") }, 0] },
                                                     {
-                                                        $map: {
-                                                            input: {
-                                                                $ifNull: ["$$u.details.replacements", []],
+                                                        $or: [
+                                                            {
+                                                                $eq: [
+                                                                    "$$u.details.item",
+                                                                    "$servicedProducts.items.serialNumber",
+                                                                ],
                                                             },
-                                                            as: "r",
-                                                            in: "$$r.oldSerial",
-                                                        },
+                                                            {
+                                                                $in: [
+                                                                    "$servicedProducts.items.serialNumber",
+                                                                    {
+                                                                        $map: {
+                                                                            input: replacementsOf("$$u"),
+                                                                            as: "r",
+                                                                            in: "$$r.oldSerial",
+                                                                        },
+                                                                    },
+                                                                ],
+                                                            },
+                                                        ],
                                                     },
                                                 ],
                                             },
+                                        },
+                                    },
+                                    initialValue: null,
+                                    // Rows saved together share a time: the one further down the list is the newer one.
+                                    in: {
+                                        $cond: [
+                                            {
+                                                $or: [
+                                                    { $eq: ["$$value", null] },
+                                                    { $gte: ["$$this.updatedAt", "$$value.updatedAt"] },
+                                                ],
+                                            },
+                                            "$$this",
+                                            "$$value",
                                         ],
                                     },
                                 },
@@ -493,24 +563,21 @@ export async function getServiceStock(firmId: string, search: string = "") {
                         in: {
                             $let: {
                                 vars: {
-                                    firstRep: {
+                                    ownPair: {
                                         $arrayElemAt: [
                                             {
-                                                $ifNull: [
-                                                    {
-                                                        $arrayElemAt: [
-                                                            "$$matchedUpdates.details.replacements",
-                                                            0,
-                                                        ],
-                                                    },
-                                                    [],
-                                                ],
+                                                $filter: {
+                                                    input: replacementsOf("$$newestReplacement"),
+                                                    as: "r",
+                                                    cond: { $eq: ["$$r.oldSerial", "$servicedProducts.items.serialNumber"] },
+                                                },
                                             },
                                             0,
                                         ],
                                     },
+                                    firstPair: { $arrayElemAt: [replacementsOf("$$newestReplacement"), 0] },
                                 },
-                                in: { $ifNull: ["$$firstRep.newSerial", ""] },
+                                in: { $ifNull: ["$$ownPair.newSerial", { $ifNull: ["$$firstPair.newSerial", ""] }] },
                             },
                         },
                     },
@@ -541,7 +608,7 @@ export async function getServiceStock(firmId: string, search: string = "") {
         }
     );
 
-    const rawRmaItems = await db.collection<ServiceRequest>("serviceRequests").aggregate(pipeline).toArray();
+    const rawRmaItems = await withStatusOfSendableUnits(db, await db.collection<ServiceRequest>("serviceRequests").aggregate(pipeline).toArray());
 
     // A `back_from_service` unit is normally ready for customer pickup, so it is
     // only offered for re-sending when its most recent repair cycle was
@@ -698,6 +765,167 @@ async function subjectForItem(db: any, firmId: string, item: TransportChallanIte
 }
 
 /** Builds a challan-item doc (RMA-sourced or replacement-stock-sourced) plus its repair-cycle subject. */
+/** Statuses from which a unit on an RMA can be put on a transport challan. */
+const SENDABLE_ITEM_STATUSES: ServiceStatus[] = ["in_for_service", "in_house_repair", "back_from_service", "same_day_replacement"];
+
+/**
+ * A unit goes on a transport challan from the same statuses staff can send it from by
+ * hand, or as the faulty unit of a replacement. A unit already marked gone by hand,
+ * handed back or refused is not sent.
+ */
+async function assertRmaUnitsCanGoOnChallan(db: any, firmId: string, docs: TransportChallanItem[]) {
+    for (const doc of docs) {
+        if (!doc.serviceRequestId) continue;
+        const serviceRequest = withUnitStatuses((await db.collection("serviceRequests").findOne(
+            { _id: doc.serviceRequestId, firmId: new ObjectId(firmId) },
+            { projection: { servicedProducts: 1, statusUpdates: 1 } }
+        )) as ServiceRequest | null);
+        const unit = serviceRequest?.servicedProducts
+            .flatMap((product) => product.items)
+            .find((item) => normalizeSerial(item.serialNumber) === normalizeSerial(doc.serialNumber));
+        if (!serviceRequest || !unit) continue; // buildChallanItem has already refused an unknown unit
+        if (SENDABLE_ITEM_STATUSES.includes(unit.status)) continue;
+
+        if (unit.status === "gone_for_service") {
+            throw new Error(`${doc.serialNumber} is already marked Gone for Service on its service request. Mark it Back from Service there first.`);
+        }
+        // Older RMAs kept a replaced unit as "closed": its faulty unit can still be sent.
+        const closedAsReplaced =
+            unit.status === "closed" &&
+            (serviceRequest.statusUpdates || []).some(
+                (update) =>
+                    isLiveUpdate(update) &&
+                    statusUpdateBelongsToSerial(update, doc.serialNumber) &&
+                    (update.status === "same_day_replacement" ||
+                        update.details?.resolution === "replaced" ||
+                        update.details?.closedAsReplaced === true ||
+                        (Array.isArray(update.details?.replacements) && update.details.replacements.length > 0))
+            );
+        if (!closedAsReplaced) {
+            throw new Error(`${doc.serialNumber} is ${statusLabel(unit.status)} and cannot be sent to a service center.`);
+        }
+    }
+}
+
+/** What a transport challan writes on the RMA when it sends a unit: the same details the "Gone for Service" form asks for. */
+function challanDispatchDetails(
+    challan: Pick<TransportChallan, "challanNumber" | "serviceCenterId" | "serviceCenterName" | "items">,
+    logistics: { mode: TransportDispatchMode; courierName: string; docketNumber: string; personName: string; totalCourierCharge: number },
+    share: number
+) {
+    return {
+        challanNumber: challan.challanNumber,
+        serviceCenterSource: "registered",
+        serviceCenterId: challan.serviceCenterId?.toString(),
+        serviceCenterName: challan.serviceCenterName,
+        dispatchMode: logistics.mode,
+        courierName: logistics.courierName,
+        docketNumber: logistics.docketNumber,
+        trackingNumber: logistics.docketNumber,
+        personName: logistics.personName,
+        outboundCourierCharge: share,
+        batchTotalCourierCharge: logistics.totalCourierCharge,
+        batchItemCount: challan.items.length,
+        chargeSource: "transport_challan_dispatch",
+    };
+}
+
+/** A unit's history rows with their place in the list, newest first (rows saved together: the later one is newer). */
+function rowsOfUnitNewestFirst(request: ServiceRequest, serialNumber: string) {
+    const key = normalizeSerial(serialNumber);
+    return (request.statusUpdates || [])
+        .map((update, index) => ({ update, index, time: new Date(update.updatedAt).getTime() || 0 }))
+        .filter(({ update }) => normalizeSerial(update.details?.item) === key)
+        .sort((a, b) => b.time - a.time || b.index - a.index);
+}
+
+/** The unit's rows that record a real status and still count, newest first. Notes and receive-reversal rows are left out. */
+function liveStatusRowsOfUnit(request: ServiceRequest, serialNumber: string) {
+    return rowsOfUnitNewestFirst(request, serialNumber).filter(
+        ({ update }) => isServiceStatus(update.status) && isLiveUpdate(update) && !("reversalOfReceiveAt" in (update.details || {}))
+    );
+}
+
+/**
+ * A line taken off a challan that was already sent (or the challan deleted). What happens on the RMA depends on
+ * where the unit is now:
+ * - still Gone for Service by this challan: it goes back to where it was, and what the dispatch wrote is struck out;
+ * - a replacement, or already final when the challan was sent: only the courier share the challan posted is struck out;
+ * - moved on by hand since (back, in house, closed, rejected): nothing is struck out, so a bill that staff have
+ *   already settled does not change. A note says the unit left the challan.
+ */
+async function takeBackChallanDispatch(firmId: string, userId: string, challanNumber: string, item: TransportChallanItem) {
+    if (!item.serviceRequestId) return;
+    const serviceId = item.serviceRequestId.toString();
+    const { db } = await connectToDatabase();
+    const request = await db
+        .collection<ServiceRequest>("serviceRequests")
+        .findOne({ _id: item.serviceRequestId, firmId: new ObjectId(firmId) });
+    const key = normalizeSerial(item.serialNumber);
+    const units = (request?.servicedProducts || []).flatMap((product) => product.items || []).filter((unit) => normalizeSerial(unit.serialNumber) === key);
+    if (!request || units.length === 0) return;
+
+    const isItsDispatch = (update: StatusUpdate) =>
+        isLiveUpdate(update) &&
+        update.details?.chargeSource === "transport_challan_dispatch" &&
+        String(update.details?.challanNumber || "") === challanNumber;
+    const strikeOutDispatch = async () => {
+        try {
+            await voidChallanDispatchRows(serviceId, item.serialNumber, firmId, userId, challanNumber);
+        } catch (error) {
+            console.error(`Could not strike out the dispatch of ${item.serialNumber} on challan ${challanNumber}:`, error);
+        }
+    };
+
+    const statusRows = liveStatusRowsOfUnit(request, item.serialNumber);
+    const last = statusRows[0];
+
+    if (units.some((unit) => unit.status === "gone_for_service") && last?.update.status === "gone_for_service" && isItsDispatch(last.update)) {
+        try {
+            await undoLastStatusChange(serviceId, item.serialNumber, firmId, { id: userId }, `Removed from transport challan ${challanNumber}`, { challanNumber });
+        } catch (error) {
+            // The unit keeps its status and its dispatch row, so the history still says how it became Gone for Service.
+            console.error(`Could not take ${item.serialNumber} back from challan ${challanNumber}:`, error);
+            return;
+        }
+        await strikeOutDispatch();
+        return;
+    }
+
+    // The share posted as a note on a unit that was already final when the challan was sent, and has not moved since.
+    const shareNote = rowsOfUnitNewestFirst(request, item.serialNumber).find(({ update }) => update.status === "informationUpdated" && isItsDispatch(update));
+    const finalSinceDispatch =
+        !!shareNote &&
+        units.every((unit) => TERMINAL_ITEM_STATUSES.includes(unit.status)) &&
+        !statusRows.some((row) => row.time > shareNote.time || (row.time === shareNote.time && row.index > shareNote.index));
+    // A unit staff brought back by hand after this dispatch, and then replaced, really made the trip: its charges stay.
+    const dispatch = rowsOfUnitNewestFirst(request, item.serialNumber).find(({ update }) => isItsDispatch(update));
+    const broughtBackSince =
+        !!dispatch &&
+        statusRows.some(
+            (row) => row.update.status === "back_from_service" && (row.time > dispatch.time || (row.time === dispatch.time && row.index > dispatch.index))
+        );
+    if ((units.some((unit) => unit.status === "same_day_replacement") && !broughtBackSince) || finalSinceDispatch) {
+        await strikeOutDispatch();
+        return;
+    }
+
+    const note = `Taken off transport challan ${challanNumber}. Charges already recorded were left as they were.`;
+    try {
+        await appendServiceRequestChargeUpdate({
+            db,
+            serviceRequestId: item.serviceRequestId,
+            firmId,
+            userId,
+            serialNumber: units[0].serialNumber,
+            status: "informationUpdated",
+            details: { note, changes: note, takenOffChallanNumber: challanNumber },
+        });
+    } catch (error) {
+        console.error(`Could not note on the service request that ${item.serialNumber} left challan ${challanNumber}:`, error);
+    }
+}
+
 async function buildChallanItem(
     db: any,
     firmId: string,
@@ -755,6 +983,7 @@ export async function createTransportChallan(data: any, firmId: string, userId: 
     }
 
     const built = await Promise.all(items.map((item: any) => buildChallanItem(db, firmId, item)));
+    await assertRmaUnitsCanGoOnChallan(db, firmId, built.map((b) => b.doc));
 
     // Hard guard: nothing being added may already be out on an open repair cycle.
     const blockedKeys = await getBlockedSubjectKeys(firmId, built.map((b) => b.subject));
@@ -947,6 +1176,7 @@ export async function updateTransportChallan(id: string, firmId: string, data: a
     };
 
     let droppedSubjects: RepairCycleSubject[] = [];
+    const droppedItems: TransportChallanItem[] = [];
     let addedEntries: { doc: TransportChallanItem; subject: RepairCycleSubject; index: number }[] = [];
 
     if (items) {
@@ -971,6 +1201,7 @@ export async function updateTransportChallan(id: string, firmId: string, data: a
         for (const [key, oldItem] of existingByKey) {
             if (!oldItem.received && !newKeys.has(key)) {
                 droppedSubjects.push(await subjectForItem(db, firmId, oldItem));
+                droppedItems.push(oldItem);
             }
         }
 
@@ -980,6 +1211,7 @@ export async function updateTransportChallan(id: string, firmId: string, data: a
             .filter((b) => !existingByKey.has(subjectKey(b.subject)));
 
         if (addedEntries.length > 0) {
+            await assertRmaUnitsCanGoOnChallan(db, firmId, addedEntries.map((e) => e.doc));
             const blockedKeys = await getBlockedSubjectKeys(firmId, addedEntries.map((e) => e.subject));
             const blockedInRequest = addedEntries
                 .filter((e) => blockedKeys.has(subjectKey(e.subject)))
@@ -1038,6 +1270,15 @@ export async function updateTransportChallan(id: string, firmId: string, data: a
                 await voidOpenCycle(firmId, subject, challanOid, session);
                 if (subject.kind === "replacement_stock") {
                     await setStockItemChallan(firmId, subject.replacementStockId, null, session);
+                } else {
+                    // A reversed receive left the unit's stock record marked as away on this challan.
+                    await clearReturnedItemChallan({
+                        firmId,
+                        serviceRequestId: subject.serviceRequestId,
+                        originalSerialNumber: subject.originalSerialNumber,
+                        challanId: challanOid,
+                        session,
+                    });
                 }
             }
 
@@ -1064,10 +1305,42 @@ export async function updateTransportChallan(id: string, firmId: string, data: a
         await session.endSession();
     }
 
+    // The challan is already out: a unit taken off it is no longer gone, and a unit added to it is.
+    if (existing.status !== "open") {
+        for (const item of droppedItems) await takeBackChallanDispatch(firmId, userId, existing.challanNumber, item);
+
+        const sent = existing.dispatchDetails;
+        const logistics = {
+            mode: sent?.mode || ("courier" as TransportDispatchMode),
+            courierName: sent?.courierName || "",
+            docketNumber: sent?.docketNumber || "",
+            personName: sent?.personName || "",
+            totalCourierCharge: Number(sent?.totalCourierCharge || 0),
+        };
+        for (const entry of addedEntries) {
+            if (!entry.doc.serviceRequestId) continue;
+            try {
+                await markRmaUnitGoneOnChallan({
+                    db,
+                    firmId,
+                    userId,
+                    challan: { ...existing, items: updateDoc.items || existing.items },
+                    item: entry.doc,
+                    logistics,
+                    // The courier charge was shared out when the challan was sent; a line added later carries none.
+                    share: 0,
+                    note: `Added to transport challan ${existing.challanNumber}, already sent to ${existing.serviceCenterName}`,
+                });
+            } catch (error) {
+                console.error(`Failed to mark ${entry.doc.serialNumber} gone for service after adding it to challan ${existing.challanNumber}:`, error);
+            }
+        }
+    }
+
     return true;
 }
 
-export async function deleteTransportChallan(id: string, firmId: string) {
+export async function deleteTransportChallan(id: string, firmId: string, userId?: string) {
     const { client, db } = await connectToDatabase();
     const challanOid = new ObjectId(id);
 
@@ -1086,14 +1359,30 @@ export async function deleteTransportChallan(id: string, firmId: string) {
             );
             if (result.deletedCount === 0) throw new Error("Challan not found.");
 
-            // Free up any items that were still out for repair on this challan
-            // (never received) so they can be re-sent elsewhere.
+            // Free up any items that were still out for repair on this challan so they can be re-sent elsewhere.
+            // Every line is checked: a line flagged as received whose trip was never closed (older data) would
+            // otherwise leave an open cycle behind with no challan. A trip that was closed is not touched.
             for (const item of existing.items || []) {
-                if (item.received) continue;
-                const subject = await subjectForItem(db, firmId, item);
+                let subject: RepairCycleSubject;
+                try {
+                    subject = await subjectForItem(db, firmId, item);
+                } catch (error) {
+                    // A received line whose RMA or unit is gone has nothing left to free.
+                    if (item.received) continue;
+                    throw error;
+                }
                 await voidOpenCycle(firmId, subject, challanOid, session);
                 if (subject.kind === "replacement_stock") {
-                    await setStockItemChallan(firmId, subject.replacementStockId, null, session);
+                    if (item.received) await clearStockItemChallanIfOn(firmId, subject.replacementStockId, challanOid, session);
+                    else await setStockItemChallan(firmId, subject.replacementStockId, null, session);
+                } else if (!item.received) {
+                    await clearReturnedItemChallan({
+                        firmId,
+                        serviceRequestId: subject.serviceRequestId,
+                        originalSerialNumber: subject.originalSerialNumber,
+                        challanId: challanOid,
+                        session,
+                    });
                 }
             }
         });
@@ -1101,7 +1390,111 @@ export async function deleteTransportChallan(id: string, firmId: string) {
         await session.endSession();
     }
 
+    // A deleted challan that was already out: its unreceived units are no longer gone.
+    if (existing.status !== "open") {
+        const actorUserId = userId || existing.createdByUserId.toString();
+        for (const item of existing.items || []) {
+            if (!item.received) await takeBackChallanDispatch(firmId, actorUserId, existing.challanNumber, item);
+        }
+    }
+
     return true;
+}
+
+/**
+ * Records on the RMA that a unit went out on a transport challan. A live unit moves to
+ * "gone for service" through the same rules as the status form; a unit that is already
+ * closed or replaced keeps its status and only gets its share of the courier charge.
+ */
+async function markRmaUnitGoneOnChallan(params: {
+    db: any;
+    firmId: string;
+    userId: string;
+    challan: Pick<TransportChallan, "challanNumber" | "serviceCenterId" | "serviceCenterName" | "items">;
+    item: TransportChallanItem;
+    logistics: { mode: TransportDispatchMode; courierName: string; docketNumber: string; personName: string; totalCourierCharge: number };
+    share: number;
+    note?: string;
+}) {
+    const { db, firmId, userId, challan, item, logistics, share } = params;
+    if (!item.serviceRequestId) return;
+
+    const serviceRequest = withUnitStatuses((await db.collection("serviceRequests").findOne({
+        _id: item.serviceRequestId,
+        firmId: new ObjectId(firmId),
+    })) as ServiceRequest | null);
+    const currentServiceItem = serviceRequest?.servicedProducts
+        .flatMap((product) => product.items)
+        .find((serviceItem) => normalizeSerial(serviceItem.serialNumber) === normalizeSerial(item.serialNumber));
+
+    if (!currentServiceItem) {
+        console.log(`Skipping ${item.serialNumber}; current service item was not found.`);
+        return;
+    }
+
+    const logisticsDetails = challanDispatchDetails(challan, logistics, share);
+    // Who pays this trip: the company for a unit under warranty with no damage marked, else the customer.
+    const chargeTo = defaultChargeTo(currentServiceItem);
+
+    if (TERMINAL_ITEM_STATUSES.includes(currentServiceItem.status)) {
+        // A unit that is already final was handed back or replaced: its share of the courier is recorded, and
+        // the company bears it.
+        if (share > 0 || logistics.mode === "hand_carry" || logistics.courierName || logistics.docketNumber) {
+            await appendServiceRequestChargeUpdate({
+                db,
+                serviceRequestId: item.serviceRequestId,
+                firmId,
+                userId,
+                serialNumber: item.serialNumber,
+                status: "informationUpdated",
+                details: {
+                    ...logisticsDetails,
+                    chargeTo: "company",
+                    note: `Transport challan ${challan.challanNumber} dispatch charge allocated while item was ${currentServiceItem.status}.`,
+                    changes: "Transport challan outbound courier recorded. Borne by the company: the unit was already final.",
+                },
+            });
+        }
+        return;
+    }
+
+    if (currentServiceItem.status === "gone_for_service") {
+        // Already marked gone (older data): the unit does not move, but its share of the charge is still posted.
+        if (share > 0) {
+            await appendServiceRequestChargeUpdate({
+                db,
+                serviceRequestId: item.serviceRequestId,
+                firmId,
+                userId,
+                serialNumber: item.serialNumber,
+                status: "informationUpdated",
+                details: {
+                    ...logisticsDetails,
+                    chargeTo,
+                    note: `Additional transport challan ${challan.challanNumber} dispatch charge allocated.`,
+                    changes: chargeTo === "company" ? "Transport challan outbound courier recorded. Borne by the company." : "Transport challan outbound courier allocated to customer balance.",
+                },
+            });
+        }
+        return;
+    }
+
+    // A live unit goes to 'gone_for_service' without notifying the customer.
+    await updateServiceRequestItemStatus(
+        item.serviceRequestId.toString(),
+        item.serialNumber,
+        firmId,
+        userId,
+        "gone_for_service",
+        {
+            note: params.note || `Dispatched to Service Center: ${challan.serviceCenterName}`,
+            ...logisticsDetails,
+            chargeTo,
+        },
+        undefined,
+        false,
+        "transport_challan_dispatch"
+    );
 }
 
 // --- UPDATED FUNCTION ---
@@ -1175,104 +1568,10 @@ export async function updateTransportChallanStatus(
             // via its repair cycle / currentChallanId at create time).
             if (!item.serviceRequestId) continue;
 
-            const serviceRequest = await db.collection<ServiceRequest>("serviceRequests").findOne({
-                _id: item.serviceRequestId,
-                firmId: new ObjectId(firmId),
-            });
-            const currentServiceItem = serviceRequest?.servicedProducts
-                .flatMap((product) => product.items)
-                .find((serviceItem) => normalizeSerial(serviceItem.serialNumber) === normalizeSerial(item.serialNumber));
-
-            if (!currentServiceItem) {
-                console.log(`Skipping ${item.serialNumber}; current service item was not found.`);
-                continue;
-            }
-
-            const logisticsDetails = {
-                challanNumber: challan.challanNumber,
-                serviceCenterName: challan.serviceCenterName,
-                dispatchMode: normalized.mode,
-                courierName: normalized.courierName,
-                docketNumber: normalized.docketNumber,
-                trackingNumber: normalized.docketNumber,
-                personName: normalized.personName,
-                outboundCourierCharge: share,
-                batchTotalCourierCharge: normalized.totalCourierCharge,
-                batchItemCount: challan.items.length,
-                chargeSource: "transport_challan_dispatch",
-            };
-
-            if (TERMINAL_ITEM_STATUSES.includes(currentServiceItem.status)) {
-                // Terminal / replaced units still get their share of courier on customer balance.
-                if (share > 0 || normalized.mode === "hand_carry" || normalized.courierName || normalized.docketNumber) {
-                    try {
-                        await appendServiceRequestChargeUpdate({
-                            db,
-                            serviceRequestId: item.serviceRequestId,
-                            firmId,
-                            userId: actorUserId,
-                            serialNumber: item.serialNumber,
-                            status: "informationUpdated",
-                            details: {
-                                ...logisticsDetails,
-                                note: `Transport challan ${challan.challanNumber} dispatch charge allocated while item was ${currentServiceItem.status}.`,
-                                changes: "Transport challan outbound courier allocated to customer balance.",
-                            },
-                        });
-                    } catch (error) {
-                        console.error(`Failed to allocate dispatch charge for terminal item ${item.serialNumber}:`, error);
-                    }
-                }
-                continue;
-            }
-
-            // For standard active items, update status to 'gone_for_service'
-            // without notifying the customer.
-            if (
-                currentServiceItem.status === "in_for_service" ||
-                currentServiceItem.status === "in_house_repair" ||
-                currentServiceItem.status === "back_from_service"
-            ) {
-                try {
-                    await updateServiceRequestItemStatus(
-                        item.serviceRequestId.toString(),
-                        item.serialNumber,
-                        firmId,
-                        actorUserId,
-                        "gone_for_service",
-                        {
-                            note: `Dispatched to Service Center: ${challan.serviceCenterName}`,
-                            ...logisticsDetails,
-                        },
-                        undefined,
-                        false
-                    );
-                } catch (error) {
-                    console.error(`Failed to auto-update item ${item.serialNumber} to gone_for_service:`, error);
-                }
-            } else if (share > 0) {
-                // Already gone_for_service / other non-terminal — still post the allocated charge.
-                try {
-                    await appendServiceRequestChargeUpdate({
-                        db,
-                        serviceRequestId: item.serviceRequestId,
-                        firmId,
-                        userId: actorUserId,
-                        serialNumber: item.serialNumber,
-                        status: "informationUpdated",
-                        details: {
-                            ...logisticsDetails,
-                            note: `Additional transport challan ${challan.challanNumber} dispatch charge allocated.`,
-                            changes: "Transport challan outbound courier allocated to customer balance.",
-                        },
-                    });
-                } catch (error) {
-                    console.error(`Failed to allocate dispatch charge for ${item.serialNumber}:`, error);
-                }
-            } else {
-                console.log(
-                    `Skipping sent-status update for ${item.serialNumber}; current status is ${currentServiceItem.status}.`
-                );
+            try {
+                await markRmaUnitGoneOnChallan({ db, firmId, userId: actorUserId, challan, item, logistics: normalized, share });
+            } catch (error) {
+                console.error(`Failed to record the dispatch of ${item.serialNumber} on its service request:`, error);
             }
         }
     }
@@ -1281,6 +1580,73 @@ export async function updateTransportChallanStatus(
 }
 
 const scSwapRef = (challanId: ObjectId, newSerial: string) => `sc:${challanId}:${serialKeyOf(newSerial)}`;
+
+/**
+ * Staff marked the unit Back from Service by hand while it was out on this challan, and typed the charges there.
+ * Returns that row when it is still the unit's newest live "back" row and was written after this challan sent the unit.
+ */
+function handMadeBackRowSinceDispatch(
+    request: ServiceRequest,
+    unitStatus: ServiceStatus,
+    challan: TransportChallan,
+    serialNumber: string
+): StatusUpdate | null {
+    if (unitStatus !== "back_from_service") return null;
+    const rows = rowsOfUnitNewestFirst(request, serialNumber).filter(({ update }) => isLiveUpdate(update));
+    const back = rows.find(({ update }) => update.status === "back_from_service");
+    if (!back || back.update.details?.chargeSource === "transport_challan_receive") return null;
+
+    const dispatch = rows.find(
+        ({ update }) =>
+            update.details?.chargeSource === "transport_challan_dispatch" &&
+            String(update.details?.challanNumber || "") === challan.challanNumber
+    );
+    if (dispatch) {
+        return back.time > dispatch.time || (back.time === dispatch.time && back.index > dispatch.index) ? back.update : null;
+    }
+    const sentAt = new Date(challan.dispatchDetails?.sentAt ?? challan.createdAt).getTime() || 0;
+    return back.time > sentAt ? back.update : null;
+}
+
+/**
+ * The receive row becomes the unit's newest "back" row, and only the newest one is billed. So where the receive
+ * form was left at zero, the amounts typed on the hand-made row are carried into it: the bill does not drop.
+ * An amount typed in the receive form wins. The keys are the ones the charge calculation reads for a "back" row.
+ * Who pays follows the hand-made row too, so the amounts stay with the payer staff recorded them for.
+ */
+function carryHandMadeReturnCharges(details: Record<string, any>, handMade: StatusUpdate | null): Record<string, any> {
+    if (!handMade) return details;
+    const typed = handMade.details || {};
+    const next = { ...details };
+    let carried = false;
+
+    const serviceCharge = parseAmount(typed.serviceChargeOnReturn ?? typed.repairCost);
+    if (parseAmount(details.serviceChargeOnReturn ?? details.repairCost) <= 0 && serviceCharge > 0) {
+        next.serviceChargeOnReturn = serviceCharge;
+        next.repairCost = serviceCharge;
+        // What was repaired belongs to the charge: the bill and the delivery challan name it from the same row.
+        const lines = readRepairLines(typed.partsAndServices);
+        if (lines.length > 0 && repairLinesTotal(lines) === serviceCharge) next.partsAndServices = lines;
+        carried = true;
+    }
+    const courierCharge = parseAmount(typed.inboundCourierCharge ?? typed.courierCharge);
+    if (parseAmount(details.inboundCourierCharge ?? details.courierCharge) <= 0 && courierCharge > 0) {
+        next.inboundCourierCharge = courierCharge;
+        next.courierCharge = courierCharge;
+        // The docket and courier belong to the charge: kept where the receive form left them empty.
+        if (!next.inboundDocketNumber && typed.inboundDocketNumber) next.inboundDocketNumber = typed.inboundDocketNumber;
+        if (!next.docketNumber && (typed.inboundDocketNumber || typed.docketNumber)) next.docketNumber = typed.inboundDocketNumber || typed.docketNumber;
+        if (!next.courierName && typed.courierName) next.courierName = typed.courierName;
+        carried = true;
+    }
+    if (carried) next.carriedFromUpdateId = String(handMade._id);
+    // The payer staff chose on the hand-made row stands for this return. Amounts carried from a row that names
+    // no payer were billed to the customer, and stay so.
+    const chosen = readChargeTo(typed.chargeTo);
+    if (chosen) next.chargeTo = chosen;
+    else if (carried) next.chargeTo = "customer";
+    return next;
+}
 
 // --- NEW FUNCTION: Handling "Receive" Actions ---
 type ReceivedChallanItem = {
@@ -1409,7 +1775,7 @@ async function receiveChallanItems(
                     };
 
                     await db.collection("transportChallans").updateOne(
-                        { _id: challanOid, "items.serialNumber": item.serialNumber },
+                        { _id: challanOid, "items.serialNumber": originalItem.serialNumber },
                         {
                             $set: {
                                 "items.$.received": true,
@@ -1438,10 +1804,10 @@ async function receiveChallanItems(
 
                     // Track 1: a live RMA line item.
                     const serviceRequestId = originalItem.serviceRequestId!;
-                    const serviceRequest = await db.collection<ServiceRequest>("serviceRequests").findOne(
+                    const serviceRequest = withUnitStatuses(await db.collection<ServiceRequest>("serviceRequests").findOne(
                         { _id: serviceRequestId },
                         { session }
-                    );
+                    ));
 
                     if (!serviceRequest) continue;
 
@@ -1463,6 +1829,7 @@ async function receiveChallanItems(
                         serviceRequest.statusUpdates.some(
                             (u) =>
                                 u.status === "same_day_replacement" &&
+                                isLiveUpdate(u) &&
                                 statusUpdateBelongsToSerial(u, item.serialNumber)
                         );
 
@@ -1491,7 +1858,13 @@ async function receiveChallanItems(
                             throw new Error(`A new serial number is required for replaced item ${item.serialNumber}.`);
                         }
 
-                        await addReturnedItemToReplacementStock({
+                        const stockBefore = await getReturnedItemStockRecord({
+                            firmId,
+                            serviceRequestId,
+                            originalSerialNumber: originalItem.serialNumber,
+                            session,
+                        });
+                        const stocked = await addReturnedItemToReplacementStock({
                             firmId,
                             userId,
                             productId: product.productId.toString(),
@@ -1501,9 +1874,27 @@ async function receiveChallanItems(
                             serialNumber: returnedSerialNumber,
                             action: item.action,
                             serviceRequestId: serviceRequestId.toString(),
-                            originalSerialNumber: item.serialNumber,
+                            originalSerialNumber: originalItem.serialNumber,
                             session,
                         });
+                        // Which stock record this receive wrote, and what it looked like before: a reversal acts on it alone.
+                        await db.collection("transportChallans").updateOne(
+                            { _id: challanOid, "items.serialNumber": originalItem.serialNumber },
+                            {
+                                $set: {
+                                    "items.$.receiveDetails.stockRecordId": stocked._id,
+                                    "items.$.receiveDetails.stockRecordCreated": !stockBefore,
+                                    "items.$.receiveDetails.stockRecordBefore": stockBefore
+                                        ? {
+                                              status: stockBefore.status,
+                                              serialNumber: stockBefore.serialNumber,
+                                              repairCycleCount: stockBefore.repairCycleCount ?? 0,
+                                          }
+                                        : null,
+                                },
+                            },
+                            { session }
+                        );
 
                         // Still post the inbound courier share onto the customer balance.
                         if (share > 0 || Number(receiveDetails.repairCost || 0) > 0) {
@@ -1516,8 +1907,10 @@ async function receiveChallanItems(
                                 status: "informationUpdated",
                                 details: {
                                     ...logisticsDetails,
+                                    // The customer already has their unit back (or a replacement): the company bears this.
+                                    chargeTo: "company",
                                     note: `Transport challan ${challan.challanNumber} receive charge allocated for replacement/terminal unit.`,
-                                    changes: "Transport challan inbound courier/service charge allocated to customer balance.",
+                                    changes: "Transport challan inbound courier/service charge recorded. Borne by the company: the unit was already final.",
                                 },
                             });
                         }
@@ -1533,15 +1926,23 @@ async function receiveChallanItems(
                         const showNewSerial = swapped && anchorMode === "on";
                         const statusKey = normalizeSerial(item.serialNumber);
                         if (!statusAlreadyWritten.has(statusKey)) {
+                            const handMade = handMadeBackRowSinceDispatch(serviceRequest, serviceItem.status, challan, item.serialNumber);
+                            // Who pays the return: the company for a unit under warranty with no damage marked, else the customer.
+                            const receiveRow = { ...logisticsDetails, chargeTo: defaultChargeTo(serviceItem) };
+                            const rowDetails = carryHandMadeReturnCharges(
+                                showNewSerial ? { ...receiveRow, newSerialNumber: returnedSerialNumber } : receiveRow,
+                                handMade
+                            );
                             await updateServiceRequestItemStatus(
                                 serviceRequestId.toString(),
                                 item.serialNumber,
                                 firmId,
                                 userId,
                                 "back_from_service",
-                                showNewSerial ? { ...logisticsDetails, newSerialNumber: returnedSerialNumber } : logisticsDetails,
+                                rowDetails,
                                 undefined,
-                                false
+                                false,
+                                "transport_challan_receive"
                             );
                             statusAlreadyWritten.add(statusKey);
                             const requestKey = serviceRequestId.toString();
@@ -1670,7 +2071,7 @@ export async function reverseReceivedTransportChallanItem(params: {
                     previousReceiveDetails: challanItem.receiveDetails,
                 };
                 await db.collection<TransportChallan>("transportChallans").updateOne(
-                    { _id: challan._id, firmId: new ObjectId(firmId), "items.serialNumber": serialNumber },
+                    { _id: challan._id, firmId: new ObjectId(firmId), "items.serialNumber": challanItem.serialNumber },
                     {
                         $set: { "items.$.received": false, updatedAt: now },
                         $unset: { "items.$.receiveDetails": "" },
@@ -1694,10 +2095,10 @@ export async function reverseReceivedTransportChallanItem(params: {
                 return; // stock-sourced subject: nothing else to do
             }
 
-            const serviceRequest = await db.collection<ServiceRequest>("serviceRequests").findOne(
+            const serviceRequest = withUnitStatuses(await db.collection<ServiceRequest>("serviceRequests").findOne(
                 { _id: challanItem.serviceRequestId, firmId: new ObjectId(firmId) },
                 { session }
-            );
+            ));
             if (!serviceRequest) throw new Error("Linked service request not found.");
 
             const swappedSerial = challanItem.receiveDetails.action === "replaced" ? challanItem.receiveDetails.newSerialNumber?.trim() : "";
@@ -1734,13 +2135,47 @@ export async function reverseReceivedTransportChallanItem(params: {
                 .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
 
             const latestBackUpdate = relatedBackUpdates[0];
+            // Units that share a serial were moved together by the receive, so they go back together.
+            const unitKey = normalizeSerial(serialNumber);
+            const wasMovedByReceive = (item: { serialNumber: string; status: ServiceStatus }) =>
+                normalizeSerial(item.serialNumber) === unitKey && item.status === "back_from_service";
             const canRestoreServiceStatus =
                 isLatestCycle &&
-                currentItem.status === "back_from_service" &&
+                serviceRequest.servicedProducts.some((product) => product.items.some(wasMovedByReceive)) &&
                 !!latestBackUpdate;
 
             let updatedServicedProducts = serviceRequest.servicedProducts;
             let nextOverallStatus = serviceRequest.status;
+
+            // A closed or replaced unit was received into replacement stock: it is out again, so it leaves the shelf.
+            // Only the stock record this receive wrote is touched, and only when this was the unit's last trip.
+            const received = challanItem.receiveDetails;
+            if (received.stockRecordId) {
+                if (isLatestCycle) {
+                    await removeReturnedItemFromReplacementStock({
+                        firmId,
+                        serviceRequestId: serviceRequest._id,
+                        originalSerialNumber: challanItem.serialNumber,
+                        challanId: challan._id,
+                        recorded: {
+                            stockRecordId: received.stockRecordId,
+                            created: received.stockRecordCreated === true,
+                            before: received.stockRecordBefore ?? null,
+                            receivedAt: received.receivedAt,
+                        },
+                        session,
+                    });
+                }
+            } else if (isLatestCycle && relatedBackUpdates.length === 0) {
+                // A receive made before the stock record was written down: it stocked the unit only if it wrote no "back" row.
+                await removeReturnedItemFromReplacementStock({
+                    firmId,
+                    serviceRequestId: serviceRequest._id,
+                    originalSerialNumber: challanItem.serialNumber,
+                    challanId: challan._id,
+                    session,
+                });
+            }
 
             // Void charge-bearing receive updates tied to THIS challan so balances drop correctly.
             const updatedStatusUpdates = serviceRequest.statusUpdates.map((u) => {
@@ -1765,19 +2200,30 @@ export async function reverseReceivedTransportChallanItem(params: {
                 };
             });
 
-            if (canRestoreServiceStatus) {
-                const previousStatus = (latestBackUpdate.details?.from as ServiceStatus) || "gone_for_service";
+            const previousStatus = (latestBackUpdate?.details?.from as ServiceStatus) || "gone_for_service";
+            if (canRestoreServiceStatus && previousStatus === "back_from_service") {
+                // Staff had already marked the unit back by hand before this receive: it stays Back from Service, and
+                // the row they wrote is the newest live one again. No status row is added, so that row is the one billed.
+                updatedStatusUpdates.push({
+                    _id: new ObjectId(),
+                    status: "informationUpdated",
+                    updatedAt: now,
+                    updatedByUserId: new ObjectId(userId),
+                    details: {
+                        item: serialNumber,
+                        note: `Transport receive entry reversed for challan ${challan.challanNumber}. ${serialNumber} stays Back from Service, as it was marked before the receive.`,
+                        reversalReason: reason || "",
+                        reversalOfReceiveAt: challanItem.receiveDetails.receivedAt,
+                        changes: "Transport challan receive reversed.",
+                    },
+                });
+            } else if (canRestoreServiceStatus) {
                 const allowedPrevious: ServiceStatus[] = ["gone_for_service", "in_house_repair", "in_for_service"];
                 const restoreStatus = allowedPrevious.includes(previousStatus) ? previousStatus : "gone_for_service";
 
-                updatedServicedProducts = serviceRequest.servicedProducts.map((product, pIdx) => ({
+                updatedServicedProducts = serviceRequest.servicedProducts.map((product) => ({
                     ...product,
-                    items: product.items.map((item, iIdx) => {
-                        if (pIdx === productIndex && iIdx === itemIndex) {
-                            return { ...item, status: restoreStatus };
-                        }
-                        return item;
-                    }),
+                    items: product.items.map((item) => (wasMovedByReceive(item) ? { ...item, status: restoreStatus } : item)),
                 }));
 
                 updatedStatusUpdates.push({
@@ -1835,7 +2281,7 @@ export async function reverseReceivedTransportChallanItem(params: {
             };
 
             await db.collection<TransportChallan>("transportChallans").updateOne(
-                { _id: challan._id, firmId: new ObjectId(firmId), "items.serialNumber": serialNumber },
+                { _id: challan._id, firmId: new ObjectId(firmId), "items.serialNumber": challanItem.serialNumber },
                 {
                     $set: {
                         "items.$.received": false,

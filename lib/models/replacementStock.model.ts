@@ -23,6 +23,11 @@ export interface ReplacementStockItem {
     serviceRequestId?: ObjectId | null; // ID of the request where it was used
     directStockBillId?: ObjectId | null; // ID of the direct bill where it was sold without RMA
     originalSerialNumber?: string | null; // Serial number of the item it replaced
+    /**
+     * Where the unit came from before an RMA took it as a replacement: the RMA and serial of the faulty
+     * unit it once was. Kept only while the unit is 'used' by an RMA, and put back when that RMA releases it.
+     */
+    origin?: { serviceRequestId?: ObjectId | null; originalSerialNumber?: string | null } | null;
     usedAt?: Date | null;          // Timestamp when marked as used
     usedByCustomerName?: string | null;
     /** Count of repair-cycle round trips this physical unit has been through. */

@@ -53,10 +53,19 @@ describe.each(MODES)("RMA serial rename (mode %s)", (mode) => {
 
     it("with several unmatched items and no previousSerialNumber nothing is guessed: they start fresh", async () => {
         const rma = await createRma(w, [{ serial: "A1001", date: "2026-02-05" }, { serial: "B2002", date: "2026-02-06" }]);
+        await editRma(w, rma.id, [{ serial: "C3003", date: "2026-02-05" }, { serial: "D4004", date: "2026-02-06" }]);
+        expect((await items(rma.id)).map((i: any) => [i.serialNumber, i.status])).toEqual([["C3003", "in_for_service"], ["D4004", "in_for_service"]]);
+        expect((await getRma(w, rma.id)).statusUpdates.filter((u: any) => u.details?.serialCorrection)).toEqual([]);
+    });
+
+    it("closed units cannot be swapped for new ones: that would turn them into fresh units with no Reopen", async () => {
+        const rma = await createRma(w, [{ serial: "A1001", date: "2026-02-05" }, { serial: "B2002", date: "2026-02-06" }]);
         await closeItem(rma.id, 0);
         await closeItem(rma.id, 1);
-        await editRma(w, rma.id, [{ serial: "C3003", date: "2026-02-05" }, { serial: "D4004", date: "2026-02-06" }]);
-        expect((await items(rma.id)).map((i: any) => i.status)).toEqual(["in_for_service", "in_for_service"]);
+        const before = await getRma(w, rma.id);
+        const error = await rejects(editRma(w, rma.id, [{ serial: "C3003", date: "2026-02-05" }, { serial: "D4004", date: "2026-02-06" }]));
+        expect({ status: error.status, message: error.message }).toEqual({ status: 409, message: "A1001 is Closed. Undo its status changes before removing it from the service request." });
+        expect(await getRma(w, rma.id)).toEqual(before);
     });
 
     it("an unchanged serial keeps everything, and a renamed open item stays open", async () => {

@@ -141,6 +141,7 @@ async function main() {
     const { dayString, isPlaceholderSerial, serialKeyOf, toUtcDay } = await import("../lib/utils/serial-key");
     const { addMonthsUtc } = await import("../lib/utils/on-site-warranty");
     const { localPhoneDigits } = await import("../lib/utils/phone");
+    const { isLiveUpdate } = await import("../lib/utils/service-charges");
     const { client, db } = await connectToDatabase();
 
     if (args.rollback) {
@@ -282,6 +283,8 @@ async function main() {
                     }
                 }
                 for (const u of rma.statusUpdates ?? []) {
+                    // A replacement that was undone or reopened never stood: it links nothing.
+                    if (!isLiveUpdate(u)) continue;
                     const list = Array.isArray(u.details?.replacements) ? u.details.replacements : [];
                     for (const r of list) {
                         const oldSerial = String(r?.oldSerial || u.details?.item || "").trim();

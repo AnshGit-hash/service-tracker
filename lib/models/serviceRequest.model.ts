@@ -26,6 +26,9 @@ export interface ServicedItem {
     /** Mode shadow: the typed date differed from the anchored one (the typed date was kept). */
     anchorCheck?: { anchorDate: Date | null; typedDate: Date | null };
     inWarranty: boolean;
+    /** Ticked at intake, in Edit RMA, or when the engineer finds it. A marked unit is not free under warranty by default. */
+    waterDamage?: boolean;
+    physicalDamage?: boolean;
     serviceCharge: number;
     status: ServiceStatus; // New status field for each item
     acceptedByServiceCenterId?: ObjectId;

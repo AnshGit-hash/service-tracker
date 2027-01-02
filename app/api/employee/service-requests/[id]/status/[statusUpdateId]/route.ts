@@ -2,6 +2,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/handlers/api-handler";
 import { editStatusUpdateDetails } from "@/lib/services/serviceRequest.service"; 
 import { DecodedToken } from "@/lib/models/user.model";
+import { errorResponse } from "@/lib/security/http";
 
 const putHandler = async (
     request: NextRequest,
@@ -21,8 +22,7 @@ const putHandler = async (
             message: "Status update edited successfully. Delivery challan regenerated when applicable.",
         });
     } catch (err) {
-        const errorMessage = err instanceof Error ? err.message : "An unknown error occurred";
-        return NextResponse.json({ error: errorMessage }, { status: 500 });
+        return errorResponse(err, "An unknown error occurred", { exposeUnexpectedMessage: true });
     }
 };
 

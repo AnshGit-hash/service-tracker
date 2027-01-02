@@ -4,10 +4,15 @@ import '../theme/app_theme.dart';
 
 /// Shared chrome for every bottom sheet: drag handle, title + subtitle,
 /// close button, backdrop-tap-to-dismiss (handled by showModalBottomSheet).
-Future<T?> showScSheet<T>(BuildContext context, {required String title, String? subtitle, required Widget child, bool scrollable = true}) {
+///
+/// A sheet that saves while it is open must not be closed meanwhile: it puts a
+/// `PopScope(canPop: !saving)` around its child, and is opened with
+/// [enableDrag] false because a drag closes a sheet without asking PopScope.
+Future<T?> showScSheet<T>(BuildContext context, {required String title, String? subtitle, required Widget child, bool scrollable = true, bool enableDrag = true}) {
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: true,
+    enableDrag: enableDrag,
     backgroundColor: AppColors.surface,
     shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.lg))),
     builder: (context) {

@@ -251,7 +251,7 @@ Delivery is best effort and never fails the action that caused it. Recipient rul
 - Purpose: create a new service request (RMA).
 - Role: `['firmAdmin', 'employee']`.
 - Body: `{ contactId: string (required), servicedProducts: array (required, non-empty), billReferenceNo?: string, billImageUrl?: string, overallServiceCharge?: number, preRmaCode?: string }`.
-  - Each `servicedProducts[i]`: `{ productId, productName, modelNo, companyId, companyName, quantity, items: [{ serialNumber, problemDescription, purchaseDate?, inWarranty, serviceCharge? }] }`.
+  - Each `servicedProducts[i]`: `{ productId, productName, modelNo, companyId, companyName, quantity, items: [{ serialNumber, problemDescription, purchaseDate?, inWarranty, waterDamage?: boolean, physicalDamage?: boolean, serviceCharge? }] }`. The two damage ticks are off when absent.
 - Response 201: `{ id: string, rmaCode: string }`.
 - Response 500: `{ error, details }` — includes plan-limit errors ("You have reached the 100 service requests limit for the Basic plan this month.").
 - Side effects: generates & uploads RMA slip PDF (`rmaSlipUrl`), increments firm `monthlyRequestCount`, deletes linked `preRmaCode` doc if provided, sends WhatsApp `rma_generation` template (if enabled) with the PDF as a document attachment.
@@ -266,63 +266,110 @@ Delivery is best effort and never fails the action that caused it. Recipient rul
     id, rmaCode,
     requesterInfo: { _id, name, phone, address, email, type },
     servicedProducts: [{ productId, productName, modelNo, companyId, companyName, quantity,
-       items: [{ serialNumber, problemDescription, purchaseDate, inWarranty, serviceCharge, status, closedAt, serviceCenterStatus }] }],
+       items: [{ serialNumber, problemDescription, purchaseDate, inWarranty, waterDamage, physicalDamage, serviceCharge, status, closedAt, serviceCenterStatus }] }],
     billReferenceNo, billImage, status,
     statusUpdates: [{ id, status, updatedAt, updatedBy, details, editedAt, editedBy }],
     serviceCenterStatusUpdates: [{ id, status, updatedAt, updatedBy, details }],
     createdBy, createdAt, updatedAt,
     overallServiceCharge, rmaSlipUrl, finalChallanUrl,
-    payments: [{ _id, amount, paymentMode, paymentReference, notes, collectedAt, collectedByUserId }],
+    payments: [{ _id, amount, paymentMode, paymentReference, notes, collectedAt, collectedByUserId, collectedByName }],
     contactId,
-    collectible: { serviceCharge, courierCharge, otherCharges, amountDue, amountCollected, balanceDue, docketOutbound[], returnDetails[] }
+    collectible: { serviceCharge, courierCharge, otherCharges, amountDue, amountCollected, balanceDue, companyBorne, docketOutbound[], returnDetails[] }
   }
   ```
+- `collectible.companyBorne` is what the company pays itself (entries with `details.chargeTo: "company"`). It is in none of the other figures.
+- `payments[].collectedByName` is the staff member who took the payment; it is left out when that user no longer exists.
 - Response 404 if not found/not this firm.
 
 #### `PUT /api/employee/service-requests/{id}`
 - Purpose: edit RMA header info (contact, products list, bill ref, overall charge) — NOT status.
 - Role: `['firmAdmin', 'employee']`.
-- Body: `{ contactId, servicedProducts, billReferenceNo, overallServiceCharge }` (same product/item shape as create; item serial renames are detected and back-filled into status-update history). Only `serialNumber, problemDescription, purchaseDate, inWarranty, serviceCharge` of an item (and the product's names / ids, which must belong to the caller's firm) are editable here. An item's `status`, `closedAt` and service-center fields in the body are ignored and kept from the stored item; closing needs the customer's OTP via the status routes. 400 for a product/company of another firm.
+- Body: `{ contactId, servicedProducts, billReferenceNo, overallServiceCharge }` (same product/item shape as create; item serial renames are detected and back-filled into status-update history). Only `serialNumber, problemDescription, purchaseDate, inWarranty, waterDamage, physicalDamage, serviceCharge` of an item (and the product's names / ids, which must belong to the caller's firm) are editable here. `waterDamage` / `physicalDamage` keep the stored value when the item leaves them out (the mobile app does not send them). An item's `status`, `closedAt` and service-center fields in the body are ignored and kept from the stored item; closing needs the customer's OTP via the status routes. 400 for a product/company of another firm.
 - Response 200: `{ message: "Update successful" }`.
+- Response 409, nothing saved:
+  - A unit on a transport challan that has not received it back keeps its serial number and stays on the RMA: `<serial> is out on transport challan <no>. Receive it on the challan first, then correct its serial number.`, or for a challan that is not sent yet `<serial> is on transport challan <no>, which has not been sent yet. Remove it from the challan first, then correct its serial number.` (when the unit is left out of the list the message ends `then remove it from the service request.`).
+  - A unit that is left out of the list and whose status is not `in_for_service`, or that still has a live status entry, is not removed: `<serial> is <Status>. Undo its status changes before removing it from the service request.` So a closed unit cannot be removed and added again as a new one.
+  - A serial that already has trips on a transport challan of this RMA is not given to another unit.
+  - An edit that leaves such units as they are is saved as before (the forms post the whole list back).
+- A corrected serial of a unit whose trips are all received is carried, in the same transaction as the RMA, to its repair cycles, its transport challan lines and its replacement stock records, so the challan lock and the Reopen checks still find the unit.
+- The RMA's overall `status` is worked out again from its units after every edit (units can be added or removed here).
 - Side effects: regenerates RMA slip PDF (a new file with a new link, see PDF note below), appends an `informationUpdated` status-update log entry, sends WhatsApp `service_request_info_update_rma` template (if enabled).
+
+#### Status rules (all status routes and the transport challan)
+One set of rules, in `lib/utils/service-status-rules.ts`, is checked on the server for every status change, whoever makes it. Everything is checked before the OTP is verified or replacement stock is taken, so a refused change never uses up the customer's OTP.
+- Allowed next status: `in_for_service` → `in_house_repair`, `gone_for_service`, `same_day_replacement`, `rejected_for_service`. `in_house_repair` → `gone_for_service`, `closed`, `same_day_replacement`, `rejected_for_service`. `gone_for_service` → `back_from_service`, `same_day_replacement`. `back_from_service` → `closed`, `gone_for_service`, `in_house_repair`, `same_day_replacement`, `rejected_for_service`. `closed`, `rejected_for_service` and `same_day_replacement` are final. A close with `resolution: 'replaced'`, non-empty `details.replacements` or a `details.replacementStockId` is judged and stored as `same_day_replacement`.
+- The same status is not recorded twice; correct the existing entry with `PUT .../status/{statusUpdateId}`, or take it back with `undo-status`.
+- A unit on a transport challan that has not been received back (`item.onChallan = { challanNumber, challanId, sent }` on the GET responses) is moved only by the challan. From the status routes the only change accepted for it is `same_day_replacement`.
+- Details: amounts must be numbers ≥ 0; `gone_for_service` needs `details.serviceCenterName`; `rejected_for_service` needs `details.reason` (or `notes` / `remarks`); `same_day_replacement` needs `details.replacementStockId` or `details.replacements[0].newSerial`.
+- Optional details, checked only when they are sent (400 when wrong). Every value is a plain value except the two lists `partsAndServices: [{ name, cost }]` and `replacements: [{ oldSerial, newSerial }]`:
+  - Who pays: `chargeTo`: `"customer"` | `"company"` (absent = customer), `chargeToReason`. Amounts of a `"company"` entry are not billed to the customer. The unit's intake estimate (`item.serviceCharge`) is billed until a repair, return or closing entry of that unit names `"company"`, or names `"customer"` with a service amount above 0; `overallServiceCharge` is billed until that is so for every unit. Once any unit's charge is known this way, a `rejected_for_service` unit's estimate is no longer billed either. A service amount on an entry without `chargeTo` takes all intake estimates of the RMA off the bill.
+  - Carrier: `dispatchMode` (`gone_for_service`) / `receiveMode` (`back_from_service`): `"courier"` with `courierName`, `docketNumber`, or `"hand_carry"`, which needs `personName`. Charges: `outboundCourierCharge`, `inboundCourierCharge`.
+  - Repair: `partsAndServices` on `in_house_repair` and `back_from_service`. When the list has lines, the server sets the billed amount to their sum: `repairCharge` for in-house work, `serviceChargeOnReturn` (and its copy `repairCost`) for a return. The bill is always worked out from those amounts, not from the lines.
+  - Damage found: `waterDamage`, `physicalDamage` on `in_house_repair` and `back_from_service`. A set flag also marks the unit; it never unmarks it (that is done with `PUT /api/employee/service-requests/{id}`).
+  - `informCustomer` on `back_from_service`: the customer's WhatsApp says the amount (see the side effects of the item status route).
+  - Who takes the product, on a final status: `handoverMode`: `"person"` with `receivedByName`, `receivedByPhone`, or `"courier"` with `handoverCourierName`, `handoverDocketNumber`.
+- A service center typed in a `gone_for_service` change (`serviceCenterName` without `serviceCenterId`) is saved in the firm's service contacts, or found there by phone or by name (any case; a placeholder such as `NA` or `0` is not taken as a phone), and its id is stored in `details.serviceCenterId`. Only with the Service Centers module, not in a dry run. When it cannot be saved the status change goes through without the id.
+- Replacement stock: a `details.replacementStockId` is checked with the rules, so also in the dry run and before the OTP is used. 400 when it is not a valid id, 400 `The same replacement unit is chosen for <a> and <b>. Pick a different unit for one of them.` when one batch names it twice, 403 `FEATURE_DISABLED` when the firm does not have the stock module, 409 `That replacement unit is no longer available. Pick another one.` (`code: stock_unavailable`) when the unit is not on the shelf (used, unrepaired, away on a transport challan, another firm's). The same 409 is answered when someone else takes the unit between the check and the save; units already taken for the same batch go back to the shelf.
+- Keys the server writes itself are dropped from the `details` of a status change sent by a client: `reversed`, `voided`, `reversedAt`, `reversalReason`, `reversedByUserId`, `reversalOfReceiveAt`, `chargeSource`, `challanNumber`, `batchTotalCourierCharge`, `batchItemCount`, `carriedFromUpdateId`, `stockRecordId`, `undoOfUpdateId`. `item`, `from`, `to` and `requestedStatus` are always set by the server.
+- Errors: 409 `{ error, errors: [{ serialNumber, code, reason }] }` when the rules refuse the change (`code`: `not_allowed`, `same_status`, `terminal`, `on_challan`, `stock_unavailable`), 400 for bad details, an unknown status or two changes for one unit, 404 for a unit that is not on the RMA, 409 when the RMA was changed by someone else between the check and the save. In a batch nothing is saved unless every change passes. A `not_allowed` reason says what is allowed instead: `<serial>: A unit that is <From> cannot be moved to <To>. It can be moved to: <Status>, <Status>.` (clients should match only the first sentence).
 
 #### `PUT /api/employee/service-requests/{id}/batch-status-update`
 - Purpose: update status of multiple items on one RMA at once (e.g. bulk closing).
+- Dry run: `{ updates, checkOnly: true }` checks the changes against the status rules and answers `{ ok: true, needsOtp }` or the error, without saving anything. The web form calls it before it sends the OTP.
 - Role: `['firmAdmin', 'employee']`.
 - Body: `{ updates: [{ serialNumber, newStatus, details }] (required, non-empty), otp?: string }`. `otp` required if any `newStatus` is terminal (`closed`, `rejected_for_service`, `same_day_replacement`).
 - Response 200: `{ message: "Batch status update successful." }`.
 - Response 400 if the OTP is missing/invalid/expired/for other items (**was 401**), 429 after 5 wrong guesses (the code is then discarded and a new one must be sent), 404 request or item not found.
-- Side effects: same as single-item update (see below) but batched; regenerates delivery challan PDF and sends WhatsApp `delivery` template if any item reaches terminal status; otherwise sends combined `service_request_item_update` message.
+- Side effects: same as single-item update (see below) but batched (one payment row per unit whose `details.amountCollectedNow > 0`); regenerates delivery challan PDF and sends WhatsApp `delivery` template if any item reaches terminal status; otherwise sends combined `service_request_item_update` message. When a batch has both, that message is also sent for the returned units whose charges the customer is to be told (`informCustomer`).
 
 #### `PUT /api/employee/service-requests/{id}/items/{serialNumber}/status`
 (also exported as `PATCH`, identical handler)
 - Purpose: update a single item's status (the core service workflow action: in_house_repair, gone_for_service, back_from_service, closed, rejected_for_service, same_day_replacement, etc.).
 - Role: `['firmAdmin', 'employee']`.
 - Path params: `id`, `serialNumber`.
-- Body: `{ status: string (required), details: object (required), otp?: string, repairCost?: number, replacementDetails?: { newSerial: string }, challanId?: string }`. `otp` required for terminal statuses. `details.replacementStockId` (optional, inside `details`) auto-consumes a replacement-stock item and records `details.replacements`.
+- Body: `{ status: string (required), details: object (required), otp?: string, repairCost?: number, replacementDetails?: { newSerial: string } }`. `otp` required for terminal statuses. `details.replacementStockId` (optional, inside `details`) auto-consumes a replacement-stock item and records `details.replacements`. A `challanId` in the body is no longer read: a transport challan line is received on the challan only.
+- Extras: `repairCost` (stored as the unit's `serviceCharge`) and `replacementDetails.newSerial` (the unit's corrected serial; its history entries follow it). Sent with the status the unit already has, they are saved without a status change and without a history entry. They are checked before anything is saved, so a refusal leaves the status alone too: 409 `<serial> is <Status>, which is final. Its repair cost and serial number can no longer be changed here. Reopen the unit first.` when the unit is final and the call changes no status; 409 with the transport challan message when a challan holds the unit (also when the same call carries an allowed status change such as a replacement); `newSerial` follows the serial rules of `PUT /api/employee/service-requests/{id}`.
 - Response 200: `{ message: "Item status and details updated successfully." }`.
-- Response 400 on bad/missing/expired OTP (**was 401**), 429 after 5 wrong guesses, 404 not found. `challanId` must be a challan of the caller's own firm (other firms' challans are no longer touched); `repairCost` must be a non-negative number.
-- Side effects: closing with `resolution: 'replaced'` (or non-empty `details.replacements`) is auto-remapped to `same_day_replacement` status internally (so the defective unit stays challan-eligible); optionally marks a `transportChallans` item `received: true` if `challanId` passed; regenerates delivery-challan PDF and sends WhatsApp `delivery` template on terminal status, or `service_request_item_update` template on non-terminal status (both gated by `firm.enableWhatsApp`); auto-records a payment row if `details.amountCollectedNow > 0`.
+- Response 400 on bad/missing/expired OTP (**was 401**), 429 after 5 wrong guesses, 404 not found. `repairCost` must be a non-negative number.
+- Side effects: closing with `resolution: 'replaced'` (or non-empty `details.replacements`) is auto-remapped to `same_day_replacement` status internally (so the defective unit stays challan-eligible); regenerates delivery-challan PDF and sends WhatsApp `delivery` template on terminal status, or `service_request_item_update` template on non-terminal status (both gated by `firm.enableWhatsApp`); for a `back_from_service` entry with `details.informCustomer` set, paid by the customer and with an amount above 0, the unit's line in that message ends with `, charges Rs. <repair + return courier charge>`; auto-records a payment row if `details.amountCollectedNow > 0`.
+
+#### `POST /api/employee/service-requests/{id}/items/{serialNumber}/undo-status`
+- Purpose: take back the unit's last status change (Undo). For a unit that is `closed`, `same_day_replacement` or `rejected_for_service` this is a Reopen.
+- Role: `['firmAdmin', 'employee']`; a Reopen is done only for a firm admin (or the owner), anyone else gets 403 `Only a firm admin can reopen a unit that is <Status>.`
+- Body: `{ reason: string (required, at most 500 characters), expectedStatus?: string }`. `expectedStatus` is the status the user saw: when the unit is no longer in it, 409 and nothing is undone, so a second try after a lost answer cannot take back one status more. 400 `Give the reason for undoing this status.` when it is missing or blank.
+- Response 200: `{ message, serialNumber, undoneStatus, restoredStatus, reopened }`.
+- Effect: the history entry stays but is marked `details.reversed` / `details.voided` (with `reversalReason`), so its charges stop counting; the unit returns to the entry's `details.from`; an `informationUpdated` entry records who undid it and why. When the entry that had put the unit into that status was itself struck out since (its transport challan was deleted or the line removed, or its receive was reversed), the unit returns instead to the status of its newest remaining live entry, or to `in_for_service`. A reopened replacement returns its unit to replacement stock and removes the serial link; the delivery challan is regenerated, or removed when no final unit is left. Payments are not touched.
+- The unit, the entry, the note, the overall status and the replacement unit going back to stock are saved in one transaction: either all of it or nothing, so a failed undo can simply be tried again. The serial link and the delivery challan follow after the save and never take it back.
+- Response 409: nothing to undo (unit as taken in), the history does not show how the unit got its status, the entry was written by a transport challan (undo the receive on the challan), the unit is on an open transport challan, the faulty unit has since been put on a transport challan, or (Reopen) it has since been received from the service center (undo the receive on the challan first). A Reopen is not held back by a challan that still lists the unit: the unit is live again afterwards and the challan then holds it as usual.
+
+#### `POST /api/employee/service-requests/{id}/bill-preview`
+- Purpose: the bill of one unit as it will be with what is typed in a closing form. The mobile app shows it, so the amounts are worked out only on the server. Nothing is saved.
+- Role: `['firmAdmin', 'employee']`.
+- Body: `{ serialNumber: string (required), entry?: { status: 'closed'|'same_day_replacement', details: object }, waiting?: [{ serialNumber, newStatus, details }], withoutEntryId?: string }`. `entry` is the closing entry as typed so far (`totalAmount` or `customerPayableCharge`, `chargeTo`, `chargeToReason`). `waiting` are changes picked on other units and not saved yet (at most 500). `withoutEntryId` is the history entry being edited: the estimate is judged as if it were not there.
+- Response 200: `{ bill: { lines: [{ label, detail, amountText, payer, pending, editId }], customerTotal, companyBorne, overallEstimate, rmaTotal, received, balance }, estimateOnBill: boolean, estimateLeftOff: number }`. `estimateOnBill`: an estimate from intake is on the bill and a charge typed now takes its place. `estimateLeftOff`: an estimate that is not billed while nothing stands in its place.
+- Response 400 for a body it cannot read, 404 when the request or the unit is not found.
 
 #### `POST /api/employee/service-requests/{id}/payment`
 - Purpose: record a customer payment against an RMA's collectible balance.
 - Role: `['firmAdmin', 'employee']`.
 - Body: `{ amount: number (required, >0), paymentMode: 'cash'|'upi'|'card'|'bank_transfer'|'cheque'|'other' (required), paymentReference?: string, notes?: string }`.
 - Response 200: `{ message: "Payment recorded successfully.", payment: {...}, breakdown: {...CollectibleBreakdown...} }`.
+- Side effects: an RMA that has a delivery challan and a unit in a final status gets a new one, since it prints the amount received and the balance. The payment stands when the PDF cannot be made.
 - Response 400: `{ error }` on invalid amount/mode.
 
 #### `POST /api/employee/service-requests/{id}/resend-notification`
 - Purpose: resend the most recent (or a specific) WhatsApp notification for this RMA.
 - Role: `['firmAdmin', 'employee']`.
-- Body (optional): `{ targetStatus?: string }` — if omitted, resends for the latest status update.
+- Body (optional): `{ targetStatus?: string }` — if omitted, resends for the latest status update. With `targetStatus` only the units that reached that status in the latest save with it are told. The text is built from the stored entry, so it reads like the first message (with the amount as it is now, if the entry was edited). After a save with closed and returned units the latest update is two messages, as at first: `delivery`, and `service_request_item_update` with the charges.
 - Response 200: `{ message: "WhatsApp notification resent successfully." }`.
-- Response 400: `{ error }` — e.g. "Requester does not have a phone number.", "WhatsApp messages are disabled for this firm.", "Status 'X' has not been reached for this request.".
+- Response 400: `{ error }` — e.g. "Requester does not have a phone number.", "WhatsApp messages are disabled for this firm.", "Status 'X' has not been reached for this request.". A status whose entry was undone or reopened does not count as reached, and is not sent again.
 
 #### `POST /api/employee/service-requests/{id}/send-otp`
 - Purpose: generate & WhatsApp-send an OTP required to move item(s) to a terminal status.
 - Role: `['firmAdmin', 'employee']`.
 - Body: `{ serialNumbers: string[] (required, non-empty) }`.
-- Response 200: `{ message: "OTP sent successfully." }`. OTP valid 5 minutes, scoped to exactly this set of serial numbers.
+- Response 200: `{ message: "OTP sent successfully." }`. OTP valid 5 minutes. It covers the serial numbers it was sent for: the units then closed must all be among them (closing only some of them is accepted).
+- Response 404 for a serial that is not on the RMA, 409 for a unit that is already final.
 - Response 400: `{ error }` if contact/phone missing.
 
 #### `PUT /api/employee/service-requests/{id}/status/{statusUpdateId}`
@@ -331,6 +378,12 @@ Delivery is best effort and never fails the action that caused it. Recipient rul
 - Path params: `id`, `statusUpdateId`.
 - Body: `{ details: object }`.
 - Response 200: `{ message: "Status update edited successfully. Delivery challan regenerated when applicable." }`.
+- What the server recorded about the change is kept from the stored entry whatever the body sends: the server-written keys listed under "Status rules" plus `from`, `to`, `requestedStatus` and `replacementStockId`; `details.item` is kept when the body leaves it out. So an edit cannot undo an entry, move it to another challan or stock unit, or take it away from its unit.
+- Apart from that `details` replaces the stored details. These keys are kept as stored when the body leaves them out (the mobile app does not send them back); sent empty, they are cleared: `partsAndServices`, `repairCharge`, `totalAmount`, `chargeTo`, `chargeToReason`, `informCustomer`, `dispatchMode`, `receiveMode`, `personName`, `handoverMode`, `receivedByName`, `receivedByPhone`, `handoverCourierName`, `handoverDocketNumber`, `waterDamage`, `physicalDamage`, `notes`. `repairCharge` and `totalAmount` are not put back when `partsAndServices` is sent.
+- Repair lines and the billed amount of an `in_house_repair` / `back_from_service` entry stay together: lines sent, the amount is their sum; an empty list sent, the amount of the removed lines goes too unless another amount is sent; no list sent, the amount sent is billed, and when the kept lines no longer add up to it they become one line with all their names and that amount.
+- Amounts (numbers or numeric text, at least 0), the list and the optional details listed under "Status rules" are checked: 400 with the reason, nothing saved. A wrong value the entry already had does not stop the edit.
+- A damage flag that is newly set on an `in_house_repair` / `back_from_service` entry also marks the unit.
+- Giving the unit another serial here (`details.item` or `details.replacements[0].oldSerial`) follows the serial rules of `PUT /api/employee/service-requests/{id}`: 409 while a transport challan holds the unit, carried to its trips otherwise. 409 `This entry was undone and can no longer be edited.` for an undone entry. 409 `This service request was changed by someone else just now. Refresh it and try again.` when the RMA changed while the edit was being saved.
 - Side effects: may flip an item's stored status between `closed`/`same_day_replacement` if `details.resolution === 'replaced'`; regenerates the delivery challan PDF if the RMA has terminal items or a prior challan URL.
 
 #### `POST /api/employee/service-requests/bulk-update-pdfs`
@@ -401,17 +454,17 @@ Most routes here allow both `firmAdmin` and `employee` unless stated otherwise; 
 - `DELETE /api/firm-admin/replacement-stock/{id}` — Role `['firmAdmin','employee']`. Response: `{ message: "Replacement stock item deleted successfully." }`. 404 if not found; 400 if item already `used`.
 
 #### Reports
-- `GET /api/firm-admin/reports/collections` — Role `['firmAdmin','employee']`. Query: `from?`, `to?` (ISO date strings). Response:
+- `GET /api/firm-admin/reports/collections` — Role `['firmAdmin']`. **Deprecated**: kept for phones with an older app version; the website and the current app have no Collections screen (payments and who took them are on each service request). Query: `from?`, `to?` (ISO date strings). Response:
   ```
   { totalCollected, paymentCount, byPaymentMode: {mode: amount}, byCustomer: [{customerName, phone, total, payments}], payments: [{rmaCode, customerName, phone, amount, paymentMode, paymentReference, notes, collectedAt, collectedBy, amountDue, balanceDue}] }
   ```
-- `GET /api/firm-admin/reports/daily` — Role `['firmAdmin','employee']`. No params (always "today", server local time). Response:
+- `GET /api/firm-admin/reports/daily` — Role `['firmAdmin']`. No params (always "today", server local time). Response:
   ```
   { newRequests: [{rmaCode, customerName, productsSummary}], todaysUpdates: [{rmaCode, serialNumber, productName, newStatus, updatedBy}] }
   ```
 
 #### Service contacts (service centers a firm ships to)
-- `GET /api/firm-admin/service-contacts` — Role `['firmAdmin','employee']`. Returns `ServiceContact[]`: `{ _id, firmId, name, phone, email?, address, createdAt, legacyContactId? }`. Auto-migrates legacy `contacts` with `type:'service_center'` into `service_contacts` collection on first read.
+- `GET /api/firm-admin/service-contacts` — Role `['firmAdmin','employee']`. Returns `ServiceContact[]`: `{ _id, firmId, name, phone, email?, address, createdAt, legacyContactId? }`. Auto-migrates legacy `contacts` with `type:'service_center'` into `service_contacts` collection on first read. `phone` can be an empty string: a center typed in the Gone for Service form is saved here without one when none was typed. Such a center has no portal login and gets no "challan sent" notice.
 - `POST /api/firm-admin/service-contacts` — Role `['firmAdmin','employee']`. Body: `{ name (required), phone (required), email?, address? }`. Response 201: created contact. 400 if name/phone missing.
 
 #### Service requests
@@ -425,9 +478,9 @@ Most routes here allow both `firmAdmin` and `employee` unless stated otherwise; 
 - `POST /api/firm-admin/transport-challans` — Role `['firmAdmin','employee']`. Body: `{ serviceCenterId (required), serviceCenterName, items: [{ serviceRequestId, rmaCode, customerName, serialNumber, productName, modelNo, problemDescription, status }] (required, non-empty), notes?, weight? }`. Response 201: created challan doc (with `pdfUrl` if auto-generation succeeded). Blocks (500, message lists blocked serials) if a serial is already on another open/non-closed-RMA challan.
 - `PUT /api/firm-admin/transport-challans/{id}` — Role `['firmAdmin','employee']`, but **only `firmAdmin` may edit `items` once challan status is not `open`** (403 for employee otherwise). Body: `{ items?, serviceCenterId?, serviceCenterName?, notes?, weight? }`. Response: `{ message: "Challan updated and PDF regenerated successfully." }`. Cannot remove already-received line items (must reverse-receive first).
 - `DELETE /api/firm-admin/transport-challans/{id}` — Role `['firmAdmin','employee']`. Response: `{ message: "Challan deleted successfully." }`.
-- `PUT /api/firm-admin/transport-challans/{id}/status` — Role `['firmAdmin','employee']`. Body: `{ status: 'sent'|'closed' (required), logistics?: { mode: 'courier'|'hand_carry', courierName?, docketNumber?, personName?, totalCourierCharge? } }` — `personName` required if `mode==='hand_carry'` when status is `sent`. Response: `{ message: "Status updated successfully." }`. Side effects when `status==='sent'`: auto-transitions linked service-request items from `in_for_service`/`in_house_repair` to `gone_for_service` (no customer WhatsApp), allocates courier charge evenly across items onto customer balances.
+- `PUT /api/firm-admin/transport-challans/{id}/status` — Role `['firmAdmin','employee']`. Body: `{ status: 'sent'|'closed' (required), logistics?: { mode: 'courier'|'hand_carry', courierName?, docketNumber?, personName?, totalCourierCharge? } }` — `personName` required if `mode==='hand_carry'` when status is `sent`. Response: `{ message: "Status updated successfully." }`. Side effects when `status==='sent'`: auto-transitions linked service-request items from `in_for_service`/`in_house_repair` to `gone_for_service` (no customer WhatsApp), allocates courier charge evenly across items. Each unit's history entry says who pays its share (`details.chargeTo`): the company for a unit in warranty with no water or physical damage marked and for a unit that is already final, the customer otherwise.
 - `POST /api/firm-admin/transport-challans/{id}/regenerate-pdf` — Role `['firmAdmin','employee']`. No body. Response: `{ message: "PDF Generated", pdfUrl }`. Manually re-renders the challan PDF.
-- `POST /api/firm-admin/transport-challans/receive` — Role `['firmAdmin','employee']`. Body: `{ items: [{ originChallanId, serialNumber, action: 'repaired'|'replaced'|'returned_unrepaired', repairCost, newSerialNumber, remarks }] (required, non-empty), logistics?: {mode, courierName?, docketNumber?, personName?, totalCourierCharge?} }`. Response: `{ message: "Items received successfully." }`. Side effects: marks challan items `received:true`; for terminal/replacement items, moves the returned unit into `replacementStock`; for active items, transitions status to `back_from_service`; allocates inbound courier + repair cost onto the customer's balance.
+- `POST /api/firm-admin/transport-challans/receive` — Role `['firmAdmin','employee']`. Body: `{ items: [{ originChallanId, serialNumber, action: 'repaired'|'replaced'|'returned_unrepaired', repairCost, newSerialNumber, remarks }] (required, non-empty), logistics?: {mode, courierName?, docketNumber?, personName?, totalCourierCharge?} }`. Response: `{ message: "Items received successfully." }`. Side effects: marks challan items `received:true`; for terminal/replacement items, moves the returned unit into `replacementStock`; for active items, transitions status to `back_from_service`; allocates inbound courier + repair cost to each unit, with the same rule for who pays as when the challan is sent. Where staff had already marked the unit back by hand, amounts left at zero in the receive, their repair lines and the payer are taken from that entry.
 - `POST /api/firm-admin/transport-challans/reverse-receive` — Role `['firmAdmin']` **only** (explicitly restricted, unlike sibling routes). Body: `{ challanId (required), serialNumber (required), reason? }`. Response: `{ message: "Received entry reversed successfully." }`. Runs inside a Mongo transaction; restores prior service-request status where safe, voids charge rows tied to that challan.
 - `GET /api/firm-admin/transport-challans/stock` — Role `['firmAdmin','employee']`. Query: `search?` (matches serial number, RMA code, or replacement serials). Response: array of items eligible to ship to a service center: `{ serviceRequestId, rmaCode, customerName, productId, productName, modelNo, companyName, serialNumber, customerNewSerial, problemDescription, status, inWarranty, createdAt }`.
 

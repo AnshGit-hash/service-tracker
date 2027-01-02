@@ -16,7 +16,7 @@ import { CreateCompanyModal } from "@/components/modals/create-company-modal"
 import { CreateServiceRequestModal } from "@/components/modals/create-service-request-modal"
 import { EditProductModal } from "@/components/modals/edit-product-modal"
 import { EditCompanyModal } from "@/components/modals/edit-company-modal"
-import { EditServiceRequestModal } from "@/components/modals/edit-service-request-modal"
+import { EditLatestServiceRequestModal } from "@/components/modals/edit-latest-service-request-modal"
 import { ServiceDetailsModal } from "@/components/modals/service-details-modal"
 import { Badge } from "@/components/ui/badge"
 import { StatusGroupModal } from "../modals/status-group-modal"
@@ -62,6 +62,7 @@ import { AssignInstallationEngineersModal } from "@/components/modals/assign-ins
 import { InstallationBillUploadModal } from "@/components/modals/installation-bill-upload-modal"
 import { InstallationPaymentModal } from "@/components/modals/installation-payment-modal"
 import { InstallationDetailsModal, installationStatusColors, installationStatusLabels } from "@/components/modals/installation-details-modal"
+import { TERMINAL_STATUSES } from "@/lib/utils/service-status-rules"
 
 interface Product { id: string; name: string; modelNo: string; companyId: string; companyName: string; category: string; warranty: number; serviceCharge: number; }
 interface Company { id: string; name: string; address: string; contact: string; email: string; website?: string; }
@@ -88,7 +89,7 @@ const statusColors: Record<ServiceStatus, string> = {
   closed: "bg-gray-500",
 };
 
-const terminalStatuses: ServiceStatus[] = ["closed", "rejected_for_service", "same_day_replacement"];
+const terminalStatuses = TERMINAL_STATUSES;
 
 const onSiteStatusLabels: Record<OnSiteStatusKey, string> = {
   open: "Open",
@@ -991,7 +992,8 @@ export function EmployeeDashboard() {
 
           {/* TRANSPORT CHALLAN TAB CONTENT */}
           <TabsContent value="transport-challans" className="space-y-6">
-            <TransportChallanView key={refreshKey} />
+            {/* A challan moves units on their service requests, so the list is loaded again; the key is left alone so this tab is not reset. */}
+            <TransportChallanView key={refreshKey} onChanged={() => { if (canSee('service-requests')) fetchServiceRequests(); }} />
           </TabsContent>
 
         </Tabs>
@@ -1007,7 +1009,7 @@ export function EmployeeDashboard() {
       {editingProduct && (<EditProductModal product={editingProduct} companies={companies} onClose={() => setEditingProduct(null)} onSubmit={() => { setEditingProduct(null); fetchProducts(); }} />)}
       {editingCompany && (<EditCompanyModal company={editingCompany} onClose={() => setEditingCompany(null)} onSubmit={() => { setEditingCompany(null); fetchCompanies(); }} />)}
       {editingContact && (<EditContactModal contact={editingContact} onClose={() => setEditingContact(null)} onSubmit={() => { setEditingContact(null); fetchContacts(); }} />)}
-      {editingService && (<EditServiceRequestModal service={editingService as any} onClose={() => setEditingService(null)} onSubmit={() => { setEditingService(null); fetchServiceRequests(); }} />)}
+      {editingService && (<EditLatestServiceRequestModal service={editingService} onClose={() => setEditingService(null)} onSubmit={() => { setEditingService(null); fetchServiceRequests(); }} />)}
       {viewingService && (
         <ServiceDetailsModal
           firmDetails={firmDetails}

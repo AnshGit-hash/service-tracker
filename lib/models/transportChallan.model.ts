@@ -28,6 +28,14 @@ export interface TransportChallanItemReceiveDetails {
     inboundCourierCharge?: number;
     batchTotalCourierCharge?: number;
     batchItemCount?: number;
+    /**
+     * Set when the receive put the unit into replacement stock (an RMA unit that was already replaced or closed):
+     * the stock record it wrote, whether it created that record, and the record as it was before. A reversal acts
+     * only on this record.
+     */
+    stockRecordId?: ObjectId;
+    stockRecordCreated?: boolean;
+    stockRecordBefore?: { status: string; serialNumber: string; repairCycleCount: number } | null;
 }
 
 export interface TransportChallanItemReceiveReversal {

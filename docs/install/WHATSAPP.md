@@ -92,11 +92,11 @@ When: the status of one or more items of a service request changes and the custo
 - Body variables:
   - `{{1}}` the customer's name
   - `{{2}}` the RMA code
-  - `{{3}}` the status line or lines, written like `- Product name (serial number): Status Words`. Several items are joined with a comma and a space on one line, for example `- Router X (SN123): Back From Service, - Router Y (SN456): In Repair`.
+  - `{{3}}` the status line or lines, written like `- Product name (serial number): Status Words`. Several items are joined with a comma and a space on one line, for example `- Router X (SN123): Back From Service, - Router Y (SN456): In House Repair`. When staff tick "Tell the customer the charges on WhatsApp" on a return from the service center, and the customer pays, that item's line ends with the amount: `- Router X (SN123): Back From Service, charges Rs. 1330`. The template needs no change for this.
 - Suggested header: `{{1}}`
 - Suggested body: `Hello {{1}}, there is an update on your service request {{2}}: {{3}}`
 
-<!-- Source: lib/services/serviceRequest.service.ts:810-830, :878-895, :1086-1108, :2310-2335, :2344-2370 (header text firm name; body contact name, rmaCode, statusText/combinedStatusText built as "- <product> (<serial>): <Status Label>" joined with ", "). Default: whatsapp-config.ts:58 -->
+<!-- Source: lib/services/serviceRequest.service.ts, applyStatusChanges, notifyCustomersItemsBackFromService and resendWhatsAppNotification (header text firm name; body contact name, rmaCode, and one line per item built by customerItemUpdateLine, joined with ", "). Default: whatsapp-config.ts:58 -->
 
 ### 3. `delivery`
 

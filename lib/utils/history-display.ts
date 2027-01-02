@@ -1,8 +1,34 @@
 /** Display helpers for history/log details. Never returns "[object Object]". */
 
+import { readRepairLines } from "@/lib/utils/status-details"
+
+/** An amount without decimals when it is whole, else with two. */
+function plainAmount(amount: number): string {
+    return Number.isInteger(amount) ? String(amount) : amount.toFixed(2)
+}
+
+/** True for one stored repair line: an object holding a name and a cost and nothing else. */
+function isRepairLine(value: unknown): boolean {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return false
+    const keys = Object.keys(value as object)
+    return keys.length === 2 && keys.includes("name") && keys.includes("cost")
+}
+
+/**
+ * "Fan motor Rs. 450, Gas refill Rs. 800" from a stored list of repair lines
+ * (`partsAndServices`). "" when the value is not a list or holds no line.
+ */
+export function formatRepairLines(value: unknown): string {
+    return readRepairLines(value)
+        .map((line) => `${line.name || "Item"} Rs. ${plainAmount(line.cost)}`)
+        .join(", ")
+}
+
 export function formatDetailValue(value: unknown): string {
     if (value === null || value === undefined || value === "") return "none"
     if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value)
+    // Repair lines read as "Fan motor Rs. 450, Gas refill Rs. 800", not as "name: ...; cost: ...".
+    if (Array.isArray(value) && value.length > 0 && value.every(isRepairLine)) return formatRepairLines(value) || "none"
     if (Array.isArray(value)) return value.map(formatDetailValue).join(", ")
     if (typeof value === "object") {
         const v = value as Record<string, unknown>

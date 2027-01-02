@@ -42,9 +42,10 @@ function extractOnSiteSubTabs(src: string): Trigger[] {
 const OPT_IN_TABS = ["brand-warranty"];
 const withoutOptIn = (tabs: string[]) => tabs.filter((tab) => !OPT_IN_TABS.includes(tab));
 
-// Snapshots of the tab lists as they were before LIC (the contract of US-009).
+// Snapshots of the tab lists as they were before LIC (the contract of US-009), without "collections",
+// which was removed on purpose: payments are shown inside each service request.
 const TODAY = {
-  firmAdmin: ["requests", "on-site", "installation", "stock", "transport-challans", "billing", "collections", "employees", "contacts", "products", "companies", "tally-billing", "deletion-log"],
+  firmAdmin: ["requests", "on-site", "installation", "stock", "transport-challans", "billing", "employees", "contacts", "products", "companies", "tally-billing", "deletion-log"],
   employee: ["requests", "on-site", "installation", "contacts", "products", "companies", "stock", "tally-billing", "transport-challans"],
   branchManager: ["tickets", "schedule", "engineers", "stock", "transfers"],
   "service-center": ["accept", "accepted", "challans"],

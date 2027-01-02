@@ -8,6 +8,8 @@ import { Separator } from "@/components/ui/separator"
 import { useToast } from "@/hooks/use-toast"
 import { Loader2, Trash2, User, Phone, Package, Wallet, History } from "lucide-react"
 
+import { historyDetailRows } from "./service-details-modal"
+
 interface DeletedRequestDetailsModalProps {
     deletedLogId: string
     onClose: () => void
@@ -35,31 +37,19 @@ function formatDate(value?: string | Date | null) {
     return d.toLocaleString()
 }
 
-function formatDetailKey(key: string) {
-    return key
-        .replace(/([A-Z])/g, " $1")
-        .replace(/_/g, " ")
-        .replace(/^\w/, (c) => c.toUpperCase())
-}
-
-function formatDetailValue(value: any): string {
-    if (value === null || value === undefined || value === "") return "N/A"
-    if (typeof value === "boolean") return value ? "Yes" : "No"
-    if (Array.isArray(value)) return value.map((v) => (typeof v === "object" ? JSON.stringify(v) : String(v))).join(", ")
-    if (typeof value === "object") return JSON.stringify(value)
-    return String(value)
-}
-
 function DetailsList({ details }: { details?: Record<string, any> }) {
-    if (!details) return null
-    const entries = Object.entries(details).filter(([, v]) => v !== undefined && v !== null && v !== "")
-    if (entries.length === 0) return null
+    const rows = historyDetailRows(details)
+    // The history list shows this sentence below the details; here it is one of them.
+    if (typeof details?.changes === "string" && details.changes.trim() !== "") rows.push({ key: "changes", label: "Changes", text: details.changes })
+    if (rows.length === 0) return null
     return (
         <div className="mt-2 space-y-1 text-xs text-gray-400 bg-gray-900/60 p-3 rounded-md border border-gray-700">
-            {entries.map(([key, value]) => (
-                <div key={key} className="flex gap-2">
-                    <span className="text-gray-500 shrink-0">{formatDetailKey(key)}:</span>
-                    <span className="text-gray-300 break-words">{formatDetailValue(value)}</span>
+            {rows.map((row, index) => (
+                <div key={`${row.key}-${index}`} className="flex gap-2">
+                    <span className="text-gray-500 shrink-0">{row.label}:</span>
+                    <span className="text-gray-300 break-words">
+                        {row.href ? <a href={row.href} target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:underline">{row.text}</a> : row.text}
+                    </span>
                 </div>
             ))}
         </div>
@@ -138,6 +128,7 @@ export function DeletedRequestDetailsModal({ deletedLogId, onClose }: DeletedReq
                                 <CardContent className="space-y-2 text-sm text-gray-300">
                                     <div><span className="text-gray-500">Service Charge:</span> Rs. {(request.collectible?.serviceCharge ?? 0).toFixed?.(2) ?? request.collectible?.serviceCharge}</div>
                                     <div><span className="text-gray-500">Courier Charge:</span> Rs. {(request.collectible?.courierCharge ?? 0).toFixed?.(2) ?? request.collectible?.courierCharge}</div>
+                                    {request.collectible?.companyBorne > 0 && <div><span className="text-gray-500">Borne by company:</span> Rs. {Number(request.collectible.companyBorne).toFixed(2)}</div>}
                                     <div><span className="text-gray-500">Amount Collected:</span> Rs. {(request.collectible?.amountCollected ?? 0).toFixed?.(2) ?? request.collectible?.amountCollected}</div>
                                     <div className="text-white font-semibold pt-1 border-t border-gray-700">Balance Due at Deletion: Rs. {(request.collectible?.balanceDue ?? 0).toFixed?.(2) ?? request.collectible?.balanceDue}</div>
                                 </CardContent>
@@ -175,7 +166,7 @@ export function DeletedRequestDetailsModal({ deletedLogId, onClose }: DeletedReq
                                     {request.payments.map((p: any, i: number) => (
                                         <div key={i} className="flex justify-between rounded-md border border-gray-700 bg-gray-900/50 p-2">
                                             <span>Rs. {Number(p.amount).toFixed(2)} ({p.paymentMode})</span>
-                                            <span className="text-xs text-gray-500">{formatDate(p.collectedAt)}</span>
+                                            <span className="text-xs text-gray-500">{formatDate(p.collectedAt)}{p.collectedByName ? `, collected by ${p.collectedByName}` : ""}</span>
                                         </div>
                                     ))}
                                 </CardContent>

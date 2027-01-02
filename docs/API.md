@@ -41,7 +41,7 @@ Abbreviations: MA masterAdmin, FA firmAdmin, EMP employee, ENG engineer, BM bran
 
 | Module | Route folder(s) | Roles / perm | Reference |
 |---|---|---|---|
-| service-requests | `employee/service-requests` (+`[id]`, `[id]/batch-status-update`, `[id]/items/[serialNumber]/status`, `[id]/payment`, `[id]/resend-notification`, `[id]/send-otp`, `[id]/status/[statusUpdateId]`, `bulk-update-pdfs`), `firm-admin/service-requests/[id]` (DELETE), `firm-admin/service-requests/replacement-lineage`, `firm-admin/service-requests/installation-lineage`, `firm-admin/products-with-company`, `firm-admin/companies/[id]/common-details` | FA, EMP perm:`service-requests` | `employee` (l.243-343), l.417 |
+| service-requests | `employee/service-requests` (+`[id]`, `[id]/batch-status-update`, `[id]/items/[serialNumber]/status`, `[id]/payment`, `[id]/resend-notification`, `[id]/send-otp`, `[id]/bill-preview`, `[id]/items/[serialNumber]/undo-status`, `[id]/status/[statusUpdateId]`, `bulk-update-pdfs`), `firm-admin/service-requests/[id]` (DELETE), `firm-admin/service-requests/replacement-lineage`, `firm-admin/service-requests/installation-lineage`, `firm-admin/products-with-company`, `firm-admin/companies/[id]/common-details` | FA, EMP perm:`service-requests` | `employee` (l.243-343), l.417 |
 | pre-service-requests | `firm-admin/pre-service-requests/[code]`; `customer/pre-service-requests` | FA, EMP perm:`service-requests`; CU | l.389, l.229-241 |
 | contacts | `firm-admin/contacts` | FA, EMP perm:`contacts` or `service-requests`. One contact per phone number: POST/PUT with a number the firm already has answers 409 `CONTACT_PHONE_EXISTS`, `error` naming the contact and `existing` holding it (absent for an old service center row). The website counts one number written differently as the same; a Bearer client only the identical text | l.356 |
 | products | `firm-admin/products`, `products/[id]` | FA, EMP perm:`products` (GET also `service-requests`) | l.392 |
@@ -52,7 +52,7 @@ Abbreviations: MA masterAdmin, FA firmAdmin, EMP employee, ENG engineer, BM bran
 | replacement-stock | `firm-admin/replacement-stock`, `replacement-stock/[id]` | FA, EMP perm:`stock` (GET also `service-requests`) | l.398 |
 | direct-stock-bills | `firm-admin/direct-stock-bills`, `direct-stock-bills/[id]` | FA, EMP perm:`stock` | l.364 |
 | transport-challans | `firm-admin/transport-challans` (+`[id]`, `[id]/status`, `[id]/regenerate-pdf`, `receive`, `reverse-receive` (FA only), `stock`), `firm-admin/service-contacts` | FA, EMP perm:`transport-challans` (service-contacts also `service-requests`) | l.413, l.423-434 |
-| daily-report, collections-report | `firm-admin/reports/daily`, `firm-admin/reports/collections` | FA only | l.403-412 |
+| daily-report, collections-report | `firm-admin/reports/daily`, `firm-admin/reports/collections` | FA only (the collections report is kept for older app versions only) | l.403-412 |
 | deleted-logs | `firm-admin/deleted-logs`, `deleted-logs/[id]` | FA | l.361 (`[id]` **missing**) |
 | tally-billing | `tally/billing-data` | FA, EMP perm:`tally-billing` | `tally` (l.692) |
 | brand-warranty | `firm-admin/brand-warranty/brands` (GET; POST FA), `brands/[id]` (PATCH FA), `brands/[id]/logo` (POST, DELETE FA), `products` (GET, POST), `products/[id]` (PATCH; DELETE FA), `batches` (GET; POST, `preview: true` writes nothing), `batches/[id]` (GET serials; DELETE FA), `serials` (GET), `serials/[id]` (PATCH), `misses` (GET) | FA, EMP perm:`brand-warranty` | `docs/BRAND_WARRANTY.md` |

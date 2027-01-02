@@ -40,7 +40,6 @@ export const DASHBOARD_TABS: Record<TabRole, TabSurface[]> = {
     // Before Billing: a firm that has only this module opens on it.
     T("brand-warranty", "Brand Warranty", "brand-warranty"),
     T("billing", "Billing & History", null, ["saas"]),
-    T("collections", "Collections", "reports"),
     T("employees", "Employees", "employees"),
     T("contacts", "Contacts", "contacts"),
     T("products", "Products", "products"),

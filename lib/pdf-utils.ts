@@ -1,4 +1,7 @@
 import { WARRANTY_REASON_LABELS } from "@/lib/utils/on-site-warranty";
+import { unitHistoryRows } from "@/lib/utils/service-charges";
+import { deliveryChallanChargeRows, deliveryChallanUnitContent } from "@/lib/utils/delivery-challan-content";
+import { rmaSlipDamageNotice, rmaSlipProblemText } from "@/lib/utils/rma-slip-content";
 import jsPDF from "jspdf";
 import autoTable from 'jspdf-autotable';
 import JsBarcode from 'jsbarcode';
@@ -376,7 +379,8 @@ export const generateRmaSlip = async (db: any, firmDetails: any, contactDetails:
         p.items.map((item: any) => {
             const charge = item.serviceCharge || 0;
             totalItemCharge += charge;
-            return [p.productName, p.modelNo, item.serialNumber || 'N/A', item.problemDescription || 'N/A', item.inWarranty ? 'Yes' : 'No', charge > 0 ? `Rs. ${charge.toFixed(2)}` : 'Rs. 0'];
+            // A unit marked with water or physical damage says so under its problem (rma-slip-content.ts).
+            return [p.productName, p.modelNo, item.serialNumber || 'N/A', rmaSlipProblemText(item), item.inWarranty ? 'Yes' : 'No', charge > 0 ? `Rs. ${charge.toFixed(2)}` : 'Rs. 0'];
         })
     );
 
@@ -394,12 +398,43 @@ export const generateRmaSlip = async (db: any, firmDetails: any, contactDetails:
         styles: { fontSize: 8, cellPadding: 2, valign: 'middle', lineColor: [41, 41, 41], lineWidth: 0.2 },
     });
 
+    // Whatever follows the table stays above the footer line; if it doesn't fit, it moves to a new page.
+    const bottomLimit = pageHeight - 20;
+    const continuationTop = 20;
+
     let finalY = (doc as any).lastAutoTable.finalY + 10;
     if (grandTotal > 0) {
+        if (finalY > bottomLimit) {
+            doc.addPage();
+            finalY = continuationTop;
+        }
         doc.setFontSize(8);
         doc.setFont('helvetica', 'italic');
         doc.text("* This is just an estimate. Final service charge will be calculated based on the items used for the service.", 14, finalY);
         finalY += 5;
+    }
+
+    // Printed whenever a unit is marked, also when no estimate was taken.
+    const damageNotice = rmaSlipDamageNotice(serviceRequest);
+    if (damageNotice) {
+        doc.setFontSize(8);
+        doc.setFont('helvetica', 'italic');
+        const noticeLines: string[] = doc.splitTextToSize(damageNotice, pageWidth - 32);
+        for (const line of noticeLines) {
+            if (finalY > bottomLimit) {
+                doc.addPage();
+                finalY = continuationTop;
+            }
+            doc.text(line, 14, finalY);
+            finalY += 4;
+        }
+        finalY += 1;
+    }
+
+    // The signature lines sit 16 below this point.
+    if (finalY + 16 > bottomLimit) {
+        doc.addPage();
+        finalY = continuationTop;
     }
 
     doc.setFontSize(10);
@@ -500,41 +535,10 @@ export const generateDeliveryChallan = async (db: any, firmDetails: any, contact
     let finalY = (doc as any).lastAutoTable.finalY + 10;
 
     const tableBody = [];
-    let totalCharge = 0;
-    let serviceChargeTotal = 0;
-    let courierChargeTotal = 0;
 
-    // Aggregate courier / return service charges across the whole request (not only last close update)
-    const allUpdates: any[] = serviceRequest.statusUpdates || [];
-    for (const upd of allUpdates) {
-        const details = upd?.details || {};
-        if (details.reversed || details.voided) continue;
-
-        if (upd.status === "back_from_service") {
-            const inbound = Number(details.inboundCourierCharge ?? details.courierCharge) || 0;
-            const svcReturn = Number(details.serviceChargeOnReturn ?? details.repairCost) || 0;
-            courierChargeTotal += inbound;
-            serviceChargeTotal += svcReturn;
-        }
-
-        // Outbound courier from manual send / transport challan share
-        if (Number(details.outboundCourierCharge) > 0) {
-            courierChargeTotal += Number(details.outboundCourierCharge) || 0;
-        }
-
-        // Terminal/replacement receive charges posted as informationUpdated
-        if (upd.status === "informationUpdated") {
-            courierChargeTotal += Number(details.inboundCourierCharge ?? details.courierCharge) || 0;
-            serviceChargeTotal += Number(details.serviceChargeOnReturn ?? details.repairCost) || 0;
-        }
-    }
-
-    // Replace the Resolution Details table building loop with this updated loop:
-    
     for (const serial of itemsToInclude ?? []) {
-        const updatesForItem = serviceRequest.statusUpdates.filter((upd: any) => upd.details.item === serial);
-        updatesForItem.sort((a: any, b: any) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-        const lastUpdate = updatesForItem[0];
+        // The rows that describe this unit: how it went out, how it came back, how it was closed.
+        const rows = unitHistoryRows(serviceRequest.statusUpdates, serial);
 
         // --- NEW: Find the specific item's closing date ---
         let closedDateStr = 'Date Unavailable';
@@ -545,127 +549,79 @@ export const generateDeliveryChallan = async (db: any, firmDetails: any, contact
                 break;
             } else if (item) {
                  // Fallback to update date if it was closed before this feature
-                 closedDateStr = lastUpdate ? new Date(lastUpdate.updatedAt).toLocaleDateString() : new Date().toLocaleDateString();
+                 closedDateStr = rows.closing ? new Date(rows.closing.updatedAt).toLocaleDateString() : new Date().toLocaleDateString();
                  break;
             }
         }
 
-        // Docket / courier from send & return updates for this serial
-        const goneUpd = updatesForItem.find((u: any) => u.status === 'gone_for_service');
-        const backUpd = updatesForItem.find((u: any) => u.status === 'back_from_service');
-        let logisticsText = '';
-        if (goneUpd?.details) {
-            const g = goneUpd.details;
-            if (g.docketNumber || g.trackingNumber) logisticsText += `Outbound Docket: ${g.docketNumber || g.trackingNumber}\n`;
-            if (g.courierName) logisticsText += `Courier (Out): ${g.courierName}\n`;
-        }
-        if (backUpd?.details) {
-            const b = backUpd.details;
-            if (b.inboundDocketNumber || b.docketNumber) logisticsText += `Return Docket: ${b.inboundDocketNumber || b.docketNumber}\n`;
-            if (b.courierName) logisticsText += `Courier (Return): ${b.courierName}\n`;
-            if (b.inboundCourierCharge || b.courierCharge) {
-                logisticsText += `Return Courier Charge: Rs. ${Number(b.inboundCourierCharge ?? b.courierCharge).toFixed(2)}\n`;
-            }
-            if (b.serviceChargeOnReturn || b.repairCost) {
-                logisticsText += `Service Charge (Return): Rs. ${Number(b.serviceChargeOnReturn ?? b.repairCost).toFixed(2)}\n`;
-            }
-            const remarks = await serviceCenterRemarksFor(db, serviceRequest, serial, b);
-            if (remarks) logisticsText += `Service Center Remarks: ${remarks}\n`;
-        }
+        const remarks = rows.returned
+            ? await serviceCenterRemarksFor(db, serviceRequest, serial, rows.returned.details || {})
+            : '';
 
-        if (lastUpdate) {
-            let detailsText = logisticsText;
-            const { details } = lastUpdate;
-            if (details.resolution) {
-                detailsText += `Resolution: ${details.resolution}\n`;
-            }
-            if (details.handoverNotes) {
-                detailsText += `Notes: ${details.handoverNotes}\n`;
-            }
-            if (details.partsAndServices && details.partsAndServices.length > 0) {
-                detailsText += `Parts: ${details.partsAndServices.map((p: any) => `${p.name} (Rs. ${p.cost})`).join(', ')}\n`;
-            }
-            if (details.replacements && details.replacements.length > 0) {
-                detailsText += `Replacements: ${details.replacements.map((r: any) => `${r.oldSerial} -> ${r.newSerial}`).join(', ')}\n`;
-            }
-            if (details.customerPayableCharge) {
-                detailsText += `Payable Charge: Rs. ${Number(details.customerPayableCharge).toFixed(2)}\n`;
-                serviceChargeTotal += Number(details.customerPayableCharge);
-            }
-            if (details.chargeNotes) {
-                detailsText += `Charge Notes: ${details.chargeNotes}\n`;
-            }
-            if (details.reason) {
-                detailsText += `Reason: ${details.reason}\n`;
-            }
-            if (details.totalAmount) {
-                serviceChargeTotal += Number(details.totalAmount);
-            }
-            if (details.paymentMode) {
-                detailsText += `Payment Mode: ${details.paymentMode}\n`;
-            }
-            if (details.paymentReference) {
-                detailsText += `Payment Ref: ${details.paymentReference}\n`;
-            }
-            
-            // Format the left column to show Serial No and Date Closed
-            const leftColText = `SN: ${serial}\nClosed: ${closedDateStr}`;
-            tableBody.push([leftColText, detailsText.trim() || 'Status updated without details.']);
-        } else {
-            tableBody.push([`SN: ${serial}\nClosed: ${closedDateStr}`, logisticsText.trim() || 'Details not available.']);
-        }
-    }
-
-    totalCharge = serviceChargeTotal + courierChargeTotal;
-
-    // If still zero, fall back to intake overall + item charges
-    if (totalCharge <= 0) {
-        const itemCharges = (serviceRequest.servicedProducts || []).reduce(
-            (sum: number, p: any) =>
-                sum +
-                (p.items || []).reduce(
-                    (s: number, i: any) => s + (Number(i.serviceCharge) || 0),
-                    0
-                ),
-            0
-        );
-        serviceChargeTotal = itemCharges + (Number(serviceRequest.overallServiceCharge) || 0);
-        totalCharge = serviceChargeTotal;
+        // Format the left column to show Serial No and Date Closed
+        // What is printed for the unit is decided in delivery-challan-content.ts; long text wraps inside the cell.
+        tableBody.push([`SN: ${serial}\nClosed: ${closedDateStr}`, deliveryChallanUnitContent(serviceRequest, serial, remarks)]);
     }
 
     if (tableBody.length > 0) {
-        doc.text("Resolution Details", 14, finalY);
-        finalY += 5;
-        autoTable(doc, {
-            startY: finalY,
+        const unitTable = (startY: number, body: string[][], rowPageBreak: 'avoid' | 'auto') => ({
+            startY,
             // Changed header to be more descriptive
-            head: [['Item & Date', 'Resolution Details']], 
-            body: tableBody,
-            theme: 'grid',
-            headStyles: { fillColor: [85, 85, 85], textColor: [255, 255, 255] },
-            styles: { lineColor: [0, 0, 0], lineWidth: 0.2 },
+            head: [['Item & Date', 'Resolution Details']],
+            body,
+            theme: 'grid' as const,
+            headStyles: { fillColor: [85, 85, 85] as [number, number, number], textColor: [255, 255, 255] as [number, number, number] },
+            styles: { lineColor: [0, 0, 0] as [number, number, number], lineWidth: 0.2 },
             columnStyles: {
                 1: { cellWidth: 120 }
-            }
+            },
+            rowPageBreak,
         });
+
+        // The title and the table head go with the first unit: measured on a spare document, moved to a
+        // new page when that unit doesn't fit under them here but does fit there.
+        const spare = new jsPDF();
+        autoTable(spare, unitTable(25, tableBody.slice(0, 1), 'avoid'));
+        const firstUnitFitsAPage = spare.getNumberOfPages() === 1;
+        const firstUnitHeight = (spare as any).lastAutoTable.finalY - 25;
+        if (firstUnitFitsAPage && finalY + 5 + firstUnitHeight > pageHeight - 15) {
+            doc.addPage();
+            finalY = 20;
+        }
+
+        doc.text("Resolution Details", 14, finalY);
+        finalY += 5;
+        // A unit's details stay together: a row that doesn't fit moves to the next page. When the first unit
+        // is as long as a page, rows are split instead, or the title and the head would stand alone.
+        autoTable(doc, unitTable(finalY, tableBody, firstUnitFitsAPage ? 'avoid' : 'auto'));
         finalY = (doc as any).lastAutoTable.finalY;
     }
 
-    if (totalCharge > 0 || serviceChargeTotal > 0 || courierChargeTotal > 0) {
-        const chargeRows: any[] = [
-            [{ content: 'Service Charges:', styles: { halign: 'right' } }, { content: `Rs. ${serviceChargeTotal.toFixed(2)}`, styles: { halign: 'right' } }],
-            [{ content: 'Courier / Delivery Charges:', styles: { halign: 'right' } }, { content: `Rs. ${courierChargeTotal.toFixed(2)}`, styles: { halign: 'right' } }],
-            [{ content: 'Total Amount to Collect:', styles: { halign: 'right', fontStyle: 'bold' } }, { content: `Rs. ${totalCharge.toFixed(2)}`, styles: { halign: 'right', fontStyle: 'bold' } }],
-        ];
+    // Same figures as the balance shown in the app: both come from computeCharges.
+    const chargeRows = deliveryChallanChargeRows(serviceRequest, itemsToInclude).map((row) => [
+        { content: row.label, styles: { halign: 'right' as const, ...(row.bold ? { fontStyle: 'bold' as const } : {}) } },
+        { content: row.amount, styles: { halign: 'right' as const, ...(row.bold ? { fontStyle: 'bold' as const } : {}) } },
+    ]);
+    if (chargeRows.length > 0) {
         autoTable(doc, {
             startY: finalY + 2,
             body: chargeRows,
             theme: 'grid',
+            // Total, Received and Balance are read together: the table is never split over two pages.
+            pageBreak: 'avoid',
+            rowPageBreak: 'avoid',
         });
         finalY = (doc as any).lastAutoTable.finalY;
     }
 
-    finalY += 20;
+    // The receipt line and the signatures take 41 below the tables. They stay together and above the
+    // footer line; if they don't fit, they come 10 closer to the tables, or else move to a new page.
+    const spaceLeft = pageHeight - 20 - finalY;
+    if (spaceLeft < 31) {
+        doc.addPage();
+        finalY = 0;
+    }
+    finalY += spaceLeft >= 31 && spaceLeft < 41 ? 10 : 20;
 
     doc.setFontSize(10);
     doc.text("Received the above mentioned product(s) in good condition.", 14, finalY);

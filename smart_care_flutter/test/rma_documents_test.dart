@@ -95,6 +95,18 @@ void main() {
         expect(viewer.title, 'RMA slip');
       }));
 
+  testWidgets('each payment says who took it, when the server sends the name', (tester) => withApi({
+        ...rma(),
+        'payments': [
+          {'amount': 620, 'paymentMode': 'cash', 'collectedAt': '2027-01-02T10:00:00', 'collectedByName': 'Anita Sharma'},
+          {'amount': 350, 'paymentMode': 'upi', 'collectedAt': '2027-01-03T10:00:00'},
+        ],
+      }, () async {
+        await open(tester);
+        expect(find.text('02/01/2027, by Anita Sharma'), findsOneWidget);
+        expect(find.text('03/01/2027'), findsOneWidget);
+      }));
+
   testWidgets('a closed RMA shows both PDFs', (tester) => withApi(rma(finalChallanUrl: challan), () async {
         await open(tester);
         expect(find.text('View RMA slip'), findsOneWidget);
